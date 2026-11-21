@@ -22,7 +22,7 @@ Every object is named by the SHA-256 of its bytes, `sha256:<64 hex>`, and stored
 
 Trees are directory objects: canonical CBOR maps `{type: "directory", entries}`, each
 entry `{name, file | directory | tree}` in UTF-8 name order
-([wire objects](../../overstory-spec/README.md)). File objects are raw bytes.
+([wire objects](../../overstory-spec/1.1-data-model.md#objects)). File objects are raw bytes.
 
 ## Accepted history
 

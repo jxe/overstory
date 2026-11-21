@@ -22,7 +22,7 @@ view use remote data without treating network reachability as authority.
   (marked **Decide**).
 - **Closes:** the spec's deferred item 2, cross-server plan discovery, delegated
   authorization and server-to-server execution routing
-  ([deferred](../../docs/overstory-spec/README.md#deferred)).
+  ([deferred](../../docs/overstory-spec/3.2-mutations.md#running-mutations)).
 
 ## The problem
 

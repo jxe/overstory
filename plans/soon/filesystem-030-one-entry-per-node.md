@@ -6,7 +6,7 @@ directory entry with its metadata (`meta: { created, modified, style: { file: "_
 tree's root is a node object; a new page is `x.md` and nothing moves a page between spellings;
 `_index.md` is recognized wherever it occurs; empty folders are not tree content; and `.beetle`
 files are files, not pages
-([data model §5 and §8](../../docs/overstory-spec/1.1-data-model.md#5-objects),
+([data model §3 and §6](../../docs/overstory-spec/1.1-data-model.md#3-objects),
 [locators §2.1](../../docs/overstory-spec/1.4-locators.md#21-links-written-in-markdown)). The code
 still pairs a `page` entry `x.md` with a `directory` entry `x`, or reads `_index.md` from a
 directory's own entries. This plan moves it over. History is dropped again, as on the Protocol 003

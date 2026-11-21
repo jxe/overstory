@@ -7,7 +7,7 @@
 [A universal dynamic material](intro.md) explains the longer argument and intended
 end state. Check [implementation status](../../status.md) for what exists today.
 
-For deeper work, continue to the [specification walkthrough](../overstory-spec/00-walkthrough.md),
+For deeper work, continue to the [data model](../overstory-spec/1.1-data-model.md),
 [implementing editors](../implementing-editors/README.md),
 [implementing sync services](../implementing-sync-services/README.md), or
 [component architecture](../architecture/README.md).

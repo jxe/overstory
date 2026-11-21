@@ -1,6 +1,6 @@
 # Overstory client reference design
 
-Story for the web and the Story app are the reference human clients, not normative UIs. Portable content, locator, and protocol requirements live in the [Overstory specification](../overstory-spec/README.md). Another implementation may use different controls, layout, editor, platform conventions, and local daemon boundary.
+Story for the web and the Story app are the reference human clients, not normative UIs. Portable content, locator, and protocol requirements live in the [Overstory specification](../overstory-spec/book.pdf). Another implementation may use different controls, layout, editor, platform conventions, and local daemon boundary.
 
 This document records the intended Story for the web/native product design so those choices do not leak into protocol contracts. It is not an implementation-status page: [status.md](../../status.md) records what currently works, including differences between the web and native clients.
 

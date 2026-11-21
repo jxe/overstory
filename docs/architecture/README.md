@@ -2,7 +2,7 @@
 
 This document records the architecture and operating choices of the current
 reference implementation. It is informative; the normative contracts live in
-[docs/overstory-spec/README.md](../overstory-spec/README.md), and [status.md](../../status.md) says which of the
+[docs/overstory-spec/book.pdf](../overstory-spec/book.pdf), and [status.md](../../status.md) says which of the
 behavior below is installed or deployed.
 
 ## By subcomponent

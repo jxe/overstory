@@ -5,7 +5,7 @@
 | Section | What belongs here |
 |---|---|
 | [Getting started](getting-started/README.md) | Introduction, quickstarts, CLI usage, and development setup |
-| [Overstory specification](overstory-spec/README.md) | Normative portable behavior and shared conformance fixtures |
+| [Overstory specification](overstory-spec/book.pdf) | Normative portable behavior and shared conformance fixtures |
 | [Implementing editors](implementing-editors/README.md) | Editor integration, editor sources, interaction design, and held folder changes |
 | [Implementing sync services](implementing-sync-services/README.md) | Host and synchronizer contracts, local service APIs, and implementation verification |
 | [Architecture](architecture/README.md) | Reference implementation choices, organized by subcomponent |
@@ -19,3 +19,19 @@ Deployment and migration procedures live beside the host in
 [`packages/overstoryd/deploy/`](../packages/overstoryd/deploy/README.md) and
 [`packages/overstoryd/migrations/`](../packages/overstoryd/migrations/README.md).
 Repository working rules remain in [DEVELOPMENT.md](../DEVELOPMENT.md).
+
+## Rebuilding the specification
+
+The [reading copy](overstory-spec/book.pdf) collects the [Markdown chapters](overstory-spec/).
+From the repository root, with Pandoc, Tectonic, Menlo and Noto Emoji installed, run:
+
+```sh
+python3 -m venv .local/spec-book
+.local/spec-book/bin/pip install pypdf
+.local/spec-book/bin/python docs/overstory-spec/build-book.py
+```
+
+Repeat the last command after editing. Numeric filename prefixes set book order.
+Use one chapter heading per file and ordinary Markdown links to the file or its
+unnumbered heading fragment. Keep older HTML anchors for incoming Markdown links.
+The build generates the numbers, verifies the PDF, then replaces the reading copy.

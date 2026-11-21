@@ -4,7 +4,7 @@
 before relying on a label.*
 
 This page reports what the reference implementation does today. The
-[specification](docs/overstory-spec/README.md) is deliberately broader: it defines the portable
+[specification](docs/overstory-spec/book.pdf) is deliberately broader: it defines the portable
 system Overstory is building toward. Remaining work lives in [plans](plans/README.md);
 completed plans are deleted and live in git history.
 
@@ -36,7 +36,7 @@ in Joe's Mac and iPhone builds), **deployed** (running on the public host),
   candidate (`submitCandidateLocked`) is checked in `validateGraphChange`: a file entry of a
   changed directory, not proven a file by the basis, named `*.md` and whose bytes parse as a
   page is refused with a 400 ("write it as a page"); host-made writes and mirrored remote trees
-  aren't checked (data model §9). 110 host tests wrote Markdown as files: most now use `.txt`
+  aren't checked (placements on disk §2). 110 host tests wrote Markdown as files: most now use `.txt`
   names, and those about Markdown merging, page identity, path reads of pages or profile
   `_index.md` write pages (`source-acceptance` has `useMarkdownNote`). Live had no Markdown
   file entries on 2026-11-16.
@@ -118,7 +118,7 @@ files `overstoryd-map/`).
 build 2059; npm `@ovst/cli` 0.2.0, trusted publishing moved to jxe/overstory) with Quagmire 0.17.0. Joe's go 2026-11-16. One flag day carried:
 
 - **Protocol 003:** file and page entries carry `created`/`modified` (Unix ms), updates carry
-  `at`, row times are Unix ms and row dates tagged (data model §6-7, collections §2). Protocol
+  `at`, row times are Unix ms and row dates tagged (data model §2 and §5, collections §2). Protocol
   002's entry-times index, `?times`, timed bundles and `entry-metadata` are gone.
 - **Every Protocol 001 move** (closed 2026-11-16: no old form is left in the code; [plan](https://github.com/jxe/arbor/blob/95a450f/plans/soon/protocol-001-spec-review-route-changes.md)),
   host and clients together with no period of answering both forms.
@@ -143,7 +143,7 @@ code 3f45468f, 0b35befa, b4c56697, 72d6b29f). Joe's decisions of 2026-11-12: the
 reference (version 2) names the head of a log of `log` objects, changes entries holding each
 changed row's new form and snapshot entries naming a SQLite file the host writes; each entry
 carries the row count and an LtHash16 rows hash, and the logical hash is the fingerprint plus
-rows hash (collections §1, data model §5).
+rows hash (collections §1, data model §3).
 
 - `@ovst/protocol`: `LtHash`, log entry and reference codecs, transition payloads carry new
   entries; walks and bundles stop at the newest snapshot. Conformance vectors `log-changes`
@@ -1300,7 +1300,7 @@ Checks: `swift/scripts/test-story-editor-local.sh` (120 tests), Quagmire
 ## Presented headings — 2026-10-12
 
 Implemented, not installed or deployed. Every client shows a page through one
-presentation layer ([data model §10.1](docs/overstory-spec/1.1-data-model.md#101-presented-headings))
+presentation layer ([reading §7.1](docs/overstory-spec/1.2-reading.md#71-presented-headings))
 instead of calling directory placement: `presentPage` and its inverse
 `authorPage` in `packages/protocol/src/documents/page-presentation.ts`, and
 `StoryPagePresentation.present` and `authored` beside the Story editor's codec.
@@ -1986,7 +1986,7 @@ measurements before broadening the implementation.
 | Story block moves (Native 008): a generation that only rearranges blocks (reorder, drag, indent, outdent, move under another parent, several blocks at once) publishes `moveSource` of each relocated block's exact source plus edits to re-indented leading spaces, instead of a retyped replacement; a peer's concurrent edit to a moved paragraph follows it. Shared vectors in `source-moves.json` (Swift and TypeScript executors and change logs); codec tests in `StoryEditorTests`; live acceptance, restart replay and a peer edit in `LiveEditorAdmissionTests`. A final block moved up gains the blank line it needs, where it used to run into its new successor | implemented, not installed; the fast paths it needs are deployed | [editor sources](docs/implementing-editors/editor-source.md#3-host-responsibilities), [Native 008](plans/when-needed/merge-008-copies-with-changes-and-compound-undo.md) |
 | Story Move to Document as one change (Native 008): moving blocks to another page of the same tree appends one record over both pages whose frame moves their exact source (`moveSource` into the destination, plus re-indentation and separators), with a `transfer` capture of the destination beside the record's document; its basis is decided from record ancestry, and diverged local work is published and retried once. Unsupported selections leave both pages unchanged; separated spans await overstoryd 014. Tested by `TransferPlanTests`, the live `Move to Document publishes one change over both pages` (restart replay, a peer edit to the moved paragraph arriving in the destination, diverged local work, the destination open in a second editor), and the cross-page fast-path engine tests | implemented, not installed; the fast paths it needs are deployed | [editor sources](docs/implementing-editors/editor-source.md#3-host-responsibilities), [local system](docs/architecture/story-browser/local-state.md#change-logs) |
 | Story conflict review: sidebar navigation, page markers, exact-source comparison and composition, durable grouped drafts, recursive previews, guarded source-range and structural resolution | implemented | [client design](docs/implementing-editors/design.md#synchronization-conflicts-and-devices), [accepted-state review](docs/overstory-spec/6.1-working-trees.md#54-accepted-state-review) |
-| Entry dates and document versions: each file entry's last accepted change and each Markdown document's accepted content versions, kept beside the hashes (schema 16); `/entry-metadata` serves the dates, and the versions wait for [overstoryd 007](plans/later/history-007-page-history.md)'s history routes; Mac and iOS date pages from it and date incoming changes with the host's accepted time | server deployed; clients implemented, not installed | [data model §6](docs/overstory-spec/1.1-data-model.md#6-entry-times), [schema history](packages/overstoryd/migrations/README.md#schema-history) |
+| Entry dates and document versions: each file entry's last accepted change and each Markdown document's accepted content versions, kept beside the hashes (schema 16); `/entry-metadata` serves the dates, and the versions wait for [overstoryd 007](plans/later/history-007-page-history.md)'s history routes; Mac and iOS date pages from it and date incoming changes with the host's accepted time | server deployed; clients implemented, not installed | [data model §2](docs/overstory-spec/1.1-data-model.md#2-nodes-and-children), [schema history](packages/overstoryd/migrations/README.md#schema-history) |
 | Traced entry creation: the `addEntry` authored operation takes the fast path; page creation and a directory's first body no longer publish snapshots | server deployed; clients implemented, not installed | [updates and merging](docs/overstory-spec/1.3-updates-and-merging.md) |
 | Effect records as piece deltas: `editSource` effects store each edit's range and removed/inserted pieces instead of two whole piece copies; older records are read by recomputation | deployed | [merge tool](docs/architecture/overstoryd/merge-tool.md#retained-state) |
 | Communities, accounts, and directory: a host serves community plus person/group profile trees, derives an authorization-preserving user directory with names and avatars, reserves account paths, and reconciles synchronized account configuration; native People and Share surfaces cache and search that directory; `story me create` / `me set` manage the local profile | directory implemented, account core deployed and installed | [accounts and devices](docs/overstory-spec/5.1-accounts-and-devices.md), [client design](docs/implementing-editors/design.md#profile-control-and-claim), [deployment](packages/overstoryd/deploy/README.md) |

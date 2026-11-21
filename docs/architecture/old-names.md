@@ -36,7 +36,7 @@ On 2026-11-11 the spec's numbered chapters became five layers. Code comments tha
 | Old chapter | Now |
 |---|---|
 | 01 tree operations | [data model](../overstory-spec/1.1-data-model.md) (the model, objects, entry times, CBOR) and [reading](../overstory-spec/1.2-reading.md) (reads, watch, encodings) and [updates and merging](../overstory-spec/1.3-updates-and-merging.md) (updates); §1.3 canonical-URL reads moved to [locators §6](../overstory-spec/1.4-locators.md#6-reading-at-the-canonical-url), §3 editor round trip to [working trees](../overstory-spec/6.1-working-trees.md) |
-| 02 directory format | [data model](../overstory-spec/1.1-data-model.md) (bodies, pages, pages with children, recognized and reserved names), [placements on disk](../overstory-spec/6.2-placements-on-disk.md) (frontmatter on disk, membership), old §4 is data model §10 |
+| 02 directory format | [data model](../overstory-spec/1.1-data-model.md) (bodies, recognized and reserved names), [placements on disk](../overstory-spec/6.2-placements-on-disk.md) (frontmatter on disk, membership), old §4 is reading §7 |
 | 03 locators | [locators](../overstory-spec/1.4-locators.md) |
 | 04 accounts and devices | [accounts and devices](../overstory-spec/5.1-accounts-and-devices.md); §4 local placements moved to [placements on disk §6](../overstory-spec/6.2-placements-on-disk.md#6-local-placements); placement accounts, invitations as placements, published device keys and visitor sessions moved to [federation](../overstory-spec/5.3-federation.md) |
 | 05 access control | [access control](../overstory-spec/5.2-access-control.md) |

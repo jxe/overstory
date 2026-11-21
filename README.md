@@ -155,7 +155,7 @@ implemented yet.
 | **In progress** | Story for the web, executable-document compilation and presentation, richer editor capture and review, lazy history and storage bounds |
 | **Specified, not built** | Hosted agents, portable static and live deployment, a complete Postgres child provider |
 
-[status.md](status.md) is the authority, row by row. The [specification](docs/overstory-spec/README.md)
+[status.md](status.md) is the authority, row by row. The [specification](docs/overstory-spec/book.pdf)
 describes portable behavior that may not exist in the reference
 implementation yet.
 

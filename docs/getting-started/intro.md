@@ -330,7 +330,7 @@ deliberate:
   system.
 
 What makes that possible is that it's a protocol, not a product. The
-[specification](../overstory-spec/README.md) describes the host's API, the
+[specification](../overstory-spec/book.pdf) describes the host's API, the
 directory format, links, accounts, access control, and the schema language
 in enough detail that there can be other hosts and other Story apps. The
 code here is one implementation of each.
