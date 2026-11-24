@@ -1559,12 +1559,18 @@ struct StoryEditorTests {
         }
         #expect(links.count == 2)
         #expect(await host.appendToDocument(StoryDocumentReferenceCodec.encode(destination.reference), links))
-        for key in ["pg_first", "pg_second"] {
-            let moved = try await provider.resolve(.init(tree: tree, path: "/stale", stableKey: markdownStableKey(key)))
-            #expect(moved.reference.parent?.path == "/destination")
+        // Plain links move no text; their pages move just after, in a task.
+        func parents() async throws -> [String?] {
+            var paths: [String?] = []
+            for key in ["pg_first", "pg_second"] {
+                paths.append(try await provider.resolve(.init(tree: tree, path: "/stale", stableKey: markdownStableKey(key))).reference.parent?.path)
+            }
+            return paths
         }
+        for _ in 0..<100 where try await parents() != ["/destination", "/destination"] { try await Task.sleep(for: .milliseconds(10)) }
+        #expect(try await parents() == ["/destination", "/destination"])
         #expect(await destinationSession.transferCount() == 0)
-        #expect(await session.transferCount() == 1)
+        #expect(await session.transferCount() == 0)
         await binding.close()
     }
 
@@ -2341,6 +2347,45 @@ struct TransferPlanTests {
     @Test("An empty destination cannot be a landing place")
     func emptyDestination() throws {
         #expect(try plan("One\n\nTwo\n", "") { [$0[0]] } == nil)
+    }
+
+    /// Move to Document as the binding states it: the moved blocks land at
+    /// the top of the destination's body.
+    func planAtTop(_ origin: String, _ destination: String, moving pick: ([Block]) -> [Block]) throws -> (transfer: WorkspaceDocumentTransfer, planned: StoryMarkdownCodec.PlannedTransfer)? {
+        let a = StoryMarkdownCodec.open(source: origin, revision: "a1", identitySeed: "origin")
+        let b = StoryMarkdownCodec.open(source: destination, revision: "b1", identitySeed: "destination")
+        let roots = pick(a.blocks)
+        guard let planned = StoryMarkdownCodec.transfer(roots, from: a.blocks, ledger: a.ledger, into: b.ledger,
+                                                        landing: StoryMarkdownCodec.landingAtTop(roots, of: b.blocks)) else { return nil }
+        let transfer = try WorkspaceDocumentTransfer(
+            origin: .init(reference: .init(tree: "tr_move", path: "/a"), source: origin, contentRevision: "a1"),
+            destination: .init(reference: .init(tree: "tr_move", path: "/b"), source: destination, contentRevision: "b1"),
+            moves: planned.moves, edits: planned.edits, originSource: planned.originSource, destinationSource: planned.destinationSource)
+        return (transfer, planned)
+    }
+
+    @Test("Under a title, moved blocks land right below it, not in the section that ends the page")
+    func landsUnderTitle() throws {
+        let target = "# Title\n\nLead\n\n## Section\n\nPara\n"
+        let result = try #require(try planAtTop("One\n\nMoved\n\nThree\n", target) { [$0[1]] })
+        #expect(result.planned.originSource == "One\n\nThree\n")
+        #expect(result.planned.destinationSource == "# Title\n\nMoved\n\nLead\n\n## Section\n\nPara\n")
+        #expect(result.transfer.moves.count == 1)
+        let titled = try #require(try planAtTop("One\n\nMoved\n\nThree\n", "# Destination\n\n") { [$0[1]] })
+        #expect(titled.planned.destinationSource == "# Destination\n\nMoved\n\n")
+    }
+
+    @Test("Without a leading title, moved blocks land before everything")
+    func landsFirst() throws {
+        let result = try #require(try planAtTop("One\n\nMoved\n\nThree\n", "Lead\n\n## Section\n\nPara\n") { [$0[1]] })
+        #expect(result.planned.originSource == "One\n\nThree\n")
+        #expect(result.planned.destinationSource == "Moved\n\nLead\n\n## Section\n\nPara\n")
+        #expect(result.transfer.moves.count == 1)
+        let plain = try #require(try planAtTop("One\n\nMoved\n\nThree\n", "Destination\n\n") { [$0[1]] })
+        #expect(plain.planned.destinationSource == "Moved\n\nDestination\n\n")
+        let envelope = "---\nid: pg_target\n---\n\n"
+        let fronted = try #require(try planAtTop("One\n\nMoved\n\nThree\n", envelope + "# Title\n\nLead\n") { [$0[1]] })
+        #expect(fronted.planned.destinationSource == envelope + "# Title\n\nMoved\n\nLead\n")
     }
 }
 

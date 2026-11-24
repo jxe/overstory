@@ -253,8 +253,8 @@ public final class StoryDocumentBinding {
         return false
     }
 
-    /// Move `roots` (subtrees of this document, in document order) to the end
-    /// of `destination` as one change stating both documents. Nil when it
+    /// Move `roots` (subtrees of this document, in document order) to the top
+    /// of `destination`'s body (or its end) as one change stating both documents. Nil when it
     /// cannot be stated that way (the provider, the source, or diverged local
     /// work), and nothing has changed; the caller falls back. `relink` names
     /// the two pages' source directories when they differ, so the moved
@@ -293,7 +293,12 @@ public final class StoryDocumentBinding {
             planned = StoryMarkdownCodec.transfer(roots, from: document.children, ledger: ledger, into: landing.ledger,
                                                   landing: landing.blocks, relink: relink)
         } else {
-            planned = StoryMarkdownCodec.transfer(roots, from: document.children, ledger: ledger, into: opened, relink: relink)
+            // Moved blocks land at the top of the destination's body, right
+            // under its title, rather than inside whatever section happens to
+            // end the page; failing that, after its last block.
+            planned = StoryMarkdownCodec.transfer(roots, from: document.children, ledger: ledger, into: opened.ledger,
+                                                  landing: StoryMarkdownCodec.landingAtTop(roots, of: opened.blocks), relink: relink)
+                ?? StoryMarkdownCodec.transfer(roots, from: document.children, ledger: ledger, into: opened, relink: relink)
         }
         guard let planned else { return nil }
         let transfer = try WorkspaceDocumentTransfer(origin: basis, destination: target, moves: planned.moves, edits: planned.edits,

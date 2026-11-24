@@ -725,8 +725,8 @@ public final class StoryEditorHost: EditorHost {
             return false
         }
         // Presented headings and the generated links under Children are not source to copy.
-        let blocks = StoryPagePresentation.transferable(blocks, in: binding.document.children)
-        guard !blocks.isEmpty else { return false }
+        let transferable = StoryPagePresentation.transferable(blocks, in: binding.document.children)
+        guard !transferable.isEmpty else { return false }
         // Freeze identity and source before suspension. Never infer a copy from
         // matching text in another page after the user changes the selection.
         await binding.flush()
@@ -784,13 +784,36 @@ public final class StoryEditorHost: EditorHost {
         }
         // A selection that includes a presented heading carries only authored
         // source; the heading and the children generated under it stay with the page.
-        let blocks = StoryPagePresentation.transferable(blocks, in: binding.document.children)
-        guard !blocks.isEmpty else {
+        let transferable = StoryPagePresentation.transferable(blocks, in: binding.document.children)
+        guard !transferable.isEmpty else {
             errorAction("There is nothing to move: this heading belongs to the page.")
             return false
         }
+        // A plain link to one of this page's children moves its page, not its
+        // text: the page lands under the destination and shows in its
+        // Subpages. The editor removes the link here once this returns, and
+        // only then do the pages move.
+        let pages = await childPages(linkedBy: transferable, movingTo: decoded)
+        let pageOnly = Set(pages.filter(\.plainLink).map(\.block))
+        let blocks = transferable.filter { !pageOnly.contains($0.id) }
+        func movePages() {
+            guard let target = pages.first?.target else { return }
+            Task { @MainActor in
+                _ = await self.relocate(
+                    pages.map(\.current),
+                    to: target,
+                    failureLabel: pages.count == 1 ? "linked page" : "linked pages",
+                    navigateAfterMove: false,
+                    lookupReferences: pages.map(\.lookup)
+                )
+            }
+        }
+        if blocks.isEmpty {
+            movePages()
+            return true
+        }
         if let moved = await moveToDocument(decoded, blocks) {
-            if moved { await movePagesFollowingLinks(in: blocks, to: decoded) }
+            if moved { movePages() }
             return moved
         }
         do {
@@ -799,6 +822,7 @@ public final class StoryEditorHost: EditorHost {
             _ = try await withDocumentSession(decoded) { session in
                 try await admitBlockEdit(in: session) { $0 += appended }
             }
+            movePages()
             return true
         } catch {
             Self.diagnosticLog.notice("append to \(decoded.path, privacy: .private) failed: \(String(describing: error), privacy: .public)")
@@ -899,15 +923,24 @@ public final class StoryEditorHost: EditorHost {
         return blocks
     }
 
-    /// Moved links that name this page's own child pages take those pages
-    /// along: each page moves under `destination`, where its link now is.
-    /// Other links, and pages that cannot go there, stay as they are.
-    func movePagesFollowingLinks(in blocks: [Block], to destination: WorkspaceReference) async {
-        guard let target = try? await provider.resolve(destination),
+    /// Moved links that name this page's own child pages, each with the page
+    /// it names and the resolved destination that page can move under.
+    /// `plainLink` marks a link with nothing nested under it.
+    private struct ChildPageMove {
+        var block: BlockID
+        var plainLink: Bool
+        var current: WorkspaceReference
+        var lookup: DocumentReference
+        var target: WorkspaceReference
+    }
+
+    private func childPages(linkedBy blocks: [Block], movingTo destination: WorkspaceReference) async -> [ChildPageMove] {
+        guard blocks.contains(where: { if case .documentLink = $0.kind { true } else { false } }),
+              let target = try? await provider.resolve(destination),
               target.reference.tree == binding.reference.tree,
               target.isWritable,
-              target.surface.isDirectory || target.surface.supportsDocumentSession else { return }
-        var pages: [(current: WorkspaceReference, lookup: DocumentReference)] = []
+              target.surface.isDirectory || target.surface.supportsDocumentSession else { return [] }
+        var pages: [ChildPageMove] = []
         for block in blocks {
             guard case .documentLink(_, let reference) = block.kind,
                   let decoded = workspaceReference(for: reference),
@@ -915,12 +948,20 @@ public final class StoryEditorHost: EditorHost {
                   isEligibleLinkedChild(node.reference),
                   StoryStructuralDestination.canReceive(node.reference, at: target.reference.path),
                   !pages.contains(where: { $0.current.identity == node.reference.identity }) else { continue }
-            pages.append((node.reference, reference))
+            pages.append(.init(block: block.id, plainLink: block.children.isEmpty, current: node.reference,
+                               lookup: reference, target: target.reference))
         }
-        guard !pages.isEmpty else { return }
+        return pages
+    }
+
+    /// Moved links that name this page's own child pages take those pages
+    /// along: each page moves under `destination`, where its link now is.
+    func movePagesFollowingLinks(in blocks: [Block], to destination: WorkspaceReference) async {
+        let pages = await childPages(linkedBy: blocks, movingTo: destination)
+        guard let target = pages.first?.target else { return }
         _ = await relocate(
             pages.map(\.current),
-            to: target.reference,
+            to: target,
             failureLabel: pages.count == 1 ? "linked page" : "linked pages",
             navigateAfterMove: false,
             lookupReferences: pages.map(\.lookup)

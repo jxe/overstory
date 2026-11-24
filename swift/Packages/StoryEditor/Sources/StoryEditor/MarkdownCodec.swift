@@ -1165,6 +1165,19 @@ public enum StoryMarkdownCodec {
         }
     }
 
+    /// `blocks`, a page's authored tree, with `roots` first in its body: under
+    /// a leading H1, which is the page's title, or else before everything.
+    static func landingAtTop(_ roots: [Block], of blocks: [Block]) -> [Block] {
+        var value = blocks
+        if var title = value.first, case .heading(.h1, _) = title.kind {
+            title.children.insert(contentsOf: roots, at: 0)
+            value[0] = title
+        } else {
+            value.insert(contentsOf: roots, at: 0)
+        }
+        return value
+    }
+
     private static func foldHeadingsInScopes(_ blocks: [Block]) -> [Block] {
         let nested = blocks.map { block in
             block.children.isEmpty

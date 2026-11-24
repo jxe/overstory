@@ -528,7 +528,11 @@ extension LiveEditorAdmissionTests {
         #expect(binding.lastError == nil)
         let originText = (variant == .diverged ? "Stays here, edited" : "Stays here") + "\n\nAlso stays\n"
         #expect(try await provider.openDocument(origin).snapshot().source == originText)
-        #expect(try await provider.openDocument(destination).snapshot().source == destinationText + "Moved paragraph\n\n")
+        // Moved blocks land at the top of the body: under a title, else first.
+        func landed(_ text: String) -> String {
+            variant == .titled ? destinationText + text + "\n\n" : text + "\n\n" + destinationText
+        }
+        #expect(try await provider.openDocument(destination).snapshot().source == landed("Moved paragraph"))
         let log = try await ChangeLog(tree: treeID, stateRoot: root)
         let record = try #require(try await log.retained().last { $0.transfer != nil })
         #expect(record.transfer?.reference.identity == destination.identity)
@@ -546,7 +550,7 @@ extension LiveEditorAdmissionTests {
         coordinator = try UpdateCoordinator(workingTree: tree, transport: transport, stateRoot: root,
             publicationDelay: .seconds(3600), publicationMaxDelay: .seconds(3600))
         #expect(try await ChangeLog(tree: treeID, stateRoot: root).retained().last { $0.transfer != nil } == record)
-        var landed = "Moved paragraph"
+        var movedText = "Moved paragraph"
         if variant == .peer {
             let source = capture.document.source, word = try #require(source.range(of: "paragraph"))
             let range = source.utf8.distance(from: source.startIndex, to: word.lowerBound)..<source.utf8.distance(from: source.startIndex, to: word.upperBound)
@@ -555,14 +559,14 @@ extension LiveEditorAdmissionTests {
             let request = try await client.prepareUpdates(tree: treeID, base: #require(capture.accepted), updates: [peer.update])
             _ = try await client.submitUpdateResponse(request)
             _ = try await coordinator.recoverWatchGap()
-            landed = "Moved text, edited by a peer"
+            movedText = "Moved text, edited by a peer"
         }
         let accepted = try await coordinator.syncOnce()
         #expect(accepted.state == .current, Comment(rawValue: String(describing: accepted)))
         #expect(try await client.descriptor(tree: treeID).tree.conflicted == false)
         let after = WorkingTreeProvider(workingTree: tree, coordinator: coordinator)
         #expect(try await after.openDocument(origin).snapshot().source == originText)
-        #expect(try await after.openDocument(destination).snapshot().source == destinationText + landed + "\n\n")
+        #expect(try await after.openDocument(destination).snapshot().source == landed(movedText))
         await coordinator.close(); await tree.close()
     }
 }
