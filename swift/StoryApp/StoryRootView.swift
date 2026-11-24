@@ -3239,7 +3239,9 @@ struct StoryRootView: View {
     private func pageFrameContent(for location: WorkspaceLocation) -> some View {
         if let presentation = model.pagePresentation(for: location) {
             let node = presentation.node
-            if node.surface.supportsDocumentSession, node.isWritable || presentation.editorLease != nil {
+            // A page's Markdown is only ever drawn by the editor: until its
+            // editor is open the page shows progress, never its raw source.
+            if node.surface.supportsDocumentSession {
                 if let lease = presentation.editorLease, let host = presentation.editorHost {
                     VStack(spacing: 0) {
                         if location == model.currentLocation,

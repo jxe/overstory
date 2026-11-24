@@ -3151,7 +3151,6 @@ final class StoryAppModel {
             timing.mark("children")
             guard requestID == loadRequestID, observedWorkspaceGeneration == workspace.generation else { return }
             tabs.replaceCurrent(with: resolved.location)
-            node = resolved
             workspace.recordVisit(resolved)
             children = loadedChildren
             sidebarLocation = sidebarBase
@@ -3184,6 +3183,10 @@ final class StoryAppModel {
                 editorLease = lease
                 editorHost = host
             }
+            // The page and its editor arrive together: a page kept on screen
+            // while another load starts (the confirmed tree replacing its
+            // launch preview) is never one whose editor is still opening.
+            node = resolved
             errorMessage = nil
             titleRenameProposal = nil
             isLoading = false
