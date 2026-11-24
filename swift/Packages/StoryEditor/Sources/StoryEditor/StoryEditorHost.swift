@@ -860,6 +860,22 @@ public final class StoryEditorHost: EditorHost {
         guard let origin = transfer.sourceHost as? StoryEditorHost, origin.binding !== binding,
               origin.binding.reference.tree == binding.reference.tree,
               origin.binding.reference.identity != binding.reference.identity else { return transfer.blocks }
+        // Subpages rows name the origin's child pages: moving them here moves
+        // those pages under this page, where they show in its own Subpages.
+        let originDocument = origin.binding.document
+        if !transfer.isCopy, transfer.originals.contains(where: { originDocument.isRegionBlock($0.id) }) {
+            let pages = transfer.originals.compactMap { block -> DocumentReference? in
+                guard case .documentLink(_, let reference) = block.kind else { return nil }
+                return reference
+            }
+            guard pages.count == transfer.originals.count else { return nil }
+            _ = await origin.relocateDocuments(
+                pages,
+                to: StoryDocumentReferenceCodec.encode(binding.reference),
+                from: originDocument
+            )
+            return nil
+        }
         let relink = origin.sourceDirectory == sourceDirectory ? nil : (from: origin.sourceDirectory, to: sourceDirectory)
         // Presented headings and generated child links are not source to move or copy.
         let landing = StoryPagePresentation.transferable(transfer.blocks, matching: transfer.originals, in: origin.binding.document.children)
