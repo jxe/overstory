@@ -789,7 +789,10 @@ public final class StoryEditorHost: EditorHost {
             errorAction("There is nothing to move: this heading belongs to the page.")
             return false
         }
-        if let moved = await moveToDocument(decoded, blocks) { return moved }
+        if let moved = await moveToDocument(decoded, blocks) {
+            if moved { await movePagesFollowingLinks(in: blocks, to: decoded) }
+            return moved
+        }
         do {
             let relink = await relink(to: decoded)
             let appended = relink.map { StoryMarkdownCodec.rebasingLinks(in: blocks, from: $0.from, to: $0.to) } ?? blocks
@@ -891,7 +894,37 @@ public final class StoryEditorHost: EditorHost {
         await origin.binding.flush()
         // Blocks this page's source does not record land as new text.
         guard roots.allSatisfy({ origin.binding.ledger.records[$0.id] != nil }) else { return blocks }
-        return await receiveMove(roots, at: path, from: origin, relink: relink) ? blocks : nil
+        guard await receiveMove(roots, at: path, from: origin, relink: relink) else { return nil }
+        await origin.movePagesFollowingLinks(in: roots, to: binding.reference)
+        return blocks
+    }
+
+    /// Moved links that name this page's own child pages take those pages
+    /// along: each page moves under `destination`, where its link now is.
+    /// Other links, and pages that cannot go there, stay as they are.
+    func movePagesFollowingLinks(in blocks: [Block], to destination: WorkspaceReference) async {
+        guard let target = try? await provider.resolve(destination),
+              target.reference.tree == binding.reference.tree,
+              target.isWritable,
+              target.surface.isDirectory || target.surface.supportsDocumentSession else { return }
+        var pages: [(current: WorkspaceReference, lookup: DocumentReference)] = []
+        for block in blocks {
+            guard case .documentLink(_, let reference) = block.kind,
+                  let decoded = workspaceReference(for: reference),
+                  let node = try? await provider.resolve(decoded),
+                  isEligibleLinkedChild(node.reference),
+                  StoryStructuralDestination.canReceive(node.reference, at: target.reference.path),
+                  !pages.contains(where: { $0.current.identity == node.reference.identity }) else { continue }
+            pages.append((node.reference, reference))
+        }
+        guard !pages.isEmpty else { return }
+        _ = await relocate(
+            pages.map(\.current),
+            to: target.reference,
+            failureLabel: pages.count == 1 ? "linked page" : "linked pages",
+            navigateAfterMove: false,
+            lookupReferences: pages.map(\.lookup)
+        )
     }
 
     private func receiveMove(_ roots: [Block], at path: DropPath, from origin: StoryEditorHost,

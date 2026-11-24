@@ -1501,6 +1501,74 @@ struct StoryEditorTests {
     }
 
     @MainActor
+    @Test("Moving links to this page's own children moves those pages along")
+    func movedChildLinksTakeTheirPages() async throws {
+        let tree: TreeID = "tr_linksfollow"
+        let provenance = WorkspaceProvenance(authority: .local, sourceDescription: "Test", contentRevision: "r1")
+        let root = WorkspaceNode(
+            reference: .init(tree: tree, path: "/"),
+            title: "Home",
+            surface: .directoryDocument(source: "# Home\n", contentRevision: "r1", stored: true),
+            provenance: provenance
+        )
+        let parent = WorkspaceNode(
+            reference: .init(tree: tree, path: "/parent", stableKey: markdownStableKey("pg_parent")),
+            title: "Parent",
+            surface: .directoryDocument(source: "# Parent\n\nIntro\n\n[First](first)\n\n[Second](second)\n", contentRevision: "r1", stored: true),
+            provenance: provenance
+        )
+        let first = WorkspaceNode(
+            reference: .init(tree: tree, path: "/parent/first", stableKey: markdownStableKey("pg_first")),
+            title: "First",
+            surface: .markdown(source: "# First\n", contentRevision: "r1"),
+            provenance: provenance
+        )
+        let second = WorkspaceNode(
+            reference: .init(tree: tree, path: "/parent/second", stableKey: markdownStableKey("pg_second")),
+            title: "Second",
+            surface: .markdown(source: "# Second\n", contentRevision: "r1"),
+            provenance: provenance
+        )
+        let destination = WorkspaceNode(
+            reference: .init(tree: tree, path: "/destination", stableKey: markdownStableKey("pg_destination")),
+            title: "Destination",
+            surface: .markdown(source: "# Destination\n", contentRevision: "r1"),
+            provenance: provenance
+        )
+        let provider = InMemoryWorkspaceProvider(
+            nodes: [root, parent, first, second, destination],
+            children: [
+                root.id: [parent.id, destination.id],
+                parent.id: [first.id, second.id],
+            ]
+        )
+        // The in-memory provider states no transfer between pages; these sessions do.
+        let session = TransferPairSession(.init(reference: parent.reference, source: "# Parent\n\nIntro\n\n[First](first)\n\n[Second](second)\n", contentRevision: "p1"))
+        let destinationSession = TransferPairSession(.init(reference: destination.reference, source: "# Destination\n", contentRevision: "d1"))
+        await session.setPeer(destinationSession)
+        let binding = try await StoryDocumentBinding.open(reference: parent.reference, session: session)
+        let host = StoryEditorHost(
+            binding: binding,
+            provider: SessionOverridingProvider(base: provider, sessions: [destination.reference.path: destinationSession]),
+            linkPreviewService: linkPreviewService(),
+            sourceDirectory: parent.sourceDirectory
+        )
+        var links: [Block] = []
+        binding.document.walk { block, _, _ in
+            if case .documentLink = block.kind { links.append(block) }
+        }
+        #expect(links.count == 2)
+        #expect(await host.appendToDocument(StoryDocumentReferenceCodec.encode(destination.reference), links))
+        for key in ["pg_first", "pg_second"] {
+            let moved = try await provider.resolve(.init(tree: tree, path: "/stale", stableKey: markdownStableKey(key)))
+            #expect(moved.reference.parent?.path == "/destination")
+        }
+        #expect(await destinationSession.transferCount() == 0)
+        #expect(await session.transferCount() == 1)
+        await binding.close()
+    }
+
+    @MainActor
     @Test("Editor host delegates external previews and transcript actions to QuagmireExtras")
     func extrasHostServices() async throws {
         let provider = InMemoryWorkspaceProvider.sample()
@@ -2632,4 +2700,22 @@ func explicitMoveIdentity() throws {
     }
     #expect(count == 2)
     #expect(ledger.source == "Same\n\nThird\n\nSame\n\nLast\n\n")
+}
+
+/// A provider whose named pages open on the given sessions; all else is `base`'s.
+struct SessionOverridingProvider: WorkspaceProvider {
+    let base: InMemoryWorkspaceProvider
+    let sessions: [String: any WorkspaceDocumentSession]
+
+    func resolve(_ reference: WorkspaceReference) async throws -> WorkspaceNode { try await base.resolve(reference) }
+    func children(of reference: WorkspaceReference) async throws -> [WorkspaceNode] { try await base.children(of: reference) }
+    func search(_ query: String, in tree: TreeID) async throws -> [WorkspaceSearchResult] { try await base.search(query, in: tree) }
+    func backlinks(to reference: WorkspaceReference) async throws -> [WorkspaceSearchResult] { try await base.backlinks(to: reference) }
+    func perform(_ action: WorkspaceStructuralAction) async throws -> WorkspaceNode? { try await base.perform(action) }
+    func store(asset: WorkspaceAsset, in parent: WorkspaceReference) async throws -> WorkspaceStoredAsset { try await base.store(asset: asset, in: parent) }
+    func readFile(_ reference: WorkspaceReference) async throws -> Data { try await base.readFile(reference) }
+    func openDocument(_ reference: WorkspaceReference) async throws -> any WorkspaceDocumentSession {
+        if let session = sessions[reference.path] { return session }
+        return try await base.openDocument(reference)
+    }
 }
