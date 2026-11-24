@@ -13,8 +13,12 @@ public struct StoryMoveRequest: Identifiable {
 
 public struct StoryStructuralMoveRequest: Identifiable {
     public let id = UUID()
-    public let reference: WorkspaceReference
+    /// The pages moving together: one, or several children of the same page.
+    public let references: [WorkspaceReference]
     let completion: (WorkspaceReference?) -> Void
+
+    /// The first moving page; the picker's cached destinations are kept under it.
+    public var reference: WorkspaceReference { references[0] }
 }
 
 public struct StoryStructuralDestination: Identifiable, Hashable, Sendable {
@@ -31,6 +35,11 @@ public struct StoryStructuralDestination: Identifiable, Hashable, Sendable {
         let containsTarget = path == moving.path || path.hasPrefix(moving.path + "/")
         let sameParent = moving.parent?.path == path
         return !containsTarget && !sameParent
+    }
+
+    /// Whether a page or folder at `path` can receive every page in `moving`.
+    public static func canReceive(_ moving: [WorkspaceReference], at path: String) -> Bool {
+        moving.allSatisfy { canReceive($0, at: path) }
     }
 
     public init(
@@ -971,12 +980,43 @@ public final class StoryEditorHost: EditorHost {
         document === binding.document && binding.unlinksSubpages(blocks)
     }
 
-    public func relocateDocument(_ reference: DocumentReference, from document: Document) async -> Bool {
-        guard document === binding.document,
-              let decoded = workspaceReference(for: reference),
-              let node = try? await provider.resolve(decoded),
-              isEligibleLinkedChild(node.reference) else { return false }
-        return await relocate(node.reference, failureLabel: "linked page", navigateAfterMove: false, lookupReference: reference)
+    /// Move linked children of this page under another page: `destination`
+    /// when one was dropped on, otherwise the one picked in the move sheet.
+    public func relocateDocuments(
+        _ references: [DocumentReference],
+        to destination: DocumentReference?,
+        from document: Document
+    ) async -> Bool {
+        guard document === binding.document, !references.isEmpty else { return false }
+        var pages: [(current: WorkspaceReference, lookup: DocumentReference)] = []
+        for reference in references {
+            guard let decoded = workspaceReference(for: reference),
+                  let node = try? await provider.resolve(decoded),
+                  isEligibleLinkedChild(node.reference) else { return false }
+            pages.append((node.reference, reference))
+        }
+        var target: WorkspaceReference?
+        if let destination {
+            guard let decoded = workspaceReference(for: destination),
+                  let node = try? await provider.resolve(decoded),
+                  node.reference.tree == binding.reference.tree,
+                  node.isWritable,
+                  node.surface.isDirectory || node.surface.supportsDocumentSession else { return false }
+            guard StoryStructuralDestination.canReceive(pages.map(\.current), at: node.reference.path) else {
+                errorAction(pages.count == 1
+                    ? "Couldn't move the page there: it can't go inside itself or where it already is."
+                    : "Couldn't move the pages there: they can't go inside themselves or where they already are.")
+                return false
+            }
+            target = node.reference
+        }
+        return await relocate(
+            pages.map(\.current),
+            to: target,
+            failureLabel: pages.count == 1 ? "linked page" : "linked pages",
+            navigateAfterMove: false,
+            lookupReferences: pages.map(\.lookup)
+        )
     }
 
     public func moveCurrentDocument() async -> Bool {
@@ -990,47 +1030,58 @@ public final class StoryEditorHost: EditorHost {
               node.isWritable,
               node.surface.supportsDocumentSession else { return false }
         return await relocate(
-            node.reference,
+            [node.reference],
             failureLabel: "page",
             navigateAfterMove: node.reference.identity == binding.reference.identity
         )
     }
 
+    /// Move `currentReferences` under `chosen`, or under the destination
+    /// picked in the move sheet when `chosen` is nil. Pages move one by one;
+    /// a failure stops the rest and reports which page it was.
     private func relocate(
-        _ currentReference: WorkspaceReference,
+        _ currentReferences: [WorkspaceReference],
+        to chosen: WorkspaceReference? = nil,
         failureLabel: String,
         navigateAfterMove: Bool,
-        lookupReference: DocumentReference? = nil
+        lookupReferences: [DocumentReference] = []
     ) async -> Bool {
-        if let pending = structuralMoveRequest {
-            structuralMoveRequest = nil
-            pending.completion(nil)
-        }
-        let destination = await withCheckedContinuation { continuation in
-            structuralMoveRequest = StoryStructuralMoveRequest(
-                reference: currentReference,
-                completion: { continuation.resume(returning: $0) }
-            )
+        let destination: WorkspaceReference?
+        if let chosen {
+            destination = chosen
+        } else {
+            if let pending = structuralMoveRequest {
+                structuralMoveRequest = nil
+                pending.completion(nil)
+            }
+            destination = await withCheckedContinuation { continuation in
+                structuralMoveRequest = StoryStructuralMoveRequest(
+                    references: currentReferences,
+                    completion: { continuation.resume(returning: $0) }
+                )
+            }
         }
         guard let destination else { return false }
         await binding.flush()
         guard binding.lastError == nil else { return false }
-        do {
-            guard let moved = try await performStructuralAction(.move(reference: currentReference, destination: destination)) else {
+        for (index, currentReference) in currentReferences.enumerated() {
+            do {
+                guard let moved = try await performStructuralAction(.move(reference: currentReference, destination: destination)) else {
+                    return false
+                }
+                if index < lookupReferences.count {
+                    lookups[lookupReferences[index]] = .present(.init(
+                        title: moved.title,
+                        capabilities: documentCapabilities(for: moved)
+                    ))
+                }
+                if navigateAfterMove { openAction(moved.reference) }
+            } catch {
+                errorAction("Failed to move \(failureLabel): \(error.localizedDescription)")
                 return false
             }
-            if let lookupReference {
-                lookups[lookupReference] = .present(.init(
-                    title: moved.title,
-                    capabilities: documentCapabilities(for: moved)
-                ))
-            }
-            if navigateAfterMove { openAction(moved.reference) }
-            return true
-        } catch {
-            errorAction("Failed to move \(failureLabel): \(error.localizedDescription)")
-            return false
         }
+        return true
     }
 
     public func resolveStructuralMoveRequest(with destination: WorkspaceReference?) {
@@ -1049,6 +1100,12 @@ public final class StoryEditorHost: EditorHost {
     }
 
     public func structuralDestinations(for reference: WorkspaceReference, matching rawQuery: String) async -> [StoryStructuralDestination] {
+        await structuralDestinations(for: [reference], matching: rawQuery)
+    }
+
+    /// Pages and folders that can receive every page in `references`.
+    public func structuralDestinations(for references: [WorkspaceReference], matching rawQuery: String) async -> [StoryStructuralDestination] {
+        guard let reference = references.first else { return [] }
         let query = rawQuery.trimmingCharacters(in: .whitespacesAndNewlines)
         let searchResults: [WorkspaceSearchResult]
         do {
@@ -1070,7 +1127,7 @@ public final class StoryEditorHost: EditorHost {
         let result = await walkTree(reference.tree, descendsInto: isContainer)
             .filter {
                 isContainer($0) && $0.isWritable
-                    && StoryStructuralDestination.canReceive(reference, at: $0.reference.path)
+                    && StoryStructuralDestination.canReceive(references, at: $0.reference.path)
                     && Self.matches(query, title: $0.title, path: $0.reference.path)
             }
             .map { node in
@@ -1088,7 +1145,7 @@ public final class StoryEditorHost: EditorHost {
             if $1.reference.path == "/" { return false }
             return $0.reference.path.localizedStandardCompare($1.reference.path) == .orderedAscending
         }
-        if query.isEmpty { cachedStructuralDestinations[reference.identity] = ordered }
+        if query.isEmpty, references.count == 1 { cachedStructuralDestinations[reference.identity] = ordered }
         return ordered
     }
 
@@ -1096,6 +1153,14 @@ public final class StoryEditorHost: EditorHost {
         for reference: WorkspaceReference,
         matching rawQuery: String
     ) -> [StoryStructuralDestination] {
+        staleStructuralDestinations(for: [reference], matching: rawQuery)
+    }
+
+    public func staleStructuralDestinations(
+        for references: [WorkspaceReference],
+        matching rawQuery: String
+    ) -> [StoryStructuralDestination] {
+        guard let reference = references.first else { return [] }
         let candidates = cachedStructuralDestinations[reference.identity] ?? cachedMoveDocuments.compactMap { document in
             guard let decoded = StoryDocumentReferenceCodec.decode(document.reference) else { return nil }
             return StoryStructuralDestination(
@@ -1108,7 +1173,7 @@ public final class StoryEditorHost: EditorHost {
         }
         let query = rawQuery.trimmingCharacters(in: .whitespacesAndNewlines)
         return candidates.filter { destination in
-            StoryStructuralDestination.canReceive(reference, at: destination.reference.path)
+            StoryStructuralDestination.canReceive(references, at: destination.reference.path)
                 && Self.matches(query, title: destination.title, path: destination.reference.path)
         }
     }

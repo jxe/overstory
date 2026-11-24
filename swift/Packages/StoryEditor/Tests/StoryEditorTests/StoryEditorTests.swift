@@ -1405,7 +1405,7 @@ struct StoryEditorTests {
         let destinations = await host.structuralDestinations(for: child.reference, matching: "")
         #expect(destinations.contains { $0.reference.identity == pageDestination.reference.identity && !$0.isDirectory })
 
-        let move = Task { await host.relocateDocument(reference, from: binding.document) }
+        let move = Task { await host.relocateDocuments([reference], to: nil, from: binding.document) }
         for _ in 0..<20 where host.structuralMoveRequest == nil { await Task.yield() }
         #expect(host.structuralMoveRequest?.reference.identity == child.reference.identity)
         host.resolveStructuralMoveRequest(with: destination.reference)
@@ -1413,8 +1413,9 @@ struct StoryEditorTests {
 
         let resolved = try await provider.resolve(.init(tree: tree, path: "/stale", stableKey: markdownStableKey("pg_child")))
         #expect(resolved.reference.path == "/destination/child")
-        #expect(!(await host.relocateDocument(
-            StoryDocumentReferenceCodec.encode(destination.reference),
+        #expect(!(await host.relocateDocuments(
+            [StoryDocumentReferenceCodec.encode(destination.reference)],
+            to: nil,
             from: binding.document
         )))
 
@@ -1423,6 +1424,79 @@ struct StoryEditorTests {
         host.resolveStructuralMoveRequest(with: pageDestination.reference)
         #expect(await moveCurrent.value)
         #expect(opened.last?.path == "/page-destination/parent")
+        await session.close()
+    }
+
+    @MainActor
+    @Test("Several linked children move together under a page they were dropped on")
+    func linkedChildrenMoveUnderDropDestination() async throws {
+        let tree: TreeID = "tr_structuralmoveseveral"
+        let provenance = WorkspaceProvenance(authority: .local, sourceDescription: "Test", contentRevision: "r1")
+        let root = WorkspaceNode(
+            reference: .init(tree: tree, path: "/"),
+            title: "Home",
+            surface: .directoryDocument(source: "# Home\n", contentRevision: "r1", stored: true),
+            provenance: provenance
+        )
+        let parent = WorkspaceNode(
+            reference: .init(tree: tree, path: "/parent", stableKey: markdownStableKey("pg_parent")),
+            title: "Parent",
+            surface: .directoryDocument(source: "# Parent\n", contentRevision: "r1", stored: true),
+            provenance: provenance
+        )
+        let first = WorkspaceNode(
+            reference: .init(tree: tree, path: "/parent/first", stableKey: markdownStableKey("pg_first")),
+            title: "First",
+            surface: .markdown(source: "# First\n", contentRevision: "r1"),
+            provenance: provenance
+        )
+        let second = WorkspaceNode(
+            reference: .init(tree: tree, path: "/parent/second", stableKey: markdownStableKey("pg_second")),
+            title: "Second",
+            surface: .markdown(source: "# Second\n", contentRevision: "r1"),
+            provenance: provenance
+        )
+        let destination = WorkspaceNode(
+            reference: .init(tree: tree, path: "/destination", stableKey: markdownStableKey("pg_destination")),
+            title: "Destination",
+            surface: .markdown(source: "# Destination\n", contentRevision: "r1"),
+            provenance: provenance
+        )
+        let provider = InMemoryWorkspaceProvider(
+            nodes: [root, parent, first, second, destination],
+            children: [
+                root.id: [parent.id, destination.id],
+                parent.id: [first.id, second.id],
+            ]
+        )
+        let session = try await provider.openDocument(parent.reference)
+        let binding = try await StoryDocumentBinding.open(reference: parent.reference, session: session)
+        let host = StoryEditorHost(
+            binding: binding,
+            provider: provider,
+            linkPreviewService: linkPreviewService(),
+            sourceDirectory: parent.sourceDirectory
+        )
+        let links = try ["first", "second"].map { name in
+            try #require(host.resolveReference(from: URL(string: name)!, in: binding.document))
+        }
+        // A sibling cannot take the pages it is moving with.
+        #expect(!(await host.relocateDocuments(
+            links,
+            to: StoryDocumentReferenceCodec.encode(first.reference),
+            from: binding.document
+        )))
+        #expect(host.structuralMoveRequest == nil)
+        #expect(await host.relocateDocuments(
+            links,
+            to: StoryDocumentReferenceCodec.encode(destination.reference),
+            from: binding.document
+        ))
+        #expect(host.structuralMoveRequest == nil)
+        for key in ["pg_first", "pg_second"] {
+            let moved = try await provider.resolve(.init(tree: tree, path: "/stale", stableKey: markdownStableKey(key)))
+            #expect(moved.reference.parent?.path == "/destination")
+        }
         await session.close()
     }
 

@@ -909,11 +909,11 @@ struct StoryStructuralMoveSheet: View {
         self.host = host
         self.request = request
         let cached = host.staleStructuralDestinations(
-            for: request.reference,
+            for: request.references,
             matching: ""
         )
         let indexed = stalePageResults.compactMap { result -> StoryStructuralDestination? in
-            guard StoryStructuralDestination.canReceive(request.reference, at: result.reference.path) else { return nil }
+            guard StoryStructuralDestination.canReceive(request.references, at: result.reference.path) else { return nil }
             return StoryStructuralDestination(
                 reference: result.reference,
                 title: result.title,
@@ -954,7 +954,7 @@ struct StoryStructuralMoveSheet: View {
                     }
                 }
             }
-            .navigationTitle("Move Page")
+            .navigationTitle(request.references.count == 1 ? "Move Page" : "Move \(request.references.count) Pages")
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
                     Button("Cancel") { cancel() }
@@ -972,7 +972,7 @@ struct StoryStructuralMoveSheet: View {
             }
             guard !Task.isCancelled else { return }
             isLoading = true
-            let loaded = await host.structuralDestinations(for: request.reference, matching: query)
+            let loaded = await host.structuralDestinations(for: request.references, matching: query)
             guard !Task.isCancelled else { return }
             destinations = loaded
             isLoading = false
