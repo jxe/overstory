@@ -2169,6 +2169,20 @@ struct TransferPlanTests {
         #expect(result.transfer.edits.isEmpty)
     }
 
+    @Test("Blocks land in the innermost section open at the destination's end")
+    func nestedSectionDestination() throws {
+        let origin = "# Errors\n\nIntro\n\n[One](One.md)\n\n[Two](Two.md)\n\n# Later\n\nText\n"
+        let target = "# Page\n\nLead\n\n## Section\n\nPara\n"
+        let result = try #require(try plan(origin, target) { blocks in Array(blocks[0].children[1...2]) })
+        #expect(result.planned.originSource == "# Errors\n\nIntro\n\n# Later\n\nText\n")
+        #expect(result.planned.destinationSource == target + "\n[One](One.md)\n\n[Two](Two.md)\n\n")
+        #expect(result.transfer.moves.count == 1)
+        let landed = StoryMarkdownCodec.open(source: result.planned.destinationSource, revision: "b2", identitySeed: "check")
+        #expect(landed.blocks.count == 1)
+        #expect(landed.blocks[0].children.count == 2)
+        #expect(landed.blocks[0].children[1].children.count == 3)
+    }
+
     @Test("Blank lines are added where a block would run into another")
     func separators() throws {
         let result = try #require(try plan("One\n\nLast\n", "Target\n") { [$0[1]] })

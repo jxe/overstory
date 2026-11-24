@@ -712,11 +712,14 @@ public enum StoryMarkdownCodec {
             }
             guard let originSource = String(data: originBytes, encoding: .utf8) else { return nil }
             let destinationSource = landingSource + placed.map(\.raw).joined()
-            // Both results must mean the intended trees.
+            // Both results must mean the intended trees. What lands after the
+            // destination's last block joins the innermost heading open there
+            // (an "## Section" under a "# Title"), so the destination's headings
+            // are read flat again before the moved roots are folded in.
             let remaining = removingSubtrees(removed, from: StoryPagePresentation.authored(blocks))
             guard sameShape(open(source: originSource, revision: "transfer", identitySeed: "origin").blocks, remaining),
                   sameShape(open(source: destinationSource, revision: "transfer", identitySeed: "destination").blocks,
-                            foldHeadingsInScopes(destination.blocks + roots)) else { return nil }
+                            foldHeadingsInScopes(unfoldingHeadings(destination.blocks + roots))) else { return nil }
             return PlannedTransfer(moves: moves, edits: edits, originSource: originSource,
                 originLedger: StorySourceLedger(source: originSource, revision: ledger.revision, envelope: ledger.envelope, newline: ledger.newline, records: records),
                 destinationSource: relinked.map { landingSource + $0.joined() } ?? destinationSource)
@@ -1461,6 +1464,17 @@ public enum StoryMarkdownCodec {
             return value
         }
         return blocks.map(rebase)
+    }
+
+    /// The flat sequence `foldHeadings` reads: each heading, emptied,
+    /// followed by the blocks it gathered.
+    private static func unfoldingHeadings(_ blocks: [Block]) -> [Block] {
+        blocks.flatMap { block -> [Block] in
+            guard isHeading(block) else { return [block] }
+            var heading = block
+            heading.children = []
+            return [heading] + unfoldingHeadings(block.children)
+        }
     }
 
     private static func foldHeadings(_ blocks: [Block]) -> [Block] {
