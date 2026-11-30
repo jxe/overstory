@@ -1366,6 +1366,10 @@ struct StoryRootView: View {
             cancel: { [weak model, weak recordingSession] in
                 recordingSession?.cancel()
                 model?.endPinchVoiceRecording()
+            },
+            abandon: { [weak model, weak recordingSession] in
+                recordingSession?.abandon(reason: "Transcription took too long.")
+                model?.endPinchVoiceRecording()
             }
         ))
     }

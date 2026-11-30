@@ -4027,12 +4027,14 @@ final class StoryAppModel {
         _ session: VoiceRecordingSession<String>,
         onDraft: @escaping @MainActor @Sendable (String) -> Void
     ) async -> Bool {
-        guard let node, node.isWritable, binding != nil else { return false }
+        guard let node, node.isWritable, let stableKey = binding?.reference.stableKey else { return false }
         // Set before starting: the session reports `.recording` before this
         // call returns, and the page's stop-on-tap layer must not cover the
         // pinch's own lock overlay in between.
         isPinchRecording = true
-        let started = await session.startLiveTranscription(onDraft: onDraft)
+        // With the page as its destination, a transcription that fails or
+        // takes too long leaves its audio to recover onto this page.
+        let started = await session.startLiveTranscription(destination: stableKey, onDraft: onDraft)
         if !started { isPinchRecording = false }
         return started
     }
