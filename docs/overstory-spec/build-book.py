@@ -1,10 +1,13 @@
 #!/usr/bin/env python3
 """Build and verify the specification before replacing the reading copy."""
+import argparse
 import json
 import os
 import re
 import subprocess
 import tempfile
+import time
+import traceback
 from collections import Counter
 from pathlib import Path
 from urllib.parse import urlsplit
@@ -166,7 +169,36 @@ def build(files, output):
         os.replace(pdf, output)
 
 
-if __name__ == "__main__":
-    chapters = sorted(ROOT.glob("[0-9]*.md"), key=lambda p: tuple(
+def chapter_files():
+    return sorted(ROOT.glob("[0-9]*.md"), key=lambda p: tuple(
         map(int, p.name.split("-")[0].split("."))))
-    build(chapters, ROOT / "book.pdf")
+
+
+def watch(output):
+    attempted = pending = None
+    while True:
+        try:
+            files = chapter_files()
+            # Include the inode for editors that save by replacing a chapter.
+            current = []
+            for path in files:
+                stat = path.stat()
+                current.append((path, stat.st_ino, stat.st_size, stat.st_mtime_ns))
+            # Wait for two matching observations to coalesce a burst of saves.
+            if current == pending and current != attempted:
+                attempted = current
+                build(files, output)
+            pending = current
+        except Exception:
+            traceback.print_exc()
+        time.sleep(1)
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--watch", action="store_true", help="rebuild after chapter edits")
+    output = ROOT / "book.pdf"
+    if parser.parse_args().watch:
+        watch(output)
+    else:
+        build(chapter_files(), output)

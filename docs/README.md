@@ -31,7 +31,9 @@ python3 -m venv .local/spec-book
 .local/spec-book/bin/python docs/overstory-spec/build-book.py
 ```
 
-Repeat the last command after editing. Numeric filename prefixes set book order.
+Add `--watch` to the last command to rebuild on chapter saves, additions,
+renames, and deletions. A failed build keeps the previous PDF and the watcher
+tries again after the next edit. Numeric filename prefixes set book order.
 Use one chapter heading per file and ordinary Markdown links to the file or its
 unnumbered heading fragment. Keep older HTML anchors for incoming Markdown links.
 The build generates the numbers, verifies the PDF, then replaces the reading copy.
