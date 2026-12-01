@@ -38,6 +38,13 @@ flag day, so nothing converts old roots.
    timestamps to operation-level `authoredAt`; test a coalesced field edit
    carrying both its address and its original time.
    Implement the five operations and target forms in [Operations](../../docs/overstory-spec/1.3-updates-and-merging.md#operations).
+   Implement the flat address forms with strict selector validation. Translate
+   parent/name to slot, table/stable child key to row, page/row owner to
+   field, and nested text destination to edge. Round-trip compound selectors
+   across path, result and alternative origins, including conflict placements.
+   Check absent slots, first-member creation, null-valued page list members,
+   root activation and relative reorder destinations. Reject mixed origins,
+   incompatible selectors and fields unused by the selected form.
    Translate legacy text edits to `replace` with a string `value`, retaining
    lineage and an explicit UTF-8 byte range. Expand omitted whole-text ranges
    against the authored pre-state. Exercise an entire multibyte file and an
