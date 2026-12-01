@@ -1300,7 +1300,7 @@ Checks: `swift/scripts/test-story-editor-local.sh` (120 tests), Quagmire
 ## Presented headings — 2026-10-12
 
 Implemented, not installed or deployed. Every client shows a page through one
-presentation layer ([reading §7.1](docs/overstory-spec/1.2-reading.md#71-presented-headings))
+presentation layer ([Presented headings](docs/overstory-spec/6.2-placements-on-disk.md#presented-headings))
 instead of calling directory placement: `presentPage` and its inverse
 `authorPage` in `packages/protocol/src/documents/page-presentation.ts`, and
 `StoryPagePresentation.present` and `authored` beside the Story editor's codec.
