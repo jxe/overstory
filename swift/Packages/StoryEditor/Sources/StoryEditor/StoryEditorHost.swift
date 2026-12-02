@@ -191,6 +191,10 @@ public final class StoryEditorHost: EditorHost {
     private var lookupTasks: [DocumentReference: Task<Void, Never>] = [:]
     private var deferredPersistTask: Task<Void, Never>?
     private var cachedMoveDocuments: [StoryMoveDocument] = []
+    /// Every page in this tree, read once for an @-mention session and then
+    /// filtered here per keystroke; see `mentionCandidates()`.
+    private var mentionCandidateCache: (results: [WorkspaceSearchResult], at: Date)?
+    private var mentionCandidateLoad: Task<[WorkspaceSearchResult], Never>?
     private var cachedStructuralDestinations: [WorkspaceIdentity: [StoryStructuralDestination]] = [:]
 
     public init(
@@ -304,7 +308,8 @@ public final class StoryEditorHost: EditorHost {
 
     public func suggestDocuments(_ rawQuery: String, in _: Document) async -> [MentionItem] {
         let query = rawQuery.trimmingCharacters(in: .whitespacesAndNewlines)
-        let allResults = (try? await provider.search("", in: binding.reference.tree)) ?? []
+        let allResults = await mentionCandidates()
+        guard !Task.isCancelled else { return [] }
         let results: [WorkspaceSearchResult]
         if query.isEmpty {
             results = allResults
@@ -333,6 +338,28 @@ public final class StoryEditorHost: EditorHost {
             ))
         }
         return items
+    }
+
+    /// The pages an @-mention can offer. Listing a tree reads every page, so
+    /// one list serves every keystroke of a mention: typing only filters it.
+    /// It is reread once it is a few seconds old, so a page made meanwhile
+    /// shows up the next time the menu opens. Overlapping keystrokes share one
+    /// read, and a keystroke that is superseded doesn't cancel it.
+    private func mentionCandidates() async -> [WorkspaceSearchResult] {
+        if let cached = mentionCandidateCache, Date().timeIntervalSince(cached.at) < 10 {
+            return cached.results
+        }
+        if let load = mentionCandidateLoad { return await load.value }
+        let provider = provider
+        let tree = binding.reference.tree
+        let load = Task { @MainActor in (try? await provider.search("", in: tree)) ?? [] }
+        mentionCandidateLoad = load
+        let results = await load.value
+        if mentionCandidateLoad == load {
+            mentionCandidateCache = (results, Date())
+            mentionCandidateLoad = nil
+        }
+        return results
     }
 
     /// The reference a document link in this page stores for `reference`: a relative Markdown
