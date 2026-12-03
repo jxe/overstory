@@ -1620,7 +1620,12 @@ struct StoryEditorTests {
         )
         // "Moved first", the child link, and a link to a page that is not this
         // page's child: the child link sits inside the text that moves.
-        let selected = Array(binding.document.children.dropFirst().prefix(3))
+        // The title heading folds the body under it, so select by walking.
+        var body: [Block] = []
+        binding.document.walk { block, _, _ in
+            if case .heading = block.kind {} else { body.append(block) }
+        }
+        let selected = Array(body.prefix(3))
         #expect(selected.count == 3)
         #expect(await host.appendToDocument(StoryDocumentReferenceCodec.encode(destination.reference), selected))
         #expect(await session.transferCount() == 1)

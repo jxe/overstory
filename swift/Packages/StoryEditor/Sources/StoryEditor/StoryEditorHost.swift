@@ -954,7 +954,7 @@ public final class StoryEditorHost: EditorHost {
     /// their pages. A moved selection's text travels as one span, so a link
     /// that sits between blocks moving as text travels with them as text
     /// (its page still moves); leaving it behind would split that span.
-    static func pageOnlyLinks(_ links: [BlockID], in selection: [Block]) -> Set<BlockID> {
+    nonisolated static func pageOnlyLinks(_ links: [BlockID], in selection: [Block]) -> Set<BlockID> {
         let links = Set(links)
         guard let first = selection.firstIndex(where: { !links.contains($0.id) }),
               let last = selection.lastIndex(where: { !links.contains($0.id) }) else { return links }
