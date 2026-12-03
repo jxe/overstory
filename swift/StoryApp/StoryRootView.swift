@@ -6,6 +6,7 @@ import Overstory
 import Quagmire
 import QuagmireExtras
 import SwiftUI
+import OSLog
 import CryptoKit
 import ImageIO
 import UniformTypeIdentifiers
@@ -74,10 +75,22 @@ private struct StoryVoiceRecordingToolbarButton: View {
     let model: StoryAppModel
     let workspace: StoryWorkspaceState
     @FocusedValue(\.editorCommands) private var editorCommands
+    /// The editor's commands as last seen. On the Mac, clicking the toolbar
+    /// can take focus from the page before the button acts, and the titlebar
+    /// then sees no editor; the caret it was in is still the destination.
+    @State private var lastEditorCommands = WeakEditorCommands()
 
     var body: some View {
         VoiceRecordingButton(session: session) {
-            await startStoryVoiceRecording(session, model: model, workspace: workspace, editorCommands: editorCommands)
+            await startStoryVoiceRecording(
+                session,
+                model: model,
+                workspace: workspace,
+                editorCommands: editorCommands ?? lastEditorCommands.value
+            )
+        }
+        .onChange(of: editorCommands.map(ObjectIdentifier.init), initial: true) {
+            if let editorCommands { lastEditorCommands.value = editorCommands }
         }
     }
 }
@@ -131,6 +144,8 @@ private struct StoryVoiceDraftCaption: View {
     }
 }
 
+private let storyVoiceLogger = Logger(subsystem: "org.nxhx.Arbor", category: "voice")
+
 /// Editing at the moment recording starts takes precedence over the page's
 /// ordinary voice destination. Capture both the command bridge and block id
 /// now so delayed transcription cannot drift into a different row.
@@ -142,9 +157,11 @@ private func startStoryVoiceRecording(
     editorCommands commands: EditorCommands?
 ) async {
     guard let target = commands?.activeEditingBlock() else {
+        storyVoiceLogger.log("recording to page: editor commands \(commands == nil ? "missing" : "present", privacy: .public), no editing block")
         await model.startVoiceRecording(session)
         return
     }
+    storyVoiceLogger.log("recording to the caret's block")
     // The live transcript previews at the caret it will land at.
     await model.startVoiceRecording(
         session,
