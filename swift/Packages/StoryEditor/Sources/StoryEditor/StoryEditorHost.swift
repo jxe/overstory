@@ -821,7 +821,7 @@ public final class StoryEditorHost: EditorHost {
         // Subpages. The editor removes the link here once this returns, and
         // only then do the pages move.
         let pages = await childPages(linkedBy: transferable, movingTo: decoded)
-        let pageOnly = Set(pages.filter(\.plainLink).map(\.block))
+        let pageOnly = Self.pageOnlyLinks(pages.filter(\.plainLink).map(\.block), in: transferable)
         let blocks = transferable.filter { !pageOnly.contains($0.id) }
         func movePages() {
             guard let target = pages.first?.target else { return }
@@ -948,6 +948,17 @@ public final class StoryEditorHost: EditorHost {
         guard await receiveMove(roots, at: path, from: origin, relink: relink) else { return nil }
         await origin.movePagesFollowingLinks(in: roots, to: binding.reference)
         return blocks
+    }
+
+    /// Plain child-page links in `selection` (document order) that move only
+    /// their pages. A moved selection's text travels as one span, so a link
+    /// that sits between blocks moving as text travels with them as text
+    /// (its page still moves); leaving it behind would split that span.
+    static func pageOnlyLinks(_ links: [BlockID], in selection: [Block]) -> Set<BlockID> {
+        let links = Set(links)
+        guard let first = selection.firstIndex(where: { !links.contains($0.id) }),
+              let last = selection.lastIndex(where: { !links.contains($0.id) }) else { return links }
+        return links.subtracting(selection[first...last].map(\.id))
     }
 
     /// Moved links that name this page's own child pages, each with the page

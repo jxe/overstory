@@ -1575,6 +1575,74 @@ struct StoryEditorTests {
     }
 
     @MainActor
+    @Test("A child-page link between blocks moving as text moves with them, and its page follows")
+    func childLinkInsideMovedTextTravelsAsText() async throws {
+        let tree: TreeID = "tr_linksmixed"
+        let provenance = WorkspaceProvenance(authority: .local, sourceDescription: "Test", contentRevision: "r1")
+        let source = "# Parent\n\nMoved first\n\n[First](first)\n\n[Elsewhere](other/deep)\n\nStays\n"
+        let root = WorkspaceNode(
+            reference: .init(tree: tree, path: "/"),
+            title: "Home",
+            surface: .directoryDocument(source: "# Home\n", contentRevision: "r1", stored: true),
+            provenance: provenance
+        )
+        let parent = WorkspaceNode(
+            reference: .init(tree: tree, path: "/parent", stableKey: markdownStableKey("pg_parent")),
+            title: "Parent",
+            surface: .directoryDocument(source: source, contentRevision: "r1", stored: true),
+            provenance: provenance
+        )
+        let first = WorkspaceNode(
+            reference: .init(tree: tree, path: "/parent/first", stableKey: markdownStableKey("pg_first")),
+            title: "First",
+            surface: .markdown(source: "# First\n", contentRevision: "r1"),
+            provenance: provenance
+        )
+        let destination = WorkspaceNode(
+            reference: .init(tree: tree, path: "/destination", stableKey: markdownStableKey("pg_destination")),
+            title: "Destination",
+            surface: .markdown(source: "# Destination\n", contentRevision: "r1"),
+            provenance: provenance
+        )
+        let provider = InMemoryWorkspaceProvider(
+            nodes: [root, parent, first, destination],
+            children: [root.id: [parent.id, destination.id], parent.id: [first.id]]
+        )
+        let session = TransferPairSession(.init(reference: parent.reference, source: source, contentRevision: "p1"))
+        let destinationSession = TransferPairSession(.init(reference: destination.reference, source: "# Destination\n", contentRevision: "d1"))
+        await session.setPeer(destinationSession)
+        let binding = try await StoryDocumentBinding.open(reference: parent.reference, session: session)
+        let host = StoryEditorHost(
+            binding: binding,
+            provider: SessionOverridingProvider(base: provider, sessions: [destination.reference.path: destinationSession]),
+            linkPreviewService: linkPreviewService(),
+            sourceDirectory: parent.sourceDirectory
+        )
+        // "Moved first", the child link, and a link to a page that is not this
+        // page's child: the child link sits inside the text that moves.
+        let selected = Array(binding.document.children.dropFirst().prefix(3))
+        #expect(selected.count == 3)
+        #expect(await host.appendToDocument(StoryDocumentReferenceCodec.encode(destination.reference), selected))
+        #expect(await session.transferCount() == 1)
+        let landed = try await destinationSession.snapshot().source
+        #expect(landed.contains("Moved first") && landed.contains("[First]") && landed.contains("[Elsewhere]"))
+        for _ in 0..<100 where try await provider.resolve(.init(tree: tree, path: "/stale", stableKey: markdownStableKey("pg_first"))).reference.parent?.path != "/destination" {
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        #expect(try await provider.resolve(.init(tree: tree, path: "/stale", stableKey: markdownStableKey("pg_first"))).reference.parent?.path == "/destination")
+        await binding.close()
+    }
+
+    @Test("Only child-page links outside the text that moves stay behind as page-only moves")
+    func pageOnlyLinksOutsideMovedText() {
+        let blocks = (0..<4).map { Block(kind: .paragraph(text: AttributedString("\($0)"))) }
+        let (a, l1, _, l2) = (blocks[0].id, blocks[1].id, blocks[2].id, blocks[3].id)
+        #expect(StoryEditorHost.pageOnlyLinks([l1, l2], in: blocks) == [l2])
+        #expect(StoryEditorHost.pageOnlyLinks([a, l2], in: blocks) == [a, l2])
+        #expect(StoryEditorHost.pageOnlyLinks(blocks.map(\.id), in: blocks) == Set(blocks.map(\.id)))
+    }
+
+    @MainActor
     @Test("Editor host delegates external previews and transcript actions to QuagmireExtras")
     func extrasHostServices() async throws {
         let provider = InMemoryWorkspaceProvider.sample()
@@ -2373,6 +2441,21 @@ struct TransferPlanTests {
         #expect(result.transfer.moves.count == 1)
         let titled = try #require(try planAtTop("One\n\nMoved\n\nThree\n", "# Destination\n\n") { [$0[1]] })
         #expect(titled.planned.destinationSource == "# Destination\n\nMoved\n\n")
+    }
+
+    @Test("Toggles with pasted tab lines and the links after them move as one span")
+    func togglesAndLinksFromConsole() throws {
+        let section = "# Tomorrow first thing\n\n\u{25B8} Brainstorm re telocracy doc\n  - Relevance\n\n  - Storytelling\n\n"
+            + "\u{25B8} Concrete outreach\n  - American Compass, IFS\n\t\u{25E6}\t\\[Danielle is already in this world\u{2026}\\]\n\n  - Sam Bowman\n\n"
+            + "[Launching Telocracy](Launching-Telocracy.md#overstory-key=id:pg_b9fcd62f)\n\n"
+            + "[Reminder messages](Launching-Telocracy/Reminder-messages.md)\n\n\n- Do I need drugs today?\n"
+        let result = try #require(try planAtTop(section, "# Destination\n\nLead\n") { blocks in
+            Array(blocks[0].children.prefix(4))
+        })
+        #expect(result.transfer.moves.count == 1)
+        #expect(!result.planned.originSource.contains("Launching") && !result.planned.originSource.contains("outreach"))
+        #expect(result.planned.originSource.contains("- Do I need drugs today?"))
+        #expect(result.planned.destinationSource.contains("[Reminder messages]"))
     }
 
     @Test("Without a leading title, moved blocks land before everything")
