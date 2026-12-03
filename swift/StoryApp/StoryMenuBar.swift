@@ -166,7 +166,7 @@ final class StoryMenuBar: NSObject, NSMenuItemValidation, NSMenuDelegate {
         copyPath.isAlternate = true
         menu.addItem(copyPath)
         menu.addItem(.separator())
-        let record = window("Record Audio", "r", [.command, .option], when: \.canRecordAudio) { [unowned self] in
+        let record = window("Record Audio", "r", when: \.canRecordAudio) { [unowned self] in
             $0.recordAudio(self.editorCommands)
         }
         record.refresh = { [unowned self] in $0.title = self.commands?.recordAudioLabel ?? "Record Audio" }
