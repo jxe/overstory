@@ -3,9 +3,9 @@
 [Architecture overview](../README.md) · [Implementation status](../../../status.md)
 
 `@ovst/collection-schema` implements the collection schemas of
-[collections](../../overstory-spec/2.1-typed-nodes.md):
+[collections](../../overstory-spec/2.2-typed-nodes.md):
 a collection's `schema.beetle`, in the
-[Beetle](../../overstory-spec/2.2-beetle.md), compiled by
+[Beetle](../../overstory-spec/2.1-beetle.md), compiled by
 [`@ovst/beetle`](../../../packages/beetle/README.md) and interpreted over JSON values.
 Interpreting a collection is parsing and checking data. Nothing in overstoryd,
 the merge worker or Story Sync evaluates JavaScript to read, accept, project or
