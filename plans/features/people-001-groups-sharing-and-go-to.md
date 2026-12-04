@@ -183,7 +183,7 @@ descriptor)`). `openRemoteLocator` splits into resolving a path to a descriptor 
 
 **Steps:**
 
-- **Spec and links in documents (Mac), in the Go to… slice.** In [Addressing a tree and its contents](../../docs/overstory-spec/1.4-urls.md#overstory-urls), replace "using a verified
+- **Spec and links in documents (Mac), in the Go to… slice.** In [Addressing a tree and its contents](../../docs/overstory-spec/1.2-urls.md#overstory-urls), replace "using a verified
   endpoint hint or already-known server record" with the rule (no host named; the fixed order; ask only on
   activation; accept only a matching descriptor; fail naming the hosts asked) and define the
   hint as the host form. §1: one sentence on what each `overstory://` form carries. §5: no

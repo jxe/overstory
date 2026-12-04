@@ -114,7 +114,7 @@ Under a tree's state root:
   its exact request bytes and `contentType` their encoding: new attempts are
   CBOR (`application/cbor`), and an attempt without `contentType` is JSON, so
   one written before bodies could be CBOR replays unchanged, as JSON
-  ([reading §6.2](../overstory-spec/1.2-reading.md#62-request-and-response-encodings)).
+  ([reading §6.2](../overstory-spec/1.3-reading.md#62-request-and-response-encodings)).
 - **`sync/conflict-review.json`** (schema 3): review drafts, and the draft
   fingerprint each submitted resolution change carries.
 

@@ -177,7 +177,7 @@ configurations have their shape, and the tests for each refused case, are in
   its home (`executionAllows` in `access.ts`).
 - **Pinned locators.** A profile another host holds is named by its
   canonical locator there, in a rule's `who.profile` or a group's member
-  ([locators §1](../../overstory-spec/1.4-urls.md#1-forms);
+  ([locators §1](../../overstory-spec/1.2-urls.md#1-forms);
   `parseProfileLocator` in `@ovst/protocol`). `LocatorPins` in
   `locator-pins.ts` keeps, per tree whose configuration names a locator,
   the Profile TreeID it first resolved to (`profile_locator_pins`, schema

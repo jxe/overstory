@@ -7,7 +7,7 @@ tree's root is a node object; a new page is `x.md` and nothing moves a page betw
 `_index.md` is recognized wherever it occurs; empty folders are not tree content; and `.beetle`
 files are files, not pages
 ([data model §3 and §6](../../docs/overstory-spec/1.1-data-model.md#3-objects),
-[locators §2.1](../../docs/overstory-spec/1.4-urls.md#21-links-written-in-markdown)). The code
+[locators §2.1](../../docs/overstory-spec/1.2-urls.md#21-links-written-in-markdown)). The code
 still pairs a `page` entry `x.md` with a `directory` entry `x`, or reads `_index.md` from a
 directory's own entries. This plan moves it over. History is dropped again, as on the Protocol 003
 flag day, so nothing converts old roots.
@@ -21,7 +21,7 @@ flag day, so nothing converts old roots.
    node bodies, directory documents, protocol objects, pages, path reads, snapshot bundles,
    protocol graphs and accepted state.
 
-   Implement the [locator forms](../../docs/overstory-spec/1.4-urls.md#ways-to-specify-a-tree-and-its-contents) in the TypeScript and
+   Implement the [locator forms](../../docs/overstory-spec/1.2-urls.md#ways-to-specify-a-tree-and-its-contents) in the TypeScript and
    Swift parsers, Markdown writers, public renderer and host. Resolve origin-level TreeIDs, including
    on served domains, page IDs, retained roots and parent-scoped `@(key-token)` segments.
    Recognize raw `@(` before decoding, including at the tree root; test literal `%40(` parents
@@ -45,13 +45,42 @@ flag day, so nothing converts old roots.
    unmounted readable trees, inaccessible and configuration trees, retained versus expired snapshots,
    direct reads at `/@@T~R/path`, redirects that retain that prefix, and rendered same-tree links that stay pinned.
 
-   For the [current-tree read](../../docs/overstory-spec/1.2-reading.md#reading-the-current-tree),
-   have overstoryd return the descriptor directly from `GET /.overstory/trees/{TreeID}`.
-   Update the TypeScript and Swift decoders, callers, and wire fixtures together.
+   Implement [negotiated tree reads](../../docs/overstory-spec/1.3-reading.md):
+   dispatch by method, address and explicit Accept before the public redirect.
+   Route resolution on mounted paths and TreeID roots to the same lookup,
+   preserving encoded selectors, served-domain scoping and administrator-only
+   configuration lookups. Return the resolution envelope and validate
+   `ref.tree` against `enclosingTree.id` in TypeScript and Swift. Migrate
+   host-to-host pins, CLI, Story Sync and native HTTP callers and fixtures.
+   Split full and path CBOR media types in client Accept and response validation.
+   Test with URLSession caching enabled: fetch the full bundle, then the shallow
+   root at the exact same URL, and reverse the order. Treat an unexpected
+   success media type as a protocol error before decoding or opening a stream.
+   Exercise both variants at one pinned root, missing-child proofs, denied and
+   expired roots, negotiated errors, Vary and distinct validators through a cache.
+   Move SSE to the live TreeID root with cursor, cancellation, idle timeout,
+   coalescing, payload suppression and resync intact. Route POST directly there
+   before any read or redirect, including null-base and configuration activation.
+   Test JSON/CBOR retries with identical durable bytes after a lost response,
+   partial batch acceptance, and rejection of tree-update submissions to pinned and child URLs.
+   Move live view subscriptions to `QUERY /@@T`. Exercise mixed schema, page-block
+   and standalone handles, repeated mounts with different inputs, stale code
+   versions, cancellation, and reconnect with known output hashes.
+   Serve schema views and mutations at the collection URL and the readable
+   schema source at its file URL. Resolve named page and schema declarations
+   without shadowing. Test a typed node with Markdown content, unnamed
+   fallback, duplicate public names, and direct standalone HTML and data views.
+   Route `POST ?mutation=name` at live mount and TreeID URLs before redirects
+   and root-update dispatch. Derive the original source handle from the URL
+   and expected version. Exercise actions embedded elsewhere, access without
+   source-read permission, stale versions, and retries across both live URL
+   forms with one effect. Refuse invocation at pinned URLs. Migrate host,
+   action clients, protocol-endpoints.json and the route-name tests together.
+   Exercise wildcard browser requests and use explicit protocol types on reads.
    Replace the descriptor's `kind` with a required `flags` array. Test both
    `[]` for ordinary trees and `["configuration"]` for configuration trees,
    including clients that use the flag to recognize a configuration tree.
-   Test that the single-tree response has the same fields as an entry in
+   Test that the resolution envelope’s descriptor has the same fields as an entry in
    `GET /.overstory/trees`, including `canonical.origin` when a canonical
    placement exists. Replace `canonical.endpoint` with the host origin wherever
    the descriptor is sent. Update clients to derive the tree API endpoint from
@@ -82,7 +111,7 @@ flag day, so nothing converts old roots.
    Persist private queue IDs and operation mappings separately from published
    hashes. Rebuild unattempted descendants in order after rebasing, preserve
    frozen attempts across restart, and retain legacy exact-replay decoding.
-   Implement the six operations and target forms in [Operations](../../docs/overstory-spec/1.3-updates-and-merging.md#operations).
+   Implement the six operations and target forms in [Operations](../../docs/overstory-spec/1.4-updates-and-merging.md#operations).
    Implement the flat address forms with strict selector validation. Translate
    parent/name and nested descendants into one relative path array; keep
    result and alternative origins intact. Validate every legacy address hash against its original authored basis before translating
