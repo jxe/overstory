@@ -6,8 +6,7 @@ The vectors are normative only where their owning specification defines an exact
 
 `url-resolution.json` and `node-targets.json` are the shared TypeScript/Swift
 locator contract, resolved against a source directory
-([locators §2.1](../1.4-locators.md#21-links-written-in-markdown)). A bare
-fragment is only ever a content fragment. The Markdown link surface has five
+([locators §2.1](../1.4-urls.md#21-links-written-in-markdown)). The Markdown link surface has five
 more files, each run by both implementations:
 
 - `stable-key-tokens.json`: key tokens that must round-trip, and tokens that must be rejected.
@@ -40,8 +39,8 @@ hashes, collection tables and row chunks, and schema fingerprints) uses this enc
 `protocol-update-intent.json` records the currently implemented update digest derived from it.
 
 `collection-schemas.json` binds the collection schemas of
-[collections](../2.1-typed-nodes.md), written in
-the [Beetle](../2.2-beetle.md), in its 2026-10-24
+[collections](../2.2-typed-nodes.md), written in
+the [Beetle](../2.1-beetle.md), in its 2026-10-24
 layered syntax; the logical collection objects (a directory's `collection`
 reference, `table` and `rows`) are vectors in `protocol-objects.json`. It covers accepted schemas with their columns, key, child name and fingerprint; rejected
 schemas with the first diagnostic's code and location; value and CSV-cell
@@ -115,7 +114,7 @@ authority for the implemented subset; the request grammar itself is in
 - `page-conversion-undo.json` checks paired Swift/TypeScript page-creation
   receipts, historical removal and redo target identities through queue restart.
 
-- `resource-policy.json`: shared valid/invalid `who` / `app` / `allow` / `within` grammar, `admin` and `apps.yaml` rules, a profile subject named by its locator at another host ([access control §1](../5.2-access-control.md#1-subjects-and-rules)), the locators' canonical spelling and origin (`locators`, [locators §1](../1.4-locators.md#1-forms)), whole `access.yaml` and `apps.yaml` rule lists (`validFiles` / `invalidFiles`: merge keys, which compare a locator in its canonical spelling), and the safe projection, which redacts a link and keeps a locator; consumed by `@ovst/protocol` and Swift `Overstory`.
+- `resource-policy.json`: shared valid/invalid `who` / `app` / `allow` / `within` grammar, `admin` and `apps.yaml` rules, a profile subject named by its locator at another host ([access control §1](../5.2-access-control.md#1-subjects-and-rules)), the locators' canonical spelling and origin (`locators`, [locators §1](../1.4-urls.md#1-forms)), whole `access.yaml` and `apps.yaml` rule lists (`validFiles` / `invalidFiles`: merge keys, which compare a locator in its canonical spelling), and the safe projection, which redacts a link and keeps a locator; consumed by `@ovst/protocol` and Swift `Overstory`.
 - `tree-configuration.json`: derived configuration TreeIDs, the graph by tree kind, validation, invariants and merge, consumed by `@ovst/protocol` (derivation also by Swift `Overstory`).
 - `device-keys.json`: device `key` encodings and their DER public keys, and the device-session challenges ([accounts and devices §4](../5.1-accounts-and-devices.md#4-device-pairing)) with their exact canonical CBOR and signatures. Ed25519 signatures are deterministic and must match; the P-256 signature is one valid signature, to verify rather than reproduce. Consumed by `@ovst/protocol`, overstoryd and Swift `Overstory`.
 
@@ -146,7 +145,7 @@ authority for the implemented subset; the request grammar itself is in
 | `source-moves.json` | Moves beside edits in basis coordinates, their refusals, and their frames |
 | `tree-configuration.json` | Tree configuration derivation, graph, validation, invariants and merge |
 | `url-resolution.json` | Locator resolution (spec 03) |
-| `beetle.json` | [Beetle](../2.2-beetle.md) views, rules, state tables and mutations: a tree of `.beetle` files, pages and a `schema.beetle`, and for each file its diagnostics (line, column, code), its views' plans and its mutations' writes, `let` names and public errors |
+| `beetle.json` | [Beetle](../2.1-beetle.md) views, rules, state tables and mutations: a tree of `.beetle` files, pages and a `schema.beetle`, and for each file its diagnostics (line, column, code), its views' plans and its mutations' writes, `let` names and public errors |
 | `protocol-accepted-state.json`, `protocol-accepted-transport.json` | Accepted states, receipts, inspection, and catch-up transport |
 | `protocol-authored-updates.json`, `protocol-authored-transport.json` | The authored request grammar, digests, and transport encodings |
 | `protocol-endpoints.json` | Route shapes |

@@ -505,7 +505,7 @@ iPhone showed the same text): it works. Remaining cases are in
 
 **Implemented** on main, deployed with it (overstoryd); Names 001 steps 1-4. A person can
 name their profile by a domain they control
-([locators §1.1](docs/overstory-spec/1.4-locators.md#11-domain-locators)): `https://alice.example`
+([Domain locators](docs/overstory-spec/5.1-accounts-and-devices.md#domain-locators)): `https://alice.example`
 is a profile locator wherever a rule or a group member names a person. The domain names her
 locator at her home host in a DNS TXT record (`_overstory.alice.example`,
 `profile=<locator>`) or a `/.well-known/overstory-profile` file, and her profile's root front
@@ -552,7 +552,7 @@ yet; not hand-checked on Joe's Mac.
 **Implemented** on main (`fc71c74`, `921d76f`), deployed with them (overstoryd); Names 001,
 closed out. Not yet tried with a real domain.
 
-- **Serving** ([locators §5.1](docs/overstory-spec/1.4-locators.md#51-trees-at-a-persons-domain)):
+- **Serving** ([Trees at a person’s domain](docs/overstory-spec/5.3-federation.md#trees-at-a-persons-domain)):
   a person lists a domain in their profile's `domains` and points it at their home host with
   a CNAME. The host (`packages/overstoryd/src/custom-domains.ts`) serves it once
   `https://<domain>/.overstory/domain-check` answers with the host's own token, checking on
@@ -1074,7 +1074,7 @@ writes through.
   seed (`tools/directory-seed.ts`, `_version` 5) and kept by `PersonalDirectoryKeeper` in the
   background. People holds `Tie` facts; Trees holds `Tree`, `Visit` and `Placement` facts, each
   keyed so devices never race. A directory from an older seed is replaced, which empties it.
-- **USL summaries** ([spec 11 §1](docs/overstory-spec/3.1-views.md#1-elements)):
+- **USL summaries** ([spec 11 §1](docs/overstory-spec/2.1-beetle.md#1-elements)):
   `rows: field`, `re Person { ~views }`, paths through connections, `~latest`, `~earliest`,
   `~count` and `~ago`, in both stacks with shared vectors (`df636b4`). The Mac draws `~ago` as
   a relative time.
@@ -1102,7 +1102,7 @@ Plan Schema language 006 is done and deleted; its text is in git history at `58e
   (`StoryCollectionView.swift`, `StoryPresentedCollection.swift`). Editing `schema.usl`'s `~`
   layer changes the view after sync. Mac only by hand; the app builds for iOS.
 - **Placeholder people.** A `Person` value is a profile id or `contact:<key>`, naming a contact
-  in the viewer's directory ([Beetle](docs/overstory-spec/2.2-beetle.md)); both
+  in the viewer's directory ([Beetle](docs/overstory-spec/2.1-beetle.md)); both
   stacks check it against shared vectors, and an unresolved placeholder shows its key. Names
   come with the directory ([People 001](plans/features/people-001-groups-sharing-and-go-to.md) phase 1).
 - **Tests:** the StoryKit, Overstory and OverstoryWorkingTree package tests and
@@ -1139,7 +1139,7 @@ and deleted. Its text, with each milestone's design, is in git history at
   and its rows in canonical CBOR, chunked by a fixed rule; every CSV, JSONL,
   Markdown or SQLite folder is a placement's projection of them, chosen in
   `placements.yaml`, so representations of the same rows hash the same
-  ([collections](docs/overstory-spec/2.1-typed-nodes.md), 01, 02, 10, 11).
+  ([collections](docs/overstory-spec/2.2-typed-nodes.md), 01, 02, 10, 11).
   Swift carries the collection reference and its table and rows objects
   intact; Story.app does not show rows yet (Schema language 002).
 - **Row operations and field-level merge.** Story Sync publishes edits as
@@ -1228,7 +1228,7 @@ Joe asked for the plans to be filed by timing (`plans/soon/`, `plans/later/`,
 
 Implemented and tested; deployed when main is pushed, not installed. A
 collection's or database's schema is `schema.usl` in Ultimate Schema Language
-([spec chapter 11](docs/overstory-spec/2.2-beetle.md)). CDDL,
+([spec chapter 11](docs/overstory-spec/2.1-beetle.md)). CDDL,
 `schema.sql` and `relationships.json` are gone with no dual support or converter:
 no collection used them. The Supplies example's data was regenerated under the
 names USL lays out (`List`, `Item`, `Practice`, `Practice_authors`, ...).
@@ -2019,7 +2019,7 @@ measurements before broadening the implementation.
 | Native sidebar Trees mode, People footer, and single-pane profile/sync/devices management with focused account and identity actions on Mac and iOS | implemented, not installed; macOS and iOS builds passed, manual UI verification pending | [client design](docs/implementing-editors/design.md#profile-control-and-claim) |
 | Plural local accounts and devices: one data home holds several host accounts, including several at one origin, in `account.yaml`, `trees.yaml`, and `devices.yaml`; Mac-to-iPhone pairing | installed, verified | [local system](docs/architecture/story-sync/data-home.md#data-home) |
 | Short-lived cloud workspaces: reusable one-account bundles, exact placements under an isolated root, detached Story Sync, explicit finish, bundle revocation, `story status`; Mac Share panel "Use with an agent" creates, shares, and revokes one-tree bundles (not yet exercised against a live host) | implemented | [CLI](docs/getting-started/cli.md#short-lived-cloud-sessions) |
-| Declarative collection schemas: `schema.beetle` tables in Beetle (USL until the Protocol 003 flag day, 2026-11-16, and removed 2026-11-17; CDDL, `schema.sql` and `relationships.json` removed 2026-10-14, see [Schema language](#schema-language-replaces-cddl--2026-10-14)), one collection descriptor version (1, naming `schema.beetle`) in TypeScript and Swift, open rows that accept and preserve undeclared members while declared members validate strictly, schema-directed CSV cells, validation that never normalizes, generated collection types without Zod; overstoryd acceptance and projection, the merge rules and Story Sync providers use the pure `@ovst/collection-schema` package, and QuickJS is no longer a dependency. No collections existed before, so there is nothing to migrate; a `schema.ts` is an ordinary file | deployed, not installed; the Swift model edits build and pass their suites on a Mac ([2026-10-11](#cli-package-people-and-joining-by-invitation--2026-10-11)) | [collection schemas](docs/architecture/collection-schema/README.md), [collections](docs/overstory-spec/2.1-typed-nodes.md) |
+| Declarative collection schemas: `schema.beetle` tables in Beetle (USL until the Protocol 003 flag day, 2026-11-16, and removed 2026-11-17; CDDL, `schema.sql` and `relationships.json` removed 2026-10-14, see [Schema language](#schema-language-replaces-cddl--2026-10-14)), one collection descriptor version (1, naming `schema.beetle`) in TypeScript and Swift, open rows that accept and preserve undeclared members while declared members validate strictly, schema-directed CSV cells, validation that never normalizes, generated collection types without Zod; overstoryd acceptance and projection, the merge rules and Story Sync providers use the pure `@ovst/collection-schema` package, and QuickJS is no longer a dependency. No collections existed before, so there is nothing to migrate; a `schema.ts` is an ordinary file | deployed, not installed; the Swift model edits build and pass their suites on a Mac ([2026-10-11](#cli-package-people-and-joining-by-invitation--2026-10-11)) | [collection schemas](docs/architecture/collection-schema/README.md), [collections](docs/overstory-spec/2.2-typed-nodes.md) |
 | Ignored filesystem content (Filesystem 005): one membership policy in `@ovst/fs` for discovery, listing, resolution, watching, snapshots, object reads and materialization; `.overstoryignore` and `.gitignore` in Git's grammar, mandatory exclusions that rules cannot negate, and tracked paths (the folder's last-held root) that stay synchronized until deleted; the Swift preview uses a port of the same matcher | implemented, not installed; `LocalFolderPreviewTests` pass on a Mac (2026-10-11); the restart check was retired 2026-10-26, overtaken by daily use | [placements on disk §3](docs/overstory-spec/6.2-placements-on-disk.md#3-tree-membership-and-ignore-files), [ignored content](docs/architecture/story-sync/data-home.md#ignored-content) |
 | Headless executable-data core (TypeScript views, SQLite query lowering, live streams, transactional mutations) | removed 2026-11-11 | replaced by Beetle run in process ([the Beetle host](docs/architecture/overstoryd/beetle-host.md)); Supplies is [packages/beetle/examples/supplies](packages/beetle/examples/supplies) |
 | One merge-state model and squashed history: every acceptance records a merge state (tree creation, pairing, account configuration and boundary rewrites checkpoint their root; no whole-entry conflict rows); schema 18 keeps one accepted update per tree, and migration 016 squashes history to each head, keeping roots, head ids, entry dates and document versions | deployed 2026-09-24 at schema 18; history cut 2026-09-24 by migration 016 | migration 016 (deleted; its runbook is `packages/overstoryd/migrations/016-squash-history/README.md` at `d15ddce`) |
@@ -2522,7 +2522,7 @@ relative link in Markdown resolves from the directory holding its source file
 and names the target's body file (`Calendar.md`, `x/_index.md`), so Obsidian
 and other Markdown readers follow it; a stable key is the readable token
 `#overstory-key=id:h31mlm` or `;overstory-key=id:h31mlm` everywhere except the `~row-`
-segment ([locators §2](docs/overstory-spec/1.4-locators.md#2-stable-keys-revisions-and-fragments)).
+segment ([locators §2](docs/overstory-spec/1.4-urls.md#2-stable-keys-revisions-and-fragments)).
 A bare `#fragment` is only a content fragment, the `arbor://…/node/…?stableKey=`
 read shim is gone, Markdown IDs convert to keys only through
 `markdown-identity.ts` and Swift's `markdownStableKey`, and Story Sync's owner
@@ -2755,7 +2755,7 @@ gates were covered by daily use ([2026-10-28](#plans-and-small-work-trimmed--202
 ## Declarative collection schemas — 2026-09-24
 
 Apps 007 is implemented and tested, not deployed or installed. A collection's `schema.cddl` is parsed and
-checked under the profile in [collections](docs/overstory-spec/2.1-typed-nodes.md)
+checked under the profile in [collections](docs/overstory-spec/2.2-typed-nodes.md)
 by `@ovst/collection-schema`, which executes no code and has no
 filesystem or network access; `apps-runtime` lost its QuickJS sandbox and its
 QuickJS, Zod and `csv-parse` dependencies. Rows are open (2026-09-25, Joe's
