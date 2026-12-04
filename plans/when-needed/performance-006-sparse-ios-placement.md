@@ -4,7 +4,7 @@
 
 Historical identifier: **Reliability 006**, formerly "Preview and resume initial
 working-tree bootstrap". Rewritten 2026-09-24 against the specification's sparse
-install ([reading](../../docs/overstory-spec/1.2-reading.md)).
+install ([reading](../../docs/overstory-spec/1.3-reading.md)).
 The earlier design (HTTP `Range` resume of one whole snapshot bundle, a staging
 replica, a read-only preview, a bootstrap state machine) is in git history. A sparse
 placement removes the problem it was built around: one large body that must arrive

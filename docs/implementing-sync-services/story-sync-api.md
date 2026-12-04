@@ -3,7 +3,7 @@
 
 The current version is Story Sync REST v1.
 
-The protocol request grammar is in [updates and merging §1](../overstory-spec/1.3-updates-and-merging.md#1-the-update-request); these local REST routes and filesystem scheduling
+The protocol request grammar is in [updates and merging §1](../overstory-spec/1.4-updates-and-merging.md#1-the-update-request); these local REST routes and filesystem scheduling
 do not acquire new capabilities from that specification.
 
 Story Sync makes placed folders content-addressable and keeps each one equal
@@ -61,7 +61,7 @@ observation values defined across the specification. In particular,
 [Data model](../overstory-spec/1.1-data-model.md), while
 `EventCursor`, `Hash`, `AccessLevel`, `TreeKind`, `TreeDescriptor`, and
 `RemoteTreeDescriptor` come from the
-[current-tree read](../overstory-spec/1.2-reading.md#1-reading-the-current-tree).
+[current-tree read](../overstory-spec/1.3-reading.md#1-reading-the-current-tree).
 REST v1 adds the following local values:
 
 ```ts
@@ -222,7 +222,7 @@ GET /.overstory/trees/{TreeID}/watch?after={cursor}[&objects=none]
 ```
 
 For the trees placed on this device Story Sync answers the standard Overstory
-read routes ([reading](../overstory-spec/1.2-reading.md))
+read routes ([reading](../overstory-spec/1.3-reading.md))
 on loopback, with the same shapes and status codes as overstoryd, so code
 written for overstoryd reads through Story Sync with the ordinary protocol
 client: its credential is the data home's caller token (§2). Writes, presence

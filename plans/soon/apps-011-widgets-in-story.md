@@ -111,13 +111,13 @@ discussion. Where it says *query* or *endpoint*, read *view*
 
 ## 3. The SwiftUI renderer, drawing the host's answer
 
-- Draw the vocabulary on the Mac and on the iPhone, from the views route's `tree` answer
+- Draw the vocabulary on the Mac and on the iPhone, from the `QUERY /@@T` subscription’s `tree` answer
   ([views §12.1](../../docs/overstory-spec/3.1-running-views-and-mutations.md#121-answer-forms)),
   kept current by its stream. No evaluator on the device yet, so state can't change.
 - A `view` block on a page draws in place (a block's unnamed view is `#n`, its named views
   without parameters draw too; the host already serves both), with a menu for its settings;
   Story shows the source while editing.
-- Actions run mutations through `/mutate` and show pending and error states.
+- Actions post to the declaring resource’s live `?mutation=name` URL with the expected version, mutation ID and input and show pending and error states.
 - Snapshot-test the conformance fixtures on both platforms.
 
 ## 4. Placement and page state
