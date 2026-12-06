@@ -808,8 +808,11 @@ public actor UpdateCoordinator {
 
     /// Refusals that say this client stated its own work wrongly, not that the
     /// work conflicts: the host replayed the request's frames and got another
-    /// tree. It accepted nothing, so the request may be composed again.
-    static let miscomposedRefusals = ["Frame does not reproduce its result", "Operations do not reproduce the complete candidate"]
+    /// tree, or a basis reference names an object its basis does not hold there
+    /// (a restamped batch, 2026-12-05). It accepted nothing, so the request
+    /// may be composed again.
+    static let miscomposedRefusals = ["Frame does not reproduce its result", "Operations do not reproduce the complete candidate",
+                                      "Basis object does not match path"]
 
     /// A request the host refused as miscomposed is composed again from the
     /// change log at launch, by this build: a build that composes it
