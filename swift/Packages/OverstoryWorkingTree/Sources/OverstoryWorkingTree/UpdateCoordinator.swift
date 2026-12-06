@@ -812,7 +812,9 @@ public actor UpdateCoordinator {
     /// (a restamped batch, 2026-12-05). It accepted nothing, so the request
     /// may be composed again.
     static let miscomposedRefusals = ["Frame does not reproduce its result", "Operations do not reproduce the complete candidate",
-                                      "Basis object does not match path"]
+                                      "Basis object does not match path",
+                                      // An older host's limit on updates merged in one request (2026-12-06).
+                                      "Too big: expected array to have <=64 items"]
 
     /// A request the host refused as miscomposed is composed again from the
     /// change log at launch, by this build: a build that composes it
