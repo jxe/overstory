@@ -200,7 +200,7 @@ const rulesSchema = z.object({ id: token, revision: z.number().int().positive(),
 const askedSchema = z
   .object({
     base: hash.optional(),
-    prefix: z.array(candidate).max(64).optional(),
+    prefix: z.array(candidate).max(1024).optional(),
     candidate: hash.optional(),
     alternatives: z.array(binding).max(1024).optional(),
     rules: rulesSchema,
@@ -227,7 +227,7 @@ const mergeQuestionSchema = z
     validate: z.literal(true).optional(),
     base: hash,
     head: hash,
-    prefix: z.array(candidate).max(64).optional(),
+    prefix: z.array(candidate).max(1024).optional(),
     candidate,
     rules: rulesSchema,
   })

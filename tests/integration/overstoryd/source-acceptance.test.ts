@@ -64,7 +64,7 @@ afterEach(async () => {
   noteName = "note.txt";
   try { await expectReplayableHistory(dir, tree); }
   finally { await stop(); await rm(dir, { recursive: true, force: true }); }
-});
+}, 60_000);
 async function edit(text: string, basis = root, range: [number, number] = [0, 3]): Promise<CandidateUpdate> {
   return editAt(`/${noteName}`, text, basis, range);
 }
@@ -733,6 +733,28 @@ test("queued edits made at different times publish as one update under the last 
   coordinator.close();
   await running.overstoryd.verifyIntegrity();
 });
+
+test("a request of more than 64 updates merged onto a moved head is accepted whole", async () => {
+  // 2026-12-06: Story sent 74 updates queued behind a held change; each merged
+  // onto the moved head, so each carried all earlier ones as its prefix, and
+  // the 65th was refused ("Too big: expected array to have <=64 items").
+  await installNestedPeers();
+  const peer = await editAt("/nested/right/note.txt", "PEER");
+  await client.submitUpdates(tree, { base, updates: [peer] });
+  const updates: CandidateUpdate[] = [];
+  let basis = root;
+  for (let i = 0; i < 70; i++) {
+    const update = await editAt("/nested/left/note.txt", String(i % 10), basis, [i % 3, i % 3 + 1]);
+    updates.push(update); basis = update.candidate;
+  }
+  const response = await client.submitUpdates(tree, { base, updates });
+  expect(response.results).toHaveLength(70);
+  expect(response.results.every(result => result.outcome !== "unchanged")).toBe(true);
+  const head = await client.descriptor(tree);
+  expect(head.tree.conflicted).toBe(false);
+  expect(await readSource(await client.snapshot(tree, head.tree.root), "/nested/right/note.txt")).toBe("PEER\r\n");
+  await running.overstoryd.verifyIntegrity();
+}, 120_000);
 
 async function nestedConflict() {
   await installNestedPeers();
