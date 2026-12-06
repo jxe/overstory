@@ -76,6 +76,50 @@ struct RestampTests {
         #expect(continued.update.candidate == (try graph(left: "Thr\r\n", right: "Two\r\n", leftTimes: (0, lateMs), rightTimes: (0, lateMs))).root)
     }
 
+    @Test("A later frame's basis reference to a directory names the restamped directory")
+    func directoryBasisRestamped() throws {
+        // Story 2026-12-05: "- " typed, then a page made and linked 0.2 s later;
+        // the page's addEntry named "/" under the first edit's time, and the
+        // host refused the batch ("Basis object does not match path").
+        let start = try graph(left: "Old\r\n", right: "Old\r\n")
+        let first = try edit(start, basis: .accepted(.init(root: start.root, update: "up_1")), side: "left", from: "Old\r\n", to: "One", at: early)
+        let lateMs = try #require(ProtocolEntryTime.milliseconds(late))
+        // A new page under /nested, made at `late` from the first edit's tree.
+        var objects = Dictionary(first.candidate.objects.map { ($0.hash, $0.bytes) }, uniquingKeysWith: { a, _ in a })
+        func entries(_ hash: String) throws -> [ProtocolDirectoryEntry] {
+            guard case let .directory(entries, _) = try ProtocolObjectCodec.decode(try #require(objects[hash]), kind: .directory) else { throw ProtocolValidationError.invalidValue("dir") }
+            return entries
+        }
+        func put(_ entries: [ProtocolDirectoryEntry]) throws -> String {
+            let bytes = try ProtocolObjectCodec.encode(.directory(entries.sorted { Array($0.name.utf8).lexicographicallyPrecedes(Array($1.name.utf8)) }, collection: nil))
+            let hash = ProtocolObjectCodec.hash(bytes); objects[hash] = bytes; return hash
+        }
+        let page = Data("New\r\n".utf8), pageHash = ProtocolObjectCodec.hash(page)
+        objects[pageHash] = page
+        let nestedBefore = try #require(try entries(first.candidate.root).first { $0.name == "nested" }?.directory)
+        let nested = try put(try entries(nestedBefore) + [.init(name: "new.md", file: pageHash, created: lateMs, modified: lateMs)])
+        let root = try put([.init(name: "nested", directory: nested)])
+        let candidate = try ProtocolGraph.reachable(from: root, in: objects)
+        let second = try LocalChange(tree: tree, basis: .authored(change: first.change), graph: first.candidate, candidate: candidate,
+            creation: .init(document: .init(tree: TreeID(rawValue: tree), path: "/nested/new"), removals: ["/nested/new.md"]), at: late)
+
+        let group = try #require(try LocalChange.publication([first, second], previous: []))
+        var held: [String: Data] = [:]
+        for record in [first, second] { for object in record.graph.objects + record.candidate.objects { held[object.hash] = object.bytes } }
+        let restamped = try #require(try LocalChange.restamped(group.update, from: start.root, held: held))
+        let trace = try #require(restamped.update.trace)
+        #expect(trace.count == 2)
+        // The second frame's before is the restamped first tree; its /nested is what the reference names.
+        let all = held.merging(restamped.generated) { a, _ in a }
+        objects = all
+        let restampedNested = try #require(try entries(trace[1].before).first { $0.name == "nested" }?.directory)
+        #expect(restampedNested != nestedBefore)
+        let parent = try #require(trace[1].operations.first { $0.kind == "addEntry" }?.wireFields["destination"])
+        #expect(parent == .object(["name": .string("new.md"), "parent": .object(["path": .string("/nested"), "object": .string(restampedNested)])]))
+        // The first frame's references are left as they were.
+        #expect(trace[0].operations == group.update.trace?[0].operations)
+    }
+
     @Test("An earlier frame is restamped even when the last tree already has the last time")
     func earlierFrameRestamped() throws {
         let start = try graph(left: "Old\r\n", right: "Old\r\n")

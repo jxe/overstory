@@ -434,7 +434,7 @@ export async function restampUpdate(update: LocalUpdate, basis: string, load: (h
   if (!update.trace?.length) return;
   let derived: Awaited<ReturnType<typeof deriveTrace>>;
   try {
-    derived = await deriveTrace(basis as ObjectHash, update.trace.map(frame => ({ operations: frame.operations })), load as (hash: ObjectHash) => Promise<Uint8Array>, entryTimeOf(update.at));
+    derived = await deriveTrace(basis as ObjectHash, update.trace.map(frame => ({ operations: frame.operations, ...(frame.before ? { written: frame.before as ObjectHash } : {}) })), load as (hash: ObjectHash) => Promise<Uint8Array>, entryTimeOf(update.at));
   } catch {
     // Unsupported here (UnsupportedDerivation) or not reproducible: sent as it is.
     return;

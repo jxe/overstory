@@ -515,12 +515,37 @@ extension LocalChange {
             if held[hash] == nil { generated[hash] = bytes }
             return hash
         }
+        /// The directory at `path` under the directory `root`, if there is one.
+        func directory(at path: String, under root: String) throws -> String? {
+            var hash = root
+            for part in path.split(separator: "/", omittingEmptySubsequences: true) {
+                guard let next = try directory(hash).0.first(where: { $0.name == part })?.directory else { return nil }
+                hash = next
+            }
+            return hash
+        }
         var frames: [ProtocolTraceFrame] = []
         var root = start
         do {
             for frame in trace {
                 let after = try replay(before: frame.before, after: frame.after, restamped: root)
-                frames.append(ProtocolTraceFrame(before: root, after: after, operations: frame.operations))
+                // A basis reference to a directory names it in the frame's
+                // `before`; the restamped `before` holds it under other times,
+                // so it names that one instead (a file or page carries no times).
+                var operations = frame.operations
+                if frame.before != root {
+                    var failure: Error?
+                    operations = operations.map { operation in
+                        operation.rewritingBasisObjects { path, object in
+                            do {
+                                guard try directory(at: path, under: frame.before) == object else { return nil }
+                                return try directory(at: path, under: root)
+                            } catch { failure = error; return nil }
+                        }
+                    }
+                    if let failure { throw failure }
+                }
+                frames.append(ProtocolTraceFrame(before: root, after: after, operations: operations))
                 root = after
             }
         } catch is Missing { return nil }

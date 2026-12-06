@@ -81,6 +81,23 @@ public struct ProtocolSourceOperation: Codable, Sendable, Equatable {
     /// This operation as it travels.
     public var wireFields: [String: ProtocolSemanticValue] { Self.mapReferences(fields, Self.wireReference) }
 
+    /// This operation with each basis reference's object passed through
+    /// `rewrite(path, object)`; nil keeps it. Used when the tree a reference
+    /// names is rebuilt under another hash (a restamped batch).
+    public func rewritingBasisObjects(_ rewrite: (_ path: String, _ object: String) -> String?) -> ProtocolSourceOperation {
+        var changed = false
+        let out = Self.mapReferences(fields) { value in
+            guard var reference = value.fields, var material = reference["material"]?.fields, material["kind"]?.text == "basis",
+                  let path = material["path"]?.text, let object = material["object"]?.text,
+                  let replacement = rewrite(path, object), replacement != object else { return value }
+            material["object"] = .string(replacement)
+            reference["material"] = .object(material)
+            changed = true
+            return .object(reference)
+        }
+        return changed ? ProtocolSourceOperation(unchecked: out) : self
+    }
+    private init(unchecked fields: [String: ProtocolSemanticValue]) { self.fields = fields }
     /// A reference in its wire form; anything else as it is.
     static func wireReference(_ value: ProtocolSemanticValue) -> ProtocolSemanticValue {
         guard var reference = value.fields, let material = reference.removeValue(forKey: "material")?.fields else { return value }
