@@ -808,6 +808,9 @@ export async function serveHost(options: {
           if (request.method !== "POST") return methodNotAllowed();
           const reference = hostedReference(updates[1]!);
           const treeID = reference.id;
+          // A long queued chain merged onto a moved head can take longer than
+          // the idle timeout to evaluate (2026-12-06: 74 updates, ~30 s live).
+          server.timeout(request, 0);
           const timer = new PhaseTimer();
           const countersBefore = overstoryd.objectCounters();
           return await withPhaseTimer(timer, async () => {
