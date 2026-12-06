@@ -258,7 +258,43 @@ export async function checkPlainTrace(
 export interface DerivableSourceFrame {
   before?: ObjectHash;
   after?: ObjectHash;
+  /** The tree the frame's basis references were written against, when the
+   * frame is replayed on another one (a restamped batch): a reference to a
+   * directory of it names the directory at the same path in the replayed
+   * `before` instead, since only directories carry entry times. */
+  written?: ObjectHash;
   operations: readonly AuthoredOperation[];
+}
+
+/** The directory at `path` under the directory `root`, if there is one. */
+async function directoryAt(root: ObjectHash, path: string, read: (hash: ObjectHash) => Promise<Uint8Array>): Promise<ObjectHash | undefined> {
+  let hash = root;
+  for (const part of path.split("/").filter(Boolean)) {
+    const next = decodeProtocolDirectory(await read(hash)).entries.find((e) => e.name === part)?.directory;
+    if (!next) return undefined;
+    hash = next as ObjectHash;
+  }
+  return hash;
+}
+
+/** `operations` with each basis reference to a directory of `written` aimed at
+ * the directory at its path in `root`. */
+async function rewriteDirectoryReferences(operations: readonly AuthoredOperation[], written: ObjectHash, root: ObjectHash,
+  read: (hash: ObjectHash) => Promise<Uint8Array>): Promise<AuthoredOperation[]> {
+  const rewrite = async (value: unknown): Promise<unknown> => {
+    if (Array.isArray(value)) return Promise.all(value.map(rewrite));
+    if (!value || typeof value !== "object") return value;
+    const record = value as Record<string, unknown>, material = record.material as { kind?: string; path?: string; object?: string } | undefined;
+    if (material?.kind === "basis" && typeof material.path === "string" && typeof material.object === "string") {
+      if (await directoryAt(written, material.path, read) !== material.object) return value;
+      const now = await directoryAt(root, material.path, read);
+      return now && now !== material.object ? { ...record, material: { ...material, object: now } } : value;
+    }
+    const out: Record<string, unknown> = {};
+    for (const [key, child] of Object.entries(record)) out[key] = await rewrite(child);
+    return out;
+  };
+  return Promise.all(operations.map(async (operation) => await rewrite(operation) as AuthoredOperation));
 }
 
 /** Why an authority cannot derive a trace's omitted roots: an operation its
@@ -285,16 +321,18 @@ export async function deriveTrace(
   let root = basis;
   for (const frame of frames) {
     if (frame.before !== undefined && frame.before !== root) invalid("frame does not follow its basis");
+    const operations = frame.written !== undefined && frame.written !== root
+      ? await rewriteDirectoryReferences(frame.operations, frame.written, root, read) : frame.operations;
     let after: Awaited<ReturnType<typeof executePlainFrame>>;
     try {
-      after = await executePlainFrame(root, frame.operations, read, at, rows, { keys, touched, generated });
+      after = await executePlainFrame(root, operations, read, at, rows, { keys, touched, generated });
     } catch (error) {
       if (error instanceof UnsupportedSourceEdit) throw new UnsupportedDerivation(error.message);
       throw error;
     }
     if (typeof after !== "string") throw new UnsupportedDerivation(`Cannot derive a frame with ${after.reason}`);
     if (frame.after !== undefined && frame.after !== after) invalid("operations do not reproduce the frame");
-    stated.push({ before: root, after, operations: frame.operations });
+    stated.push({ before: root, after, operations });
     root = after;
   }
   return { frames: stated, root, generated };

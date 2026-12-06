@@ -69,3 +69,28 @@ test("deriving a trace fills in the roots a stating client would have stated, an
   const moveEntry = { key: "move", kind: "moveEntry", source: { material: { kind: "basis", path: "/top.md", object: note } }, destination: { parent: { material: { kind: "basis", path: "/", object: root } }, name: "moved.md" } } as SourceOperation;
   await expect(deriveTrace(root, [{ operations: [moveEntry] }], load, TEST_AT)).rejects.toBeInstanceOf(UnsupportedDerivation);
 });
+
+test("a frame replayed at a later time names the directories of its replayed basis", async () => {
+  // Story 2026-12-05: a batch restamped to its last edit's time kept a later
+  // frame's reference to a directory as the first edit's time made it, and the
+  // host refused it ("Basis object does not match path").
+  const [early, late] = [Date.parse("2026-12-05T19:43:53.533Z"), Date.parse("2026-12-05T19:43:53.762Z")];
+  const first = { operations: [edit("/docs/a.md", note, [0, 5], "HELLO")] };
+  // The first edit as it was made, at its own time: the tree the second was written against.
+  const written = (await deriveTrace(root, [first], load, early)).root;
+  for (const [hash, bytes] of (await deriveTrace(root, [first], load, early)).generated) objects.set(hash, bytes);
+  const { decodeProtocolDirectory } = await import("@ovst/protocol");
+  const writtenDocs = decodeProtocolDirectory(objects.get(written)!).entries.find((e) => e.name === "docs")!.directory!;
+  const added = text("new");
+  const second = { operations: [{ key: "add", kind: "addEntry", destination: { parent: { material: { kind: "basis", path: "/docs", object: writtenDocs } }, name: "b.md" }, value: { file: added } } as SourceOperation] };
+  // Replayed at the batch's time, the reference no longer matches...
+  await expect(deriveTrace(root, [first, second], load, late)).rejects.toThrow(/basis object does not match path/);
+  // ...unless the frame says what it was written against.
+  const derived = await deriveTrace(root, [first, { ...second, written }], load, late);
+  const docs = (hash: string) => decodeProtocolDirectory(objects.get(hash) ?? derived.generated.get(hash as never)!).entries.find((e) => e.name === "docs")!.directory!;
+  const middleDocs = docs(derived.frames[0]!.after);
+  expect(middleDocs).not.toBe(writtenDocs);
+  expect((derived.frames[1]!.operations[0] as { destination: { parent: { material: { object: string } } } }).destination.parent.material.object).toBe(middleDocs);
+  // The first frame is untouched, and a reference to a file never changes.
+  expect(derived.frames[0]!.operations).toEqual(first.operations);
+});
