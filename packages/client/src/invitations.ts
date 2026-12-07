@@ -7,6 +7,7 @@ import {
   HANDLE,
   inviteCodeDigest,
   parseMarkdown,
+  type LogicalPath,
   type ProtocolClient,
 } from "@ovst/protocol";
 import { editTreeFile } from "./tree-file.ts";
@@ -27,6 +28,18 @@ export interface Invitation {
   account: string;
   /** The join link. It holds the code, so it is shown once and never stored. */
   link: string;
+}
+
+/**
+ * The workspace an invitation is for: `tree`, the path the link names
+ * (locators, Invitation links), and `group`, the path of the group profile on
+ * the same host that shares it, which gets the same pending entry so the
+ * claim makes the person a member (accounts, Claiming an account). `group`
+ * defaults to `tree`, for a workspace that is its group's own tree.
+ */
+export interface InvitationWorkspace {
+  tree: LogicalPath;
+  group?: LogicalPath;
 }
 
 export interface PendingInvitation {
@@ -242,15 +255,48 @@ export function withoutInvitation(source: string, handle: string): string {
 
 const INDEX = "_index.md";
 
-/** Reserve `handle` in the caller's community and return its join link. */
-export async function createInvitation(client: ProtocolClient, handle: string): Promise<Invitation> {
+/** The tree of the group profile at `path` on the caller's host, for its invitation entry. */
+async function workspaceGroup(client: ProtocolClient, workspace: InvitationWorkspace, community: string): Promise<string> {
+  const path = workspace.group ?? workspace.tree;
+  let resolved;
+  try { resolved = await client.resolve(path); } catch { throw new InvitationError(`${path} can't be read here; name a group on this host that you administer`); }
+  const tree = resolved.ref.tree;
+  if (resolved.ref.path !== "/" || tree === community) {
+    throw new InvitationError(`${path} is not a group's own tree; name the group that shares ${workspace.tree}`);
+  }
+  const head = (await client.descriptor(tree)).tree;
+  const snapshot = await client.snapshot(tree, head.root);
+  const root = decodeProtocolDirectory(snapshot.objects.get(head.root)!);
+  const index = root.type === "directory" ? root.entries.find((entry) => entry.name === INDEX) : undefined;
+  const source = index ? new TextDecoder().decode(await loadProtocolContent(index, async (hash) => snapshot.objects.get(hash)!)) : "";
+  if (parseMarkdown(source).frontmatter.type !== "group") {
+    throw new InvitationError(`${path} is not a group; name the group that shares ${workspace.tree}`);
+  }
+  return tree;
+}
+
+/**
+ * Reserve `handle` in the caller's community and return its join link. With
+ * a workspace, the same invitation also stands in its group, and the link
+ * names the workspace's tree.
+ */
+export async function createInvitation(client: ProtocolClient, handle: string, workspace?: InvitationWorkspace): Promise<Invitation> {
   checkHandle(handle);
   const { tree, origin } = await community(client);
+  const group = workspace ? await workspaceGroup(client, workspace, tree) : null;
   const code = generateInviteCode();
   const digest = inviteCodeDigest(code);
   await editTreeFile(client, tree, INDEX, (source) => withInvitation(source, handle, digest));
+  if (group) {
+    try {
+      await editTreeFile(client, group, INDEX, (source) => withInvitation(source, handle, digest));
+    } catch (error) {
+      await editTreeFile(client, tree, INDEX, (source) => withoutInvitation(source, handle)).catch(() => {});
+      throw error;
+    }
+  }
   const account = `${origin}/~${handle}`;
-  return { handle, account, link: buildInviteLocator(account, code) };
+  return { handle, account, link: buildInviteLocator(account, code, workspace?.tree) };
 }
 
 /** The community's pending invitations, by handle. */
@@ -270,20 +316,24 @@ export async function pendingInvitations(client: ProtocolClient): Promise<Pendin
   });
 }
 
-/** Give `handle`'s pending invitation a new code: the old link stops working. */
-export async function renewInvitation(client: ProtocolClient, handle: string): Promise<Invitation> {
+/** Give `handle`'s pending invitation a new code: the old link stops working. A workspace's group gets the new code too. */
+export async function renewInvitation(client: ProtocolClient, handle: string, workspace?: InvitationWorkspace): Promise<Invitation> {
   checkHandle(handle);
   const { tree, origin } = await community(client);
+  const group = workspace ? await workspaceGroup(client, workspace, tree) : null;
   const code = generateInviteCode();
   const digest = inviteCodeDigest(code);
   await editTreeFile(client, tree, INDEX, (source) => withRenewedInvitation(source, handle, digest));
+  if (group) await editTreeFile(client, group, INDEX, (source) => withRenewedInvitation(source, handle, digest));
   const account = `${origin}/~${handle}`;
-  return { handle, account, link: buildInviteLocator(account, code) };
+  return { handle, account, link: buildInviteLocator(account, code, workspace?.tree) };
 }
 
-/** Withdraw `handle`'s pending invitation. */
-export async function cancelInvitation(client: ProtocolClient, handle: string): Promise<void> {
+/** Withdraw `handle`'s pending invitation, from a workspace's group too. */
+export async function cancelInvitation(client: ProtocolClient, handle: string, workspace?: InvitationWorkspace): Promise<void> {
   checkHandle(handle);
   const { tree } = await community(client);
+  const group = workspace ? await workspaceGroup(client, workspace, tree) : null;
   await editTreeFile(client, tree, INDEX, (source) => withoutInvitation(source, handle));
+  if (group) await editTreeFile(client, group, INDEX, (source) => withoutInvitation(source, handle));
 }

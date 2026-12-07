@@ -13,6 +13,7 @@ struct StoryMacLaunchView: View {
     @State private var ready: Bool
     @State private var joinAccount: String?
     @State private var joinCode: String?
+    @State private var joinTree: String?
     @State private var showingJoin = false
 
     init(workspace: StoryWorkspaceState, windowRequest: UUID? = nil) {
@@ -31,7 +32,7 @@ struct StoryMacLaunchView: View {
             if ready {
                 StoryRootView(workspace: workspace, windowRequest: windowRequest)
             } else {
-                StoryMacOnboarding(workspace: workspace, resumeExisting: true, initialCommunity: joinAccount, initialCode: joinCode) { ready = true }
+                StoryMacOnboarding(workspace: workspace, resumeExisting: true, initialCommunity: joinAccount, initialCode: joinCode, initialTree: joinTree) { ready = true }
             }
         }
         // Story keeps one window: a link opened while it is up goes to that
@@ -39,11 +40,12 @@ struct StoryMacLaunchView: View {
         .handlesExternalEvents(preferring: ["*"], allowing: ["*"])
         .onOpenURL { url in
             switch StoryIncomingLocator(url) {
-            case let .join(account, code):
+            case let .join(account, code, tree):
                 joinAccount = account
                 joinCode = code
+                joinTree = tree
                 guard ready else { return }
-                Task { await acceptInvitation(account: account, code: code) }
+                Task { await acceptInvitation(account: account, code: code, tree: tree) }
             case let .open(locator):
                 // Before onboarding completes there is no workspace window to open it in.
                 guard ready else { return }
@@ -56,14 +58,15 @@ struct StoryMacLaunchView: View {
             }
         }
         .sheet(isPresented: $showingJoin) {
-            StoryMacOnboarding(workspace: workspace, addingAccount: true, initialCommunity: joinAccount, initialCode: joinCode) { showingJoin = false }
+            StoryMacOnboarding(workspace: workspace, addingAccount: true, initialCommunity: joinAccount, initialCode: joinCode, initialTree: joinTree) { showingJoin = false }
         }
     }
 
     /// An invite link opened once Story is set up joins that community with
     /// this Mac's profile, as a placement (accounts §1.4); Story keeps one
-    /// identity. With no account yet, the link starts setup as before.
-    private func acceptInvitation(account: String, code: String) async {
+    /// identity. With no account yet, the link starts setup as before. A link
+    /// to a workspace places and opens it (Sharing 005).
+    private func acceptInvitation(account: String, code: String, tree: String?) async {
         do {
             guard let home = try await workspace.accountService.accounts().first,
                   workspace.accountService.capabilities.contains(.connectPlacement),
@@ -73,16 +76,22 @@ struct StoryMacLaunchView: View {
             }
             try await workspace.ensureStorySync()
             try await workspace.accountService.connectPlacement(configurationTree: home.configurationTree, host: link)
-            // Show the new place: the invited address, now this profile's there.
-            try await workspace.openRemoteLocator(account)
+            if let tree, let origin = StoryMacOnboarding.origin(of: account) {
+                try await workspace.openJoinedWorkspace(origin: origin, path: tree)
+            } else {
+                // Show the new place: the invited address, now this profile's there.
+                try await workspace.openRemoteLocator(account)
+            }
         } catch {
             workspace.errorMessage = error.localizedDescription
         }
     }
 }
 
-/// Setting up Story on a Mac: join a host by invitation link, then a short
-/// list of first steps. The data home owns the Mac's identity and claims,
+/// Setting up Story on a Mac: join a host by invitation link, then straight
+/// into the workspace it names, or one the person picks (Sharing 005). A
+/// photo, a backup and their own synced trees come later, from the Finish
+/// setting up card in the sidebar. The data home owns the Mac's identity and claims,
 /// through the workspace's `accountService`; the view holds presentation and
 /// the Mac's file panels.
 struct StoryMacOnboarding: View {
@@ -91,6 +100,7 @@ struct StoryMacOnboarding: View {
     var addingAccount = false
     var initialCommunity: String?
     var initialCode: String?
+    var initialTree: String?
     let complete: () -> Void
     @State private var state: HostAccountState?
     @State private var connected = false
@@ -98,7 +108,7 @@ struct StoryMacOnboarding: View {
     @State private var message: String?
     @State private var link = ""
     /// An invitation pasted into the link field; an account URL alone has no code.
-    @State private var pasted: (account: String, code: String?)?
+    @State private var pasted: (account: String, code: String?, tree: String?)?
     @State private var displayName = ""
     @State private var pairingCode = ""
     @State private var returning = false
@@ -108,16 +118,23 @@ struct StoryMacOnboarding: View {
     // After the join.
     @State private var joinedAccount: HostAccount?
     @State private var joinedURL: String?
-    @State private var photo: NSImage?
-    @State private var backedUp = false
-    @State private var folder: (name: String, canonical: String)?
     @State private var treeChoices: [ProtocolTreeDescriptor] = []
-    @State private var syncedTrees: Set<String> = []
 
     /// The account and code of the invitation this form was opened with, or was given by paste.
-    private var invited: (account: String, code: String?)? {
-        if let initialCommunity, let initialCode { return (initialCommunity, initialCode) }
+    private var invited: (account: String, code: String?, tree: String?)? {
+        if let initialCommunity, let initialCode { return (initialCommunity, initialCode, initialTree) }
         return pasted
+    }
+
+    /// The scheme, host and port of an account URL.
+    static func origin(of account: String) -> URL? {
+        guard let url = URL(string: account), let scheme = url.scheme, let host = url.host() else { return nil }
+        return URL(string: "\(scheme)://\(host)\(url.port.map { ":\($0)" } ?? "")")
+    }
+
+    /// What a person calls the workspace at `path`: its last name, without `~`.
+    static func workspaceName(_ path: String) -> String {
+        StoryWorkspaceState.workspaceFolderName(path)
     }
 
     /// Where a person with no invitation learns to start their own community:
@@ -147,7 +164,7 @@ struct StoryMacOnboarding: View {
                 header
                 if let state {
                     if let joinedURL, let joined = Self.place(joinedURL) {
-                        firstSteps(host: joined.host, handle: joined.handle)
+                        workspaceChoice(host: joined.host, handle: joined.handle, account: joinedURL)
                     } else if let pending = state.pendingClaim {
                         pendingCard(pending)
                     } else if let invited, let invitation = Self.place(invited.account) {
@@ -195,11 +212,11 @@ struct StoryMacOnboarding: View {
         .onChange(of: link) { _, value in
             let text = value.trimmingCharacters(in: .whitespacesAndNewlines)
             // A code is 22 characters; a shorter one is a link still being typed.
-            if case let .join(account, code)? = StoryIncomingLocator.pastedJoinLink(text), code.count == 22 {
-                pasted = (account, code)
+            if case let .join(account, code, tree)? = StoryIncomingLocator.pastedJoinLink(text), code.count == 22 {
+                pasted = (account, code, tree)
             } else if state?.identity != nil, Self.place(text) != nil, text.hasPrefix("http"), !text.contains("#") {
                 // An account reserved for the identity already on this Mac needs no code.
-                pasted = (text, nil)
+                pasted = (text, nil, nil)
             }
         }
         .sheet(isPresented: $returning) { returningSheet }
@@ -258,6 +275,8 @@ struct StoryMacOnboarding: View {
         Group {
             if founding {
                 Text("Your community on **\(host)** is ready. You’ll be **~\(handle)**, its administrator.")
+            } else if let tree = invited?.tree {
+                Text("You’ve been invited to **\(Self.workspaceName(tree))** on **\(host)**. You’ll be **~\(handle)** there.")
             } else {
                 Text("You’ve been invited to **\(host)** as **~\(handle)**.")
             }
@@ -267,7 +286,7 @@ struct StoryMacOnboarding: View {
             if let identity = state.identity {
                 if identity.keyAvailable {
                     Text("You’ll join with the identity already on this Mac.").foregroundStyle(.secondary)
-                    joinButton(host, enabled: true)
+                    joinButton(invited?.tree.map(Self.workspaceName) ?? host, enabled: true)
                 } else {
                     Text("The identity on this Mac has lost its key. Recover it from its backup to join.")
                     Button("Recover Identity…") { recover() }
@@ -279,7 +298,7 @@ struct StoryMacOnboarding: View {
                     .textFieldStyle(.roundedBorder)
                     .controlSize(.large)
                     .onSubmit { if !displayName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { join() } }
-                joinButton(host, enabled: !displayName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                joinButton(invited?.tree.map(Self.workspaceName) ?? host, enabled: !displayName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
             }
         }
         if pasted != nil {
@@ -287,8 +306,8 @@ struct StoryMacOnboarding: View {
         }
     }
 
-    private func joinButton(_ host: String, enabled: Bool) -> some View {
-        Button { join() } label: { Text("Join \(host)").frame(maxWidth: .infinity) }
+    private func joinButton(_ place: String, enabled: Bool) -> some View {
+        Button { join() } label: { Text("Join \(place)").frame(maxWidth: .infinity) }
             .buttonStyle(.borderedProminent)
             .controlSize(.large)
             .disabled(!enabled)
@@ -355,6 +374,7 @@ struct StoryMacOnboarding: View {
     private func join(resuming pendingAccount: String? = nil) {
         guard let account = pendingAccount ?? invited?.account else { return }
         let code = pendingAccount == nil ? invited?.code : nil
+        let tree = pendingAccount == nil ? invited?.tree : nil
         let name = displayName.trimmingCharacters(in: .whitespacesAndNewlines)
         let hadIdentity = state?.identity != nil
         let known = Set(state?.accounts.filter(\.credentialAvailable).map(\.configurationTree) ?? [])
@@ -362,6 +382,14 @@ struct StoryMacOnboarding: View {
             if !hadIdentity { try await service.createIdentity() }
             try await service.claimAccount(account, deviceLabel: Self.deviceLabel, inviteCode: code, displayName: name.isEmpty ? nil : name)
             try await reload()
+            // The photo, backup and own trees are asked for later, in the sidebar.
+            StoryFinishSetup.begin()
+            if let tree, let origin = Self.origin(of: account) {
+                await workspace.restoreLocalWorkspaceIfAvailable()
+                try await workspace.openJoinedWorkspace(origin: origin, path: tree)
+                complete()
+                return
+            }
             joinedURL = account
             if let joined = self.state?.accounts.first(where: { !known.contains($0.configurationTree) && $0.credentialAvailable }) {
                 joinedAccount = joined
@@ -370,152 +398,70 @@ struct StoryMacOnboarding: View {
         }
     }
 
-    // MARK: First steps
+    // MARK: Choosing a workspace
 
+    /// After joining by a link that names no workspace: the trees the person
+    /// can now read on the host, to open one; or straight in to their page there.
     @ViewBuilder
-    private func firstSteps(host: String, handle: String) -> some View {
-        Text("You joined **\(host)** as **~\(handle)**. Three quick things before you start.")
-            .multilineTextAlignment(.center)
-        card {
-            step(photo != nil, "Add a photo", "So people on \(host) recognize you.") {
-                if let photo {
-                    Image(nsImage: photo).resizable().scaledToFill().frame(width: 28, height: 28).clipShape(Circle())
-                }
-                Button(photo == nil ? "Choose Photo…" : "Change…") { choosePhoto() }
-            }
-            Divider()
-            step(backedUp, "Back up your identity", "Your identity is a key kept on this Mac. The backup file is the only way to get it back.") {
-                Button(backedUp ? "Back Up Again…" : "Back Up…") { backup() }
-            }
-            Divider()
-            step(folder != nil, folder.map { "Syncing \($0.name)" } ?? "Choose a folder to sync",
-                 "Its pages are kept on \(host) and on this Mac, private until you share them. A new, empty folder for your notes is fine.") {
-                if folder == nil { Button("Choose Folder…") { chooseFolder() } }
-            }
-        }
+    private func workspaceChoice(host: String, handle: String, account: String) -> some View {
         let shared = treeChoices.filter(isShared)
+        Text(shared.isEmpty
+             ? "You joined **\(host)** as **~\(handle)**."
+             : "You joined **\(host)** as **~\(handle)**. Open a workspace to start.")
+            .multilineTextAlignment(.center)
         if !shared.isEmpty {
-            Text("Also on \(host), if you’d like a copy on this Mac")
-                .font(.callout).foregroundStyle(.secondary)
             card {
-                ForEach(shared, id: \.id) { tree in
-                    step(syncedTrees.contains(tree.id), Self.treeName(tree), tree.canonicalPath ?? "") {
-                        if !syncedTrees.contains(tree.id) { Button("Sync to Documents") { syncExisting(tree) } }
+                ForEach(Array(shared.enumerated()), id: \.element.id) { index, tree in
+                    if index > 0 { Divider() }
+                    HStack(spacing: 12) {
+                        Image(systemName: "folder").font(.title2).foregroundStyle(.secondary)
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(Self.treeName(tree)).fontWeight(.medium)
+                            Text(tree.canonicalPath ?? "").font(.caption).foregroundStyle(.secondary)
+                        }
+                        Spacer(minLength: 12)
+                        Button("Open") { openWorkspace(tree, account: account) }
                     }
                 }
             }
         }
-        Button { finish() } label: { Text(addingAccount ? "Done" : "Start Using Story").frame(maxWidth: .infinity) }
-            .buttonStyle(.borderedProminent)
+        Button { openAccount(account) } label: { Text(shared.isEmpty ? "Start Using Story" : "Not Now").frame(maxWidth: .infinity) }
+            .buttonStyle(shared.isEmpty ? .borderedProminent : .bordered)
             .controlSize(.large)
-            .disabled(photo == nil || !backedUp || folder == nil)
     }
 
-    private func step(_ done: Bool, _ title: String, _ detail: String, @ViewBuilder action: () -> some View) -> some View {
-        HStack(spacing: 12) {
-            Image(systemName: done ? "checkmark.circle.fill" : "circle")
-                .font(.title2)
-                .foregroundStyle(done ? Color.green : Color.secondary)
-            VStack(alignment: .leading, spacing: 2) {
-                Text(title).fontWeight(.medium)
-                if !detail.isEmpty {
-                    Text(detail).font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
-                }
-            }
-            Spacer(minLength: 12)
-            action()
-        }
-    }
-
-    /// A tree worth offering to sync: not the host's home, nobody's profile, and not the folder just added.
+    /// A tree worth offering: not the host's home and no person's profile. A
+    /// group's own tree, `/~crew`, is a workspace.
     private func isShared(_ tree: ProtocolTreeDescriptor) -> Bool {
         guard let path = tree.canonicalPath, path != "/" else { return false }
         let segments = path.split(separator: "/")
-        if segments.count == 1, segments[0].hasPrefix("~") { return false }
-        if let folder, folder.canonical.hasSuffix(path) { return false }
+        if segments.count == 1, segments[0].hasPrefix("~"), !groupHandles.contains(String(segments[0].dropFirst())) { return false }
         return true
+    }
+
+    /// The handles of the groups Story knows, whose own trees are workspaces.
+    private var groupHandles: Set<String> {
+        Set(workspace.directory.filter { $0.entry.kind == "group" }.compactMap(\.entry.handle))
     }
 
     /// What a person calls a tree: the last name in its address.
     static func treeName(_ tree: ProtocolTreeDescriptor) -> String {
-        tree.canonicalPath?.split(separator: "/").last.map(String.init) ?? tree.id
+        tree.canonicalPath.map(workspaceName) ?? tree.id
     }
 
-    /// Put a photo in the profile folder and name it in the profile page; Story Sync publishes both.
-    private func choosePhoto() {
-        let panel = NSOpenPanel()
-        panel.allowedContentTypes = [.image]
-        panel.allowsMultipleSelection = false
-        guard panel.runModal() == .OK, let url = panel.url else { return }
-        run { service in
-            guard let profileFolder = try await service.profileFolder() else {
-                throw ProtocolValidationError.invalidValue("This Mac keeps no profile folder to put a photo in")
-            }
-            let asset = try StoryProfilePhotoImport.load(from: url)
-            let index = profileFolder.appending(path: "_index.md")
-            let source = try String(contentsOf: index, encoding: .utf8)
-            let profile = StoryProfileDocument.parse(source)
-            let updated = try StoryProfileDocument.updatingPerson(
-                source, displayName: profile?.displayName ?? "", description: profile?.description ?? "", avatarPath: asset.name
-            )
-            try asset.bytes.write(to: profileFolder.appending(path: asset.name), options: .atomic)
-            try updated.write(to: index, atomically: true, encoding: .utf8)
-            photo = NSImage(data: asset.bytes)
-        }
-    }
-
-    /// Make a folder from this Mac a private tree under the joined account, named after the folder.
-    private func chooseFolder() {
-        let panel = NSOpenPanel()
-        panel.canChooseDirectories = true
-        panel.canChooseFiles = false
-        panel.canCreateDirectories = true
-        panel.allowsMultipleSelection = false
-        panel.message = "Choose a folder to keep in sync, or make a new one. Everything in it is sent to the host."
-        guard panel.runModal() == .OK, let url = panel.url, let joinedAccount, let origin = joinedAccount.origin else { return }
-        let home = FileManager.default.homeDirectoryForCurrentUser.standardizedFileURL.path
-        let path = url.standardizedFileURL.path
-        guard path != home, !["Documents", "Desktop", "Downloads", "Library"].map({ home + "/" + $0 }).contains(path) else {
-            message = "Choose a folder inside \(url.lastPathComponent), not the whole of it."
-            return
-        }
-        let slug = StoryGroupSlug.make(from: url.lastPathComponent)
-        guard StoryGroupSlug.isValid(slug) else {
-            message = "Give the folder a name with letters or numbers, so it can have an address."
-            return
-        }
-        let account = StoryShareAccount(
-            configurationTree: joinedAccount.configurationTree,
-            origin: origin.absoluteString.trimmingCharacters(in: CharacterSet(charactersIn: "/")),
-            handle: joinedAccount.handle
-        )
-        let canonical = account.accountURL + "/" + slug
-        run { _ in
-            try await workspace.promoteLocalFolder(path: path, account: account, canonical: canonical, publicAccess: .noAccess)
-            folder = (url.lastPathComponent, canonical)
-        }
-    }
-
-    /// Copy a tree the account can already open into Documents and keep it in sync.
-    private func syncExisting(_ tree: ProtocolTreeDescriptor) {
-        guard let joinedAccount else { return }
-        let destination = FileManager.default.homeDirectoryForCurrentUser
-            .appending(path: "Documents/\(Self.treeName(tree))", directoryHint: .isDirectory)
-        guard !FileManager.default.fileExists(atPath: destination.path) else {
-            message = "Documents already has a folder named \(destination.lastPathComponent). Move it away, then try again."
-            return
-        }
-        run { _ in
-            try await workspace.placeExistingTree(tree.id, configurationTree: joinedAccount.configurationTree, folder: destination.path)
-            syncedTrees.insert(tree.id)
-        }
-    }
-
-    private func finish() {
-        guard let folder else { return }
+    private func openWorkspace(_ tree: ProtocolTreeDescriptor, account: String) {
+        guard let path = tree.canonicalPath, let origin = Self.origin(of: account) else { return }
         run { _ in
             await workspace.restoreLocalWorkspaceIfAvailable()
-            try await workspace.openRemoteLocator(folder.canonical)
+            try await workspace.openJoinedWorkspace(origin: origin, path: path)
+            complete()
+        }
+    }
+
+    private func openAccount(_ account: String) {
+        run { _ in
+            await workspace.restoreLocalWorkspaceIfAvailable()
+            try await workspace.openRemoteLocator(account)
             complete()
         }
     }
@@ -576,14 +522,6 @@ struct StoryMacOnboarding: View {
         }
     }
 
-    private func backup() {
-        guard let (url, passphrase) = StoryIdentityBackupPrompt.chooseDestination() else { return }
-        run { service in
-            try await service.backupIdentity(to: url, passphrase: passphrase)
-            backedUp = true
-        }
-    }
-
     private func chooseTrees(_ account: HostAccount) async throws {
         guard connected else { return }
         let wire = try await workspace.accountService.client(for: account)
@@ -593,6 +531,159 @@ struct StoryMacOnboarding: View {
     /// The data home names this Mac's device itself and ignores the label.
     private static let deviceLabel = "Mac"
 }
+/// What is left of setting up after joining (Sharing 005): a photo, a backup
+/// of the identity, and the person's own synced trees. Joining asks for none
+/// of them first; the sidebar's Finish setting up card offers them after.
+enum StoryFinishSetup {
+    static let pendingKey = "finishSetup.pending"
+    static let photoKey = "finishSetup.photo"
+    static let backupKey = "finishSetup.backup"
+    static let treesKey = "finishSetup.trees"
+
+    /// Show the card: called once, when this Mac joins as a new person.
+    static func begin() {
+        let defaults = UserDefaults.standard
+        defaults.set(true, forKey: pendingKey)
+        for key in [photoKey, backupKey, treesKey] { defaults.removeObject(forKey: key) }
+    }
+}
+
+/// The Finish setting up card at the foot of the Mac sidebar. Each step goes
+/// once it is done; a photo and own trees can be put off with Not Now, a
+/// backup can't. Someone who set Story up before this card existed never sees it.
+struct StoryFinishSetupCard: View {
+    let workspace: StoryWorkspaceState
+    @AppStorage(StoryFinishSetup.pendingKey) private var pending = false
+    @AppStorage(StoryFinishSetup.photoKey) private var photoDone = false
+    @AppStorage(StoryFinishSetup.backupKey) private var backupDone = false
+    @AppStorage(StoryFinishSetup.treesKey) private var treesDone = false
+    @State private var busy = false
+    @State private var message: String?
+
+    var body: some View {
+        if pending, !(photoDone && backupDone && treesDone) {
+            VStack(alignment: .leading, spacing: 10) {
+                HStack {
+                    Text("Finish setting up").font(.headline)
+                    Spacer()
+                    if busy { ProgressView().controlSize(.small) }
+                }
+                if !backupDone {
+                    step("Back up your identity", "It’s a key kept on this Mac. The backup is the only way to get it back.") {
+                        Button("Back Up…") { backup() }
+                    }
+                }
+                if !photoDone {
+                    step("Add a photo", "So people recognize you.") {
+                        Button("Choose…") { choosePhoto() }
+                        Button("Not Now") { photoDone = true }.buttonStyle(.link)
+                    }
+                }
+                if !treesDone {
+                    step("Keep your own notes in sync", "A private folder of yours, kept on this Mac and your host.") {
+                        Button("Choose Folder…") { chooseFolder() }
+                        Button("Not Now") { treesDone = true }.buttonStyle(.link)
+                    }
+                }
+                if let message {
+                    Text(message).font(.caption).foregroundStyle(.red).fixedSize(horizontal: false, vertical: true)
+                }
+            }
+            .controlSize(.small)
+            .disabled(busy)
+            .padding(12)
+            .background(.quaternary.opacity(0.5), in: RoundedRectangle(cornerRadius: 10))
+            .padding(10)
+            .onChange(of: photoDone && backupDone && treesDone) { _, done in if done { pending = false } }
+        }
+    }
+
+    private func step(_ title: String, _ detail: String, @ViewBuilder actions: () -> some View) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text(title).fontWeight(.medium)
+            Text(detail).font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            HStack(spacing: 8) { actions() }
+        }
+    }
+
+    private func run(_ action: @escaping (any HostAccountService) async throws -> Void) {
+        let service = workspace.accountService
+        Task {
+            busy = true
+            message = nil
+            defer { busy = false }
+            do { try await action(service) } catch { message = error.localizedDescription }
+        }
+    }
+
+    private func backup() {
+        guard let (url, passphrase) = StoryIdentityBackupPrompt.chooseDestination() else { return }
+        run { service in
+            try await service.backupIdentity(to: url, passphrase: passphrase)
+            backupDone = true
+        }
+    }
+
+    /// Put a photo in the profile folder and name it in the profile page; Story Sync publishes both.
+    private func choosePhoto() {
+        let panel = NSOpenPanel()
+        panel.allowedContentTypes = [.image]
+        panel.allowsMultipleSelection = false
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        run { service in
+            guard let profileFolder = try await service.profileFolder() else {
+                throw ProtocolValidationError.invalidValue("This Mac keeps no profile folder to put a photo in")
+            }
+            let asset = try StoryProfilePhotoImport.load(from: url)
+            let index = profileFolder.appending(path: "_index.md")
+            let source = try String(contentsOf: index, encoding: .utf8)
+            let profile = StoryProfileDocument.parse(source)
+            let updated = try StoryProfileDocument.updatingPerson(
+                source, displayName: profile?.displayName ?? "", description: profile?.description ?? "", avatarPath: asset.name
+            )
+            try asset.bytes.write(to: profileFolder.appending(path: asset.name), options: .atomic)
+            try updated.write(to: index, atomically: true, encoding: .utf8)
+            photoDone = true
+        }
+    }
+
+    /// Make a folder from this Mac a private tree under the person's home account, named after the folder, and open it.
+    private func chooseFolder() {
+        let panel = NSOpenPanel()
+        panel.canChooseDirectories = true
+        panel.canChooseFiles = false
+        panel.canCreateDirectories = true
+        panel.allowsMultipleSelection = false
+        panel.message = "Choose a folder to keep in sync, or make a new one. Everything in it is sent to your host, private until you share it."
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        let home = FileManager.default.homeDirectoryForCurrentUser.standardizedFileURL.path
+        let path = url.standardizedFileURL.path
+        guard path != home, !["Documents", "Desktop", "Downloads", "Library"].map({ home + "/" + $0 }).contains(path) else {
+            message = "Choose a folder inside \(url.lastPathComponent), not the whole of it."
+            return
+        }
+        let slug = StoryGroupSlug.make(from: url.lastPathComponent)
+        guard StoryGroupSlug.isValid(slug) else {
+            message = "Give the folder a name with letters or numbers, so it can have an address."
+            return
+        }
+        run { service in
+            guard let account = try await service.accounts().first(where: { $0.credentialAvailable }), let origin = account.origin else {
+                throw ProtocolValidationError.invalidValue("This Mac has no account to keep the folder under")
+            }
+            let owner = StoryShareAccount(
+                configurationTree: account.configurationTree,
+                origin: origin.absoluteString.trimmingCharacters(in: CharacterSet(charactersIn: "/")),
+                handle: account.handle
+            )
+            let canonical = owner.accountURL + "/" + slug
+            try await workspace.promoteLocalFolder(path: path, account: owner, canonical: canonical, publicAccess: .noAccess)
+            treesDone = true
+            try await workspace.openRemoteLocator(canonical)
+        }
+    }
+}
+
 /// The panels around an identity backup. A backup is encrypted under a
 /// passphrase, because the profile key it holds can reset every device of the
 /// profile; an older backup without one still restores.

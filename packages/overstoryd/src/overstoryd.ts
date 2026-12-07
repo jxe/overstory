@@ -1886,6 +1886,9 @@ export class HostDaemon implements AsyncDisposable {
     const invitation = reservation.inviteDigest
       ? await this.prepareInvitationClaim(input.handle, reservation.inviteDigest, input.inviteCode, input.profileTree)
       : null;
+    const groupInvitations = reservation.inviteDigest
+      ? await this.prepareGroupInvitationClaims(reservation.inviteDigest, `overstory://${input.profileTree}/`)
+      : [];
     // The claim declares the profile tree: its configuration, with the joining
     // device as the first administrator device and the profile as its only
     // administrator. The profile is awaiting initialization until activated.
@@ -1909,9 +1912,11 @@ export class HostDaemon implements AsyncDisposable {
       this.insertMemberMount(community.id, input.handle, input.profileTree);
       if (this.unclaimedFounderHandle() === input.handle) this.db.run("DELETE FROM meta WHERE key = 'first_writer_handle'");
       if (invitation) this.advanceParent(invitation, now, `invite:${input.handle}`);
+      for (const group of groupInvitations) this.advanceParent(group, now, `invite:${input.handle}`);
     })();
     this.notifyAccepted(this.currentUpdate(input.configurationTree)!);
     if (invitation) this.notifyAccepted(this.currentUpdate(invitation.tree)!);
+    for (const group of groupInvitations) this.notifyAccepted(this.currentUpdate(group.tree)!);
     if (invitation && this.foundingHandle() === input.handle) await this.finishFounding(input.profileTree);
     return { account: this.account(input.profileTree)!, configuration: this.get(input.configurationTree)! };
   }
@@ -1952,6 +1957,30 @@ export class HostDaemon implements AsyncDisposable {
     const { root, generated } = edited;
     await this.validateGraph(root, generated, community.ref);
     return this.prepareParentAdvance({ parent: community, nextRoot: root, generated });
+  }
+
+  /**
+   * The same invitation's pending entries in the host's other group profiles,
+   * each replaced by the member naming `profile` (accounts, Claiming an
+   * account): an invitation to a workspace also stands in that workspace's
+   * group, so one code joins both. A group whose entry no longer reads as
+   * exactly that invitation is left as it is.
+   */
+  private async prepareGroupInvitationClaims(digest: string, profile: string) {
+    const community = this.community().id;
+    const prepared: Array<Awaited<ReturnType<HostDaemon["prepareParentAdvance"]>>> = [];
+    for (const { tree: id, facts } of this.groupProfiles()) {
+      if (id === community) continue;
+      const pending = facts.members.find((member) => member.inviteDigest === digest && !member.profile && member.handle);
+      const tree = pending ? this.get(id) : null;
+      if (!pending || !tree || tree.kind !== "ordinary") continue;
+      const directory = decodeProtocolDirectory(await this.objects.load(tree.ref));
+      const edited = await this.editRootDocument(directory, (source) => claimInvitationEntry(source, pending.handle!, digest, profile));
+      if (edited === null) continue;
+      await this.validateGraph(edited.root, edited.generated, tree.ref);
+      prepared.push(await this.prepareParentAdvance({ parent: tree, nextRoot: edited.root, generated: edited.generated }));
+    }
+    return prepared;
   }
 
   /** A placement acceptance names its profile by a well-formed locator at another host, and comes with an invitation code. */
@@ -2007,14 +2036,17 @@ export class HostDaemon implements AsyncDisposable {
     if (!placement || placement.profileTree !== input.profileTree) {
       throw new Error(`${input.profile} does not name the profile that signed this acceptance`);
     }
+    const groupInvitations = await this.prepareGroupInvitationClaims(reservation.inviteDigest!, input.profile);
     this.db.transaction(() => {
       if (!this.accounts.consumeChallenge("account-claim", proof.challenge.id, challengeJSON, Date.now())) {
         throw new Error("Account challenge was already consumed or expired");
       }
       this.advanceParent(prepared, Date.now(), `invite:${reservation.handle}`);
+      for (const group of groupInvitations) this.advanceParent(group, Date.now(), `invite:${reservation.handle}`);
       if (this.unclaimedFounderHandle() === reservation.handle) this.db.run("DELETE FROM meta WHERE key = 'first_writer_handle'");
     })();
     this.notifyAccepted(this.currentUpdate(community.id)!);
+    for (const group of groupInvitations) this.notifyAccepted(this.currentUpdate(group.tree)!);
     if (this.foundingHandle() === reservation.handle) await this.finishFounding(input.profileTree);
     return this.account(input.profileTree)!;
   }

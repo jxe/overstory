@@ -804,6 +804,10 @@ struct StoryAppTests {
         #expect(loopback == "http://127.0.0.1:4400/~joe#overstory-invite=c0de")
         #expect(StoryIncomingLocator.pastedJoinLink(loopback) == .join(account: "http://127.0.0.1:4400/~joe", code: "c0de"))
         #expect(StoryIncomingLocator(try #require(URL(string: "overstory://127.0.0.1:4400/~joe#overstory-invite=c0de"))) == .join(account: "http://127.0.0.1:4400/~joe", code: "c0de"))
+        // An invitation to a workspace names its tree after the code (Sharing 005).
+        #expect(StoryIncomingLocator.pastedJoinLink("https://arb.example/~alice#overstory-invite=aB3_-x&overstory-tree=/~crew/")
+            == .join(account: "https://arb.example/~alice", code: "aB3_-x", tree: "/~crew"))
+        #expect(StoryIncomingLocator.pastedJoinLink("https://arb.example/~alice#overstory-invite=aB3_-x&overstory-tree=crew") == nil)
         #expect(StoryIncomingLocator.joinLink(hostOrigin: "https://arb.example", handle: "alice", code: "not a code") == nil)
         #expect(StoryIncomingLocator.joinLink(hostOrigin: "https://arb.example", handle: "~", code: "c0de") == nil)
 

@@ -127,7 +127,7 @@ describe("presented headings on a public page", () => {
 describe("the reserved-address page", () => {
   test("says the address is reserved and unclaimed, and that an invitation opens in Story", () => {
     const page = renderReservedPage("alice", "https://garden.example.org");
-    expect(page).toContain("<h1>~alice</h1>");
+    expect(page).toContain('<h1 id="title"><span id="address">~alice</span></h1>');
     expect(page).toContain('<img class="app-icon" src="/.overstory/assets/story-icon.png"');
     expect(page).toContain("This address on garden.example.org is reserved and has not been claimed yet.");
     expect(page).toContain("open the invitation in Story");

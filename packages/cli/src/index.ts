@@ -129,12 +129,14 @@ Agents, for the agent
       Read a Claude Code hook's JSON on stdin and show the agent's page and cursor. Never fails the agent.
 
 People
-  story invite <account-url>
+  story invite <account-url> [--tree <path> [--group <path>]]
       Invite someone to your community: reserve https://<host>/~<handle> and print its join link.
+      With --tree, the invitation is to that workspace: its group (--group, or the tree itself)
+      gets the person as a member when they join, and Story opens the tree for them.
   story invite list [<host-url>]
-  story invite renew <account-url>
+  story invite renew <account-url> [--tree <path> [--group <path>]]
       Print a new join link for a pending invitation; the old link stops working.
-  story invite cancel <account-url>
+  story invite cancel <account-url> [--group <path>]
 
 Browser
   story open [<locator>]
@@ -1899,8 +1901,20 @@ function domainName(input: string): string | null {
 async function inviteCommand(args: string[]): Promise<void> {
   const [first, ...rest] = args;
   const sub = first === "list" || first === "renew" || first === "cancel" ? first : undefined;
-  const operands = sub ? rest : args;
-  if (operands.some((operand) => operand.startsWith("-"))) usage();
+  const operands: string[] = [];
+  let tree: string | undefined;
+  let group: string | undefined;
+  const words = sub ? rest : args;
+  for (let index = 0; index < words.length; index += 1) {
+    const word = words[index]!;
+    if (word === "--tree" && words[index + 1] && tree === undefined && sub !== "list" && sub !== "cancel") tree = words[++index];
+    else if (word === "--group" && words[index + 1] && group === undefined && sub !== "list") group = words[++index];
+    else if (word.startsWith("-")) usage();
+    else operands.push(word);
+  }
+  if (group !== undefined && tree === undefined && sub !== "cancel") usage();
+  const workspace = tree !== undefined ? { tree: workspacePath(tree), ...(group !== undefined ? { group: workspacePath(group) } : {}) }
+    : group !== undefined ? { tree: workspacePath(group), group: workspacePath(group) } : undefined;
   if (sub === "list") {
     if (operands.length > 1) usage();
     const client = await inviteClient(operands[0]);
@@ -1913,12 +1927,23 @@ async function inviteCommand(args: string[]): Promise<void> {
   const target = inviteTarget(operands[0]!);
   const client = await inviteClient(target.origin);
   if (sub === "cancel") {
-    await cancelInvitation(client, target.handle);
+    await cancelInvitation(client, target.handle, workspace);
     console.error(`The invitation for ${target.origin}/~${target.handle} is cancelled; its link no longer works.`);
     return;
   }
-  const invitation = sub === "renew" ? await renewInvitation(client, target.handle) : await createInvitation(client, target.handle);
+  const invitation = sub === "renew" ? await renewInvitation(client, target.handle, workspace) : await createInvitation(client, target.handle, workspace);
   console.log(invitation.link);
+}
+
+/** A workspace or group given as a path at the host (`/~mai`) or a URL there. */
+function workspacePath(input: string): string {
+  let path = input;
+  if (/^(https?|overstory):\/\//.test(input)) {
+    try { path = new URL(input.replace(/^overstory:/, "https:")).pathname; } catch { usageError(`Not a tree URL: ${input}`); }
+  }
+  path = path.replace(/\/+$/, "") || "/";
+  if (!path.startsWith("/")) usageError(`A tree is a path at the host, such as /~crew: ${input}`);
+  return path;
 }
 
 /** The host origin and handle of an account URL, `https://<host>/~<handle>`. */

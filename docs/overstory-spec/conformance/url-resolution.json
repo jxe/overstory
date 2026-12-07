@@ -336,6 +336,46 @@
   },
   {
     "sourceDirectory": "/projects/atlas",
+    "href": "https://community.example/~alice#overstory-invite=Qk3x_9-aZ0bY7cW6dV5eU4&overstory-tree=/~mai/notes",
+    "expected": {"kind": "overstory", "authority": {"dns": "community.example"}, "path": "/~alice", "invite": "Qk3x_9-aZ0bY7cW6dV5eU4", "inviteTree": "/~mai/notes", "stableKey": null, "revision": null, "applicationQuery": null, "contentFragment": null}
+  },
+  {
+    "sourceDirectory": "/projects/atlas",
+    "href": "overstory://community.example/~alice#overstory-invite=Qk3x&overstory-tree=/~mai/",
+    "expected": {"kind": "overstory", "authority": {"dns": "community.example"}, "path": "/~alice", "invite": "Qk3x", "inviteTree": "/~mai", "stableKey": null, "revision": null, "applicationQuery": null, "contentFragment": null}
+  },
+  {
+    "sourceDirectory": "/projects/atlas",
+    "href": "overstory://community.example/~alice#overstory-invite=Qk3x&overstory-tree=/",
+    "expected": {"kind": "overstory", "authority": {"dns": "community.example"}, "path": "/~alice", "invite": "Qk3x", "inviteTree": "/", "stableKey": null, "revision": null, "applicationQuery": null, "contentFragment": null}
+  },
+  {
+    "sourceDirectory": "/projects/atlas",
+    "href": "overstory://community.example/~alice#overstory-invite=Qk3x&overstory-tree=~mai",
+    "expected": null
+  },
+  {
+    "sourceDirectory": "/projects/atlas",
+    "href": "overstory://community.example/~alice#overstory-invite=Qk3x&overstory-tree=/~mai/../x",
+    "expected": null
+  },
+  {
+    "sourceDirectory": "/projects/atlas",
+    "href": "overstory://community.example/~alice#overstory-invite=Qk3x&overstory-tree=/a//b",
+    "expected": null
+  },
+  {
+    "sourceDirectory": "/projects/atlas",
+    "href": "overstory://community.example/~alice#overstory-invite=Qk3x&overstory-tree=",
+    "expected": null
+  },
+  {
+    "sourceDirectory": "/projects/atlas",
+    "href": "overstory://community.example/~alice#overstory-invite=Qk3x&other=1",
+    "expected": null
+  },
+  {
+    "sourceDirectory": "/projects/atlas",
     "href": "overstory://tr_7k3m/#overstory-invite=Qk3x_9-aZ0bY7cW6dV5eU4",
     "expected": null
   },

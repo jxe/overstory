@@ -143,8 +143,9 @@ private extension String {
 /// locator carrying `#overstory-invite=<code>` (accounts §1.2) and starts the
 /// claim; any other locator is opened as Open Location opens it.
 enum StoryIncomingLocator: Equatable, Sendable {
-    /// `account` is the account's HTTP(S) locator at its host, as the claim takes it.
-    case join(account: String, code: String)
+    /// `account` is the account's HTTP(S) locator at its host, as the claim takes it;
+    /// `tree` the workspace path at that host the invitation is for, when it names one.
+    case join(account: String, code: String, tree: String? = nil)
     /// `locator` is the `overstory://` locator without query or fragment.
     case open(locator: String)
 
@@ -172,7 +173,7 @@ enum StoryIncomingLocator: Equatable, Sendable {
               let code = state.invite,
               let account = ProfileLocator(link)?.locator
         else { return nil }
-        return .join(account: account, code: code)
+        return .join(account: account, code: code, tree: state.inviteTree)
     }
 
     /// The join link the Add Person sheet shows for `handle` at `hostOrigin`:

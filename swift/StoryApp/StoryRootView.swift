@@ -1820,6 +1820,7 @@ struct StoryRootView: View {
                 .padding(.top, 6)
                 .padding(.bottom, 6)
             sidebarReviewContent
+            StoryFinishSetupCard(workspace: workspace)
         }
         .modifier(StorySidebarSurface(showsDivider: true))
         .background { MacSidebarSearchTitlebarSizer(leadingOffset: $sidebarRowLeadingOffset) }
@@ -4618,7 +4619,7 @@ private struct StoryJoinCommunityButton<Account: HostAccountPresentable>: View {
 
     /// The pasted invite link in its `https://` spelling, or nil.
     private var invitation: String? {
-        guard case let .join(account, code)? = StoryIncomingLocator.pastedJoinLink(link) else { return nil }
+        guard case let .join(account, code, _)? = StoryIncomingLocator.pastedJoinLink(link) else { return nil }
         return buildInviteLocator(account: account, code: code)
     }
 
@@ -4652,7 +4653,7 @@ private struct StoryJoinCommunityButton<Account: HostAccountPresentable>: View {
         .alert("Paste your invite link", isPresented: $pastingLink) {
             TextField(text: $link, prompt: Text(verbatim: "https://host.example/~you#overstory-invite=…")) { Text("Invite link") }
                 .storyURLField()
-            Button("Join") { if let invitation { Task { await connect(invitation) } } }
+            Button("Join") { if let invitation { Task { await connect(invitation, workspace: invitedWorkspace) } } }
                 .disabled(invitation == nil)
             Button("Cancel", role: .cancel) {}
         } message: {
@@ -4672,7 +4673,15 @@ private struct StoryJoinCommunityButton<Account: HostAccountPresentable>: View {
         }
     }
 
-    private func connect(_ target: String) async {
+    /// The host and workspace path a pasted invite link names, if it names one (Sharing 005).
+    private var invitedWorkspace: (origin: URL, path: String)? {
+        guard case let .join(account, _, tree?)? = StoryIncomingLocator.pastedJoinLink(link),
+              let url = URL(string: account), let scheme = url.scheme, let host = url.host(),
+              let origin = URL(string: "\(scheme)://\(host)\(url.port.map { ":\($0)" } ?? "")") else { return nil }
+        return (origin, tree)
+    }
+
+    private func connect(_ target: String, workspace invited: (origin: URL, path: String)? = nil) async {
         working = true
         defer { working = false }
         do {
@@ -4680,6 +4689,9 @@ private struct StoryJoinCommunityButton<Account: HostAccountPresentable>: View {
             try await workspace.ensureStorySync()
 #endif
             try await workspace.accountService.connectPlacement(configurationTree: account.configurationTree, host: target)
+#if os(macOS)
+            if let invited { try await workspace.openJoinedWorkspace(origin: invited.origin, path: invited.path) }
+#endif
             message = nil
         } catch {
             // A placement host's 403 and 503 name the home host (ProtocolHTTPError.placementDescription).
@@ -6241,7 +6253,8 @@ private struct StoryProfileWidget: View {
                     remove: {
                         try await model.removeProfileMember(profile: $0)
                         reloadAfterDismiss = true
-                    }
+                    },
+                    inviteToWorkspace: workspaceInvitation
                 )
             } else {
                 StoryPersonalProfileSheet(
@@ -6253,6 +6266,19 @@ private struct StoryProfileWidget: View {
                 )
             }
         }
+    }
+
+    /// A group other than the host's community is a workspace: its Members
+    /// sheet can invite someone new straight into it (Sharing 005). Mac only.
+    private var workspaceInvitation: ((String) async throws -> String)? {
+#if os(macOS)
+        guard !workspace.isCommunityMembershipTree else { return nil }
+        let tree = model.currentReference.tree.rawValue
+        let workspace = workspace
+        return { handle in try await workspace.createWorkspaceInvitation(handle: handle, groupTree: tree) }
+#else
+        return nil
+#endif
     }
 
     /// Present the Members sheet People asked this group page for.
@@ -6475,6 +6501,8 @@ private struct StoryProfileMembersSheet: View {
     let add: (String, String) async throws -> Void
     let invite: (String, String) async throws -> Void
     let remove: (String) async throws -> Void
+    /// For a workspace group: invite someone new by handle, answering the link (Sharing 005).
+    var inviteToWorkspace: ((String) async throws -> String)? = nil
     @State private var treeID = ""
     @State private var handle = ""
     @State private var existingHandle = ""
@@ -6560,6 +6588,33 @@ private struct StoryProfileMembersSheet: View {
                             onPick: { person in Task { await addMember(person.entry.profile, handle: "") } },
                             onRawSubmit: { Task { await addMember(query, handle: "") } }
                         )
+                    }
+                    if let inviteToWorkspace {
+                        Section {
+                            HStack(spacing: 4) {
+                                Text("~").foregroundStyle(.secondary)
+                                TextField("Handle", text: $handle, prompt: Text("alice"))
+                                    .onSubmit { Task { await createWorkspaceInvitation(inviteToWorkspace) } }
+                            }
+                            Button("Create Invitation Link") { Task { await createWorkspaceInvitation(inviteToWorkspace) } }
+                                .disabled(busy || handle.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                            Text("For someone new to Story. Choose their handle on this host. The link joins them to this group and opens its pages.")
+                                .font(.caption).foregroundStyle(.secondary)
+                                .fixedSize(horizontal: false, vertical: true)
+                        } header: {
+                            Text("Invite someone new")
+                        }
+                        if let issued {
+                            Section("Invitation link for ~\(issued.handle)") {
+                                Text(issued.link).font(.caption.monospaced()).textSelection(.enabled)
+                                HStack {
+                                    Button("Copy Link", systemImage: "doc.on.doc") { storyCopyToPasteboard(issued.link) }
+                                    ShareLink(item: issued.link) { Label("Share…", systemImage: "square.and.arrow.up") }
+                                }
+                                Text("The link works once and is not shown again.")
+                                    .font(.caption).foregroundStyle(.secondary)
+                            }
+                        }
                     }
                 }
                 if let message { Section { Text(message).foregroundStyle(.red) } }
@@ -6654,6 +6709,15 @@ private struct StoryProfileMembersSheet: View {
             }
             try await invite(name, invitation.digest)
             issued = (name, link)
+            handle = ""
+        }
+    }
+
+    /// Invite someone new to this workspace group: the host reserves the handle, and the group lists the invitation.
+    private func createWorkspaceInvitation(_ invite: (String) async throws -> String) async {
+        let name = handle.trimmingCharacters(in: .whitespacesAndNewlines).trimmingCharacters(in: CharacterSet(charactersIn: "~"))
+        await run {
+            issued = (name, try await invite(name))
             handle = ""
         }
     }

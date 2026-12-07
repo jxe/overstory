@@ -1275,15 +1275,68 @@ final class StoryWorkspaceState {
 
     /// Place a tree the account can already open at `folder` on this Mac:
     /// Story Sync fills the folder and keeps it in step, as `story place <url> <folder>` does.
-    func placeExistingTree(_ tree: String, configurationTree: String, folder: String) async throws {
+    /// `host` names a placement host's origin; nil for the account's home host.
+    func placeExistingTree(_ tree: String, configurationTree: String, folder: String, host: String? = nil) async throws {
         let placementsURL = StorySupportDirectories.dataHome.appending(path: "placements.yaml")
         let source = (try? String(contentsOf: placementsURL, encoding: .utf8)) ?? "{}\n"
-        let placements = try LocalPlacementsYAML.adding(configurationTree: configurationTree, path: folder, tree: tree, to: source)
+        let placements = try LocalPlacementsYAML.adding(configurationTree: configurationTree, path: folder, tree: tree, host: host, to: source)
         try placements.write(to: placementsURL, atomically: true, encoding: .utf8)
         try? FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: placementsURL.path)
         guard let client = storySyncClient else { throw StorySyncSupervisorError.serviceUnavailable }
         try await client.synchronize(configurationTree: configurationTree)
         await refreshLocalStorySyncOverview()
+    }
+
+    /// Invite someone new to the group whose own tree is `groupTree`, a
+    /// workspace (Sharing 005): their handle is reserved in the host's
+    /// community, the same invitation stands in the group, and the link opens
+    /// this tree once they join. Answers the link.
+    func createWorkspaceInvitation(handle: String, groupTree: String) async throws -> String {
+        if localStorySyncOverview == nil { await refreshLocalStorySyncOverview() }
+        guard let client = storySyncClient else { throw StorySyncSupervisorError.serviceUnavailable }
+        guard let tree = localStorySyncOverview?.trees.first(where: { $0.id == groupTree }), let path = tree.canonicalPath,
+              let host = tree.canonicalEndpoint ?? localStorySyncOverview?.accounts.first(where: { $0.configurationTree == tree.configurationTree })?.host
+        else { throw ProtocolValidationError.invalidValue("Place this group on this Mac before inviting people to it") }
+        let name = handle.trimmingCharacters(in: .whitespacesAndNewlines).trimmingCharacters(in: CharacterSet(charactersIn: "~"))
+        let origin = host.trimmingCharacters(in: CharacterSet(charactersIn: "/"))
+        return try await client.createInvitation(account: "\(origin)/~\(name)", tree: path).link
+    }
+
+    /// The folder name a workspace gets in Documents: its path's last name, without `~`.
+    static func workspaceFolderName(_ path: String) -> String {
+        let last = path.split(separator: "/").last.map(String.init) ?? ""
+        let name = last.hasPrefix("~") ? String(last.dropFirst()) : last
+        return name.isEmpty ? "Shared" : name
+    }
+
+    /// Open the workspace at `path` on `origin` that this person just joined
+    /// (Sharing 005): a tree already placed on this Mac opens as it is;
+    /// otherwise Story Sync places it in `~/Documents/<name>` (a free name)
+    /// and keeps it in step, then it opens.
+    func openJoinedWorkspace(origin: URL, path: String) async throws {
+        let locator = origin.absoluteString.trimmingCharacters(in: CharacterSet(charactersIn: "/")) + (path == "/" ? "/" : path)
+        if storySyncClient == nil { _ = try? await ensureStorySync() }
+        await refreshLocalStorySyncOverview()
+        let tree = try await accountClient(origin: origin).resolve(path: path).ref.tree
+        if localStorySyncOverview?.trees.contains(where: { $0.id == tree && $0.path != nil && $0.missing != true }) != true {
+            guard let home = try await accountService.accounts().first(where: { $0.credentialAvailable }) else {
+                throw ProtocolValidationError.invalidValue("This Mac has no account to place \(path) with")
+            }
+            let atHome = home.origin.map { Self.sameOrigin($0, origin) } ?? false
+            let documents = FileManager.default.homeDirectoryForCurrentUser.appending(path: "Documents", directoryHint: .isDirectory)
+            let name = Self.workspaceFolderName(path)
+            var folder = documents.appending(path: name, directoryHint: .isDirectory)
+            var suffix = 2
+            while FileManager.default.fileExists(atPath: folder.path) {
+                folder = documents.appending(path: "\(name) \(suffix)", directoryHint: .isDirectory)
+                suffix += 1
+            }
+            try await placeExistingTree(
+                tree, configurationTree: home.configurationTree, folder: folder.path,
+                host: atHome ? nil : origin.absoluteString.trimmingCharacters(in: CharacterSet(charactersIn: "/"))
+            )
+        }
+        try await openRemoteLocator(locator)
     }
 
     /// Declare a new tree at `canonical` with `rules` and place it at `folder`.

@@ -3,7 +3,8 @@ import { join } from "node:path";
 import { overstoryPrivateRoot } from "@ovst/protocol";
 import type { HostPlacementRecord, MutationReceipt } from "@ovst/protocol";
 import { ProtocolError, ProtocolHTTPError, ProtocolTransportError } from "@ovst/protocol";
-import { ProfileIdentityStore } from "@ovst/client";
+import { accountProtocolClient, createInvitation, ProfileIdentityStore, type Invitation } from "@ovst/client";
+import { HostAccountStore } from "@ovst/protocol";
 import { listLocalAccounts, type LocalAccountSummary } from "./state/index.ts";
 import { claimLocalPairing, connectPlacementAccount, pendingLocalPairing, cancelPendingAccountClaim, claimHostAccountBootstrap, resolveUserPath, type AccountBootstrapDeps } from "@ovst/client";
 
@@ -20,6 +21,28 @@ export class LocalAccountService {
       if (error instanceof ProtocolTransportError) {
         throw new ProtocolError("internal-error", "The community could not be reached. Your pending connection is retained; try again when online.", 503, { retryable: true });
       }
+      throw error;
+    }
+  }
+
+  /**
+   * Invite someone to the community at `account`'s host
+   * (`https://<host>/~<handle>`) with this data home's home account there,
+   * as `story invite` does; with `tree`, to that workspace, whose group
+   * (`group`, or the tree itself) gets the same invitation (Sharing 005).
+   * The link is answered once and kept nowhere.
+   */
+  async createInvitation(account: string, workspace?: { tree: string; group?: string }): Promise<Invitation> {
+    const url = new URL(account);
+    const handle = /^\/~([a-z0-9][a-z0-9-]*)$/.exec(url.pathname)?.[1];
+    if (!handle) throw new ProtocolError("invalid-request", `Not an account URL: ${account}`, 400);
+    const record = (await HostAccountStore.list()).find((candidate) => candidate.origin === url.origin);
+    if (!record) throw new ProtocolError("forbidden", `You have no account whose home is ${url.host}; only its community's administrators can invite people there`, 403);
+    const { client } = await accountProtocolClient({ configurationTree: record.configurationTree, origin: record.origin }, { required: true, timeoutMs: 60_000 });
+    try {
+      return await createInvitation(client, handle, workspace);
+    } catch (error) {
+      if (error instanceof Error && error.name === "InvitationError") throw new ProtocolError("invalid-request", error.message, 400);
       throw error;
     }
   }
