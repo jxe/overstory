@@ -12,6 +12,29 @@ States used below: **implemented** (built and tested), **installed** (running
 in Joe's Mac and iPhone builds), **deployed** (running on the public host),
 **verified** (exercised by hand against live data).
 
+## Join a workspace first — 2026-12-07
+
+**Implemented** on main (`ecf5e2a6`), deployed with it (overstoryd). Story builds for the Mac and
+the iPhone simulator; nothing was tried by hand. Plan: [Sharing 005](plans/features/sharing-005-join-a-workspace-first.md).
+
+- **Links name a workspace:** an invitation link may end `&overstory-tree=<path>` (locators,
+  Invitation links; vectors in `url-resolution.json` and `invitations.json`), parsed by
+  `resolveLogicalURL` in TypeScript and Swift.
+- **One code, two entries:** `createInvitation(client, handle, { tree, group? })` writes the
+  pending entry into the community and the workspace's group (the tree itself by default);
+  `renewInvitation` and `cancelInvitation` follow it. A claim or placement acceptance fills in
+  every pending entry with that digest in the host's group profiles in the same transaction
+  (`prepareGroupInvitationClaims`; accounts, Claiming; federation, Accepting).
+- **Inviting:** `story invite <url> --tree <path> [--group <path>]`; Story Sync
+  `POST /v1/invitations`; a workspace group's Members sheet on the Mac has Invite someone new.
+- **Mac setup:** one screen (name, Join), then `openJoinedWorkspace` places the workspace in
+  `~/Documents/<name>` and opens it; a link with no tree lists the trees the person can read.
+  Accepting with an existing identity opens the workspace too. Photo, backup and an own synced
+  folder moved to the sidebar's Finish setting up card, shown only after a join on this Mac.
+- **Invitation page:** its script leads with "Join <workspace> on <host>" when the link names one.
+- **Tests:** `invitations.test.ts` (workspace claim, cancel), `placement-hosts.test.ts` (group
+  filled in on placement), `logical-url.test.ts`, Swift `LogicalURLTests` and the join-link test.
+
 ## Quick plans from later and when-needed — 2026-11-17
 
 **Implemented** (pushed to main, which redeploys the host; Story Sync's part runs after

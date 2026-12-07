@@ -102,6 +102,11 @@ pair with a Mac. Join from the iPhone with the same link, then add a Mac by scan
 the Mac shows. After Release 001. It owns what an invitation link does on the iPhone;
 People 001 phase 4 owns the iPhone's other link opens.
 
+**[Sharing 005: what's left of joining a workspace first](features/sharing-005-join-a-workspace-first.md).**
+Invitation links can name a workspace and the Mac's setup lands in it
+([status](../status.md#join-a-workspace-first--2026-12-07)). Left: a founder's first workspace,
+New Tree… on the Finish setting up card, and the same landing on the iPhone (Sharing 001).
+
 **[Sharing 003: New Tree… on the iPhone](features/sharing-003-new-tree-on-the-iphone.md).**
 Moving a page to another tree from the share sheet is built on the Mac and the iPhone
 ([status](../status.md#move-a-page-to-another-tree--2026-11-01)); the iPhone's tree menu still

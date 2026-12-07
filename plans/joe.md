@@ -109,6 +109,13 @@ Built 2026-11-07 ([status](../status.md#trees-at-your-own-domain--2026-11-07)).
   arb.nxhx.org: `https://<it>/` shows your profile, `arb.nxhx.org/~joe/…` in a browser
   goes there, Copy Link gives the domain form, and the People sheet shows the domain.
 
+### Sharing 005: join a workspace first
+
+- [ ] In a group's Members sheet on the Mac, Invite someone new; open the link in a fresh macOS
+  account (or a friend's Mac): one Join screen, then the group's tree opens from
+  `~/Documents/<name>`, an edit there reaches you, and the sidebar shows Finish setting up.
+  Then open a second workspace link with your own identity: it becomes a placement and opens.
+
 ## Releases and publishing
 
 - [ ] **Delete Railway variables the code no longer reads** on `canopy-arb-nxhx-org`:
