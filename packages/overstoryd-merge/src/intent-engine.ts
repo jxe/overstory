@@ -887,6 +887,21 @@ class Engine {
     }
     return [positions[0]![0], end];
   }
+  /** Where in `after` one edit deleted all of `selected`, which `before`
+   * held in one run: the edit's start, shifted by the edits before it.
+   * Undefined when no single edit spans it or the edit put text in its place. */
+  async deletedAt(state: IntentState, before: Piece[], after: Piece[], selected: Piece[]): Promise<number | undefined> {
+    let from: number, to: number;
+    try { [from, to] = await this.evolved(state, before, selected); } catch (error) { rethrowUnlessFallback(error); return undefined; }
+    let shift = 0;
+    for (const edit of await this.edits(before, after, state)) {
+      const [start, stop] = edit.range;
+      if (stop <= from && !(start === stop && start === from)) { shift += length(edit.pieces) - (stop - start); continue; }
+      if (start <= from && stop >= to && !edit.pieces.length) return start + shift;
+      if (start < to) return undefined;
+    }
+    return undefined;
+  }
   realm(view: View, id: string): string {
     const seen = new Set<string>();
     let node = view.nodes[id];
@@ -2231,8 +2246,19 @@ class Engine {
             placement.anchor = at[0];
           } catch (error) {
             rethrowUnlessFallback(error);
-            wrapped.add(decision.key);
-            continue;
+            // One edit that deleted the whole shown alternative leaves the
+            // choice in place, its shown side now that deletion, anchored
+            // where it was (2026-12-07: deleting a conflicted line enclosed
+            // all of Console).
+            const anchor = visibleBefore?.pieces && placement.pieces.length
+              ? await this.deletedAt(authored, visibleBefore.pieces, visibleAfter.pieces, placement.pieces) : undefined;
+            if (anchor === undefined) {
+              wrapped.add(decision.key);
+              continue;
+            }
+            this.assign(authored, node, "pieces", []);
+            placement.pieces = [];
+            placement.anchor = anchor;
           }
         }
         if (same(old, node)) continue;
@@ -2279,8 +2305,13 @@ class Engine {
       const fileAfter = fileID ? authored.nodes[fileID] : undefined;
       const filePath = fileID ? basePath(fileID) : undefined;
       const fileOnly = fileBefore?.pieces && fileAfter?.active && fileAfter.pieces &&
-        operations.every(op => op.kind === "editSource" &&
-          op.source.material.kind === "basis" && op.source.material.path === filePath);
+        operations.every(op => {
+          // An edit or a move within the one file encloses only that file.
+          const sameFile = (ref: MaterialRef | undefined) => ref?.material.kind === "basis" && ref.material.path === filePath;
+          if (op.kind === "editSource") return sameFile(op.source);
+          if (op.kind === "moveSource") return sameFile(op.source) && sameFile((op as { at?: MaterialRef }).at);
+          return false;
+        });
       if (fileOnly) {
         const alternatives = [fileBefore!, fileAfter!].map((source, index) => {
           const node = detached(source);

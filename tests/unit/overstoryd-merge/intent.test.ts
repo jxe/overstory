@@ -2141,3 +2141,40 @@ test.each(["edit-first", "delete-first"])(
     expect(decision.context).toBeUndefined();
   },
 );
+
+/** A content choice on the first line of p.md: "one" against the shown "uno". */
+async function shownChoice(f: Fixture, other: Record<string, string> = {}) {
+  const text = "AAAA\n\nmid\n\nend\n", base = f.tree({ "p.md": text, ...other });
+  const a = await f.run(f.request(base, f.tree({ "p.md": "one\n\nmid\n\nend\n", ...other }),
+    [{ key: "e", kind: "editSource", source: f.ref("/p.md", text, [0, 4]), text: "one" }], "a"));
+  const b = await f.run(f.request(base, f.tree({ "p.md": "uno\n\nmid\n\nend\n", ...other }),
+    [{ key: "e", kind: "editSource", source: f.ref("/p.md", text, [0, 4]), text: "uno" }], "b", a.result));
+  expect(b.decisions).toHaveLength(1);
+  return { shown: "uno\n\nmid\n\nend\n", b };
+}
+
+test("deleting a shown conflict alternative keeps the choice inline", async () => {
+  // 2026-12-07: deleting a conflicted line enclosed all of Joe's Console page.
+  const f = new Fixture(), { shown, b } = await shownChoice(f);
+  const deleted = await f.run(f.request(b.result, f.tree({ "p.md": "mid\n\nend\n" }),
+    [{ key: "d", kind: "editSource", source: f.ref("/p.md", shown, [0, 5]), text: "" }], "del"));
+  expect(deleted.decisions.map(d => d.key)).toEqual(b.decisions.map(d => d.key));
+  expect(deleted.decisions[0]!.context).toBeUndefined();
+  expect(f.content(deleted.result.object, "p.md")).toBe("mid\n\nend\n");
+  // The other side is still offered, and a later edit after it follows its anchor.
+  expect(deleted.decisions[0]!.alternatives.map(a => a.object)).toContain(f.put("one"));
+  const later = await f.run(f.request(deleted.result, f.tree({ "p.md": "mid\n\nend\nmore\n" }),
+    [{ key: "t", kind: "editSource", source: f.ref("/p.md", "mid\n\nend\n", [9, 9]), text: "more\n" }], "later"));
+  expect(later.decisions.map(d => d.key)).toEqual(b.decisions.map(d => d.key));
+});
+
+test("a move within one file that encloses its conflict encloses only that file", async () => {
+  const f = new Fixture(), { shown, b } = await shownChoice(f, { "other.md": "x\n" });
+  // A move that takes part of the shown text away from the rest of it.
+  const moved = await f.run(f.request(b.result, f.tree({ "p.md": "u\n\nmid\n\nendno\n", "other.md": "x\n" }), [{
+    key: "m", kind: "moveSource", source: f.ref("/p.md", shown, [1, 3]), at: f.ref("/p.md", shown, [13, 13]), side: "after",
+  } as SourceOperation], "move"));
+  expect(moved.decisions.some(d => d.key === "enclosure:move")).toBe(true);
+  expect(moved.decisions.every(d => d.kind !== "directory")).toBe(true);
+  expect(f.content(moved.result.object, "other.md")).toBe("x\n");
+});
