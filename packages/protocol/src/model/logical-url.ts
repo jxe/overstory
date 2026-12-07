@@ -12,6 +12,12 @@ export interface ResolvedLocatorState {
    * canonical and identity forms leave it out.
    */
   invite?: string;
+  /**
+   * `&overstory-tree=<path>` after an invitation code: the tree at the same
+   * host the invitation is for, a workspace its group shares, which a client
+   * opens once the person has joined. Not part of what the locator names.
+   */
+  inviteTree?: LogicalPath;
   stableKey: string | null;
   revision: string | null;
   applicationQuery: string | null;
@@ -39,9 +45,16 @@ const MARKDOWN_KEY_PREFIX = "overstory-key=";
 const CONFIGURATION_PARAMETER = "overstory-config";
 const INVITE_FRAGMENT_PREFIX = "overstory-invite=";
 const INVITE_CODE = /^[A-Za-z0-9._~-]+$/;
+const INVITE_TREE_PREFIX = "&overstory-tree=";
+/** The workspace path an invitation may name: `/` and unreserved segments, no empty, `.` or `..` one. */
+const INVITE_TREE = /^\/(?:[A-Za-z0-9._~-]+(?:\/[A-Za-z0-9._~-]+)*)?$/;
 /** An `https://` account locator, or `http://` at a loopback host, carrying an invitation fragment. */
-const HTTP_INVITE_LOCATOR = /^(?:https:\/\/|http:\/\/(?=(?:127\.0\.0\.1|localhost|\[::1\])(?::\d+)?(?:[\/#]|$)))([^\/?#;@]+(?:\/[^?#]*)?#overstory-invite=[A-Za-z0-9._~-]+)$/i;
+const HTTP_INVITE_LOCATOR = /^(?:https:\/\/|http:\/\/(?=(?:127\.0\.0\.1|localhost|\[::1\])(?::\d+)?(?:[\/#]|$)))([^\/?#;@]+(?:\/[^?#]*)?#overstory-invite=[A-Za-z0-9._~-]+(?:&overstory-tree=[A-Za-z0-9._~\/-]+)?)$/i;
 const SCHEME = "overstory://";
+
+function validInviteTree(path: string): boolean {
+  return path.startsWith("/") && INVITE_TREE.test(path.replace(/\/+$/, "") || "/") && !path.split("/").some((segment) => segment === "." || segment === "..");
+}
 
 function splitOnce(value: string, separator: string): [string, string | null] {
   const index = value.indexOf(separator);
@@ -99,11 +112,16 @@ function locatorState(destination: string, fragment: string | null): {
   // A configuration is addressed as a whole: no key, fragment or query goes with it.
   if (configuration && (fragment !== null || applicationQuery !== null)) return null;
   // An invitation is the whole fragment and stands alone: it names an account
-  // and nothing inside it, so no parameter or query goes with it.
+  // and nothing inside it, so no parameter or query goes with it. Only the
+  // workspace it is for may follow the code.
   if (fragment?.startsWith(INVITE_FRAGMENT_PREFIX)) {
-    const invite = fragment.slice(INVITE_FRAGMENT_PREFIX.length);
+    const [invite, inviteTree] = splitOnce(fragment.slice(INVITE_FRAGMENT_PREFIX.length), INVITE_TREE_PREFIX);
     if (!INVITE_CODE.test(invite) || configuration || pathStableKey || revision || applicationQuery !== null) return null;
-    return { rawPath, state: { invite, stableKey: null, revision: null, applicationQuery: null, contentFragment: null } };
+    if (inviteTree !== null && !validInviteTree(inviteTree)) return null;
+    return {
+      rawPath,
+      state: { invite, ...(inviteTree !== null ? { inviteTree: inviteTree.replace(/\/+$/, "") || "/" } : {}), stableKey: null, revision: null, applicationQuery: null, contentFragment: null },
+    };
   }
 
   const markdownKeyToken = fragment?.startsWith(MARKDOWN_KEY_PREFIX)
@@ -348,14 +366,17 @@ export function buildOverstoryLocator(
  * secret: the result is for handing to the invited person, never for
  * comparing or pinning identities.
  */
-export function buildInviteLocator(account: string, code: string): string {
+export function buildInviteLocator(account: string, code: string, tree?: LogicalPath): string {
   const match = account.match(/^(overstory|https?):\/\/([^/?#;@]+)(\/[^?#;]*)?$/);
   if (!match || match[2]!.startsWith("tr_")) throw new TypeError(`Not an account locator: ${account}`);
   const loopback = /^(?:127\.0\.0\.1|localhost|\[::1\])(?::\d+)?$/.test(match[2]!);
   const scheme = match[1] === "overstory" ? (loopback ? "http" : "https") : match[1];
-  const locator = `${scheme}://${match[2]}${(match[3] ?? "").replace(/\/+$/, "") || "/"}#${INVITE_FRAGMENT_PREFIX}${code}`;
+  const workspace = tree === undefined ? "" : `${INVITE_TREE_PREFIX}${tree}`;
+  const locator = `${scheme}://${match[2]}${(match[3] ?? "").replace(/\/+$/, "") || "/"}#${INVITE_FRAGMENT_PREFIX}${code}${workspace}`;
   const resolved = resolveLogicalURL("/", locator);
-  if (resolved?.kind !== "overstory" || resolved.invite !== code) throw new TypeError("Invalid invitation code or account locator");
+  if (resolved?.kind !== "overstory" || resolved.invite !== code || resolved.inviteTree !== tree) {
+    throw new TypeError("Invalid invitation code, workspace or account locator");
+  }
   return locator;
 }
 

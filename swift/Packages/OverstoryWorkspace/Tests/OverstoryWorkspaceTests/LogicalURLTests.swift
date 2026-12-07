@@ -29,6 +29,7 @@ final class LogicalURLTests: XCTestCase {
             var revision: String?
             var configuration: Bool?
             var invite: String?
+            var inviteTree: String?
             var applicationQuery: String?
             var contentFragment: String?
             var authority: Authority?
@@ -341,6 +342,7 @@ final class LogicalURLTests: XCTestCase {
         XCTAssertEqual(locator.contentFragment, expected.contentFragment, label)
         XCTAssertEqual(locator.configuration, expected.configuration ?? false, label)
         XCTAssertEqual(locator.invite, expected.invite, label)
+        XCTAssertEqual(locator.inviteTree, expected.inviteTree, label)
     }
 
     func testKeySpellingsCarryTheSameToken() throws {
@@ -383,6 +385,8 @@ final class LogicalURLTests: XCTestCase {
         // A loopback host is reached over plain HTTP, under either spelling of its account.
         XCTAssertEqual(buildInviteLocator(account: "http://localhost:4317", code: "c0de"), "http://localhost:4317/#overstory-invite=c0de")
         XCTAssertEqual(buildInviteLocator(account: "overstory://127.0.0.1:4317/~joe", code: "c0de"), "http://127.0.0.1:4317/~joe#overstory-invite=c0de")
+        XCTAssertEqual(buildInviteLocator(account: "https://arb.nxhx.org/~alice", code: "c0de", tree: "/~crew"), "https://arb.nxhx.org/~alice#overstory-invite=c0de&overstory-tree=/~crew")
+        XCTAssertNil(buildInviteLocator(account: "https://arb.nxhx.org/~alice", code: "c0de", tree: "~crew"))
 
         guard case let .overstory(.dns(host), path, locator)? = resolveLogicalURL(sourceDirectory: "/", href: link) else {
             return XCTFail("join link did not resolve")

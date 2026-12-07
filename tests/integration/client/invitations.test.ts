@@ -18,6 +18,9 @@ import {
 import { serveHost } from "@ovst/overstoryd";
 import { cancelInvitation, createInvitation, editTreeFile, pendingInvitations, renewInvitation } from "@ovst/client";
 import { testProfileIdentity } from "../../helpers/profile-identity.ts";
+import { hostTree } from "../../helpers/tree-config.ts";
+import { resolveSnapshot, snapshotDirectory } from "@ovst/fs";
+import { mkdir, writeFile } from "node:fs/promises";
 import { deviceClient, newTestDevice, testAccount } from "../../helpers/devices.ts";
 import { directoryStamper } from "@ovst/protocol";
 
@@ -97,14 +100,14 @@ afterAll(async () => {
 describe("invitation codes", () => {
   test("match the shared vectors", async () => {
     const vectors = await Bun.file(join(import.meta.dir, "../../../docs/overstory-spec/conformance/invitations.json")).json() as {
-      invitations: Array<{ code: string; digest: string; account: string; link: string }>;
+      invitations: Array<{ code: string; digest: string; account: string; tree?: string; link: string }>;
       invalid: string[];
     };
     expect(vectors.invitations.length).toBeGreaterThan(0);
     for (const vector of vectors.invitations) {
       expect(isInviteCode(vector.code)).toBe(true);
       expect(inviteCodeDigest(vector.code)).toBe(vector.digest);
-      expect(buildInviteLocator(vector.account, vector.code)).toBe(vector.link);
+      expect(buildInviteLocator(vector.account, vector.code, vector.tree)).toBe(vector.link);
     }
     for (const bad of vectors.invalid) expect(() => inviteCodeDigest(bad)).toThrow();
   });
@@ -187,6 +190,28 @@ describe("invitations", () => {
         expect(parseMarkdown(after).frontmatter.members ?? [], name).toEqual(parseMarkdown(source).frontmatter.members ?? []);
       }
     }
+  });
+
+  test("an invitation to a workspace makes the person a member of its group when they claim it", async () => {
+    await setIndex(frontmatter(`members:\n  - profile: ${JSON.stringify(ownerProfile)}\n    handle: owner\n  - profile: ${JSON.stringify(memberProfile)}\n    handle: member\n`));
+    const folder = join(sandbox, "crew");
+    await mkdir(folder, { recursive: true });
+    await writeFile(join(folder, "_index.md"), `---\ntype: group\nmembers:\n  - profile: ${JSON.stringify(ownerProfile)}\n---\n\n# Crew\n`);
+    const crew = await hostTree(owner, await resolveSnapshot(await snapshotDirectory(folder)), { parent: { tree: community, name: "~crew", kind: "group" } });
+    const invitation = await createInvitation(owner, "hana", { tree: "/~crew" });
+    expect(invitation.link).toEndWith("&overstory-tree=/~crew");
+    expect(resolveLogicalURL("/", invitation.link)).toMatchObject({ invite: expect.any(String), inviteTree: "/~crew" });
+    expect(running.overstoryd.profileCard(crew).members).toContainEqual({ handle: "hana", inviteDigest: expect.stringMatching(/^sha256:/) });
+    const profile = await claim(invitation.link);
+    expect(running.overstoryd.profileCard(crew).members).toContainEqual({ profile: `overstory://${profile}/`, handle: "hana" });
+    expect(running.overstoryd.profileCard(community).members).toContainEqual({ profile: `overstory://${profile}/`, handle: "hana" });
+
+    // A cancelled workspace invitation leaves neither entry; a plain path is no group.
+    await createInvitation(owner, "iris", { tree: "/~crew" });
+    await cancelInvitation(owner, "iris", { tree: "/~crew" });
+    expect(running.overstoryd.profileCard(crew).members.some((member) => member.handle === "iris")).toBe(false);
+    await expect(createInvitation(owner, "jo", { tree: "/~crew", group: "/" })).rejects.toThrow("not a group's own tree");
+    expect((await pendingInvitations(owner)).map((pending) => pending.handle)).not.toContain("jo");
   });
 
   test("refuses a caller who may not write the community", async () => {

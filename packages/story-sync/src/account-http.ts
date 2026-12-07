@@ -48,6 +48,15 @@ export function accountHandler(service: LocalAccountService) {
       }
       return json(await service.connectPlacementAccount(body.host));
     }
+    if (request.method === "POST" && url.pathname === "/v1/invitations") {
+      const body = await request.json() as { account?: unknown; tree?: unknown; group?: unknown };
+      if (typeof body.account !== "string" || (body.tree !== undefined && typeof body.tree !== "string")
+        || (body.group !== undefined && typeof body.group !== "string")) {
+        throw new ProtocolError("invalid-request", "An invitation names the account URL, and may name a workspace tree and group", 400);
+      }
+      const workspace = typeof body.tree === "string" ? { tree: body.tree, ...(typeof body.group === "string" ? { group: body.group } : {}) } : undefined;
+      return json(await service.createInvitation(body.account, workspace), 201);
+    }
     if (request.method === "POST" && url.pathname === "/v1/bootstrap/pairings/claim") {
       const body = await request.json() as { payload?: unknown };
       await service.claimPairing(body.payload);

@@ -549,7 +549,18 @@ describe("accepting an invitation as a placement (accounts §1.4)", () => {
 
   test("alice accepts C's invitation with her profile at A: C places her, and her devices open sessions there", async () => {
     homeReachable = true;
-    await invite();
+    const digest = await invite();
+    // The invitation is to a workspace too: its group holds the same pending entry.
+    const owner = await deviceClient(c.url, "placement-owner-c");
+    const ownerProfile = (await owner.account()).account.profileTree!;
+    const crewFolder = join(sandbox, `crew-${crypto.randomUUID()}`);
+    await mkdir(crewFolder, { recursive: true });
+    await writeFile(join(crewFolder, "_index.md"), ["---", "type: group", "members:",
+      "  -", `    profile: "overstory://${ownerProfile}/"`,
+      "  -", `    handle: "alice"`, `    inviteDigest: "${digest}"`,
+      "---", "", "# Crew", ""].join("\n"));
+    const crew = await hostTree(owner, await resolveSnapshot(await snapshotDirectory(crewFolder)),
+      { parent: { tree: (await owner.account()).account.community.id, name: "~crew", kind: "group" } });
     const origin = new URL(c.url).origin;
     const configurationTree = treeConfigurationID(alice.profileTree);
     const profile = `${homeHost}/~alice`;
@@ -572,6 +583,7 @@ describe("accepting an invitation as a placement (accounts §1.4)", () => {
     expect(c.overstoryd.account(alice.profileTree)).toEqual({ id: alice.profileTree, handle: "alice", enabled: true, homeHost });
     // The invitation became a member naming her profile at A.
     expect(c.overstoryd.accountReservation(`${origin}/~alice`)).not.toHaveProperty("inviteDigest");
+    expect(c.overstoryd.profileCard(crew).members).toContainEqual({ profile, handle: "alice" });
     // An exact retry returns the same account; the code is spent.
     expect((await client.acceptInvitationAsPlacement(request)).placementRoot.id).toBe(placed.placementRoot.id);
     // The old route is gone.

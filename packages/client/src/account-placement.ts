@@ -48,7 +48,7 @@ export async function connectPlacementAccount(placementHost: string): Promise<Pl
 
 /** An invitation link's account URL and code (locators §2.2), or null for anything else. */
 export function invitationLink(input: string): { account: string; code: string } | null {
-  const match = input.trim().match(/^(https?|overstory):\/\/([^/?#;@]+)(\/[^?#;]*)?#overstory-invite=([A-Za-z0-9._~-]+)$/i);
+  const match = input.trim().match(/^(https?|overstory):\/\/([^/?#;@]+)(\/[^?#;]*)?#overstory-invite=([A-Za-z0-9._~-]+)(?:&overstory-tree=[A-Za-z0-9._~\/-]+)?$/i);
   if (!match) return null;
   const loopback = /^(?:127\.0\.0\.1|localhost|\[::1\])(?::\d+)?$/i.test(match[2]!);
   const scheme = match[1]!.toLowerCase() === "overstory" ? (loopback ? "http" : "https") : match[1]!.toLowerCase();

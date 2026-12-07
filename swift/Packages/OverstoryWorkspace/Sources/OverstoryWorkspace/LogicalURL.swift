@@ -7,6 +7,10 @@ public struct ResolvedLocatorState: Sendable, Equatable {
     /// account locator, so it never reaches a server in a URL. A secret for the claim, never part
     /// of what the locator names: builders of canonical and identity forms leave it out.
     public var invite: String?
+    /// `&overstory-tree=<path>` after an invitation code: the workspace tree at the same host the
+    /// invitation is for, which a client opens once the person has joined. Not part of what the
+    /// locator names.
+    public var inviteTree: String?
     public var stableKey: String?
     public var revision: String?
     public var applicationQuery: String?
@@ -41,9 +45,23 @@ private let markdownKeyPrefix = "overstory-key="
 private let configurationParameter = "overstory-config"
 private let inviteFragmentPrefix = "overstory-invite="
 private let invitePattern = #"^[A-Za-z0-9._~-]+$"#
+private let inviteTreePrefix = "&overstory-tree="
+private let inviteTreePattern = #"^/(?:[A-Za-z0-9._~-]+(?:/[A-Za-z0-9._~-]+)*)?$"#
+
+/// The workspace path an invitation names, with a trailing `/` dropped; nil when it is not `/`
+/// and unreserved segments, or has an empty, `.` or `..` segment.
+private func inviteTreePath(_ raw: String) -> String? {
+    guard raw.hasPrefix("/") else { return nil }
+    var path = raw
+    while path.count > 1, path.hasSuffix("/") { path.removeLast() }
+    guard path.range(of: inviteTreePattern, options: .regularExpression) != nil,
+          !path.split(separator: "/", omittingEmptySubsequences: false).contains(where: { $0 == "." || $0 == ".." })
+    else { return nil }
+    return path
+}
 /// An `https://` account locator, or `http://` at a loopback host, carrying an invitation fragment.
 private let httpInviteLocatorExpression = try! NSRegularExpression(
-    pattern: #"^(?:https://|http://(?=(?:127\.0\.0\.1|localhost|\[::1\])(?::\d+)?(?:[/#]|$)))([^/?#;@]+(?:/[^?#]*)?#overstory-invite=[A-Za-z0-9._~-]+)$"#,
+    pattern: #"^(?:https://|http://(?=(?:127\.0\.0\.1|localhost|\[::1\])(?::\d+)?(?:[/#]|$)))([^/?#;@]+(?:/[^?#]*)?#overstory-invite=[A-Za-z0-9._~-]+(?:&overstory-tree=[A-Za-z0-9._~/-]+)?)$"#,
     options: [.caseInsensitive]
 )
 private let overstoryScheme = "overstory://"
@@ -238,13 +256,21 @@ private func locatorState(destination: String, fragment: String?) -> (rawPath: S
     if configuration, fragment != nil || applicationQuery != nil { return nil }
     // An invitation is the whole fragment and stands alone: it names an account and nothing
     // inside it, so no parameter or query goes with it.
+    // Only the workspace it is for may follow the code.
     if let fragment, fragment.hasPrefix(inviteFragmentPrefix) {
-        let code = String(fragment.dropFirst(inviteFragmentPrefix.count))
+        let rest = String(fragment.dropFirst(inviteFragmentPrefix.count))
+        let treeMarker = rest.range(of: inviteTreePrefix)
+        let code = treeMarker.map { String(rest[..<$0.lowerBound]) } ?? rest
+        let rawTree = treeMarker.map { String(rest[$0.upperBound...]) }
         guard code.range(of: invitePattern, options: .regularExpression) != nil,
               !configuration, pathStableKey == nil, revision == nil, applicationQuery == nil
         else { return nil }
         var state = ResolvedLocatorState()
         state.invite = code
+        if let rawTree {
+            guard let tree = inviteTreePath(rawTree) else { return nil }
+            state.inviteTree = tree
+        }
         return (rawPath, state)
     }
 
@@ -530,7 +556,7 @@ public func buildOverstoryLocator(tree: String, path: String, stableKey: String?
 /// The code is a secret: the result is for handing to the invited person, never for comparing or
 /// pinning identities. Nil when `account` is not an account locator or the code is not a valid
 /// invitation token.
-public func buildInviteLocator(account: String, code: String) -> String? {
+public func buildInviteLocator(account: String, code: String, tree: String? = nil) -> String? {
     guard
         let match = inviteAccountExpression.firstMatch(in: account, range: NSRange(account.startIndex..., in: account)),
         let schemeRange = Range(match.range(at: 1), in: account),
@@ -542,8 +568,10 @@ public func buildInviteLocator(account: String, code: String) -> String? {
     let scheme = account[schemeRange] == "overstory" ? (loopback ? "http" : "https") : String(account[schemeRange])
     var path = Range(match.range(at: 3), in: account).map { String(account[$0]) } ?? ""
     while path.hasSuffix("/") { path.removeLast() }
-    let locator = "\(scheme)://\(authority)\(path.isEmpty ? "/" : path)#\(inviteFragmentPrefix)\(code)"
-    guard case let .overstory(_, _, state)? = resolveLogicalURL(sourceDirectory: "/", href: locator), state.invite == code else { return nil }
+    let workspace = tree.map { inviteTreePrefix + $0 } ?? ""
+    let locator = "\(scheme)://\(authority)\(path.isEmpty ? "/" : path)#\(inviteFragmentPrefix)\(code)\(workspace)"
+    guard case let .overstory(_, _, state)? = resolveLogicalURL(sourceDirectory: "/", href: locator), state.invite == code,
+          state.inviteTree == tree else { return nil }
     return locator
 }
 

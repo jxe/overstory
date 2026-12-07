@@ -503,15 +503,26 @@ export interface StoryDownloads {
  * The one script of the reserved-address page. When the address was opened
  * as an invitation link it reveals the invitation choices, hides the line
  * asking for one, and points the Open button at the same URL under the
- * `overstory:` scheme, and does nothing else. The code stays in the
- * fragment: the script sends it nowhere. Constant text, so the page's policy
- * names it by hash.
+ * `overstory:` scheme. An invitation to a workspace
+ * (`&overstory-tree=/~crew`) leads with it: the heading says to join that
+ * workspace. It does nothing else. The code stays in the fragment: the
+ * script sends it nowhere. Constant text, so the page's policy names it by
+ * hash.
  */
 export const RESERVED_PAGE_SCRIPT = `
 if (location.hash.startsWith("#overstory-invite=")) {
   document.getElementById("open-in-story").href = "overstory:" + location.href.slice(location.protocol.length);
   document.getElementById("invitation").hidden = false;
   document.getElementById("no-invitation").hidden = true;
+  var tree = location.hash.split("&overstory-tree=")[1];
+  var name = tree ? tree.split("/").filter(Boolean).pop() : null;
+  if (name) {
+    name = name.replace(/^~/, "");
+    var address = document.getElementById("address").textContent;
+    document.getElementById("title").textContent = "Join " + name + " on " + location.host;
+    document.getElementById("lede").textContent = "You\u2019ve been invited to " + name + ", a shared workspace on " + location.host + ". You\u2019ll be " + address + " there.";
+    document.getElementById("choice-text").textContent = "Open this invitation in the app to join " + name + ".";
+  }
 }
 `;
 
@@ -579,7 +590,7 @@ export function renderReservedPage(handle: string, origin: string, downloads: St
   const getStory = downloadLinks
     ? `<section class="choice"><h2>New to Story?</h2><p>Download it, then come back to this page and choose Open in Story.</p>${downloadLinks}</section>`
     : "";
-  const body = `<main><img class="app-icon" src="${PAGE_ASSETS.icon}" alt="Story" width="96" height="96"><h1>${address}</h1><p class="lede">This address on ${escapeHTML(host)} is reserved and has not been claimed yet.</p><p class="lede" id="no-invitation">If someone sent you an invitation to it, open the invitation in Story.</p><div id="invitation" hidden><div class="choices"><section class="choice"><h2>Already have Story?</h2><p>Open this invitation in the app to claim the address.</p><a class="button" id="open-in-story" href="#">Open in Story</a><small>If Story asks for your invitation, which can happen the first time you run it, choose Open in Story again, or paste this page's address into Story.</small></section>${getStory}</div></div></main><script>${RESERVED_PAGE_SCRIPT}</script>`;
+  const body = `<main><img class="app-icon" src="${PAGE_ASSETS.icon}" alt="Story" width="96" height="96"><h1 id="title"><span id="address">${address}</span></h1><p class="lede" id="lede">This address on ${escapeHTML(host)} is reserved and has not been claimed yet.</p><p class="lede" id="no-invitation">If someone sent you an invitation to it, open the invitation in Story.</p><div id="invitation" hidden><div class="choices"><section class="choice"><h2>Already have Story?</h2><p id="choice-text">Open this invitation in the app to claim the address.</p><a class="button" id="open-in-story" href="#">Open in Story</a><small>If Story asks for your invitation, which can happen the first time you run it, choose Open in Story again, or paste this page's address into Story.</small></section>${getStory}</div></div></main><script>${RESERVED_PAGE_SCRIPT}</script>`;
   return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${address}</title>${meta}<style>${RESERVED_STYLES}</style></head><body>${body}</body></html>`;
 }
 

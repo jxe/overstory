@@ -120,7 +120,7 @@ public func originString(_ url: URL?) -> String? {
 /// anything else. Matches `invitationLink` in `@ovst/client`.
 func placementInvitation(_ input: String) -> (account: String, code: String)? {
     let value = input.trimmingCharacters(in: .whitespacesAndNewlines)
-    guard let match = value.wholeMatch(of: /(?i)(https?|overstory):\/\/([^\/?#;@]+)(\/[^?#;]*)?#overstory-invite=([A-Za-z0-9._~-]+)/) else { return nil }
+    guard let match = value.wholeMatch(of: /(?i)(https?|overstory):\/\/([^\/?#;@]+)(\/[^?#;]*)?#overstory-invite=([A-Za-z0-9._~-]+)(?:&overstory-tree=[A-Za-z0-9._~\/-]+)?/) else { return nil }
     let host = String(match.2)
     let loopback = host.wholeMatch(of: /(?i)(?:127\.0\.0\.1|localhost|\[::1\])(?::\d+)?/) != nil
     let scheme = match.1.lowercased() == "overstory" ? (loopback ? "http" : "https") : match.1.lowercased()

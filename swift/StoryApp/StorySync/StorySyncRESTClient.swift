@@ -61,6 +61,13 @@ struct LocalHostAccountsEnvelope: Codable, Sendable {
     var pendingPairing: LocalPendingPairing?
 }
 
+/// `POST /v1/invitations`'s answer: the join link, shown once.
+struct LocalInvitation: Codable, Sendable, Equatable {
+    var handle: String
+    var account: String
+    var link: String
+}
+
 /// `POST /v1/bootstrap/placements`'s answer: the placement connection the data
 /// home now holds (`HostPlacementRecord`).
 struct LocalPlacementConnection: Codable, Sendable, Equatable {
@@ -177,6 +184,20 @@ actor StorySyncRESTClient {
         } catch let error as StorySyncServerError where error.status == 405 {
             throw StorySyncPlacementUnavailable(host: host)
         }
+    }
+
+    /// `POST /v1/invitations {account, tree?}`: invite someone to the
+    /// community at `account`'s host with the data home's account there, as
+    /// `story invite` does; with `tree`, to that workspace, whose own group
+    /// gets the same invitation (Sharing 005). Answers the link, once.
+    func createInvitation(account: String, tree: String?) async throws -> LocalInvitation {
+        var body = ["account": account]
+        if let tree { body["tree"] = tree }
+        var request = URLRequest(url: url("/v1/invitations"))
+        request.httpMethod = "POST"
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.httpBody = try JSONSerialization.data(withJSONObject: body)
+        return try await perform(request)
     }
 
     private func onboardingPost(_ path: String, body: [String: Any]) async throws {
