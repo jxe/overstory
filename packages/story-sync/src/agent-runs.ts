@@ -184,6 +184,16 @@ export function findClaude(environment: NodeJS.ProcessEnv = process.env): string
   return candidates.find((candidate) => existsSync(candidate)) ?? null;
 }
 
+/** Why a run failed, in one line; a Claude Code that is signed out says what to do. */
+export function failureLine(error: string | null): string {
+  const line = error?.trim().split("\n")[0];
+  if (!line) return "The agent failed";
+  if (/failed to authenticate|not logged in|oauth .*expired|please run \/login|invalid api key/i.test(line)) {
+    return "Claude Code is signed out: run `claude` in Terminal and type /login";
+  }
+  return line;
+}
+
 /** The prompt a run gives the agent. */
 export function runPrompt(run: Pick<AgentRun, "page" | "task">, section: string | null): string {
   return [
@@ -584,6 +594,8 @@ export class AgentRuns {
     const args = this.options.argumentsFor?.(run, prompt, run.session)
       ?? runArguments(prompt, run.session, existsSync(this.settingsPath) ? this.settingsPath : null);
     let finalText: string | null = null;
+    // An error result from the agent: why it failed, in its own words (stderr may hold only a diagnostic).
+    let errorText: string | null = null;
     // Tool reports still in flight when the agent exits land before its result.
     const reports: Array<Promise<unknown>> = [];
     const exit = await new Promise<{ code: number | null; error?: string }>((resolve) => {
@@ -611,6 +623,7 @@ export class AgentRuns {
           }
         }
         if (message.type === "result" && typeof message.result === "string") finalText = message.result;
+        if (message.type === "result" && (message as { is_error?: unknown }).is_error === true && typeof message.result === "string") errorText = message.result;
         if (message.type === "result") run.blocked = blockedRules(message.permission_denials);
       });
       child.on("error", (error) => resolve({ code: null, error: error.message }));
@@ -636,7 +649,7 @@ export class AgentRuns {
       run.state = "finished";
     } else {
       run.state = "failed";
-      run.result = exit.error ?? "The agent failed";
+      run.result = failureLine(errorText ?? exit.error ?? null);
     }
     run.after = changes;
     run.changed = [...changes.keys()].sort();

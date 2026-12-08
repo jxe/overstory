@@ -32,6 +32,11 @@ const FAKE_AGENT = `#!/usr/bin/env bun
 const page = process.cwd() + "/Groceries.md";
 const emit = (value) => console.log(JSON.stringify(value));
 if (process.env.FAKE_FAIL) { console.error("agent crashed"); process.exit(3); }
+if (process.env.FAKE_SIGNED_OUT) {
+  emit({ type: "result", is_error: true, result: "Failed to authenticate: OAuth session expired and could not be refreshed" });
+  console.error('[claude-code:unrecognized_model] {"model":"claude-fable-5-2"}');
+  process.exit(1);
+}
 emit({ type: "assistant", message: { content: [{ type: "tool_use", id: "t1", name: "Read", input: { file_path: page } }] } });
 emit({ type: "user", message: { content: [{ type: "tool_result", tool_use_id: "t1" }] } });
 const text = await Bun.file(page).text();
@@ -133,6 +138,17 @@ describe("agent runs", () => {
       expect(await readFile(join(folder, "Groceries.md"), "utf8")).toBe(PAGE);
     } finally {
       delete process.env.FAKE_FAIL;
+    }
+  });
+
+  test("a signed-out Claude Code fails with the agent's reason, not stderr's last line", async () => {
+    process.env.FAKE_SIGNED_OUT = "1";
+    try {
+      const run = await settled((await runs.start({ tree: "tr_notes", page: "/Groceries.md", task: "merge the duplicates" })).id);
+      expect(run.state).toBe("failed");
+      expect(run.result).toBe("Claude Code is signed out: run `claude` in Terminal and type /login");
+    } finally {
+      delete process.env.FAKE_SIGNED_OUT;
     }
   });
 
