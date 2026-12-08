@@ -113,7 +113,8 @@ Built 2026-11-07 ([status](../status.md#trees-at-your-own-domain--2026-11-07)).
 
 - [ ] In a group's Members sheet on the Mac, Invite someone new; open the link in a fresh macOS
   account (or a friend's Mac): one Join screen, then the group's tree opens from
-  `~/Documents/<name>`, an edit there reaches you, and the sidebar shows Finish setting up.
+  `~/Documents/<name>` with a "place of your own" note at its top (try New Tree…), an edit
+  there reaches you, and the sidebar shows Finish setting up.
   Then open a second workspace link with your own identity: it becomes a placement and opens.
 
 ## Releases and publishing

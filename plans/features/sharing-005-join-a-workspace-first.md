@@ -20,8 +20,6 @@ next invited, or with [Sharing 001](sharing-001-join-on-iphone-first.md) for the
 
 1. **Founding:** a founder has no workspace yet and lands on the empty tree picker. Offer to make
    the community's first group and its tree there.
-2. **New Tree… on the card:** the Finish setting up card offers Choose Folder… only; add the
-   share sheet's New Tree….
-3. **iPhone:** joining on the iPhone ([Sharing 001](sharing-001-join-on-iphone-first.md)) should
+2. **iPhone:** joining on the iPhone ([Sharing 001](sharing-001-join-on-iphone-first.md)) should
    land in the link's workspace the same way; this answers that plan's open question about what
    a phone-first person does before adding a Mac.

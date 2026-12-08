@@ -1259,6 +1259,11 @@ struct StoryRootView: View {
     @State private var model: StoryAppModel
     @State private var recordingSession: VoiceRecordingSession<String>
     @State private var pinchDictation: EditorPinchDictation
+#if os(macOS)
+    @AppStorage(StoryFinishSetup.ownTreesKey) private var ownTreesPromptTree = ""
+    @State private var ownTreesNewTree = false
+    @State private var ownTreesBusy = false
+#endif
     @State private var sidebarAccounts: [HostAccount] = []
     @State private var sidebarAccountError: String?
     @State private var accountFollowUpProfile: String?
@@ -2939,7 +2944,12 @@ struct StoryRootView: View {
         .overlay(alignment: .top) {
             if location == model.currentLocation {
                 ZStack(alignment: .top) {
-                    attentionBanner
+                    VStack(spacing: 8) {
+                        attentionBanner
+#if os(macOS)
+                        ownTreesNote
+#endif
+                    }
                         .padding(.horizontal, 16)
                         .frame(maxWidth: 560)
                         .padding(.top, 8)
@@ -3405,6 +3415,66 @@ struct StoryRootView: View {
             path: value.hasPrefix("/") ? value : "/\(value)"
         )))
     }
+
+#if os(macOS)
+    /// Once, at the top of the workspace a new person just joined: the
+    /// group's pages are here; would they like a place of their own too?
+    /// (Sharing 005.) It goes when they make one or say Not Now.
+    @ViewBuilder
+    private var ownTreesNote: some View {
+        if !ownTreesPromptTree.isEmpty, workspace.openPlacedTreeID == ownTreesPromptTree {
+            VStack(alignment: .leading, spacing: 8) {
+                HStack(alignment: .firstTextBaseline, spacing: 10) {
+                    Image(systemName: "person.2")
+                        .font(.system(size: 13, weight: .medium))
+                        .foregroundStyle(.tint)
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("This is the group’s workspace. Want a place of your own too?")
+                            .font(.system(size: 13, weight: .medium))
+                        Text("A private tree of yours, kept on this Mac and your host until you share it.")
+                            .font(.system(size: 12))
+                            .foregroundStyle(.secondary)
+                    }
+                    Spacer(minLength: 4)
+                    if ownTreesBusy { ProgressView().controlSize(.small) }
+                }
+                HStack(spacing: 12) {
+                    Spacer()
+                    Button("Not Now") { ownTreesPromptTree = "" }
+                        .buttonStyle(.borderless)
+                    Button("Choose Folder…") {
+                        Task {
+                            ownTreesBusy = true
+                            defer { ownTreesBusy = false }
+                            do { if try await workspace.chooseOwnFolder() { ownTreesPromptTree = "" } }
+                            catch { workspace.errorMessage = error.localizedDescription }
+                        }
+                    }
+                    .buttonStyle(.bordered)
+                    Button("New Tree…") { ownTreesNewTree = true }
+                        .buttonStyle(.borderedProminent)
+                }
+                .font(.system(size: 13))
+                .controlSize(.small)
+                .disabled(ownTreesBusy)
+            }
+            .padding(.horizontal, 14)
+            .padding(.vertical, 10)
+            .background(.regularMaterial, in: .rect(cornerRadius: 8))
+            .overlay { RoundedRectangle(cornerRadius: 8).stroke(Color.primary.opacity(0.08), lineWidth: 0.5) }
+            .shadow(color: .black.opacity(0.10), radius: 6, x: 0, y: 2)
+            .sheet(isPresented: $ownTreesNewTree) {
+                StoryNewTreeSheet(workspace: workspace) { tree in
+                    ownTreesPromptTree = ""
+                    Task {
+                        do { try await workspace.openPlacedTree(tree) }
+                        catch { workspace.errorMessage = error.localizedDescription }
+                    }
+                }
+            }
+        }
+    }
+#endif
 
     @ViewBuilder
     private var attentionBanner: some View {

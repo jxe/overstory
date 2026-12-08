@@ -386,7 +386,7 @@ struct StoryMacOnboarding: View {
             StoryFinishSetup.begin()
             if let tree, let origin = Self.origin(of: account) {
                 await workspace.restoreLocalWorkspaceIfAvailable()
-                try await workspace.openJoinedWorkspace(origin: origin, path: tree)
+                StoryFinishSetup.promptOwnTrees(in: try await workspace.openJoinedWorkspace(origin: origin, path: tree))
                 complete()
                 return
             }
@@ -455,7 +455,7 @@ struct StoryMacOnboarding: View {
         guard let path = tree.canonicalPath, let origin = Self.origin(of: account) else { return }
         run { _ in
             await workspace.restoreLocalWorkspaceIfAvailable()
-            try await workspace.openJoinedWorkspace(origin: origin, path: path)
+            StoryFinishSetup.promptOwnTrees(in: try await workspace.openJoinedWorkspace(origin: origin, path: path))
             complete()
         }
     }
@@ -540,30 +540,38 @@ enum StoryFinishSetup {
     static let pendingKey = "finishSetup.pending"
     static let photoKey = "finishSetup.photo"
     static let backupKey = "finishSetup.backup"
-    static let treesKey = "finishSetup.trees"
+    /// The workspace tree whose first opening asks for a place of your own.
+    static let ownTreesKey = "finishSetup.ownTreesIn"
 
     /// Show the card: called once, when this Mac joins as a new person.
     static func begin() {
         let defaults = UserDefaults.standard
         defaults.set(true, forKey: pendingKey)
-        for key in [photoKey, backupKey, treesKey] { defaults.removeObject(forKey: key) }
+        for key in [photoKey, backupKey, ownTreesKey] { defaults.removeObject(forKey: key) }
+    }
+
+    /// Ask, at the top of the workspace a new person just joined, whether
+    /// they want a place of their own too (Sharing 005).
+    static func promptOwnTrees(in tree: String) {
+        UserDefaults.standard.set(tree, forKey: ownTreesKey)
     }
 }
 
 /// The Finish setting up card at the foot of the Mac sidebar. Each step goes
-/// once it is done; a photo and own trees can be put off with Not Now, a
-/// backup can't. Someone who set Story up before this card existed never sees it.
+/// once it is done; a photo can be put off with Not Now, a backup can't.
+/// A place of your own is asked for at the top of the joined workspace
+/// instead (`StoryOwnTreesNote`). Someone who set Story up before this card
+/// existed never sees it.
 struct StoryFinishSetupCard: View {
     let workspace: StoryWorkspaceState
     @AppStorage(StoryFinishSetup.pendingKey) private var pending = false
     @AppStorage(StoryFinishSetup.photoKey) private var photoDone = false
     @AppStorage(StoryFinishSetup.backupKey) private var backupDone = false
-    @AppStorage(StoryFinishSetup.treesKey) private var treesDone = false
     @State private var busy = false
     @State private var message: String?
 
     var body: some View {
-        if pending, !(photoDone && backupDone && treesDone) {
+        if pending, !(photoDone && backupDone) {
             VStack(alignment: .leading, spacing: 10) {
                 HStack {
                     Text("Finish setting up").font(.headline)
@@ -581,12 +589,6 @@ struct StoryFinishSetupCard: View {
                         Button("Not Now") { photoDone = true }.buttonStyle(.link)
                     }
                 }
-                if !treesDone {
-                    step("Keep your own notes in sync", "A private folder of yours, kept on this Mac and your host.") {
-                        Button("Choose Folder…") { chooseFolder() }
-                        Button("Not Now") { treesDone = true }.buttonStyle(.link)
-                    }
-                }
                 if let message {
                     Text(message).font(.caption).foregroundStyle(.red).fixedSize(horizontal: false, vertical: true)
                 }
@@ -596,7 +598,7 @@ struct StoryFinishSetupCard: View {
             .padding(12)
             .background(.quaternary.opacity(0.5), in: RoundedRectangle(cornerRadius: 10))
             .padding(10)
-            .onChange(of: photoDone && backupDone && treesDone) { _, done in if done { pending = false } }
+            .onChange(of: photoDone && backupDone) { _, done in if done { pending = false } }
         }
     }
 
@@ -646,42 +648,6 @@ struct StoryFinishSetupCard: View {
             try asset.bytes.write(to: profileFolder.appending(path: asset.name), options: .atomic)
             try updated.write(to: index, atomically: true, encoding: .utf8)
             photoDone = true
-        }
-    }
-
-    /// Make a folder from this Mac a private tree under the person's home account, named after the folder, and open it.
-    private func chooseFolder() {
-        let panel = NSOpenPanel()
-        panel.canChooseDirectories = true
-        panel.canChooseFiles = false
-        panel.canCreateDirectories = true
-        panel.allowsMultipleSelection = false
-        panel.message = "Choose a folder to keep in sync, or make a new one. Everything in it is sent to your host, private until you share it."
-        guard panel.runModal() == .OK, let url = panel.url else { return }
-        let home = FileManager.default.homeDirectoryForCurrentUser.standardizedFileURL.path
-        let path = url.standardizedFileURL.path
-        guard path != home, !["Documents", "Desktop", "Downloads", "Library"].map({ home + "/" + $0 }).contains(path) else {
-            message = "Choose a folder inside \(url.lastPathComponent), not the whole of it."
-            return
-        }
-        let slug = StoryGroupSlug.make(from: url.lastPathComponent)
-        guard StoryGroupSlug.isValid(slug) else {
-            message = "Give the folder a name with letters or numbers, so it can have an address."
-            return
-        }
-        run { service in
-            guard let account = try await service.accounts().first(where: { $0.credentialAvailable }), let origin = account.origin else {
-                throw ProtocolValidationError.invalidValue("This Mac has no account to keep the folder under")
-            }
-            let owner = StoryShareAccount(
-                configurationTree: account.configurationTree,
-                origin: origin.absoluteString.trimmingCharacters(in: CharacterSet(charactersIn: "/")),
-                handle: account.handle
-            )
-            let canonical = owner.accountURL + "/" + slug
-            try await workspace.promoteLocalFolder(path: path, account: owner, canonical: canonical, publicAccess: .noAccess)
-            treesDone = true
-            try await workspace.openRemoteLocator(canonical)
         }
     }
 }
