@@ -1313,7 +1313,8 @@ final class StoryWorkspaceState {
     /// (Sharing 005): a tree already placed on this Mac opens as it is;
     /// otherwise Story Sync places it in `~/Documents/<name>` (a free name)
     /// and keeps it in step, then it opens.
-    func openJoinedWorkspace(origin: URL, path: String) async throws {
+    @discardableResult
+    func openJoinedWorkspace(origin: URL, path: String) async throws -> String {
         let locator = origin.absoluteString.trimmingCharacters(in: CharacterSet(charactersIn: "/")) + (path == "/" ? "/" : path)
         if storySyncClient == nil { _ = try? await ensureStorySync() }
         await refreshLocalStorySyncOverview()
@@ -1337,6 +1338,41 @@ final class StoryWorkspaceState {
             )
         }
         try await openRemoteLocator(locator)
+        return tree
+    }
+
+    /// Choose Folder… for a place of your own (Sharing 005): a folder from
+    /// this Mac, or a new one, becomes a private tree under the home account,
+    /// named after the folder, and opens. False when the panel was cancelled.
+    func chooseOwnFolder() async throws -> Bool {
+        let panel = NSOpenPanel()
+        panel.canChooseDirectories = true
+        panel.canChooseFiles = false
+        panel.canCreateDirectories = true
+        panel.allowsMultipleSelection = false
+        panel.message = "Choose a folder to keep in sync, or make a new one. Everything in it is sent to your host, private until you share it."
+        guard panel.runModal() == .OK, let url = panel.url else { return false }
+        let home = FileManager.default.homeDirectoryForCurrentUser.standardizedFileURL.path
+        let path = url.standardizedFileURL.path
+        guard path != home, !["Documents", "Desktop", "Downloads", "Library"].map({ home + "/" + $0 }).contains(path) else {
+            throw ProtocolValidationError.invalidValue("Choose a folder inside \(url.lastPathComponent), not the whole of it.")
+        }
+        let slug = StoryGroupSlug.make(from: url.lastPathComponent)
+        guard StoryGroupSlug.isValid(slug) else {
+            throw ProtocolValidationError.invalidValue("Give the folder a name with letters or numbers, so it can have an address.")
+        }
+        guard let account = try await accountService.accounts().first(where: { $0.credentialAvailable }), let origin = account.origin else {
+            throw ProtocolValidationError.invalidValue("This Mac has no account to keep the folder under")
+        }
+        let owner = StoryShareAccount(
+            configurationTree: account.configurationTree,
+            origin: origin.absoluteString.trimmingCharacters(in: CharacterSet(charactersIn: "/")),
+            handle: account.handle
+        )
+        let canonical = owner.accountURL + "/" + slug
+        try await promoteLocalFolder(path: path, account: owner, canonical: canonical, publicAccess: .noAccess)
+        try await openRemoteLocator(canonical)
+        return true
     }
 
     /// Declare a new tree at `canonical` with `rules` and place it at `folder`.

@@ -29,8 +29,10 @@ the iPhone simulator; nothing was tried by hand. Plan: [Sharing 005](plans/featu
   `POST /v1/invitations`; a workspace group's Members sheet on the Mac has Invite someone new.
 - **Mac setup:** one screen (name, Join), then `openJoinedWorkspace` places the workspace in
   `~/Documents/<name>` and opens it; a link with no tree lists the trees the person can read.
-  Accepting with an existing identity opens the workspace too. Photo, backup and an own synced
-  folder moved to the sidebar's Finish setting up card, shown only after a join on this Mac.
+  Accepting with an existing identity opens the workspace too. Photo and backup moved to the
+  sidebar's Finish setting up card, shown only after a join on this Mac. The first time a new
+  person's workspace opens, a note at its top asks "Want a place of your own too?" with New
+  Tree… and Choose Folder… (`ownTreesNote`), until they make one or say Not Now (2026-12-08).
 - **Invitation page:** its script leads with "Join <workspace> on <host>" when the link names one.
 - **Tests:** `invitations.test.ts` (workspace claim, cancel), `placement-hosts.test.ts` (group
   filled in on placement), `logical-url.test.ts`, Swift `LogicalURLTests` and the join-link test.
