@@ -464,7 +464,7 @@ extension LocalChange {
 
 extension LocalChange {
     /// Operations that relocate entries, whose times a move keeps and a copy
-    /// makes new: a batch that holds one is not restamped without a replayer.
+    /// makes new: `publication` keeps an edit that holds one out of a batch.
     /// Moving or copying text (`moveSource`, `copySource`) changes only the
     /// files it touches, which restamp like any edit.
     static let relocations: Set<String> = ["moveEntry", "copyEntry"]
@@ -479,10 +479,22 @@ extension LocalChange {
     /// different times carries its last edit's time throughout, and an update
     /// after a restamped one continues from that root. The new directories
     /// travel whole; deltas and objects the new candidate no longer reaches
-    /// are dropped. Relocations are not restamped (`publication` keeps them apart).
+    /// are dropped. A moved entry is the restamped root's entry at its source,
+    /// times kept, as the host moves it; a copy is new content, stamped `at`
+    /// (a copied directory keeps the times its author gave it, which is right
+    /// because `publication` never batches a relocation with other edits).
+    /// An update after a restamped one must continue from its root even when
+    /// it moves entries (Joe's Console page, 2026-12-09: a moveEntry after a
+    /// restamped edit went unrebased and the host refused the request).
     static func restamped(_ update: ProtocolCandidateUpdate, from start: String, held: [String: Data]) throws -> (update: ProtocolCandidateUpdate, generated: [String: Data])? {
-        guard let trace = update.trace, !trace.isEmpty, let at = ProtocolEntryTime.milliseconds(update.at),
-              !trace.contains(where: { $0.operations.contains { relocations.contains($0.kind) } }) else { return nil }
+        guard let trace = update.trace, !trace.isEmpty, let at = ProtocolEntryTime.milliseconds(update.at) else { return nil }
+        func normalized(_ path: String) -> String { "/" + path.split(separator: "/", omittingEmptySubsequences: true).joined(separator: "/") }
+        // A relocation whose references don't name the basis can't be replayed here.
+        guard !trace.contains(where: { $0.operations.contains { $0.kind == "moveEntry" && $0.basisMove == nil } }) else { return nil }
+        // Per frame: each moved entry's destination path to its source path,
+        // and the frame's original and restamped roots.
+        var moves: [String: String] = [:]
+        var frameBefore = start, frameRoot = start
         var objects = held
         for object in update.objects { objects[object.hash] = object.bytes }
         var generated: [String: Data] = [:]
@@ -491,19 +503,41 @@ extension LocalChange {
             guard let bytes = objects[hash], case let .directory(entries, collection) = try ProtocolObjectCodec.decode(bytes, kind: .directory) else { throw Missing() }
             return (entries, collection)
         }
-        /// The directory `after` (which a frame made from `before`) rebuilt on `restamped`, the restamped `before`.
-        func replay(before: String, after: String, restamped: String) throws -> String {
-            if before == after { return restamped }
+        /// The entry at `path` under the directory `root`, if there is one.
+        func entryAt(_ path: String, under root: String) throws -> ProtocolDirectoryEntry? {
+            let parts = path.split(separator: "/", omittingEmptySubsequences: true).map(String.init)
+            guard let name = parts.last else { return nil }
+            var hash = root
+            for part in parts.dropLast() {
+                guard let next = try directory(hash).0.first(where: { $0.name == part })?.directory else { return nil }
+                hash = next
+            }
+            return try directory(hash).0.first { $0.name == name }
+        }
+        /// The directory `after` (which a frame made from `before`) at `path`, rebuilt on `restamped`, the restamped `before`.
+        func replay(before: String, after: String, restamped: String, path: String = "") throws -> String {
+            if before == after && moves.isEmpty { return restamped }
             let (original, _) = try directory(before)
             let (next, collection) = try directory(after)
             let (current, _) = try directory(restamped)
             let originalByName = Dictionary(original.map { ($0.name, $0) }, uniquingKeysWith: { first, _ in first })
             let currentByName = Dictionary(current.map { ($0.name, $0) }, uniquingKeysWith: { first, _ in first })
             let entries = try next.map { entry -> ProtocolDirectoryEntry in
-                let was = originalByName[entry.name], now = currentByName[entry.name]
+                let childPath = path + "/" + entry.name
+                var was = originalByName[entry.name], now = currentByName[entry.name]
+                // A moved entry was its source's, as the restamped root holds it.
+                if let source = moves[childPath] {
+                    func renamed(_ value: ProtocolDirectoryEntry?) -> ProtocolDirectoryEntry? {
+                        value.map { var value = $0; value.name = entry.name; return value }
+                    }
+                    was = renamed(try entryAt(source, under: frameBefore)); now = renamed(try entryAt(source, under: frameRoot))
+                }
                 if let child = entry.directory {
                     guard let wasDirectory = was?.directory, let nowDirectory = now?.directory else { return entry }
-                    return ProtocolDirectoryEntry(name: entry.name, directory: try replay(before: wasDirectory, after: child, restamped: nowDirectory))
+                    if wasDirectory == child && moves.keys.allSatisfy({ !$0.hasPrefix(childPath + "/") }) {
+                        return ProtocolDirectoryEntry(name: entry.name, directory: nowDirectory)
+                    }
+                    return ProtocolDirectoryEntry(name: entry.name, directory: try replay(before: wasDirectory, after: child, restamped: nowDirectory, path: childPath))
                 }
                 guard entry.isContent, let kind = entry.kind, let object = entry.hash else { return entry }
                 if let was, was == entry, let now, now.untimed == entry.untimed { return now }
@@ -528,6 +562,8 @@ extension LocalChange {
         var root = start
         do {
             for frame in trace {
+                moves = Dictionary(frame.operations.compactMap(\.basisMove).map { (normalized($0.destination), normalized($0.source)) }, uniquingKeysWith: { first, _ in first })
+                frameBefore = frame.before; frameRoot = root
                 let after = try replay(before: frame.before, after: frame.after, restamped: root)
                 // A basis reference to a directory names it in the frame's
                 // `before`; the restamped `before` holds it under other times,

@@ -813,6 +813,8 @@ public actor UpdateCoordinator {
     /// may be composed again.
     static let miscomposedRefusals = ["Frame does not reproduce its result", "Operations do not reproduce the complete candidate",
                                       "Basis object does not match path",
+                                      // A move after a restamped update kept its own basis (2026-12-09).
+                                      "Trace does not follow its basis",
                                       // An older host's limit on updates merged in one request (2026-12-06).
                                       "Too big: expected array to have <=64 items"]
 

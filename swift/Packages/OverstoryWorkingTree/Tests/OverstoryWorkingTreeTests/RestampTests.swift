@@ -184,4 +184,38 @@ struct RestampTests {
         #expect(try LocalChange.entry(at: "/nested/copy.md", in: second.candidate).map { [$0.created, $0.modified] } == [lateMs, lateMs])
         #expect(try LocalChange.publication([first, second], previous: []) == nil)
     }
+
+    @Test("A move after a restamped batch continues from its root, keeping the moved entry's restamped times")
+    func moveAfterRestamped() throws {
+        // Story 2026-12-09: a batch was restamped, and the move after it kept
+        // its own basis; the host refused the request ("Trace does not follow its basis").
+        let start = try graph(left: "Old\r\n", right: "Old\r\n")
+        let first = try edit(start, basis: .accepted(.init(root: start.root, update: "up_1")), side: "left", from: "Old\r\n", to: "One", at: early)
+        let second = try edit(first.candidate, basis: .authored(change: first.change), side: "right", from: "Old\r\n", to: "Two", at: late)
+        let lateMs = try #require(ProtocolEntryTime.milliseconds(late))
+        let group = try #require(try LocalChange.publication([first, second], previous: []))
+        var held: [String: Data] = [:]
+        for record in [first, second] { for object in record.graph.objects + record.candidate.objects { held[object.hash] = object.bytes } }
+        let restamped = try #require(try LocalChange.restamped(group.update, from: start.root, held: held))
+        held.merge(restamped.generated) { a, _ in a }
+
+        let transfer = EntryTransfer(kind: .moveEntry, source: "/nested/left/note.md", parent: "/nested", name: "moved.md")
+        let moved = try transfer.prepare(graph: second.candidate, at: lateMs)
+        let third = try LocalChange(tree: tree, basis: .authored(change: second.change), graph: second.candidate, candidate: moved.candidate, entryTransfer: transfer, at: late)
+        for object in third.candidate.objects { held[object.hash] = object.bytes }
+        // Locally the moved note keeps the first edit's time.
+        let earlyMs = try #require(ProtocolEntryTime.milliseconds(early))
+        #expect(try LocalChange.entry(at: "/nested/moved.md", in: third.candidate)?.modified == earlyMs)
+
+        let continued = try #require(try LocalChange.restamped(third.update, from: restamped.update.candidate, held: held))
+        let trace = try #require(continued.update.trace)
+        #expect(trace.first?.before == restamped.update.candidate)
+        #expect(zip(trace, trace.dropFirst()).allSatisfy { $0.after == $1.before })
+        // The same move made on the restamped tree, as the host replays it.
+        let restampedGraph = try ProtocolGraph.reachable(from: restamped.update.candidate, in: held)
+        let expected = try transfer.prepare(graph: restampedGraph, at: lateMs)
+        #expect(continued.update.candidate == expected.candidate.root)
+        #expect(try LocalChange.entry(at: "/nested/moved.md", in: expected.candidate)?.modified == lateMs)
+        _ = try JSONEncoder().encode(ProtocolUpdateRequest(base: "up_1", updates: [restamped.update, continued.update]))
+    }
 }

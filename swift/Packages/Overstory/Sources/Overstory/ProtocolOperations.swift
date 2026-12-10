@@ -98,6 +98,17 @@ public struct ProtocolSourceOperation: Codable, Sendable, Equatable {
         return changed ? ProtocolSourceOperation(unchecked: out) : self
     }
     private init(unchecked fields: [String: ProtocolSemanticValue]) { self.fields = fields }
+    /// A `moveEntry`'s source path and the path it moves to, when both name
+    /// the basis; nil for any other operation.
+    public var basisMove: (source: String, destination: String)? {
+        guard kind == "moveEntry",
+              let source = fields["source"]?.fields?["material"]?.fields, source["kind"]?.text == "basis", let from = source["path"]?.text,
+              let destination = fields["destination"]?.fields, let name = destination["name"]?.text,
+              let parent = destination["parent"]?.fields?["material"]?.fields, parent["kind"]?.text == "basis",
+              let parentPath = parent["path"]?.text else { return nil }
+        let parts = parentPath.split(separator: "/", omittingEmptySubsequences: true).map(String.init) + [name]
+        return (from, "/" + parts.joined(separator: "/"))
+    }
     /// A reference in its wire form; anything else as it is.
     static func wireReference(_ value: ProtocolSemanticValue) -> ProtocolSemanticValue {
         guard var reference = value.fields, let material = reference.removeValue(forKey: "material")?.fields else { return value }
