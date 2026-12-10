@@ -448,6 +448,27 @@ struct StoryEditorTests {
     }
 
     @MainActor
+    @Test("A choice about part of a page, named by the page object, maps to the blocks its body range covers")
+    func pageObjectRangeBlocks() async throws {
+        // Joe's Console page, 2026-12-10: the host names a page by its logical
+        // state and ranges in its body, so the choices went to the panel.
+        let source = "---\nid: pg_console\nicon: 🖨️\n---\n\n# Console\n\nPick up the bike.\n\n- Once here\n  - Run\n\nCall the landlord.\n"
+        let reference = WorkspaceReference(tree: "tr_sample", path: "/", stableKey: markdownStableKey("pg_console"))
+        let session = RecordingAdmissionSession(snapshot: .init(reference: reference, source: source, contentRevision: "opaque-r1"))
+        let binding = try await StoryDocumentBinding.open(reference: reference, session: session)
+        let page = try #require(ProtocolPage.parse(Data(source.utf8)))
+        let object = ProtocolObjectCodec.hash(try ProtocolObjectCodec.encode(.page(page)))
+        let body = Array(page.body)
+        func offset(_ needle: String) -> Int {
+            let target = Array(needle.utf8)
+            return (0...(body.count - target.count)).first { Array(body[$0..<($0 + target.count)]) == target }!
+        }
+        let list = offset("- Once here"), after = offset("Call the")
+        let ids = try #require(binding.blocks(overlapping: list..<after, inSource: object))
+        #expect(ids.map { id in binding.document.find(id).map { String($0.text.characters) } ?? "?" } == ["Once here", "Run"])
+    }
+
+    @MainActor
     @Test("Each commit is appended as captured, a burst during an append follows as one change, and flush waits for both")
     func hostPersistence() async throws {
         let provider = InMemoryWorkspaceProvider.sample()

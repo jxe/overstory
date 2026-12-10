@@ -2111,6 +2111,19 @@ struct StoryRootView: View {
             }
         }
         .onChange(of: workspace.generation) { _, _ in reviewingChoices = false }
+        .task(id: workspace.conflictReview?.decisions.compactMap(\.path) ?? []) { await resolveReviewPageTitles() }
+    }
+
+    /// Each choice's page by the title it shows, not its file name: a tree's
+    /// home page is "Console", not "Home" or "Tree contents" (Joe, 2026-12-10).
+    private func resolveReviewPageTitles() async {
+        guard let review = workspace.conflictReview else { return }
+        for path in Set(review.decisions.compactMap(\.path)) where review.pageTitles[path] == nil {
+            let reference = WorkspaceReference(tree: workspace.home.tree, path: reviewLogicalPath(path))
+            guard let node = try? await workspace.provider.resolve(reference) else { continue }
+            let title = storySidebarTitleParts(node.title).text.trimmingCharacters(in: .whitespaces)
+            if !title.isEmpty { review.pageTitles[path] = title }
+        }
     }
 
     private func showChoiceReview() {

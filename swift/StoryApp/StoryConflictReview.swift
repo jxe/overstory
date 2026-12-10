@@ -30,6 +30,17 @@ final class StoryConflictReviewModel {
     private(set) var completedID: String?
     var message: String?
     var expanded = false
+    /// Page titles by decision path, as the pages show them (the root view resolves them).
+    var pageTitles: [String: String] = [:]
+    /// What a decision is about, by its page's own title when known.
+    func title(of decision: ConflictReviewDecision) -> String {
+        decision.path.flatMap { pageTitles[$0] } ?? decision.title
+    }
+    /// What resolving a decision replaces, naming its page by its title.
+    func scope(of decision: ConflictReviewDecision) -> String {
+        guard decision.sourceRange != nil, decision.kind != "property" else { return decision.scope }
+        return "Part of \(title(of: decision))"
+    }
     private var refreshGeneration = 0
     private var selectionGeneration = 0
     private var saveTask: Task<Void, Never>?
@@ -454,10 +465,10 @@ struct StoryChoiceReviewPanel: View {
     private var header: some View {
         HStack(alignment: .top) {
             VStack(alignment: .leading, spacing: 2) {
-                Label(review.selectedDecision?.title ?? "Review choices", systemImage: "arrow.triangle.branch")
+                Label(review.selectedDecision.map { review.title(of: $0) } ?? "Review choices", systemImage: "arrow.triangle.branch")
                     .font(.headline)
                 if let decision = review.selectedDecision {
-                    Text("\(decision.summary) · \(decision.scope)").font(.caption).foregroundStyle(.secondary)
+                    Text("\(decision.summary) · \(review.scope(of: decision))").font(.caption).foregroundStyle(.secondary)
                 }
             }
             Spacer()
@@ -475,7 +486,7 @@ struct StoryChoiceReviewPanel: View {
         VStack(alignment: .leading, spacing: 4) {
             Picker("Linked choice", selection: Binding(get: { decision.id }, set: { id in Task { await review.selectMember(id) } })) {
                 ForEach(Array(draft.decisions.enumerated()), id: \.element.id) { index, member in
-                    Text("\(index + 1). \(member.title) · \(member.summary)").tag(member.id)
+                    Text("\(index + 1). \(review.title(of: member)) · \(member.summary)").tag(member.id)
                 }
             }
             Text("These \(draft.decisions.count) choices depend on each other and resolve together. Any you leave alone keep what they show now.")
@@ -979,7 +990,7 @@ struct StoryChoiceReviewList: View {
             Divider()
             List(selection: selection) {
                 ForEach(groupedChoices, id: \.path) { group in
-                    let page = Self.pageTitle(group.path)
+                    let page = review.pageTitles[group.path].map { (title: $0, context: Self.pageTitle(group.path).context) } ?? Self.pageTitle(group.path)
                     Section {
                         ForEach(group.decisions) { decision in
                             VStack(alignment: .leading, spacing: 2) {

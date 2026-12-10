@@ -78,6 +78,29 @@ public final class StoryDocumentBinding {
         return hash
     }
 
+    /// Page objects of ledger sources, by ledger revision, with where the
+    /// page's body starts in the source; nil when the source isn't a page.
+    @ObservationIgnored private var pageObjects: [String: (hash: String, body: Int)?] = [:]
+
+    /// Where the body starts in `ledger`'s source, when `object` is that
+    /// source stored as a page (its logical state, which is how a host holds
+    /// a page since pages became logical nodes, Filesystem 026): a choice
+    /// about part of a page names that object, and ranges in its body.
+    func pageBodyStart(of ledger: StorySourceLedger, object: String) -> Int? {
+        let page: (hash: String, body: Int)?
+        if let cached = pageObjects[ledger.revision] { page = cached }
+        else {
+            let bytes = Data(ledger.source.utf8)
+            if let parsed = ProtocolPage.parse(bytes), bytes.count >= parsed.body.count, bytes.suffix(parsed.body.count) == parsed.body,
+               let encoded = try? ProtocolObjectCodec.encode(.page(parsed)) {
+                page = (ProtocolObjectCodec.hash(encoded), bytes.count - parsed.body.count)
+            } else { page = nil }
+            pageObjects[ledger.revision] = page
+        }
+        guard let page, page.hash == object else { return nil }
+        return page.body
+    }
+
     /// The ledger this editor holds for exactly the source stored as `object`.
     func ledger(forSource object: String) -> StorySourceLedger? {
         ([ledger] + basisLedgers.values).first { sourceObject(of: $0) == object }
@@ -90,11 +113,16 @@ public final class StoryDocumentBinding {
     /// the document: callers never guess a location.
     public func blocks(overlapping range: Range<Int>, inSource object: String) -> [BlockID]? {
         let ledgers = [ledger] + basisLedgers.values
+        var start = 0
         guard let basis = ledgers.first(where: { candidate in
             let hash = sourceObjects[candidate.revision] ?? ProtocolObjectCodec.hash(Data(candidate.source.utf8))
             sourceObjects[candidate.revision] = hash
-            return hash == object
+            if hash == object { start = 0; return true }
+            if let body = pageBodyStart(of: candidate, object: object) { start = body; return true }
+            return false
         }) else { return nil }
+        // A page's ranges address its body (spec 10 §4.1), which starts after its frontmatter.
+        let range = (range.lowerBound + start)..<(range.upperBound + start)
         let records = basis.records.values.filter { !$0.range.isEmpty && document.find($0.block.id) != nil }
         if range.isEmpty {
             // Removed material sat after the block ending at its anchor.
