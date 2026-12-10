@@ -218,4 +218,39 @@ struct RestampTests {
         #expect(try LocalChange.entry(at: "/nested/moved.md", in: expected.candidate)?.modified == lateMs)
         _ = try JSONEncoder().encode(ProtocolUpdateRequest(base: "up_1", updates: [restamped.update, continued.update]))
     }
+
+    @Test("An update whose middle trees are gone goes as a restamped snapshot after a restamped one")
+    func snapshotWhenFramesCannotReplay() throws {
+        // Story 2026-12-10: three text moves in one update followed a
+        // restamped one; its middle trees weren't kept, so it went unrebased
+        // and the host refused the request ("Trace does not follow its basis").
+        let start = try graph(left: "Old\r\n", right: "Old\r\n")
+        let first = try edit(start, basis: .accepted(.init(root: start.root, update: "up_1")), side: "left", from: "Old\r\n", to: "One", at: early)
+        let second = try edit(first.candidate, basis: .authored(change: first.change), side: "right", from: "Old\r\n", to: "Two", at: late)
+        let lateMs = try #require(ProtocolEntryTime.milliseconds(late))
+        let group = try #require(try LocalChange.publication([first, second], previous: []))
+        var held: [String: Data] = [:]
+        for record in [first, second] { for object in record.graph.objects + record.candidate.objects { held[object.hash] = object.bytes } }
+        let restamped = try #require(try LocalChange.restamped(group.update, from: start.root, held: held))
+        held.merge(restamped.generated) { a, _ in a }
+
+        let reference = WorkspaceReference(tree: TreeID(rawValue: tree), path: "/nested/left/note")
+        let basis = WorkspaceDocumentSnapshot(reference: reference, source: "One\r\n", contentRevision: "r")
+        let one = WorkspaceDocumentPatch(baseContentRevision: "r", edits: [.init(utf8Range: 0..<3, replacement: "Thr")])
+        let two = WorkspaceDocumentPatch(baseContentRevision: "r", edits: [.init(utf8Range: 3..<3, replacement: " more")])
+        let intent = try WorkspaceDocumentIntent(basis: basis,
+            patch: .init(baseContentRevision: "r", edits: [.init(utf8Range: 0..<3, replacement: "Thr more")]), source: "Thr more\r\n",
+            generations: [.init(patch: one, source: "Thr\r\n"), .init(patch: two, source: "Thr more\r\n")])
+        let third = try LocalChange(tree: tree, basis: .authored(change: second.change), graph: second.candidate,
+            sourcePath: "/nested/left/note.md", intent: intent, compact: false, at: late)
+        #expect(third.update.trace?.count == 2)
+        for object in third.candidate.objects { held[object.hash] = object.bytes }
+
+        let continued = try #require(try LocalChange.restamped(third.update, from: restamped.update.candidate, held: held))
+        #expect(continued.update.trace == nil)
+        let expected = try graph(left: "Thr more\r\n", right: "Two\r\n", leftTimes: (0, lateMs), rightTimes: (0, lateMs))
+        #expect(continued.update.candidate == expected.root)
+        #expect(continued.update.objects.contains { $0.hash == expected.root })
+        _ = try JSONEncoder().encode(ProtocolUpdateRequest(base: "up_1", updates: [restamped.update, continued.update]))
+    }
 }

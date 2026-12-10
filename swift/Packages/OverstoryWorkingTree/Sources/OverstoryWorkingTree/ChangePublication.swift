@@ -560,6 +560,7 @@ extension LocalChange {
         }
         var frames: [ProtocolTraceFrame] = []
         var root = start
+        var snapshot = false
         do {
             for frame in trace {
                 moves = Dictionary(frame.operations.compactMap(\.basisMove).map { (normalized($0.destination), normalized($0.source)) }, uniquingKeysWith: { first, _ in first })
@@ -584,10 +585,22 @@ extension LocalChange {
                 frames.append(ProtocolTraceFrame(before: root, after: after, operations: operations))
                 root = after
             }
-        } catch is Missing { return nil }
+        } catch is Missing {
+            // A record keeps only its first and last trees, so a frame between
+            // them can't be rebuilt here (Joe's Console page, 2026-12-10: three
+            // text moves in one update, after a restamped one). Its whole
+            // result can: it goes as a snapshot of that, merged by the host
+            // like any snapshot, rather than as a trace that doesn't follow
+            // the update before it. Relocations need their frames.
+            guard trace.count > 1, !trace.contains(where: { $0.operations.contains { relocations.contains($0.kind) } }) else { return nil }
+            moves = [:]; frameBefore = trace[0].before; frameRoot = start
+            do { root = try replay(before: trace[0].before, after: trace[trace.count - 1].after, restamped: start) } catch is Missing { return nil }
+            frames = []
+            snapshot = true
+        }
         // Unchanged only when every frame is: the last frame's tree can match
         // while an earlier one still carries an earlier record's time.
-        if frames == trace { return (update, [:]) }
+        if !snapshot && frames == trace { return (update, [:]) }
         // What the update carries and the new root reaches stays; the new
         // directories go whole. Only new or carried objects are walked: the
         // host holds the rest, with all it reaches.
@@ -610,7 +623,7 @@ extension LocalChange {
         }
         var result = update
         result.candidate = root
-        result.trace = frames
+        result.trace = snapshot ? nil : frames
         result.objects = kept.values.sorted { $0.hash < $1.hash }
         result.deltas = update.deltas.filter { keptDeltas.contains($0.result) }
         return (result, generated)
