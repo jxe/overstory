@@ -241,7 +241,7 @@ flag day, so nothing converts old roots.
 4. **Story and StoryKit:** `presentPage` and the sidebar read one entry per node, and the pairing
    code goes. Folders show their own times. Links to a `.beetle` file keep its extension.
 5. **Rehearsal:** extend the offline ordinary-head converter to schema files and
-   typed logs, verify authored manifests, integrate the schema-35 database step,
+   typed logs, verify typed placement manifests, integrate the schema-35 database step,
    and restore and exercise a disposable copy with all clients before cutover.
 6. **Flag day:** host, Story, Story Sync and npm `@ovst/cli` ship together. Trees restart from
    their current state with no history, as on 2026-11-16, and each tree's `_index.md` pages keep

@@ -20,7 +20,8 @@ distinct snapshot and path media types. Story Sync serves these reads for local
 placements. These routes still carry the schema-34 object and update formats.
 
 The offline converter under `packages/overstoryd/migrations/next` exercises
-ordinary heads only. It has no database writer and refuses typed collections.
+ordinary heads only. A disposable 19-file placement retained every path and
+file hash after scanning and conversion. The converter has no database writer and refuses typed collections.
 The complete host and client migration remains in the [plan](plans/soon/filesystem-030-one-entry-per-node.md).
 
 ## Beetle schema syntax and membership validation — 2026-12-12

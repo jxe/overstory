@@ -12,8 +12,20 @@ cutover commit. The previous batch is
 
 The live schema is 34. No database step is registered yet.
 
-Run `bun test ./convert-root.test.ts` from this directory to rehearse ordinary
-snapshot conversion in memory. Directory-only nodes use the head acceptance
+From the repository root, run the migration tests and check a disposable
+ordinary folder fixture with the current filesystem scanner.
+
+```sh
+bun run test:migration packages/overstoryd/migrations/next
+bun packages/overstoryd/migrations/next/rehearse-folder.ts <fixture-directory>
+```
+
+The rehearsal copies the fixture to a temporary directory. It compares every
+reconstructed path and file hash against the original manifest and checks all
+destination objects for reachability. Use canonical Markdown fixtures. A
+difference introduced by the existing scanner also fails this check.
+
+Directory-only nodes use the head acceptance
 time because the old format stored no directory times. The converter refuses
 typed collections, shadowed pages and name collisions. It neither reads a
 host database nor replaces history.
