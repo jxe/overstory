@@ -263,7 +263,7 @@ class MutationRun {
         } else {
           const data: RowData = { ...Object.fromEntries(p.row.key.map((k) => [k, p.row.data[k]])), ...this.defaults(p.row.model, p.fields, c), ...p.columns };
           this.appendPositions(c, table, data);
-          const row = c.insert(table, data);
+          const row = this.insert(c, table, data);
           wrote(table, row.keyValue);
         }
       }
@@ -303,6 +303,19 @@ class MutationRun {
       for (const [c, v] of Object.entries(cells)) { columns.push(c); values.push(v); }
     }
     return columns.length ? store.match(table, columns, values) : store.rows(model);
+  }
+
+  /** Check the completed row before either store writes it. The store supplies times and empty arrays. */
+  private insert(store: Store, table: string, data: RowData): Row {
+    const layout = store.schema.byName.get(table)!;
+    for (const column of layout.columns) {
+      if (column.nullable || column.array || column.type === "timestamp") continue;
+      if (data[column.name] == null) {
+        const field = layout.fields.find(field => field.columns.includes(column.name));
+        throw new BeetleError("invalid", `${layout.stores} requires ${field?.name ?? column.name}`);
+      }
+    }
+    return store.insert(table, data);
   }
 
   /** The fields a new row isn't given, from their defaults. */
@@ -359,7 +372,7 @@ class MutationRun {
         };
         if (position) data[position.column] = i;
         if (!have.has(k)) {
-          const inserted = store.insert(through.relation, data);
+          const inserted = this.insert(store, through.relation, data);
           wrote(through.relation, inserted.keyValue);
           have.add(k);
         } else if (position) {
@@ -400,7 +413,7 @@ class MutationRun {
         const data: RowData = { ...this.defaults(connModel, new Set(), store), ...columns };
         if (position) data[position.column] = i;
         this.appendPositions(store, r.target, data);
-        wrote(r.target, store.insert(r.target, data).keyValue);
+        wrote(r.target, this.insert(store, r.target, data).keyValue);
       } else if (position && Number(found.data[position.column]) !== i) {
         store.update(found, { [position.column]: i });
         wrote(r.target, found.keyValue);

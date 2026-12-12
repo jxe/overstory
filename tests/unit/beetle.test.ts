@@ -124,6 +124,29 @@ describe("beetle formatting", () => {
     expect(parseView('use "data/schema.beetle"\n').diagnostics.map((d) => d.code)).toEqual(["syntax"]);
   });
 
+  test("qualified inverses and page roles preserve the checked model through formatting", () => {
+    const source = `main table Game as "games":
+  name: Text as "label" as title and path
+  notes: Markdown? as body
+  authors: unordered Person[] (inverse Person.games[])
+  parent: Game? (inverse ordered Game.children[])
+
+table List:
+  games: ordered Game[] (inverse Game.lists[])
+`;
+    const schema = compileSchema(source);
+    expect(schema.diagnostics).toEqual([]);
+    expect(schema.models.find(model => model.name === "Game")).toMatchObject({ title: "name", path: "name", body: "notes" });
+    const formatted = formatView(source);
+    expect(formatted).toContain("ordered Game[] (inverse Game.lists[])");
+    expect(formatted).toContain('Text as "label" as title and path');
+    expect(formatted).toContain('main table Game as "games":');
+    expect(modelLayer(compileSchema(formatted))).toEqual(modelLayer(schema));
+    for (const invalid of ["Game[] (inverse Game.lists[])", "ordered Game[] (inverse List.lists[])", "ordered Game[] (inverse ordered Game.lists[])"]) {
+      expect(parseView(source.replace("ordered Game[] (inverse Game.lists[])", invalid)).diagnostics).not.toEqual([]);
+    }
+  });
+
   test("a connection is a field that names its other end", () => {
     const source = [
       "main table List:",

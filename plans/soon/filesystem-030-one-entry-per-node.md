@@ -218,27 +218,26 @@ flag day, so nothing converts old roots.
    `{ node, table, child }`, `child-fields-v1`, `child-steps`/`children-steps`, a path read's
    `children: [{ table, child }]`, and a `field` decision's `child`. Beetle, views and mutations
    keep "rows" for a table's contents. Code names (`collection-schema`, `collections.*`) can follow later.
-   **Beetle schemas and callers.** Migrate each `connection table` to an ordinary
-   table with its effective key written explicitly. Preserve key order, explicit
-   key overrides, membership rows, extra fields and per-parent positions. Convert
-   direct n:m declarations to `ordered` or `unordered`; preserve array ownership
-   and order when converting data files. Update the parser, formatter, placements,
-   examples and conformance vectors for these forms and the `as path`, `as title`
-   and `as body` roles.
-   Derive [relationship shortcuts](../../docs/overstory-spec/2.1-beetle.md#connections)
-   in the checker, evaluators and editable views. Keep row-valued inverse fields
-   distinct from shortcuts. Translate far-end assignments and cells that relied on
-   implicit projection; use explicit membership edits when a name collides. Test
-   both directions, duplicate candidate names, existing fields and a third
-   non-key reference. Keep derived fields out of stored rows and fingerprints
-   of stored data.
-   Fix required-field validation in the shared mutation executor. A reorder
-   preserves each item's reason and a new item receives its default, but adding
-   an item with a required, defaultless reason currently succeeds without a reason
-   in memory; SQLite raises a NOT NULL error. Require the same atomic `invalid`
-   result in both stores, including after a pending delete or reorder. Cover
-   retained metadata, defaulted additions, explicit additions with a reason,
-   and unchanged rows and positions after rejection.
+   **Beetle schemas and callers.** Convert remaining callers and fixtures to
+   `field: Type (inverse Table.field[])` (thread "Unify relation access in .beetle schemas", 2026-12-12).
+   Compare the checked models and stored rows before retiring the previous spelling.
+   Migrate each `connection table` whose only purpose is a pair, plus fields about
+   it, to an n:m connection with indented membership fields; migrate the rest
+   (rows others refer to, three ends) to ordinary tables with their key written
+   explicitly. Preserve key order, explicit key overrides, membership fields and
+   per-parent positions. Convert direct n:m declarations to `ordered` or
+   `unordered`; preserve array ownership and order when converting data files.
+   Migrate placements, examples and conformance vectors to the new connection,
+   storage and page-role spellings. Cover enum storage names and placement overrides.
+   Implement [memberships](../../docs/overstory-spec/2.1-beetle.md#connections)
+   in the checker, evaluators and editable views: `for (g, m) in l.games`, the
+   `l.games(g, …)` fact, join-table columns, and `re` connection storage
+   (`as "t" (…)`, `as array`). Fingerprints list the declaring end first. Test
+   both ends, ordered and unordered, required membership fields, and a store
+   whose names come from a `re` block.
+   Exercise required-field validation through the new membership syntax
+   and both directions of assignment, including after a pending delete or
+   reorder. Verify rollback and preserved positions in host transactions.
    **Node shape** (spec 2026-11-19, same flag day): the page object becomes a properties object
    (ordered pairs, the body as the property `""`, last); `id` moves to the node entry; times and
    `style` move into the entry's `meta`; directories are canonical CBOR maps from name to entry;

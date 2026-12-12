@@ -240,6 +240,7 @@ export interface ViewFile {
 /** `@name(args)` (storage) or `~name(args)` (presentation). */
 export interface SchemaAttribute {
   sigil: "@" | "~";
+  asName?: boolean;
   name: string;
   /** `null` when written without parentheses. */
   args: Expr[] | null;
@@ -257,11 +258,12 @@ export type TableMember = MemberBase & (
   | {
       kind: "field"; name: string; modifiers: string[]; type: string; arity: TypeRef["arity"];
       default?: Expr; attrs: SchemaAttribute[];
-      /** `<-> [ordered] inverse[?|[]] [as array]`: the field is a connection, and this is its other end. */
+      roles?: string[];
+      /** The other end of a connection. */
       link?: Link;
     }
   /** A table-level attribute on a line of its own. */
-  | { kind: "attribute"; attr: SchemaAttribute }
+  | { kind: "attribute"; attr: SchemaAttribute; indexLine?: boolean }
   /** An enum value or seed row: `Name`, `"Some name"`, with a record of its fields. */
   | { kind: "value"; name: string; quoted: boolean; values?: Extract<Expr, { kind: "record" }>; attrs: SchemaAttribute[] }
   | { kind: "seed"; rows: TableMember[] }
@@ -271,6 +273,7 @@ export type TableMember = MemberBase & (
 );
 
 export interface TableDecl {
+  storage?: SchemaAttribute;
   kind: "table";
   /** `table`, `main table`, `my table` or `session table`. */
   tableKind: "data" | "main" | "connection" | "my" | "session";
@@ -290,6 +293,7 @@ export interface EnumDecl {
 }
 
 export interface ReDecl {
+  storage?: SchemaAttribute;
   kind: "re";
   name: string;
   nameSpan: Span;
@@ -299,6 +303,7 @@ export interface ReDecl {
 
 /** The far end of a connection written as a field: the field the other table gains. */
 export interface Link {
+  qualified?: boolean;
   inverse: string;
   inverseArity: TypeRef["arity"];
   inverseOrdered: boolean;

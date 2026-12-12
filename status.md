@@ -12,6 +12,21 @@ States used below: **implemented** (built and tested), **installed** (running
 in Joe's Mac and iPhone builds), **deployed** (running on the public host),
 **verified** (exercised by hand against live data).
 
+## Beetle schema syntax and membership validation — 2026-12-12
+
+The TypeScript parser and formatter accept qualified inverse declarations,
+`ordered` and `unordered` direct connections, page roles, table and column
+names, and `index` lines. The declaring side holds the member keys in file
+records. The SQLite round-trip test covers both set membership and list order.
+Existing schema spellings remain readable during migration.
+
+The shared mutation executor checks required columns after applying defaults.
+The in-memory and SQLite tests exercise a reorder with a retained reason,
+an explicit reason, a default, and a missing required reason that rejects
+the mutation with `invalid`. These tests use the existing connection tables.
+[Filesystem 030](plans/soon/filesystem-030-one-entry-per-node.md) tracks
+the new membership model and coordinated protocol migration.
+
 ## Join a workspace first — 2026-12-07
 
 **Implemented** on main (`ecf5e2a6`), deployed with it (overstoryd). Story builds for the Mac and
@@ -36,6 +51,7 @@ the iPhone simulator; nothing was tried by hand. Plan: [Sharing 005](plans/featu
 - **Invitation page:** its script leads with "Join <workspace> on <host>" when the link names one.
 - **Tests:** `invitations.test.ts` (workspace claim, cancel), `placement-hosts.test.ts` (group
   filled in on placement), `logical-url.test.ts`, Swift `LogicalURLTests` and the join-link test.
+
 
 ## Quick plans from later and when-needed — 2026-11-17
 

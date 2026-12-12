@@ -175,29 +175,23 @@ describe("tables: for Overstory", () => {
 
 describe("tables: for apps", () => {
   const source = `table Game:
-  name    Text
-  status  Status
-  tags    Text[]
-  done    Bool
-  due     Date?
-  authors Person[]
+  name:    Text
+  status:  Status (inverse Status.games[])
+  tags:    Text[]
+  done:    Bool
+  due:     Date?
+  authors: unordered Person[] (inverse Person.games[])
 
-  @index(status, modified)
+  index status, modified
 
 table List:
-  name  Text
-  owner Person
-  games Game[]
+  name:  Text
+  owner: Person (inverse Person.lists[])
+  games: ordered Game[] (inverse Game.lists[])
 
 table Note (game, id):
-  game Game
-  body Markdown
-
-Game.authors[] @fold <-> Person.games[]
-ordered List.games[] @fold <-> Game.lists[]
-List.owner <-> Person.lists[]
-Note.game <-> Game.notes[]
-Game.status <-> Status.games[]
+  game: Game (inverse Game.notes[])
+  body: Markdown
 
 enum Status:
   Draft

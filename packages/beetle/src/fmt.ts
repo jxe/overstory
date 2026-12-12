@@ -241,6 +241,7 @@ function mutationLines(list: Line[], indent: string): string[] {
 // ---------------------------------------------------------------- tables
 
 function schemaAttribute(a: SchemaAttribute): string {
+  if (a.asName) return "as " + expr(a.args![0]!);
   return `${a.sigil}${a.name}${a.args ? `(${a.args.map(expr).join(", ")})` : ""}`;
 }
 
@@ -290,12 +291,20 @@ function memberLines(members: TableMember[], indent: string): string[] {
         const name = `${m.name}:`.padEnd(width.get(m) ?? m.name.length + 1);
         const modifiers = m.modifiers.map((x) => x + " ").join("");
         const value = m.default ? ` = ${expr(m.default)}` : "";
-        const link = m.link ? ` <-> ${m.link.inverseOrdered ? "ordered " : ""}${m.link.inverse}${arityText(m.link.inverseArity)}${m.link.array ? " as array" : ""}` : "";
-        lines.push(...withComments([`${indent}${name} ${modifiers}${m.type}${arityText(m.arity)}${link}${value}${attrsText(m.attrs)}`], m.comments, indent));
+        const roles = m.roles ? " as " + m.roles.join(" and ") : "";
+        let link = "";
+        if (m.link) {
+          const order = m.link.inverseOrdered ? "ordered " : "";
+          const end = m.link.inverse + arityText(m.link.inverseArity);
+          link = m.link.qualified
+            ? ` (inverse ${order}${m.type}.${end})`
+            : ` <-> ${order}${end}${m.link.array ? " as array" : ""}`;
+        }
+        lines.push(...withComments([`${indent}${name} ${modifiers}${m.type}${arityText(m.arity)}${link}${value}${attrsText(m.attrs.filter(attr => attr.asName))}${roles}${attrsText(m.attrs.filter(attr => !attr.asName))}`], m.comments, indent));
         return;
       }
       case "attribute":
-        lines.push(...withComments([indent + schemaAttribute(m.attr)], m.comments, indent));
+        lines.push(...withComments([indent + (m.indexLine ? "index " + m.attr.args!.map(expr).join(", ") : schemaAttribute(m.attr))], m.comments, indent));
         return;
       case "value": {
         const name = valueName(m);
@@ -409,11 +418,11 @@ function declarationLines(entry: DeclarationEntry): string[] {
     }
     case "table": {
       const key = decl.key ? ` (${decl.key.map((k) => k.name).join(", ")})` : "";
-      return [`${TABLE_WORDS[decl.tableKind]} ${decl.name}${key}:${trailing}`, ...memberLines(decl.members, "  ")];
+      return [`${TABLE_WORDS[decl.tableKind]} ${decl.name}${key}${decl.storage ? " " + schemaAttribute(decl.storage) : ""}:${trailing}`, ...memberLines(decl.members, "  ")];
     }
     case "enum":
     case "re":
-      return [`${decl.kind} ${decl.name}:${trailing}`, ...memberLines(decl.members, "  ")];
+      return [`${decl.kind} ${decl.name}${decl.kind === "re" && decl.storage ? " " + schemaAttribute(decl.storage) : ""}:${trailing}`, ...memberLines(decl.members, "  ")];
   }
 }
 

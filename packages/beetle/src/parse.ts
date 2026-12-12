@@ -1071,7 +1071,7 @@ function mutationLine(src: Source, item: Item, diagnostics: Diagnostic[]): Mutat
 
 // ---------------------------------------------------------------- tables
 
-const MODIFIERS = new Set(["ordered", "unique", "path"]);
+const MODIFIERS = new Set(["ordered", "unordered", "unique", "path"]);
 
 function schemaAttributes(c: Cursor): SchemaAttribute[] {
   const attrs: SchemaAttribute[] = [];
@@ -1188,6 +1188,20 @@ function importPath(c: Cursor): string {
   return c.text.slice(begin, c.pos);
 }
 
+function storageName(c: Cursor, name: "column" | "table"): SchemaAttribute | undefined {
+  const mark = c.mark();
+  if (!c.keyword("as")) return;
+  c.ws();
+  if (c.peek() !== '"') {
+    c.reset(mark);
+    return;
+  }
+  const start = c.pos;
+  const value = plainString(c);
+  const span = c.span(start);
+  return { sigil: "@", name, asName: true, args: [{ kind: "literal", value, span }], span };
+}
+
 function field(c: Cursor): Extract<TableMember, { kind: "field" }> {
   c.ws();
   const start = c.pos;
@@ -1214,7 +1228,9 @@ function field(c: Cursor): Extract<TableMember, { kind: "field" }> {
   const type = c.ident("a type");
   const a = arity(c);
   let link: Link | undefined;
-  if (c.accept("<->")) {
+  const qualified = c.accept("(");
+  if (qualified && !c.keyword("inverse")) c.fail("Expected inverse Table.field");
+  if (qualified || c.accept("<->")) {
     c.ws();
     const linkStart = c.pos;
     let inverseOrdered = false;
@@ -1223,24 +1239,51 @@ function field(c: Cursor): Extract<TableMember, { kind: "field" }> {
       c.ws();
       inverseOrdered = true;
     }
+    if (qualified) {
+      if (c.ident("the inverse table") !== type) c.fail(`The inverse must name ${type}`);
+      c.expect(".");
+      c.ws();
+    }
     const inverse = c.ident(`the field ${type} gains, such as ${name === type.toLowerCase() ? "items" : name}[]`);
     const inverseArity = arity(c);
-    let array = false;
-    if (c.keyword("as")) {
+    if (qualified) {
+      c.expect(")");
+      const manyToMany = a === "many" && inverseArity === "many";
+      const orders = modifiers.filter(m => m === "ordered" || m === "unordered");
+      if (manyToMany && (orders.length !== 1 || inverseOrdered)) {
+        c.fail("Specify ordered or unordered once on the declaring side of a many-to-many connection");
+      }
+      if (inverseOrdered && inverseArity !== "many") c.fail("An ordered inverse must be many-valued");
+      if (!manyToMany && modifiers.includes("unordered")) c.fail("Only a many-to-many connection can be unordered");
+    }
+    let array = qualified && a === "many" && inverseArity === "many";
+    if (!qualified && c.keyword("as")) {
       c.ws();
       if (c.ident("array") !== "array") c.fail("Only `as array` follows a connection's other end");
       array = true;
     }
-    link = { inverse, inverseArity, inverseOrdered, array, span: c.span(linkStart) };
+    link = { inverse, inverseArity, inverseOrdered, array, ...(qualified ? { qualified } : {}), span: c.span(linkStart) };
   }
   let defaultValue: Expr | undefined;
   if (c.lookingAt("=") && !c.lookingAt("==")) {
     c.expect("=");
     defaultValue = expression(c);
   }
+  const storage = storageName(c, "column");
+  const roles: string[] = [];
+  if (c.keyword("as")) {
+    if (link) c.fail("Page roles apply to value fields");
+    do {
+      c.ws();
+      const role = c.ident("a page role");
+      if (!["title", "body", "path"].includes(role) || roles.includes(role)) c.fail("Expected a distinct title, body or path role");
+      roles.push(role);
+    } while (c.keyword("and"));
+  }
   const attrs = schemaAttributes(c);
+  if (storage) attrs.unshift(storage);
   return {
-    kind: "field", name, modifiers, type, arity: a, ...(defaultValue ? { default: defaultValue } : {}), ...(link ? { link } : {}), attrs,
+    kind: "field", name, modifiers, type, arity: a, ...(defaultValue ? { default: defaultValue } : {}), ...(link ? { link } : {}), ...(roles.length ? { roles } : {}), attrs,
     span: c.span(start), blankBefore: false, comments: [],
   };
 }
@@ -1296,6 +1339,22 @@ function tableMembers(src: Source, first: number, last: number, diagnostics: Dia
       if (attrs.length !== 1) c.fail("One table-level attribute per line", start, c.pos);
       return finishMember({ kind: "attribute", attr: attrs[0]!, span: c.span(start), blankBefore: false, comments: [] });
     }
+    if ((context === "table" || context === "re") && c.identAt() === "index") {
+      const mark = c.mark();
+      c.pos += 5;
+      c.inlineWs();
+      if (c.identAt()) {
+        const args: Expr[] = [];
+        do {
+          c.ws();
+          const fieldStart = c.pos;
+          args.push({ kind: "name", name: c.ident("an indexed field"), span: c.span(fieldStart) });
+        } while (c.accept(","));
+        const attr: SchemaAttribute = { sigil: "@", name: "index", args, span: c.span(start) };
+        return finishMember({ kind: "attribute", attr, indexLine: true, span: attr.span, blankBefore: false, comments: [] });
+      }
+      c.reset(mark);
+    }
     if (context === "table" && c.identAt() === "seed") {
       const m = c.mark();
       c.pos += 4;
@@ -1309,7 +1368,9 @@ function tableMembers(src: Source, first: number, last: number, diagnostics: Dia
     if (context === "re") {
       c.ws();
       const name = c.peek() === '"' ? plainString(c) : c.ident("a field or value name");
+      const storage = storageName(c, "column");
       const attrs = schemaAttributes(c);
+      if (storage) attrs.unshift(storage);
       return finishMember({ kind: "mention", name, attrs, span: c.span(start), blankBefore: false, comments: [] });
     }
     if (context === "seed" || (context === "enum" && atValue(c))) return finishMember(value(c));
@@ -1443,10 +1504,11 @@ function declaration(src: Source, first: number, last: number, diagnostics: Diag
       } while (c.accept(","));
       c.expect(")", "',' or ')'");
     }
+    const storage = storageName(c, "table");
     c.expect(":");
     const trailing = headerEnd(c);
     const decl: TableDecl = {
-      kind: "table", tableKind, name, nameSpan, ...(key ? { key } : {}),
+      kind: "table", tableKind, name, nameSpan, ...(storage ? { storage } : {}), ...(key ? { key } : {}),
       members: tableMembers(src, first + 1, last, diagnostics, "table"), span: src.span(start, src.lines[last]!.end),
     };
     return { decl, trailing };
@@ -1456,11 +1518,12 @@ function declaration(src: Source, first: number, last: number, diagnostics: Diag
     const nameStart = c.pos;
     const name = c.ident(word === "enum" ? "an enum name" : "a table or enum name");
     const nameSpan = c.span(nameStart);
+    const storage = word === "re" ? storageName(c, "table") : undefined;
     c.expect(":");
     const trailing = headerEnd(c);
     needBody();
     const members = tableMembers(src, first + 1, last, diagnostics, word);
-    const decl: EnumDecl | ReDecl = { kind: word, name, nameSpan, members, span: src.span(start, src.lines[last]!.end) };
+    const decl: EnumDecl | ReDecl = { kind: word, name, nameSpan, ...(storage ? { storage } : {}), members, span: src.span(start, src.lines[last]!.end) };
     return { decl, trailing };
   }
   if (word === "model") c.fail("Write `table`, not `model`", start, c.pos);

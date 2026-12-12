@@ -284,8 +284,8 @@ describe("beetle mutations", () => {
 
 describe("beetle over SQLite", () => {
   /** Supplies' rows written to a SQLite file in the database layout. */
-  function database(data: RowsByTable): Database {
-    const program = compileProgram(files[SCHEMA]!, { path: SCHEMA, read });
+  function database(data: RowsByTable, source = files[SCHEMA]!): Database {
+    const program = compileProgram(source, { path: SCHEMA, read });
     const result = program.checker.schemas.get(SCHEMA)!.result;
     const db = new Database(":memory:", { strict: true });
     const layout = layoutOf(result, { store: "database" });
@@ -298,6 +298,52 @@ describe("beetle over SQLite", () => {
       }
     }
     return db;
+  }
+
+  for (const backend of ["memory", "sqlite"]) {
+    test(`${backend} validates required membership fields after defaults and preserves retained members`, () => {
+      const path = "/supplies/edit.beetle";
+      const source = `import data/schema.beetle
+mutation reorder(l: List, practices: Practice[]):
+  l.items = practices
+mutation add(l: List, p: Practice):
+  Item(list: l, practice: p, reason: "explicit")
+`;
+      for (const suffix of ["", ' = "default"']) {
+        const schema = files[SCHEMA]!.replace("connection table Item:", "connection table Item:\n  reason: Text" + suffix);
+        const program = compileProgram(source, { path, read: (file) => file === SCHEMA ? schema : read(file) });
+        expect(program.check.diagnostics).toEqual([]);
+        const data = rows();
+        for (const item of data.Item!) item.reason = item.practice;
+        const db = database(data, schema);
+        const run = (name: string, input: unknown) => {
+          const ev = new Evaluator(program, { [SCHEMA]: data }, { me: ALICE });
+          const outcome = runMutation(ev, name, input, {
+            mutationID: "m",
+            writeTo: backend === "sqlite" ? store => new SQLiteWriteStore(store, db) : undefined,
+          });
+          return outcome.changed[SCHEMA]!.after.rowsOf("Item").filter(row => row.data.list === "L1")
+            .map(row => [row.data.items_position, row.data.practice, row.data.reason]).sort();
+        };
+        try {
+          const original = db.query("select * from Item order by list, practice").all();
+          db.exec("begin");
+          const change = () => run("reorder", { l: "L1", practices: ["P1", "P3"] });
+          if (suffix) {
+            expect(change()).toEqual([[0, "P1", "P1"], [1, "P3", "default"]]);
+          } else {
+            expect(change).toThrow(expect.objectContaining({ code: "invalid" }));
+          }
+          db.exec("rollback");
+          expect(db.query("select * from Item order by list, practice").all()).toEqual(original);
+          db.exec("begin");
+          expect(run("add", { l: "L1", p: "P3" })).toEqual([[0, "P2", "P2"], [1, "P1", "P1"], [2, "P3", "explicit"]]);
+          db.exec("rollback");
+        } finally {
+          db.close();
+        }
+      }
+    });
   }
 
   function both(path: string, me: string | null) {

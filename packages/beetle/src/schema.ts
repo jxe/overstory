@@ -98,8 +98,9 @@ interface Owner {
   connections: Tables.ConnectionDecl[];
 }
 
-function members(list: TableMember[], context: "table" | "enum" | "re", owner?: Owner): Tables.Member[] {
+function members(list: TableMember[], context: "table" | "enum" | "re", owner?: Owner, storage?: SchemaAttribute): Tables.Member[] {
   const result: Tables.Member[] = [];
+  if (storage) result.push({ kind: "modelAttribute", sigil: "@", name: "table", args: storage.args!.map(arg), at: at(storage.span) });
   const values: Tables.Row[] = [];
   let valuesAt: Tables.Position | null = null;
   for (const m of list) {
@@ -131,8 +132,10 @@ function members(list: TableMember[], context: "table" | "enum" | "re", owner?: 
           break;
         }
         result.push({
-          kind: "field", name: m.name, modifiers: m.modifiers.map((name) => ({ name, at: at(m.span) })), type: m.type,
-          arity: m.arity, attrs: [...attributes(m.attrs), ...(context === "table" && isColorField(m) && !m.attrs.some((a) => a.name === COLOR) ? [colorAttribute(at(m.span))] : [])],
+          kind: "field", name: m.name, modifiers: [...m.modifiers, ...(m.roles?.includes("path") ? ["path"] : [])].map((name) => ({ name, at: at(m.span) })), type: m.type,
+          arity: m.arity, attrs: [...attributes(m.attrs),
+            ...(m.roles ?? []).filter(name => name !== "path").map(name => ({ sigil: "@" as const, name, args: [], at: at(m.span) })),
+            ...(context === "table" && isColorField(m) && !m.attrs.some((a) => a.name === COLOR) ? [colorAttribute(at(m.span))] : [])],
           at: at(m.span),
         });
         break;
@@ -188,7 +191,7 @@ export function tablesFileOf(file: ViewFile, isSchema: boolean): { tables: Table
         declarations.push({
           kind: "model", form: "model", name: table.name, main: table.tableKind === "main" ? at(table.span) : null,
           key: table.key ? { fields: table.key.map((k) => ({ name: k.name, at: at(k.span) })), at: at(table.key[0]!.span) } : null,
-          members: members(table.members, "table", owner), at: at(table.nameSpan),
+          members: members(table.members, "table", owner, table.storage), at: at(table.nameSpan),
         });
         declarations.push(...owner.connections);
         break;
@@ -203,7 +206,7 @@ export function tablesFileOf(file: ViewFile, isSchema: boolean): { tables: Table
       }
       case "re": {
         const re = decl as ReDecl;
-        declarations.push({ kind: "re", name: re.name, members: members(re.members, "re"), at: at(re.nameSpan) });
+        declarations.push({ kind: "re", name: re.name, members: members(re.members, "re", undefined, re.storage), at: at(re.nameSpan) });
         break;
       }
       default:
