@@ -112,7 +112,7 @@ async function nextResult(stream: AsyncGenerator<{ event: string; data: any }>):
 
 async function requestViews(controller: AbortController, views: ViewsRequest["views"]) {
   const session = await deviceSession(host.url, token);
-  return fetch(`${host.url}/.overstory/trees/${tree}/views`, {
+  return fetch(`${host.url}/@@${tree}`, {
     method: "QUERY",
     headers: { authorization: `Bearer ${session}`, "content-type": "application/json" },
     body: JSON.stringify({ views } satisfies ViewsRequest),

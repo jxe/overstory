@@ -76,7 +76,7 @@ describe("stateless view stream HTTP contract", () => {
       const account = await fetch(`${running.url}/.overstory/account`, { headers: { authorization: `Bearer ${session}` } }).then((response) => response.json()) as any;
       const tree = account.account.profileTree as string;
       const wireRequest = requestFor(tree);
-      const response = await fetch(`${running.url}/.overstory/trees/${tree}/views`, {
+      const response = await fetch(`${running.url}/@@${tree}`, {
         method: "QUERY",
         headers: { authorization: `Bearer ${session}`, "content-type": "application/json" },
         body: JSON.stringify(wireRequest),
@@ -85,7 +85,7 @@ describe("stateless view stream HTTP contract", () => {
       expect(response.headers.get("cache-control")).toBe("no-store");
       expectFrames(await response.text());
       // A request naming a document is the old form, and refused.
-      const withDocument = await fetch(`${running.url}/.overstory/trees/${tree}/views`, {
+      const withDocument = await fetch(`${running.url}/@@${tree}`, {
         method: "QUERY",
         headers: { authorization: `Bearer ${session}`, "content-type": "application/json" },
         body: JSON.stringify({ ...wireRequest, document: { tree, path: "/index", version: "doc-v1" } }),

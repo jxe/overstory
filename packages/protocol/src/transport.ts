@@ -444,10 +444,9 @@ export class ProtocolClient {
 
   /** The tree resource itself: its current descriptor and the cursor to watch after. */
   async descriptor(tree: string): Promise<CurrentTree> {
-    const response = await this.checked(await this.request(`/.overstory/trees/${encodeURIComponent(tree)}`, { headers: this.headers() }));
-    const value = await response.json() as { tree: RemoteTreeDescriptor };
-    if (value.tree?.id !== tree || typeof value.tree.root !== "string" || !value.tree.update || typeof value.tree.conflicted !== "boolean") throw new Error("Tree descriptor does not match its tree");
-    return { tree: value.tree };
+    const { enclosingTree } = await this.resolution(`/@@${encodeURIComponent(tree)}`);
+    if (enclosingTree.id !== tree) throw new Error("Tree descriptor does not match its tree");
+    return { tree: enclosingTree };
   }
 
   async conflicts(tree: string, update: string, root: string, options: { after?: string; conflict?: string } = {}): Promise<DecisionPage> {
@@ -472,14 +471,14 @@ export class ProtocolClient {
     expectProgress();
     try {
       const response = await this.checked(await this.request(
-        `/.overstory/trees/${encodeURIComponent(tree)}/snapshots/${root}`,
+        `/@@${encodeURIComponent(tree)}~${root.slice(7)}`,
         {
-          headers: { ...this.headers(), accept: "application/cbor" },
+          headers: { ...this.headers(), accept: "application/vnd.overstory.snapshot+cbor" },
           signal: controller.signal,
         },
       ));
-      if (!response.headers.get("content-type")?.toLowerCase().startsWith("application/cbor")) {
-        throw new Error("Snapshot response is not application/cbor");
+      if (response.headers.get("content-type")?.split(";")[0]?.trim().toLowerCase() !== "application/vnd.overstory.snapshot+cbor") {
+        throw new Error("Snapshot response is not application/vnd.overstory.snapshot+cbor");
       }
       if (!response.body) throw new Error("Snapshot response has no body");
       const chunks: Uint8Array[] = [];
@@ -521,17 +520,31 @@ export class ProtocolClient {
   async pathReadAnswer(tree: string, root: string, path: string): Promise<{ objects: Map<ObjectHash, Uint8Array>; rows: PathReadRow[] | null }> {
     if (!/^sha256:[a-f0-9]{64}$/.test(root)) throw new Error("Snapshot root hash is invalid");
     const response = await this.checked(await this.request(
-      `/.overstory/trees/${encodeURIComponent(tree)}/snapshots/${root}/path${encodePathReadPath(path)}`,
-      { headers: { ...this.headers(), accept: "application/cbor" } },
+      `/@@${encodeURIComponent(tree)}~${root.slice(7)}${encodePathReadPath(path)}`,
+      { headers: { ...this.headers(), accept: "application/vnd.overstory.path+cbor" } },
     ));
+    if (response.headers.get("content-type")?.split(";")[0]?.trim().toLowerCase() !== "application/vnd.overstory.path+cbor") {
+      throw new Error("Unexpected path read content type");
+    }
     return decodePathReadAnswer(root, path, new Uint8Array(await response.arrayBuffer()));
   }
 
+  private async resolution(path: string): Promise<LocatorResolution & { enclosingTree: RemoteTreeDescriptor }> {
+    const accept = "application/vnd.overstory.resolution+json";
+    const response = await this.checked(await this.request(path, { headers: { ...this.headers(), accept } }));
+    if (response.headers.get("content-type")?.split(";")[0]?.trim().toLowerCase() !== accept) {
+      throw new Error("Unexpected resolution content type");
+    }
+    const value = await response.json() as LocatorResolution & { enclosingTree: RemoteTreeDescriptor };
+    const tree = value.enclosingTree;
+    if (!tree?.id || tree.id !== value.ref?.tree || typeof tree.root !== "string" || !tree.update || typeof tree.conflicted !== "boolean") {
+      throw new Error("Malformed locator resolution");
+    }
+    return value;
+  }
+
   async resolve(path: string): Promise<LocatorResolution> {
-    const response = await this.checked(await this.request(`/.well-known/overstory${encodedCanonicalPath(path)}`, {
-      headers: this.headers(),
-    }));
-    return response.json();
+    return this.resolution(encodedCanonicalPath(path) || "/");
   }
 
   /**
@@ -540,10 +553,7 @@ export class ProtocolClient {
    * administrators; anyone else gets the 404 of an unreadable tree.
    */
   async resolveConfiguration(path: string): Promise<LocatorResolution> {
-    const response = await this.checked(await this.request(`/.well-known/overstory${encodedCanonicalPath(path) || "/"};overstory-config`, {
-      headers: this.headers(),
-    }));
-    return response.json();
+    return this.resolution(`${encodedCanonicalPath(path) || "/"};overstory-config`);
   }
 
   /**
@@ -594,7 +604,7 @@ export class ProtocolClient {
     const reference = /^tr_[a-z2-7]+;overstory-config$/.test(tree) ? parseTreeReference(tree) : null;
     const expected = updateRequestDigests(reference ? treeConfigurationID(reference.tree) : tree, request);
     const target = reference ? `${reference.tree};${CONFIGURATION_PARAMETER}` : tree;
-    const response = await this.request(`/.overstory/trees/${encodeURIComponent(target)}/updates`, {
+    const response = await this.request(`/@@${encodeURIComponent(target)}`, {
       method: "POST",
       headers: { ...this.headers(), "content-type": WIRE_CONTENT_TYPE[encoding], accept: WIRE_CONTENT_TYPE[encoding] },
       body: encodeWireBody(encodeUpdateRequestJSON(request, encoding), encoding) as Uint8Array<ArrayBuffer>,
@@ -652,10 +662,14 @@ export class ProtocolClient {
     };
     expectBytes();
     try {
-      const response = await this.checked(await this.request(`/.overstory/trees/${encodeURIComponent(tree)}/watch${query}`, {
+      const response = await this.checked(await this.request(`/@@${encodeURIComponent(tree)}${query}`, {
         headers: { ...this.headers(), accept: "text/event-stream" },
         signal: options.signal ? AbortSignal.any([options.signal, idle.signal]) : idle.signal,
       }));
+      if (response.headers.get("content-type")?.split(";")[0]?.trim().toLowerCase() !== "text/event-stream") {
+        await response.body?.cancel();
+        throw new Error("Unexpected watch content type");
+      }
       if (!response.body) throw new Error("Watch response has no body");
       options.onOpen?.();
       const body = response.body.pipeThrough(new TransformStream<Uint8Array, Uint8Array>({

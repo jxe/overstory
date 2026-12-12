@@ -61,7 +61,7 @@ async function recording<T>(body: (requests: UpdateRequest[]) => Promise<T>): Pr
   const systemFetch = globalThis.fetch, requests: UpdateRequest[] = [];
   globalThis.fetch = (async (input, init) => {
     const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
-    const request = url.includes(`/.overstory/trees/${tree}/updates`) ? interceptedUpdateRequest(init) : undefined;
+    const request = init?.method === "POST" && url.endsWith(`/@@${tree}`) ? interceptedUpdateRequest(init) : undefined;
     if (request) requests.push(request);
     return systemFetch(input, init);
   }) as typeof fetch;

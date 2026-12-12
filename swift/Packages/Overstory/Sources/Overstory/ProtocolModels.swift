@@ -245,6 +245,7 @@ public struct ProtocolResolvedNodeRef: Codable, Sendable, Equatable {
 
 /// A locator resolved (locators §5): `enclosingTree.update` is where a watch starts.
 public struct ProtocolLocatorResolution: Codable, Sendable, Equatable {
+    public var revision: String? = nil
     public var ref: ProtocolResolvedNodeRef
     public var enclosingTree: ProtocolTreeDescriptor
 }

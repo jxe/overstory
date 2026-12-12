@@ -131,7 +131,7 @@ public actor ProtocolClient {
 
     /// The tree resource itself: its current descriptor and the cursor to watch after.
     public func descriptor(tree: String) async throws -> ProtocolCurrentTree {
-        let value: ProtocolCurrentTree = try await get(path: "/.overstory/trees/\(component(tree))")
+        let value = try await ProtocolCurrentTree(tree: resolution("/@@\(component(tree))").enclosingTree)
         return try value.validated(expectedTree: tree)
     }
 
@@ -149,9 +149,27 @@ public actor ProtocolClient {
 
     /// The configuration of the tree whose canonical root is `path`
     /// (`/~joe/todos;overstory-config`), answered only to the tree's administrators.
+    private func resolution(_ path: String) async throws -> ProtocolLocatorResolution {
+        var request = try await authorizedRequest(path: path)
+        let mediaType = "application/vnd.overstory.resolution+json"
+        request.setValue(mediaType, forHTTPHeaderField: "Accept")
+        let (data, response) = try await logged(request, kind: .read, name: "resolution", tree: nil)
+        try validate(data: data, status: try statusCode(response))
+        guard let http = response as? HTTPURLResponse,
+              http.mimeType?.lowercased() == mediaType else {
+            throw ProtocolValidationError.invalidValue("Unexpected resolution content type")
+        }
+        let value = try decoder.decode(ProtocolLocatorResolution.self, from: data)
+        _ = try value.enclosingTree.validated()
+        guard value.ref.tree == value.enclosingTree.id else {
+            throw ProtocolValidationError.invalidValue("Malformed locator resolution")
+        }
+        return value
+    }
+
     public func resolveConfiguration(path: String) async throws -> ProtocolLocatorResolution {
         let encoded = "/" + path.split(separator: "/").map { component(String($0)) }.joined(separator: "/")
-        let value: ProtocolLocatorResolution = try await get(path: "/.well-known/overstory\(encoded);overstory-config")
+        let value = try await resolution("\(encoded);overstory-config")
         _ = try value.enclosingTree.validated()
         guard value.ref.tree == value.enclosingTree.id, value.enclosingTree.kind == "tree-configuration" else {
             throw ProtocolValidationError.invalidValue("Malformed configuration resolution")
@@ -161,12 +179,7 @@ public actor ProtocolClient {
 
     public func resolve(path: String) async throws -> ProtocolLocatorResolution {
         let encoded = path == "/" ? "" : "/" + path.split(separator: "/").map { component(String($0)) }.joined(separator: "/")
-        let value: ProtocolLocatorResolution = try await get(path: "/.well-known/overstory\(encoded)")
-        _ = try value.enclosingTree.validated()
-        guard value.ref.tree == value.enclosingTree.id else {
-            throw ProtocolValidationError.invalidValue("Malformed locator resolution")
-        }
-        return value
+        return try await resolution(encoded.isEmpty ? "/" : encoded)
     }
 
     public func object(tree: String, hash: String) async throws -> Data {
@@ -189,15 +202,15 @@ public actor ProtocolClient {
     private func snapshotBundle(tree: String, root: String) async throws -> Data {
         try validateObjectHash(root)
         var request = try await authorizedRequest(
-            path: "/.overstory/trees/\(component(tree))/snapshots/\(component(root))"
+            path: "/@@\(component(tree))~\(root.dropFirst(7))"
         )
-        request.setValue("application/cbor", forHTTPHeaderField: "Accept")
+        request.setValue("application/vnd.overstory.snapshot+cbor", forHTTPHeaderField: "Accept")
         let (data, response) = try await logged(request, kind: .read, name: "snapshot", tree: tree)
         let status = try statusCode(response)
         try validate(data: data, status: status)
         guard let http = response as? HTTPURLResponse,
-              http.value(forHTTPHeaderField: "Content-Type")?.lowercased().hasPrefix("application/cbor") == true else {
-            throw ProtocolValidationError.invalidValue("Snapshot response is not application/cbor")
+              http.value(forHTTPHeaderField: "Content-Type")?.components(separatedBy: ";").first?.lowercased() == "application/vnd.overstory.snapshot+cbor" else {
+            throw ProtocolValidationError.invalidValue("Snapshot response is not application/vnd.overstory.snapshot+cbor")
         }
         return data
     }
@@ -207,11 +220,15 @@ public actor ProtocolClient {
     public func pathRead(tree: String, root: String, path: String) async throws -> [String: Data] {
         try validateObjectHash(root)
         var request = try await authorizedRequest(
-            path: "/.overstory/trees/\(component(tree))/snapshots/\(component(root))/path\(try ProtocolPathRead.urlSuffix(path))"
+            path: "/@@\(component(tree))~\(root.dropFirst(7))\(try ProtocolPathRead.urlSuffix(path))"
         )
-        request.setValue("application/cbor", forHTTPHeaderField: "Accept")
+        request.setValue("application/vnd.overstory.path+cbor", forHTTPHeaderField: "Accept")
         let (data, response) = try await logged(request, kind: .read, name: "path-read", tree: tree)
         try validate(data: data, status: try statusCode(response))
+        guard let http = response as? HTTPURLResponse,
+              http.value(forHTTPHeaderField: "Content-Type")?.components(separatedBy: ";").first?.lowercased() == "application/vnd.overstory.path+cbor" else {
+            throw ProtocolValidationError.invalidValue("Unexpected path read content type")
+        }
         return try await ProtocolPathRead.decode(data, root: root, path: path)
     }
 
@@ -264,7 +281,7 @@ public actor ProtocolClient {
     }
 
     public func submitUpdateResponse(_ prepared: PreparedProtocolUpdate) async throws -> ProtocolUpdateResponse {
-        var request = try await authorizedRequest(path: "/.overstory/trees/\(component(prepared.tree))/updates")
+        var request = try await authorizedRequest(path: "/@@\(component(prepared.tree))")
         request.httpMethod = "POST"
         // The body keeps the encoding it was prepared in; the success answers in the same one.
         request.setValue(prepared.encoding.mediaType, forHTTPHeaderField: "Content-Type")
@@ -432,7 +449,7 @@ public actor ProtocolClient {
         if let after { parameters.append("after=\(after.addingPercentEncoding(withAllowedCharacters: .alphanumerics.union(CharacterSet(charactersIn: "-._~")))!)") }
         if withoutObjects { parameters.append("objects=none") }
         let query = parameters.isEmpty ? "" : "?" + parameters.joined(separator: "&")
-        var request = try await authorizedRequest(path: "/.overstory/trees/\(component(tree))/watch\(query)")
+        var request = try await authorizedRequest(path: "/@@\(component(tree))\(query)")
         request.setValue("text/event-stream", forHTTPHeaderField: "Accept")
         let session = session
         let credentialProvider = credentialProvider

@@ -12,6 +12,17 @@ States used below: **implemented** (built and tested), **installed** (running
 in Joe's Mac and iPhone builds), **deployed** (running on the public host),
 **verified** (exercised by hand against live data).
 
+## Filesystem 030 branch — 2026-12-12
+
+The host accepts TreeID-root updates, watches and view subscriptions alongside
+the older routes. TypeScript and Swift clients request resolution records and
+distinct snapshot and path media types. Story Sync serves these reads for local
+placements. These routes still carry the schema-34 object and update formats.
+
+The offline converter under `packages/overstoryd/migrations/next` exercises
+ordinary heads only. It has no database writer and refuses typed collections.
+The complete host and client migration remains in the [plan](plans/soon/filesystem-030-one-entry-per-node.md).
+
 ## Beetle schema syntax and membership validation — 2026-12-12
 
 The TypeScript parser and formatter accept qualified inverse declarations,

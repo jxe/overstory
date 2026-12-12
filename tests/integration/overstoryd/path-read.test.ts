@@ -80,6 +80,32 @@ afterAll(async () => {
 });
 
 describe("path reads", () => {
+  test("one pinned root has separate snapshot and path representations", async () => {
+    const url = `${running.url}/@@${community}~${root.slice(7)}`;
+    const resolution = await fetch(url, { headers: { accept: "application/vnd.overstory.resolution+json" } });
+    expect(await resolution.json()).toMatchObject({ revision: root, ref: { tree: community, path: "/" }, enclosingTree: { id: community } });
+    const unavailable = await fetch(url + "/Trips", { headers: { accept: "application/vnd.overstory.snapshot+cbor" } });
+    expect(unavailable.status).toBe(406);
+    const validators = new Map<string, string>();
+    for (const kind of ["snapshot", "path", "path", "snapshot"]) {
+      const accept = `application/vnd.overstory.${kind}+cbor`;
+      const response = await fetch(url, { headers: { accept } });
+      expect(response.status).toBe(200);
+      expect(response.headers.get("content-type")).toBe(accept);
+      expect(response.headers.get("vary")).toContain("Accept");
+      const tag = response.headers.get("etag");
+      expect(tag).toBeTruthy();
+      if (validators.has(kind)) expect(tag).toBe(validators.get(kind)!);
+      validators.set(kind, tag!);
+      expect((await response.arrayBuffer()).byteLength).toBeGreaterThan(0);
+    }
+    expect(validators.get("path")).not.toBe(validators.get("snapshot"));
+    for (const target of [url, `${running.url}/@@${community}/Trips`]) {
+      const response = await fetch(target, { method: "POST", redirect: "manual" });
+      expect(response.status).toBeGreaterThanOrEqual(400);
+    }
+  });
+
   test("a page under a directory brings the directories above it and nothing else", async () => {
     const objects = await client.pathRead(community, root, "/Trips/Paris");
     expect(new Set(objects.keys())).toEqual(new Set([root, hashes.trips!, hashes.paris!]));

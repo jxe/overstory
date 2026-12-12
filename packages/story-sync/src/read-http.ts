@@ -25,7 +25,7 @@ const routes = {
 
 /** Immutable bodies: content-addressed, private to this data home's caller. */
 function immutable(contentType: string, etag: string): HeadersInit {
-  return { "content-type": contentType, "cache-control": "private, immutable, max-age=31536000", etag: `"${etag}"` };
+  return { vary: "Accept, Authorization", "content-type": contentType, "cache-control": "private, immutable, max-age=31536000", etag: `"${etag}"` };
 }
 
 /**
@@ -40,9 +40,25 @@ function immutable(contentType: string, etag: string): HeadersInit {
  */
 export function readHandler(service: ReadHTTPService) {
   return async (request: Request, url: URL, server: { timeout(request: Request, seconds: number): void }): Promise<Response | undefined> => {
-    if (!url.pathname.startsWith("/.overstory/trees/")) return undefined;
+    const addressed = /^\/@@([^/~]+)(?:~([a-f0-9]{64}))?(\/.*)?$/.exec(url.pathname);
+    if (!addressed && !url.pathname.startsWith("/.overstory/trees/")) return undefined;
     if (request.method !== "GET") throw new ProtocolError("invalid-request", "Story Sync serves only reads of placed trees", 405);
+    const accept = request.headers.get("accept")?.split(";")[0]?.trim().toLowerCase();
     let match: RegExpExecArray | null;
+    if (addressed) {
+      url = new URL(url);
+      const [, id, revision, suffix] = addressed;
+      if (!revision && !suffix && accept === "application/vnd.overstory.resolution+json") {
+        const { tree } = await service.acceptedTree(decodeURIComponent(id!));
+        return Response.json({ ref: { tree: tree.id, path: "/", stableKey: null }, revision: null, enclosingTree: tree },
+          { headers: { "content-type": accept, "cache-control": "no-store", vary: "Accept, Authorization" } });
+      }
+      const base = `/.overstory/trees/${id}`;
+      if (!revision && !suffix && accept === "text/event-stream") url.pathname = base + "/watch";
+      else if (revision && !suffix && accept === "application/vnd.overstory.snapshot+cbor") url.pathname = base + "/snapshots/sha256:" + revision;
+      else if (revision && accept === "application/vnd.overstory.path+cbor") url.pathname = base + "/snapshots/sha256:" + revision + "/path" + (suffix ?? "");
+      else return new Response(null, { status: 406 });
+    }
     if ((match = routes.descriptor.exec(url.pathname))) {
       return json(await service.acceptedTree(decodeURIComponent(match[1]!)));
     }
@@ -50,7 +66,7 @@ export function readHandler(service: ReadHTTPService) {
       const root = match[2] as ObjectHash;
       const tree = decodeURIComponent(match[1]!);
       const snapshot = await service.snapshot(tree, root);
-      return new Response(encodeSnapshotBundle(snapshot) as Uint8Array<ArrayBuffer>, { headers: immutable("application/cbor", root) });
+      return new Response(encodeSnapshotBundle(snapshot) as Uint8Array<ArrayBuffer>, { headers: immutable(addressed ? accept! : "application/cbor", addressed ? "snapshot-" + root : root) });
     }
     if ((match = routes.path.exec(url.pathname))) {
       const root = match[2] as ObjectHash;
@@ -59,7 +75,7 @@ export function readHandler(service: ReadHTTPService) {
       catch { throw new ProtocolError("invalid-request", "The path is not a valid logical path", 400); }
       const tree = decodeURIComponent(match[1]!);
       const objects = await service.pathRead(tree, root, path);
-      return new Response(encodePathReadBundle(objects) as Uint8Array<ArrayBuffer>, { headers: immutable("application/cbor", `${root}${encodePathReadPath(path)}`) });
+      return new Response(encodePathReadBundle(objects) as Uint8Array<ArrayBuffer>, { headers: immutable(addressed ? accept! : "application/cbor", `${addressed ? "path-" : ""}${root}${encodePathReadPath(path)}`) });
     }
     if ((match = routes.object.exec(url.pathname))) {
       const tree = decodeURIComponent(match[1]!);

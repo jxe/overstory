@@ -98,7 +98,7 @@ test("a paused folder publishes nothing across a restart, pending shows the exac
   const requests: UpdateRequest[] = [];
   globalThis.fetch = (async (input, init) => {
     const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
-    const request = url.includes(`/.overstory/trees/${tree}/updates`) ? interceptedUpdateRequest(init) : undefined;
+    const request = init?.method === "POST" && url.endsWith(`/@@${tree}`) ? interceptedUpdateRequest(init) : undefined;
     if (request) requests.push(request);
     return systemFetch(input, init);
   }) as typeof fetch;
@@ -158,7 +158,7 @@ test("an agent's edits wait while it works and go up as one change when it stops
   const requests: UpdateRequest[] = [];
   globalThis.fetch = (async (input, init) => {
     const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
-    const request = url.includes(`/.overstory/trees/${tree}/updates`) ? interceptedUpdateRequest(init) : undefined;
+    const request = init?.method === "POST" && url.endsWith(`/@@${tree}`) ? interceptedUpdateRequest(init) : undefined;
     if (request) requests.push(request);
     return systemFetch(input, init);
   }) as typeof fetch;

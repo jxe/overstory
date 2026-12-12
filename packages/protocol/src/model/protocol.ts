@@ -264,6 +264,7 @@ export interface BacklinkEntry {
 
 /** Its `enclosingTree.update` is where a watch starts (locators §5). */
 export interface LocatorResolution {
+  revision?: Hash | null;
   ref: NodeRef;
   enclosingTree?: TreeDescriptor;
 }

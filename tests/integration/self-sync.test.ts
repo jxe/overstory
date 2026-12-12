@@ -349,7 +349,7 @@ describe("private self-sync", () => {
     const daemonReleased = new Promise<void>((resolve) => { releaseDaemon = resolve; });
     globalThis.fetch = (async (input, init) => {
       const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
-      const body = url.includes(`/.overstory/trees/${tree}/updates`) ? interceptedBody(init) : undefined;
+      const body = init?.method === "POST" && url.endsWith(`/@@${tree}`) ? interceptedBody(init) : undefined;
       if (body) {
         if (failing) throw new TypeError("connection lost");
         // Only the daemon's first chain is held; the peer's own request passes.
@@ -514,7 +514,7 @@ describe("private self-sync", () => {
     let refusing = false;
     globalThis.fetch = (async (input, init) => {
       const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
-      if (refusing && url.includes(`/.overstory/trees/${tree}/updates`)) {
+      if (refusing && init?.method === "POST" && url.endsWith(`/@@${tree}`)) {
         return Response.json({ error: "invalid-request", message: "refused for the test", retryable: false }, { status: 400 });
       }
       return systemFetch(input, init);
@@ -574,7 +574,7 @@ describe("private self-sync", () => {
     let refusing = false;
     globalThis.fetch = (async (input, init) => {
       const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
-      if (refusing && url.includes(`/.overstory/trees/${tree}/updates`)) {
+      if (refusing && init?.method === "POST" && url.endsWith(`/@@${tree}`)) {
         return Response.json({ error: "invalid-request", message: "refused for the test", retryable: false }, { status: 400 });
       }
       return systemFetch(input, init);

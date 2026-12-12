@@ -10,7 +10,13 @@ cutover commit. The previous batch is
 
 ## Steps
 
-The live schema is 34. No steps are pending.
+The live schema is 34. No database step is registered yet.
+
+Run `bun test ./convert-root.test.ts` from this directory to rehearse ordinary
+snapshot conversion in memory. Directory-only nodes use the head acceptance
+time because the old format stored no directory times. The converter refuses
+typed collections, shadowed pages and name collisions. It neither reads a
+host database nor replaces history.
 
 ## Adding a step
 

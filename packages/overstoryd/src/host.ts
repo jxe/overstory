@@ -454,7 +454,10 @@ export async function serveHost(options: {
       // At a person's domain (locators §5.1), their prefix goes in front of
       // the path; `/.overstory/*` names trees by TreeID at every name.
       const servedDomain = overstoryd.customDomains.serving(request.headers.get("host"));
-      if (servedDomain && (request.method === "GET" || request.method === "HEAD")) {
+      const treeURL = /^\/@@([^/~]+)(?:~([a-f0-9]{64}))?(\/.*)?$/.exec(url.pathname);
+      const liveRoot = treeURL && !treeURL[2] && !treeURL[3] ? treeURL : null;
+      const accept = request.headers.get("accept")?.split(";")[0]?.trim().toLowerCase();
+      if (servedDomain && !treeURL && (request.method === "GET" || request.method === "HEAD")) {
         if (url.pathname === DOMAIN_PROFILE_PATH) {
           return json({ profile: `${publicOrigin}${servedDomain.prefix}` });
         }
@@ -468,7 +471,7 @@ export async function serveHost(options: {
         }
       }
       // A browser at the host's own name is sent to the domain serving the path.
-      if (!servedDomain && request.method === "GET" && !url.pathname.startsWith("/.") && request.headers.get("accept")?.includes("text/html")) {
+      if (!servedDomain && !treeURL && request.method === "GET" && !url.pathname.startsWith("/.") && request.headers.get("accept")?.includes("text/html")) {
         let decoded: string | null = null;
         try { decoded = decodeURIComponent(url.pathname).replace(/\/$/, ""); } catch {}
         const domain = decoded ? overstoryd.customDomains.domainFor(decoded) : null;
@@ -522,7 +525,7 @@ export async function serveHost(options: {
       const notFound = (message = "Not found") => protocolError("not-found", message, 404);
       const methodNotAllowed = () => protocolError("invalid-request", "Method not allowed", 405);
       try {
-        const viewsRoute = /^\/\.overstory\/trees\/([^/]+)\/views$/.exec(url.pathname);
+        const viewsRoute = liveRoot ?? /^\/\.overstory\/trees\/([^/]+)\/views$/.exec(url.pathname);
         if (request.method === "QUERY" && viewsRoute) {
           if (!viewsRuntime) return protocolError("unsupported-operation", "No view runtime is active", 422);
           const treeID = readableTree(viewsRoute[1]!).tree.id;
@@ -737,7 +740,26 @@ export async function serveHost(options: {
             configuration: descriptorWithUpdate(publicOrigin, overstoryd, result.configuration, "write"),
           }, answerEncoding(request), 201);
         }
-        const wellKnown = url.pathname === "/.well-known/overstory"
+        const resolving = request.method === "GET" && accept === "application/vnd.overstory.resolution+json";
+        const resolution = (value: LocatorResolution, revision: ObjectHash | null = null) =>
+          resolving ? json({ ...value, revision }, 200, {
+            "content-type": "application/vnd.overstory.resolution+json",
+            "cache-control": "no-cache",
+            vary: "Accept, Authorization, Overstory-Access-Link",
+          }) : json(value);
+        if (resolving && treeURL) {
+          const { tree, level } = readableTree(treeURL[1]!);
+          const revision = treeURL[2] ? `sha256:${treeURL[2]}` as ObjectHash : null;
+          let path: string;
+          try { path = decodePathReadPath(treeURL[3] ?? "/"); }
+          catch { return protocolError("invalid-request", "Invalid logical path", 400); }
+          if (revision && !await overstoryd.pathRead(tree.id, revision, path)) return notFound();
+          return resolution({
+            ref: { tree: tree.id, path, stableKey: null },
+            enclosingTree: descriptorWithUpdate(publicOrigin, overstoryd, tree, level),
+          }, revision);
+        }
+        const wellKnown = resolving ? decodeURIComponent(url.pathname) : url.pathname === "/.well-known/overstory"
           ? "/"
           : url.pathname.startsWith("/.well-known/overstory/")
             ? decodeURIComponent(url.pathname.slice("/.well-known/overstory".length))
@@ -748,7 +770,7 @@ export async function serveHost(options: {
           const configuration = configurationAt(overstoryd, wellKnown.slice(0, -CONFIGURATION_SUFFIX.length) || "/");
           const level = configuration ? overstoryd.accessLevel(account, configuration, link) : null;
           if (!configuration || !level) return notFound();
-          return json({
+          return resolution({
             ref: { tree: configuration.id, path: "/", stableKey: null },
             enclosingTree: descriptorWithUpdate(publicOrigin, overstoryd, configuration, level),
           } satisfies LocatorResolution);
@@ -758,7 +780,7 @@ export async function serveHost(options: {
           const level = resolved ? levelOf(resolved.tree) : null;
           if (!resolved || !level) return notFound();
           const enclosingTree = descriptorWithUpdate(publicOrigin, overstoryd, resolved.tree, level);
-          return json({
+          return resolution({
             ref: { tree: resolved.tree.id, path: resolved.path, stableKey: null },
             enclosingTree,
           } satisfies LocatorResolution);
@@ -780,7 +802,13 @@ export async function serveHost(options: {
           const page = await overstoryd.conflictPage(tree, state, after ?? undefined, selected ?? undefined);
           return page ? json(encodeDecisionPage(page)) : notFound("Accepted state not found");
         }
-        const acceptedSnapshot = /^\/\.overstory\/trees\/([^/]+)\/snapshots\/(sha256:[a-f0-9]{64})$/.exec(url.pathname);
+        const pinned = treeURL?.[2] ? [treeURL[0], treeURL[1], "sha256:" + treeURL[2], treeURL[3]] : null;
+        if (treeURL && request.method === "GET" && (
+          (accept === "application/vnd.overstory.snapshot+cbor" && (!pinned || pinned[3])) ||
+          (accept === "application/vnd.overstory.path+cbor" && !pinned) ||
+          (accept === "text/event-stream" && !liveRoot)
+        )) return protocolError("invalid-request", "Representation unavailable at this address", 406);
+        const acceptedSnapshot = pinned && !pinned[3] && accept === "application/vnd.overstory.snapshot+cbor" ? pinned : /^\/\.overstory\/trees\/([^/]+)\/snapshots\/(sha256:[a-f0-9]{64})$/.exec(url.pathname);
         if (acceptedSnapshot && request.method === "GET") {
           const root = acceptedSnapshot[2] as ObjectHash;
           const { tree } = readableTree(acceptedSnapshot[1]!);
@@ -788,9 +816,9 @@ export async function serveHost(options: {
           if (!snapshot) return notFound("Snapshot not found");
           // The bundle is a deterministic encoding of the root's graph, so the
           // root names it; hashing the body again would add nothing.
-          return new Response(encodeSnapshotBundle(snapshot) as Uint8Array<ArrayBuffer>, { headers: immutableHeaders(request, root) });
+          return new Response(encodeSnapshotBundle(snapshot) as Uint8Array<ArrayBuffer>, { headers: pinned ? { ...immutableHeaders(request, root), "content-type": accept!, vary: "Accept, Authorization, Overstory-Access-Link" } : immutableHeaders(request, root) });
         }
-        const pathRead = /^\/\.overstory\/trees\/([^/]+)\/snapshots\/(sha256:[a-f0-9]{64})\/path(\/.*)?$/.exec(url.pathname);
+        const pathRead = pinned && accept === "application/vnd.overstory.path+cbor" ? pinned : /^\/\.overstory\/trees\/([^/]+)\/snapshots\/(sha256:[a-f0-9]{64})\/path(\/.*)?$/.exec(url.pathname);
         if (pathRead && request.method === "GET") {
           const root = pathRead[2] as ObjectHash;
           const { tree } = readableTree(pathRead[1]!);
@@ -801,9 +829,9 @@ export async function serveHost(options: {
           if (!read) return notFound("Snapshot not found");
           // The root and the path name the body: it is as immutable as the snapshot.
           // The path is percent-encoded as in the URL, since a header holds only ASCII.
-          return new Response(encodePathReadBundle(read.objects, read.rows) as Uint8Array<ArrayBuffer>, { headers: immutableHeaders(request, `${root}${encodePathReadPath(path)}`) });
+          return new Response(encodePathReadBundle(read.objects, read.rows) as Uint8Array<ArrayBuffer>, { headers: pinned ? { ...immutableHeaders(request, "path-" + root + encodePathReadPath(path)), "content-type": accept!, vary: "Accept, Authorization, Overstory-Access-Link" } : immutableHeaders(request, `${root}${encodePathReadPath(path)}`) });
         }
-        const updates = /^\/\.overstory\/trees\/([^/]+)\/updates$/.exec(url.pathname);
+        const updates = (request.method === "POST" && !url.search ? liveRoot : null) ?? /^\/\.overstory\/trees\/([^/]+)\/updates$/.exec(url.pathname);
         if (updates) {
           if (request.method !== "POST") return methodNotAllowed();
           const reference = hostedReference(updates[1]!);
@@ -940,7 +968,7 @@ export async function serveHost(options: {
               }
             },
             cancel() { end(); },
-          }), { headers: { "content-type": "text/event-stream; charset=utf-8", "cache-control": "no-cache" } });
+          }), { headers: { "content-type": "text/event-stream; charset=utf-8", "cache-control": "no-store", vary: "Accept, Authorization, Overstory-Access-Link" } });
         }
         if (presenceRoute && presenceRoute[2] && presenceRoute[3] && request.method === "POST") {
           // A message to another of the caller's own streams (spec 12 §6).
@@ -985,7 +1013,7 @@ export async function serveHost(options: {
           return new Response(null, { status: 204, headers: { "cache-control": "no-store" } });
         }
         if (presenceRoute) return methodNotAllowed();
-        const watch = /^\/\.overstory\/trees\/([^/]+)\/watch$/.exec(url.pathname);
+        const watch = accept === "text/event-stream" && liveRoot ? liveRoot : /^\/\.overstory\/trees\/([^/]+)\/watch$/.exec(url.pathname);
         if (watch && request.method === "GET") {
           const { tree, level: access } = readableTree(watch[1]!);
           // Watch streams stay open indefinitely; lift Bun's per-connection idle timeout for them.
@@ -1089,7 +1117,7 @@ export async function serveHost(options: {
               }
             },
             cancel() { closed = true; stop(); },
-          }), { headers: { "content-type": "text/event-stream; charset=utf-8", "cache-control": "no-cache" } });
+          }), { headers: { "content-type": "text/event-stream; charset=utf-8", "cache-control": "no-store", vary: "Accept, Authorization, Overstory-Access-Link" } });
         }
 
         const object = /^\/\.overstory\/trees\/([^/]+)\/objects\/(sha256:[a-f0-9]{64})$/.exec(url.pathname);

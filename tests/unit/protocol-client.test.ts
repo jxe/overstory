@@ -34,7 +34,7 @@ function snapshotResponse(delays: readonly number[]) {
         cancel() {
           offset = body.byteLength;
         },
-      }), { headers: { "content-type": "application/cbor" } });
+      }), { headers: { "content-type": "application/vnd.overstory.snapshot+cbor" } });
     },
   });
   return { server, root };

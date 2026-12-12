@@ -911,12 +911,12 @@ struct UpdateProtocolTests {
         let root = try #require(snapshot.objects.first { $0.hash == snapshot.root })
         let bundle = try ProtocolSnapshotBundleCodec.encode(snapshot)
         let descriptor = """
-        {"tree":{"id":"tr_atlas","kind":"ordinary","access":"write","canonical":{"path":"/~alice/atlas","endpoint":"https://host.test","parentTree":null},"root":"\(snapshot.root)","update":"up_1","conflicted":false}}
+        {"ref":{"tree":"tr_atlas","path":"/","stableKey":null},"revision":null,"enclosingTree":{"id":"tr_atlas","kind":"ordinary","access":"write","canonical":{"path":"/~alice/atlas","endpoint":"https://host.test","parentTree":null},"root":"\(snapshot.root)","update":"up_1","conflicted":false}}
         """
         await HostURLProtocolStub.state.install { request, _ in
             switch (request.httpMethod, request.url?.path) {
-            case ("GET", "/.overstory/trees/tr_atlas"): (200, Data(descriptor.utf8))
-            case ("GET", "/.overstory/trees/tr_atlas/snapshots/\(snapshot.root)"): (200, bundle)
+            case ("GET", "/@@tr_atlas"): (200, Data(descriptor.utf8))
+            case ("GET", "/@@tr_atlas~\(snapshot.root.dropFirst(7))"): (200, bundle)
             case ("GET", "/.overstory/trees/tr_atlas/objects/\(snapshot.root)"): (200, root.bytes)
             default: (404, Data(#"{"error":"not-found"}"#.utf8))
             }
@@ -1075,7 +1075,7 @@ private final class HostURLProtocolStub: URLProtocol, @unchecked Sendable {
                 url: request.url!,
                 statusCode: status,
                 httpVersion: "HTTP/1.1",
-                headerFields: ["Content-Type": request.url?.path.contains("/snapshots/") == true ? "application/cbor" : "application/json"]
+                headerFields: ["Content-Type": request.httpMethod == "GET" ? (request.value(forHTTPHeaderField: "Accept") ?? "application/json") : "application/json"]
             )!
             client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
             client?.urlProtocol(self, didLoad: data)

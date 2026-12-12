@@ -1,4 +1,4 @@
-# Filesystem 030: move to one entry per node
+# Filesystem 030: finish node conversion, client migration and cutover
 
 **Why and when:** Joe wants this "very soon" (2026-11-18, in the spec revisit thread). The spec
 already says it: every node has a page and children, either of which may be empty, held in one
@@ -45,25 +45,21 @@ flag day, so nothing converts old roots.
    unmounted readable trees, inaccessible and configuration trees, retained versus expired snapshots,
    direct reads at `/@@T~R/path`, redirects that retain that prefix, and rendered same-tree links that stay pinned.
 
-   Implement [negotiated tree reads](../../docs/overstory-spec/1.3-reading.md):
-   dispatch by method, address and explicit Accept before the public redirect.
-   Route resolution on mounted paths and TreeID roots to the same lookup,
-   preserving encoded selectors, served-domain scoping and administrator-only
-   configuration lookups. Return the resolution envelope and validate
-   `ref.tree` against `enclosingTree.id` in TypeScript and Swift. Migrate
-   host-to-host pins, CLI, Story Sync and native HTTP callers and fixtures.
-   Split full and path CBOR media types in client Accept and response validation.
+   Finish [negotiated tree reads](../../docs/overstory-spec/1.3-reading.md).
+   Complete selector resolution, host-to-host pins, browser rendering and
+   redirects. Audit callers outside the shared clients before removing the
+   legacy routes. Verify served-domain and configuration access boundaries.
    Test with URLSession caching enabled: fetch the full bundle, then the shallow
    root at the exact same URL, and reverse the order. Treat an unexpected
    success media type as a protocol error before decoding or opening a stream.
    Exercise both variants at one pinned root, missing-child proofs, denied and
    expired roots, negotiated errors, Vary and distinct validators through a cache.
-   Move SSE to the live TreeID root with cursor, cancellation, idle timeout,
-   coalescing, payload suppression and resync intact. Route POST directly there
-   before any read or redirect, including null-base and configuration activation.
+   Verify SSE through a proxy with cursor, cancellation, idle timeout,
+   coalescing, payload suppression and resync. Check POST for null-base and
+   configuration activation.
    Test JSON/CBOR retries with identical durable bytes after a lost response,
    partial batch acceptance, and rejection of tree-update submissions to pinned and child URLs.
-   Move live view subscriptions to `QUERY /@@T`. Exercise mixed schema, page-block
+   Exercise `QUERY /@@T` with mixed schema, page-block
    and standalone handles, repeated mounts with different inputs, stale code
    versions, cancellation, and reconnect with known output hashes.
    Serve schema views and mutations at the collection URL and the readable
@@ -244,7 +240,10 @@ flag day, so nothing converts old roots.
    no object carries a `type` tag.
 4. **Story and StoryKit:** `presentPage` and the sidebar read one entry per node, and the pairing
    code goes. Folders show their own times. Links to a `.beetle` file keep its extension.
-5. **Flag day:** host, Story, Story Sync and npm `@ovst/cli` ship together. Trees restart from
+5. **Rehearsal:** extend the offline ordinary-head converter to schema files and
+   typed logs, verify authored manifests, integrate the schema-35 database step,
+   and restore and exercise a disposable copy with all clients before cutover.
+6. **Flag day:** host, Story, Story Sync and npm `@ovst/cli` ship together. Trees restart from
    their current state with no history, as on 2026-11-16, and each tree's `_index.md` pages keep
    their spelling through `style`. Joe's go, the release and the deploy go in
    [Joe's to-do](../joe.md) when the code is ready.

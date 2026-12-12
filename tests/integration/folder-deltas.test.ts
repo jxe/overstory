@@ -59,7 +59,7 @@ async function recording<T>(body: (requests: UpdateRequest[], offline: (value: b
   let failing = false;
   globalThis.fetch = (async (input, init) => {
     const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
-    const request = url.includes(`/.overstory/trees/${tree}/updates`) ? interceptedUpdateRequest(init) : undefined;
+    const request = init?.method === "POST" && url.endsWith(`/@@${tree}`) ? interceptedUpdateRequest(init) : undefined;
     if (request) {
       if (failing) throw new TypeError("connection lost");
       requests.push(request);
