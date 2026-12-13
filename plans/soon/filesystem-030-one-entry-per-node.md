@@ -94,8 +94,7 @@ flag day, so nothing converts old roots.
    and `TreeUpdateEvent`. Return a full `Commit` under `head` in successful responses
    and reconciliation rejection details. Check rejection details in each publisher.
    Map the stored caller identifier to `Commit.submittedBy`,
-   preserving null for commits with no recorded caller. Use `CommitRef` for their shared commit ID and root pair. Keep the SSE event name `tree.update`. Test a
-   coalesced event whose `from` precedes `commit.previous`. Test the same commit ID through the SSE id, watch
+   preserving null for commits with no recorded caller. Use `CommitRef` for their shared commit ID and root pair. Keep the SSE event name `tree.update`. Test the same commit ID through the SSE id, watch
    resume cursor, request base and head guard, including a same-root commit.
    Preserve watch visibility rules. Check each result against the persisted request position.
    Verify revoked device and scoped authorization before replay.

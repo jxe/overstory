@@ -1,4 +1,4 @@
-import { decodeNodeResponse } from "./updates/node-contract.ts";
+import { decodeNodeEvent, decodeNodeResponse } from "./updates/node-contract.ts";
 import { verifyNodeChangeIds, type NodeUpdateRequest } from "./updates/node-update.ts";
 import { decodeAcceptedWatchChange, decodeDecisionPage, type AcceptedWatchChange, type DecisionPage } from "./updates/accepted-contract.ts";
 import type {
@@ -664,6 +664,32 @@ export class ProtocolClient {
    * the stream.
    */
   async *watch(tree: TreeID, after: EventCursor | null, options: { signal?: AbortSignal; onOpen?: () => void; objects?: "none" } = {}): AsyncGenerator<WatchEvent> {
+    yield* this.watchStream(tree, after, options, this.watchEvents.bind(this));
+  }
+
+  async *watchNodes(tree: TreeID, after: EventCursor | null, options: { signal?: AbortSignal; onOpen?: () => void; objects?: "none" } = {}) {
+    yield* this.watchStream(tree, after, options, async function* (tree, body) {
+      let expected = after;
+      for await (const frame of parseSSEStream(body)) {
+        if (!frame.data) continue;
+        const raw = JSON.parse(frame.data);
+        if (frame.event === "resync-required" && typeof raw?.reason === "string") {
+          yield { kind: "resync-required" as const, reason: raw.reason as string };
+          return;
+        }
+        if (frame.event !== "tree.update" || !frame.id) throw new Error("Invalid node frame");
+        const event = decodeNodeEvent(tree, frame.id, raw);
+        const basis = event.from ?? event.commit.previous;
+        if (expected !== null && basis?.commitId !== expected) throw new Error("Incorrect node watch basis");
+        expected = frame.id;
+        yield { kind: "tree.update" as const, ...event };
+      }
+    });
+  }
+
+  private async *watchStream<T>(tree: TreeID, after: EventCursor | null,
+    options: { signal?: AbortSignal; onOpen?: () => void; objects?: "none" },
+    decode: (tree: TreeID, body: ReadableStream<Uint8Array>) => AsyncGenerator<T>): AsyncGenerator<T> {
     const parameters = new URLSearchParams();
     if (after) parameters.set("after", after);
     // Frames without their objects (§1.1.3): the caller refetches only what it holds.
@@ -693,7 +719,7 @@ export class ProtocolClient {
       const body = response.body.pipeThrough(new TransformStream<Uint8Array, Uint8Array>({
         transform(chunk, controller) { expectBytes(); controller.enqueue(chunk); },
       }));
-      yield* this.watchEvents(tree, body);
+      yield* decode(tree, body);
     } catch (error) {
       if (idle.signal.aborted && !options.signal?.aborted) {
         throw new ProtocolTransportError(`Watch from ${this.origin} went silent`, error);

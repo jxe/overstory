@@ -481,6 +481,34 @@ public actor ProtocolClient {
         withoutObjects: Bool = false,
         onOpen: (@Sendable () async -> Void)? = nil
     ) async throws -> AsyncThrowingStream<ProtocolWatchEvent, Error> {
+        try await watchStream(tree: tree, after: after, idleTimeout: idleTimeout,
+            withoutObjects: withoutObjects, onOpen: onOpen) { data, cursor, _ in
+            let change = try JSONDecoder().decode(ProtocolTreeUpdateFrame.self, from: data).validated(tree: tree)
+            let transition = change.transition
+            let event = ProtocolWatchEvent(cursor: cursor, treeID: tree, access: change.access,
+                canonical: change.canonical, transition: transition)
+            return (event, transition.update.root, transition.update.id, transition.requestDigest)
+        }
+    }
+
+    public func watchNodes(tree: String, after: String? = nil, idleTimeout: Duration = ProtocolClient.watchIdleTimeout,
+        withoutObjects: Bool = false, onOpen: (@Sendable () async -> Void)? = nil
+    ) async throws -> AsyncThrowingStream<NodeWatchEvent, Error> {
+        try await watchStream(tree: tree, after: after, idleTimeout: idleTimeout,
+            withoutObjects: withoutObjects, onOpen: onOpen) { data, cursor, expected in
+            let event = try JSONDecoder().decode(NodeWatchEvent.self, from: data)
+            guard event.commit.tree == tree, event.commit.commitId == cursor,
+                  expected == nil || (event.from ?? event.commit.previous)?.commitId == expected else {
+                throw ProtocolValidationError.malformedSSE("Incorrect commit or transport basis")
+            }
+            return (event, event.commit.root, event.commit.commitId, event.changeId)
+        }
+    }
+
+    private func watchStream<Event: Sendable>(tree: String, after: String?, idleTimeout: Duration,
+        withoutObjects: Bool, onOpen: (@Sendable () async -> Void)?,
+        decode: @escaping @Sendable (Data, String, String?) throws -> (Event, String, String, String?)
+    ) async throws -> AsyncThrowingStream<Event, Error> {
         // `objects=none` (§1.1.3): frames without objects, for a client that refetches what it holds.
         var parameters: [String] = []
         if let after { parameters.append("after=\(after.addingPercentEncoding(withAllowedCharacters: .alphanumerics.union(CharacterSet(charactersIn: "-._~")))!)") }
@@ -523,6 +551,7 @@ public actor ProtocolClient {
                         throw ProtocolValidationError.malformedSSE("Watch response is not an event stream")
                     }
                     await onOpen?()
+                    var expected = after
                     var parser = ProtocolSSEParser()
                     for try await byte in bytes {
                         idle.heard()
@@ -537,16 +566,14 @@ public actor ProtocolClient {
                             guard let cursor = frame.id, !cursor.isEmpty else {
                                 throw ProtocolValidationError.malformedSSE("Tree update has no cursor")
                             }
-                            let change = try JSONDecoder().decode(ProtocolTreeUpdateFrame.self, from: Data(frame.data.utf8))
-                                .validated(tree: tree)
-                            let transition = change.transition
+                            let (event, root, updateID, digest) = try decode(Data(frame.data.utf8), cursor, expected)
+                            expected = cursor
                             frames += 1
                             if let log {
-                                let digest = transition.requestDigest
                                 var entry = ProtocolNetworkLogEntry(kind: .watchFrame, name: "watch", tree: tree)
                                 entry.cursor = cursor
-                                entry.root = transition.update.root
-                                entry.updateIDs = [transition.update.id]
+                                entry.root = root
+                                entry.updateIDs = [updateID]
                                 entry.bytesIn = frame.data.utf8.count
                                 entry.requestDigests = digest.map { [$0] }
                                 if let digest, let trip = log.roundTrip(for: digest, at: entry.at) {
@@ -555,8 +582,7 @@ public actor ProtocolClient {
                                 }
                                 log.record(entry)
                             }
-                            continuation.yield(ProtocolWatchEvent(
-                                cursor: cursor, treeID: tree, access: change.access, canonical: change.canonical, transition: transition))
+                            continuation.yield(event)
                         }
                     }
                     _ = try parser.finish()

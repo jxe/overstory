@@ -15,7 +15,7 @@ type Result = { changeId: string; outcome: "accepted" | "unchanged"; commit: Ret
 /** Called under the tree mailbox on a disposable converted host. Refuse
  * divergent histories until the merge worker understands node evidence. */
 export async function submitNodes(db: Database, store: AcceptedUpdateStore, vault: ObjectStore,
-  tree: string, request: NodeUpdateRequest, subject: string, authorized: () => boolean, omitObjects: boolean) {
+  tree: string, request: NodeUpdateRequest, subject: string, authorized: () => boolean, omitObjects: boolean, notify: (update: AcceptedUpdate) => void) {
   const results: Result[] = [];
   let basis = request.base;
   const current = () => {
@@ -26,10 +26,7 @@ export async function submitNodes(db: Database, store: AcceptedUpdateStore, vaul
   const deliver = async (update: AcceptedUpdate, outcome: Result["outcome"], changeId: string) => {
     const result: Result = { changeId, outcome, commit: commit(update) };
     if (!omitObjects && outcome === "accepted") {
-      const load = (hash: string) => vault.read(hash);
-      const before = update.previous ? await walkNodeObjects(update.previous.root, load) : new Map();
-      const after = await walkNodeObjects(update.root, load);
-      const supply = [...after].filter(([hash]) => !before.has(hash)).map(([, bytes]) => ({ bytes }));
+      const supply = await graphDifference(vault, update.previous?.root, update.root);
       if (supply.length) result.supply = supply;
     }
     results.push(result);
@@ -85,6 +82,7 @@ export async function submitNodes(db: Database, store: AcceptedUpdateStore, vaul
       return next;
     })();
     if (!accepted) return reject("Head moved");
+    if (changed) notify(accepted);
     await deliver(accepted, outcome, changeId);
     basis = accepted.id;
   }
@@ -96,4 +94,28 @@ export async function submitNodes(db: Database, store: AcceptedUpdateStore, vaul
 export function jsonNodeResult(result: Result) {
   if (!result.supply) return result;
   return { ...result, supply: result.supply.map(({ bytes }) => ({ bytes: encodeBase64(bytes) })) };
+}
+
+async function graphDifference(vault: ObjectStore, from: string | undefined, to: string) {
+  if (from === to) return [];
+  const load = (hash: string) => vault.read(hash);
+  const before = from ? await walkNodeObjects(from, load) : new Map();
+  const after = await walkNodeObjects(to, load);
+  return [...after].filter(([hash]) => !before.has(hash)).map(([, bytes]) => ({ bytes }));
+}
+
+export async function nodeTransition(db: Database, store: AcceptedUpdateStore, vault: ObjectStore, tree: string,
+  after: string, through: string, subject: string | undefined, omitObjects: boolean) {
+  const start = store.get(after), end = store.get(through);
+  if (start?.tree !== tree || end?.tree !== tree || Number(after) >= Number(through)) return null;
+  const change = subject && subject === end.subject ? db.query(
+    "SELECT change_id FROM accepted_updates WHERE ordinal = ? AND tree_id = ?"
+  ).get(Number(through), tree) as { change_id: string | null } : null;
+  const supply = omitObjects ? [] : await graphDifference(vault, start.root, end.root);
+  return {
+    commit: commit(end),
+    ...(end.previous?.update === after ? {} : { from: { commitId: after, root: start.root } }),
+    ...(change?.change_id ? { changeId: change.change_id } : {}),
+    ...(supply.length ? { supply: supply.map(({ bytes }) => ({ bytes: encodeBase64(bytes) })) } : {}),
+  };
 }

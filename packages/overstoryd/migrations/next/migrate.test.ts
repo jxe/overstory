@@ -113,12 +113,32 @@ test("reset a stopped host copy including a typed collection, preserving the sou
           expect((await (await deviceClient(converted.url, "migration-test")).snapshot(community, answer.head.root)).root).toBe(answer.head.root);
           const writer = await deviceClient(converted.url, "migration-test");
           expect(await writer.submitNodeUpdates(community, request)).toEqual(submitted);
+          const watch = writer.watchNodes(community, active, { signal: AbortSignal.timeout(10000) });
+          const backlog = (await watch.next()).value;
+          if (!backlog || backlog.kind !== "tree.update") throw new Error("Expected catch-up frame");
+          expect(backlog.from?.commitId).toBe(active);
+          expect(String(backlog.from?.root)).toBe(basis.root);
+          expect(backlog.commit).toEqual(submitted.head);
+          expect(backlog.changeId).toBe(request.updates[2]!.changeId);
+          expect(await resolveNodeSupply({ node: backlog.commit.root, supply: backlog.supply }, basis.objects)).toEqual(graph);
+          const pending = watch.next();
           const row = { path: ["games"], row: { table: "Game", key: JSON.stringify([["id", "chess"]]) } };
           const create = prepareNodeUpdates(community, answer.head.commitId, [{ authoredAt, operations: [
             { kind: "create", at: row, value: { id: "chess", name: "Chess" } },
             { kind: "replace", at: { ...row, field: "name" }, value: "Chess 960" },
           ] }]);
           const typed = await writer.submitNodeUpdates(community, create);
+          const live = (await pending).value;
+          if (!live || live.kind !== "tree.update") throw new Error("Expected live frame");
+          expect(live.commit).toEqual(typed.head);
+          expect(live.from).toBeUndefined();
+          expect(live.commit.previous?.commitId).toBe(answer.head.commitId);
+          await watch.return(undefined);
+          const sparse = writer.watchNodes(community, answer.head.commitId, { objects: "none", signal: AbortSignal.timeout(10000) });
+          const latestFrame = (await sparse.next()).value;
+          if (!latestFrame || latestFrame.kind !== "tree.update") throw new Error("Expected sparse frame");
+          expect(latestFrame.supply).toEqual([]);
+          await sparse.return(undefined);
           expect((await writer.pathReadAnswer(community, typed.head.root, "/games/chess")).rows)
             .toMatchObject([{ model: "Game", row: { fields: { name: "Chess 960" } } }]);
           const broken = prepareNodeUpdates(community, typed.head.commitId, [{ authoredAt, operations: [

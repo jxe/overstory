@@ -1062,6 +1062,14 @@ struct LiveProtocolTests {
         #expect(reconstructed.objects.sorted { $0.hash < $1.hash } == fetched.objects.sorted { $0.hash < $1.hash })
         let retry = try await client.submitNodeUpdates(tree: tree, base: base, updates: changes)
         #expect(answer == retry)
+        let events = try await client.watchNodes(tree: tree, after: base, idleTimeout: .seconds(5))
+        var iterator = events.makeAsyncIterator()
+        let delivered = try await iterator.next()
+        let event = try #require(delivered)
+        #expect(event.commit == answer.head)
+        #expect(event.changeId == answer.results[0].changeId)
+        let watched = try event.snapshot(from: full)
+        #expect(watched.objects.sorted { $0.hash < $1.hash } == fetched.objects.sorted { $0.hash < $1.hash })
     }
 
 

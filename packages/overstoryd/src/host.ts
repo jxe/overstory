@@ -458,7 +458,7 @@ export async function serveHost(options: {
         const accept = request.headers.get("accept")?.split(";")[0]?.trim().toLowerCase();
         const read = request.method === "GET" && path.startsWith("/@@") && [
           "application/vnd.overstory.snapshot+cbor", "application/vnd.overstory.path+cbor",
-          "application/vnd.overstory.resolution+json",
+          "application/vnd.overstory.resolution+json", "text/event-stream",
         ].includes(accept ?? "");
         const write = request.method === "POST" && /^\/@@[^/~]+$/.test(path);
         if (!session && !read && !write) return protocolError("unsupported-operation", "Unsupported converted tree operation", 405);
@@ -1134,6 +1134,19 @@ export async function serveHost(options: {
                   }
                   // One update is sent as itself; a backlog is sent as one net
                   // transition from the last delivered update to the head.
+                  if (overstoryd.nodeRoots) {
+                    const last = records.at(-1)!;
+                    const event = await overstoryd.nodeWatch(tree.id, String(delivered), last.id, credentialSubject, payloadFree);
+                    if (closed) return;
+                    if (!authorized()) return end();
+                    if (!event) return end("Missing node watch basis");
+                    const location = canonicalOf(publicOrigin, overstoryd.get(tree.id) ?? tree, overstoryd.customDomains);
+                    const canonical = location && { path: location.path, origin: publicOrigin, parentTree: location.parentTree,
+                      ...(location.url ? { url: location.url } : {}) };
+                    delivered = last.ordinal;
+                    frames = [encodeSSEFrame({ id: last.id, event: "tree.update", data: { ...event, access, canonical } })];
+                    continue;
+                  }
                   const single = records.length === 1 ? await overstoryd.acceptedTransition(records[0]!.id, credentialSubject) : null;
                   if (closed) return;
                   if (!authorized()) return end();

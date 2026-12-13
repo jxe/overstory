@@ -1,4 +1,4 @@
-import { submitNodes } from "./updates/node-submit.ts";
+import { nodeTransition, submitNodes } from "./updates/node-submit.ts";
 import { entryChanges, type EntryChanges } from "./updates/document-versions.ts";
 import { AlreadyClaimedError, AuthenticationRequiredError, ExpiredChallengeError, HomeHostUnavailableError, NotFoundError, PermissionDeniedError, PlacementAccountError, RefConflictError, ReservedBoundaryConflictError, ServerBusyError, ServerFaultError, UpdateProtocolError } from "./errors.ts";
 import { PackMaintenance } from "./pack-maintenance.ts";
@@ -742,7 +742,13 @@ export class HostDaemon implements AsyncDisposable {
 
   submitNodeUpdate(tree: string, request: import("@ovst/protocol").NodeUpdateRequest, subject: string, authorized: () => boolean, omitObjects: boolean) {
     if (!this.nodeRoots) throw new Error("Requires a converted host");
-    return this.withTreeLock(tree, () => submitNodes(this.db, this.acceptedStore, this.objects, tree, request, subject, authorized, omitObjects));
+    return this.withTreeLock(tree, () => submitNodes(this.db, this.acceptedStore, this.objects, tree, request, subject, authorized, omitObjects,
+      update => this.notifyObservation({ tree, id: update.id, ordinal: Number(update.id) })));
+  }
+
+  nodeWatch(tree: string, after: string, through: string, subject: string | undefined, omitObjects: boolean) {
+    if (!this.nodeRoots) throw new Error("Requires a converted host");
+    return nodeTransition(this.db, this.acceptedStore, this.objects, tree, after, through, subject, omitObjects);
   }
 
   update(id: string): AcceptedUpdate | null {

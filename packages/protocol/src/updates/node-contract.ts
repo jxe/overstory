@@ -200,3 +200,25 @@ export function decodeNodeResponse(tree: string, request: NodeUpdateRequest, raw
   });
   return { head, results };
 }
+
+export function decodeNodeEvent(tree: string, cursor: string, raw: unknown) {
+  fields(raw, ["commit", "from", "changeId", "supply", "access", "canonical"]);
+  const commit = decodeCommit(raw.commit, tree);
+  requireThat(commit.commitId === cursor && (raw.access === "read" || raw.access === "write"), "Invalid watch cursor or access");
+  if ("changeId" in raw) requireThat(hash(raw.changeId), "Invalid watch change ID");
+  let from;
+  if ("from" in raw) {
+    fields(raw.from, ["commitId", "root"]);
+    requireThat(string(raw.from.commitId) && raw.from.commitId !== cursor && hash(raw.from.root), "Invalid watch basis");
+    from = { commitId: raw.from.commitId, root: raw.from.root };
+  }
+  const canonical = raw.canonical;
+  if (canonical !== null) {
+    fields(canonical, ["origin", "path", "parentTree", "url"]);
+    requireThat(string(canonical.origin) && string(canonical.path) && canonical.path.startsWith("/") &&
+      (canonical.parentTree === null || string(canonical.parentTree)) &&
+      (!("url" in canonical) || string(canonical.url)), "Invalid canonical location");
+  }
+  return { commit, from, changeId: raw.changeId as Hash | undefined, canonical, access: raw.access,
+    supply: "supply" in raw ? decodeSupply(raw.supply, "json") : [] };
+}
