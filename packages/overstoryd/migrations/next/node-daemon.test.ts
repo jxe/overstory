@@ -3,10 +3,8 @@ import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { serveHost } from "@ovst/overstoryd";
-import { writeNodePlacement } from "@ovst/fs";
-import { prepareNodeUpdates, treeConfigurationID } from "@ovst/protocol";
+import { prepareNodeUpdates } from "@ovst/protocol";
 import { StorySyncDaemon } from "@ovst/story-sync";
-import { savePlacementSyncMetadata } from "@ovst/story-sync/state";
 import { deviceClient, testAccount, testDevice } from "../../../../tests/helpers/devices.ts";
 import { installAccountHome } from "../../../../tests/helpers/account-home.ts";
 import { rehearseHost } from "./run.ts";
@@ -42,9 +40,10 @@ test("converted daemon publishes a staged folder and installs peer edits across 
       let daemon: StorySyncDaemon | undefined;
       try {
         const head = (await client.descriptor(tree)).tree;
-        await writeNodePlacement(folder, await client.snapshot(tree, head.root));
-        await savePlacementSyncMetadata(tree, { ref: head.root, update: head.update, access: "write" }, treeConfigurationID(tree));
+        await mkdir(folder);
         daemon = await open();
+        await daemon.synchronizeNow();
+        expect((await readFile(join(folder, "_index.md"), "utf8")).length).toBeGreaterThan(0);
         expect(daemon.trees.placementFor(tree)?.ref).toBe(head.root);
         await writeFile(join(folder, "local.md"), "First");
         await daemon.synchronizeNow();

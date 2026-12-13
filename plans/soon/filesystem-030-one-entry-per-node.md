@@ -174,8 +174,8 @@ flag day, so nothing converts old roots.
    the parent, then the node's properties, children and schema), the merge tool (a node's properties,
    children, schema and each `meta` member merge independently; rename and move carry them all), and the provenance index, which
    is keyed by path. Views are served at their `.beetle` file's path with its extension.
-3. **Story Sync:** extend the opt-in staged daemon to initial placement,
-   activation, per-account recovery, nested startup, sparse reads and SQLite
+3. **Story Sync:** extend the opt-in daemon to per-account recovery,
+   nested startup, sparse reads and SQLite
    installs. Exercise process interruption during materialization and a
    concurrent edit to the same file. Switch the production daemon after
    settling pending legacy journals.

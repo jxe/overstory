@@ -35,8 +35,11 @@ configuration edits by a local administrator device. Moving or removing
 a mount updates the parent graph and canonical boundary in the same
 transaction. A move onto existing content is refused.
 
-Story Sync can run selected pre-staged placements against the loopback
-rehearsal host. It scans on local events, watches remote commits, records
+Story Sync can run selected placements against the loopback rehearsal
+host. It can populate an empty directory, resume from a staged commit,
+or activate a declared tree from local content. A test stops after
+activation and reopens the journal before recording local metadata,
+then publishes a newer local edit as a successor. It scans on local events, watches remote commits, records
 an install before changing disk and retains displaced files outside the
 placement. The daemon test covers restart, an offline index page creation
 merged with a peer edit to a sibling page, and stopping on a shadowed body.

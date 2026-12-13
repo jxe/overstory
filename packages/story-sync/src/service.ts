@@ -12,7 +12,7 @@ import type {
   SnapshotEnvelope,
   UpdateRequestJSON,
 } from "@ovst/protocol";
-import { canonicalHTTPURL, canonicalNodePath, canonicalOverstoryLocator, canonicalURL, storyDataRoot, resolveLogicalURL, treeConfigurationID, ProtocolClient, ProtocolTransportError, protocolObjectReferences, verifyTreeSnapshotGraph, type CurrentTree, type ObjectHash, type TreeSnapshot, type ProtocolObjectKind, type RemoteTreeDescriptor } from "@ovst/protocol";
+import { canonicalHTTPURL, canonicalNodePath, canonicalOverstoryLocator, canonicalURL, storyDataRoot, resolveLogicalURL, treeConfigurationID, ProtocolClient, ProtocolHTTPError, ProtocolTransportError, protocolObjectReferences, verifyTreeSnapshotGraph, type CurrentTree, type ObjectHash, type TreeSnapshot, type ProtocolObjectKind, type RemoteTreeDescriptor } from "@ovst/protocol";
 import { basisDirectories, loadIgnorePolicy, membershipSkip, resolveSnapshot, snapshotDirectory, trackedEntries, type SkipPath } from "@ovst/fs";
 import { loadLocalPlacements, replaceLocalPlacement, type LocalPlacement } from "@ovst/client";
 import { NodePublication, CollectionProjections, type SharedTreePlacement } from "./state/index.ts";
@@ -40,7 +40,7 @@ export interface PendingUpdate {
 
 export interface StorySyncDaemonOptions {
   connections?: SyncConnections;
-  /** Only these already staged trees participate in a converted-host rehearsal. */
+  /** Only these local trees participate in a converted-host rehearsal. */
   convertedTrees?: ReadonlySet<string>;
   autoSync?: boolean;
   /**
@@ -673,7 +673,7 @@ export class StorySyncDaemon implements AsyncDisposable {
     );
   }
 
-  private async syncNodeFolder(placement: SharedTreePlacement, workspace: Workspace, client: ProtocolClient, remote: RemoteTreeDescriptor) {
+  private async syncNodeFolder(placement: SharedTreePlacement, workspace: Workspace, client: ProtocolClient, remote: RemoteTreeDescriptor | undefined) {
     const tree = placement.tree;
     const state = folderStateRoot(tree);
     if ((await new ChangeLog(tree, state).retained()).length) throw new Error("Recover the previous publication journal before conversion");
@@ -747,7 +747,12 @@ export class StorySyncDaemon implements AsyncDisposable {
             this.listings.set(accountKey, remoteTrees);
             let remote = remoteTrees.find((tree) => tree.id === placement.tree);
             if (this.convertedTrees) {
-              remote ??= (await client.descriptor(placement.tree)).tree;
+              if (!remote) {
+                try { remote = (await client.descriptor(placement.tree)).tree; }
+                catch (error) {
+                  if (!(error instanceof ProtocolHTTPError && error.status === 404)) throw error;
+                }
+              }
               await this.syncNodeFolder(placement, workspace, client, remote);
               continue;
             }

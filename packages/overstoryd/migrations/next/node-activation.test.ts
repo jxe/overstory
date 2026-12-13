@@ -1,6 +1,7 @@
 import { runSwiftClient } from "./swift-rehearsal.ts";
 import { expect, test } from "bun:test";
-import { mkdtemp, rm } from "node:fs/promises";
+import { CollectionProjections, NodePublication } from "@ovst/story-sync/state";
+import { mkdtemp, rm, mkdir, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { serveHost } from "@ovst/overstoryd";
@@ -112,6 +113,30 @@ test("reserve, activate and move a mounted tree on a converted host", async () =
         }
         await expect(client.submitNodeUpdates(tree, create(tree, root, objects, 3))).rejects.toThrow("Already initialized");
         expect((await client.descriptor(tree)).tree.root).toBe(changed.head.root);
+
+        const fresh = generateOverstoryID("tr");
+        await client.submitNodeUpdates(fresh + ";overstory-config", create(treeConfigurationID(fresh), graph.root, graph.objects));
+        const folder = join(dataRoot, "placement");
+        await mkdir(folder);
+        await writeFile(join(folder, "start.md"), "Original");
+        const placement = { tree: fresh, path: folder, configurationTree: parentConfig, endpoint: host.url, access: "write" as const };
+        const path = join(dataRoot, "publication.sqlite3");
+        let journal = new NodePublication(path);
+        try {
+          await expect(journal.synchronize(client, placement, undefined, folder, new CollectionProjections(),
+            async () => { throw new Error("Stopped before metadata"); })).rejects.toThrow("Stopped before metadata");
+          journal.close();
+          await writeFile(join(folder, "start.md"), "Later edit");
+          journal = new NodePublication(path);
+          const activated = (await client.descriptor(fresh)).tree;
+          let installed: import("@ovst/protocol").SharedTreePlacement = placement;
+          const save = async (next: typeof installed) => { installed = next; };
+          await journal.synchronize(client, placement, activated, folder, new CollectionProjections(), save);
+          expect(installed.update).toBe(activated.update);
+          await journal.synchronize(client, installed, activated, folder, new CollectionProjections(), save);
+          expect(installed.update).not.toBe(activated.update);
+          expect(installed.ref).toBe((await client.descriptor(fresh)).tree.root);
+        } finally { journal.close(); }
       } finally {
         host.server.stop(true);
         await host.overstoryd[Symbol.asyncDispose]();
