@@ -240,9 +240,11 @@ flag day, so nothing converts old roots.
    no object carries a `type` tag.
 4. **Story and StoryKit:** `presentPage` and the sidebar read one entry per node, and the pairing
    code goes. Folders show their own times. Links to a `.beetle` file keep its extension.
-5. **Rehearsal:** extend the offline ordinary-head converter to schema files and
-   typed logs, verify typed placement manifests, integrate the schema-35 database step,
-   and restore and exercise a disposable copy with all clients before cutover.
+5. **Rehearsal:** replace the provisional first merge record with the final commit
+   format, convert schema source where necessary, and resolve any mixed typed
+   and ordinary children reported by preflight. Verify profile facts and cache
+   rebuilding. Exercise the new host and all clients on a restored disposable
+   copy, including writing converted typed placements and comparing manifests.
 6. **Flag day:** host, Story, Story Sync and npm `@ovst/cli` ship together. Trees restart from
    their current state with no history, as on 2026-11-16, and each tree's `_index.md` pages keep
    their spelling through `style`. Joe's go, the release and the deploy go in

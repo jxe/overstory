@@ -10,7 +10,23 @@ cutover commit. The previous batch is
 
 ## Steps
 
-The live schema is 34. No database step is registered yet.
+The live schema is 34. Step 035 is available for rehearsal only.
+
+| Step | Effect on the copy |
+| --- | --- |
+| 035-node-roots | Start each tree at one converted root, clear document history and point the profile index at its root node. |
+
+`rehearseHost` takes a stopped schema-34 fixture, copies its database and
+object store, then converts only the copy. It verifies each log back to the
+newest SQLite snapshot or the first change. It checks the count and hash of
+the surviving children before writing a fresh log. The database transaction
+refuses unresolved conflicts, missing trees and heads changed since planning.
+
+After reopening the destination store, the rehearsal follows every root,
+checks object hashes and canonical encodings, and validates the typed
+children against the schema. It removes the temporary copy on exit. The
+first commit still uses the current internal merge record. The deployed
+host cannot read this format of root. There is no live migration command.
 
 From the repository root, run the migration tests and check a disposable
 ordinary folder fixture with the current filesystem scanner.
@@ -25,10 +41,18 @@ reconstructed path and file hash against the original manifest and checks all
 destination objects for reachability. Use canonical Markdown fixtures. A
 difference introduced by the existing scanner also fails this check.
 
-Directory-only nodes use the head acceptance
-time because the old format stored no directory times. The converter refuses
-typed collections, shadowed pages and name collisions. It neither reads a
-host database nor replaces history.
+Directory-only nodes use the head acceptance time because the old format
+stored no directory times. Shadowed pages, name collisions and typed nodes
+with ordinary children require review before conversion.
+
+## Disposable rehearsal on 2026-12-12
+
+The suite created a local host, submitted a typed collection and stopped
+the host. Two independent copies produced identical roots. A repeated batch
+left the converted database alone. An injected verification failure rolled
+back the history reset and schema stamp. SQLite and JSONL placements of the
+same ordered collection produced the same converted root. No production
+backup or installed client was involved.
 
 ## Adding a step
 
