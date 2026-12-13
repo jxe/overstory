@@ -134,7 +134,7 @@ public extension ProtocolPage {
         }
     }
 
-    private static func cborValue(_ value: PageValue) -> CanonicalCBORValue {
+    internal static func cborValue(_ value: PageValue) -> CanonicalCBORValue {
         switch value {
         case .null: .null
         case let .bool(flag): .bool(flag)

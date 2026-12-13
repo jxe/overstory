@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { ObjectStore } from "@ovst/object-store";
 import { decodeLogEntry, LOG_ENTRY_FORMAT, validatedLogEntry } from "@ovst/merge-protocol";
-import { canonicalCBORHash, hashObject } from "@ovst/protocol";
+import { prepareNodeUpdates, decodeNodeUpdateRequest, executeNodeUpdate, hashObject } from "@ovst/protocol";
 import { assertCurrentHostSchema, assertHostData } from "../../src/schema.ts";
 import { runBatch } from "../tools/batch.ts";
 import { verifyRoot } from "./verify-root.ts";
@@ -37,7 +37,16 @@ export async function rehearseHost(fixture: string, exercise?: (root: string, pl
       for (const head of heads(db)) {
         const source = await old.completeSnapshot(head.ref);
         const { root, objects } = convertRoot(head.ref, source.objects, head.accepted_at);
-        const change = canonicalCBORHash(["filesystem-030", head.id, root]);
+        const request = prepareNodeUpdates(head.id, null, [{
+          authoredAt: new Date(head.accepted_at).toISOString(),
+          operations: [{ kind: "create", at: {}, value: {
+            node: root, supply: Array.from(objects.values(), bytes => ({ bytes })),
+          } }],
+        }]);
+        const activation = decodeNodeUpdateRequest(head.id, request, "cbor").updates[0]!;
+        const replay = await executeNodeUpdate(null, activation);
+        if (replay.root !== root) throw new Error("Activation differs from converted root");
+        const change = activation.changeId;
         // Exercise the existing host's internal merge record until its replacement lands.
         const { bytes } = validatedLogEntry({ format: LOG_ENTRY_FORMAT, tree: head.id, previous: null,
           root, change, at: head.accepted_at, trace: null, resolves: [], decisions: [] });

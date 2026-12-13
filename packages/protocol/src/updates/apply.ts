@@ -5,10 +5,14 @@ const MAX_RESULT_BYTES = 1_000_000_000;
 
 /** Reconstruct the canonical bytes of `delta.result` from the canonical bytes of its base. */
 export function applyObjectDelta(base: Uint8Array, delta: ObjectDelta): Uint8Array {
-  if (!delta.instructions.length) throw new Error("Object delta instructions must not be empty");
+  return reconstructObject(base, delta.instructions);
+}
+
+export function reconstructObject(base: Uint8Array, instructions: ObjectDelta["instructions"]): Uint8Array {
+  if (!instructions.length) throw new Error("Object delta instructions must not be empty");
   const chunks: Uint8Array[] = [];
   let resultLength = 0;
-  for (const instruction of delta.instructions) {
+  for (const instruction of instructions) {
     const chunk = "copy" in instruction
       ? (() => {
         const { offset, length } = instruction.copy;

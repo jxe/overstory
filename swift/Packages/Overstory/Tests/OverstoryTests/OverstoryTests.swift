@@ -15,6 +15,24 @@ private var fixtures: URL {
 
 @Suite("Canonical wire objects")
 struct ProtocolObjectTests {
+    @Test("Swift reproduces authored change hashes, including chained bases and alternative supply")
+    func nodeChangeIDs() throws {
+        struct Request: Decodable {
+            let base: String?
+            let updates: [[String: ProtocolReadValue]]
+        }
+        struct Fixture: Decodable {
+            let tree: String, cases: [Request]
+        }
+        let bytes = try Data(contentsOf: fixtures.appending(path: "node-changes.json"))
+        let fixture = try JSONDecoder().decode(Fixture.self, from: bytes)
+        for request in fixture.cases {
+            let ids = try NodeChange.ids(tree: fixture.tree, base: request.base, updates: request.updates)
+            #expect(ids.map(ProtocolReadValue.string) == request.updates.compactMap { $0["changeId"] })
+        }
+    }
+
+
     @Test("Shared node bundles require exactly the requested objects")
     func nodeBundles() throws {
         struct Vector: Decodable {

@@ -1,0 +1,165 @@
+import { parseCanonicalStableKey } from "../model/node-key.ts";
+import { decodeWireBytes } from "./json.ts";
+import type { Hash } from "../model/identifiers.ts";
+import type { NodeAddress, NodeOperation, NodeUpdateRequest, SubmittedNodeUpdate, SuppliedObject } from "./node-update.ts";
+import { verifyNodeChangeIds } from "./node-update.ts";
+import { pageValueFromJSON } from "../pages.ts";
+
+type Fields = Record<string, unknown>;
+function requireThat(condition: unknown, message: string): asserts condition {
+  if (!condition) throw new Error(message);
+}
+function string(value: unknown): value is string { return typeof value === "string" && !!value; }
+function hash(value: unknown): value is Hash { return string(value) && /^sha256:[a-f0-9]{64}$/.test(value); }
+function fields(value: unknown, allowed: string[]): asserts value is Fields {
+  requireThat(value && typeof value === "object" && !Array.isArray(value) &&
+    !(value instanceof Uint8Array) && Object.keys(value).every(k => allowed.includes(k)), "Invalid or unexpected members");
+}
+function natural(value: unknown): value is number {
+  return typeof value === "number" && Number.isSafeInteger(value) && value >= 0;
+}
+function time(value: unknown): number {
+  requireThat(string(value) && /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z$/.test(value) &&
+    Number.isFinite(Date.parse(value)) && new Date(value).toISOString() === value, "Invalid authoredAt");
+  return Date.parse(value);
+}
+function range(value: unknown): asserts value is [number, number] {
+  requireThat(Array.isArray(value) && value.length === 2 && natural(value[0]) && natural(value[1]) &&
+    value[0] <= value[1], "Invalid text range");
+}
+
+export function validateNodeAddress(value: unknown, index: number): asserts value is NodeAddress {
+  fields(value, ["operation", "changeId", "commitId", "conflict", "alternative", "path", "range", "edge", "row", "field", "member"]);
+  if ("operation" in value || "changeId" in value) {
+    requireThat(natural(value.operation) && value.operation < 1024 &&
+      ("changeId" in value ? hash(value.changeId) : value.operation < index), "Invalid operation reference");
+  }
+  if ("commitId" in value || "conflict" in value || "alternative" in value) {
+    requireThat(!("operation" in value) && string(value.commitId) && string(value.conflict) &&
+      string(value.alternative), "Invalid alternative reference");
+  }
+  if ("path" in value) {
+    requireThat(Array.isArray(value.path) && value.path.length > 0 && value.path.length <= 256 &&
+      value.path.every(n => string(n) && n === n.normalize("NFC") && n !== "." && n !== ".." && !/[\\/\0]/.test(n)) &&
+      new TextEncoder().encode(value.path.join("/")).length <= 4096, "Invalid address path");
+  }
+  if ("range" in value) range(value.range);
+  if ("edge" in value) requireThat(value.edge === "before" || value.edge === "after", "Invalid edge");
+  if ("range" in value || "edge" in value) {
+    requireThat(!("row" in value || "field" in value || "member" in value), "Incompatible text selectors");
+  }
+  if ("row" in value) {
+    fields(value.row, ["table", "key"]);
+    requireThat(string(value.row.table) && string(value.row.key) && parseCanonicalStableKey(value.row.key), "Invalid row selector");
+  }
+  if ("field" in value) requireThat(typeof value.field === "string" && (value.row || value.field !== "id"), "Invalid field");
+  if ("member" in value) requireThat(string(value.field), "Membership requires a field");
+}
+
+export function decodeSupply(raw: unknown, encoding: "json" | "cbor"): SuppliedObject[] {
+  requireThat(Array.isArray(raw), "Expected supply array");
+  return raw.map(item => {
+    fields(item, ["bytes", "base", "instructions"]);
+    if ("bytes" in item) {
+      fields(item, ["bytes"]);
+      return { bytes: decodeWireBytes(item.bytes, encoding) };
+    }
+    requireThat(hash(item.base) && Array.isArray(item.instructions) && item.instructions.length, "Invalid delta");
+    return { base: item.base, instructions: item.instructions.map(instruction => {
+      fields(instruction, ["copy", "insert"]);
+      if ("copy" in instruction) {
+        const pair = instruction.copy;
+        requireThat(!("insert" in instruction) && Array.isArray(pair) && pair.length === 2 &&
+          natural(pair[0]) && natural(pair[1]) && pair[1] > 0, "Invalid copy");
+        return { copy: [pair[0], pair[1]] as [number, number] };
+      }
+      const insert = decodeWireBytes(instruction.insert, encoding);
+      requireThat(insert.length, "Empty insert");
+      return { insert };
+    }) };
+  });
+}
+
+function operation(raw: unknown, i: number, at: number, encoding: "json" | "cbor"): NodeOperation {
+  fields(raw, ["kind", "at", "to", "from", "value", "authoredAt", "lineage", "after"]);
+  const op = { ...raw };
+  if (op.kind === "move" || op.kind === "copy") {
+    fields(op, ["kind", "from", "to"]);
+    validateNodeAddress(op.from, i);
+    validateNodeAddress(op.to, i);
+    requireThat(!op.from.edge && !op.from.row && !op.to.row && !("field" in op.from || "field" in op.to), "Invalid transfer");
+    if (!op.to.edge) requireThat(op.to.path && !op.to.range && !op.from.range, "Expected directory slot");
+    return op as NodeOperation;
+  }
+  validateNodeAddress(op.at, i);
+  const target = { ...op.at };
+  op.at = target;
+  if (encoding === "json" && !target.row && "member" in target) {
+    target.member = pageValueFromJSON(target.member);
+    if ("after" in op) op.after = pageValueFromJSON(op.after);
+  }
+  requireThat(!target.edge, "Unexpected edge");
+  if ("authoredAt" in op) {
+    requireThat(("field" in target || (target.row && op.kind !== "remove")) && time(op.authoredAt) <= at, "Invalid operation time");
+  }
+  if (op.kind === "reorder") {
+    fields(op, ["kind", "at", "after", "authoredAt"]);
+    requireThat("member" in target && "after" in op, "Expected membership and anchor");
+  } else if (op.kind === "remove") {
+    fields(op, ["kind", "at", "authoredAt"]);
+    requireThat(!target.range && Object.keys(target).length, "Cannot remove a range or the root");
+  } else {
+    requireThat(op.kind === "create" || op.kind === "replace", "Unknown operation");
+    fields(op, ["kind", "at", "value", "lineage", "authoredAt"]);
+    requireThat(("member" in target) ? (op.kind === "create") !== ("value" in op) : "value" in op, "Wrong value presence");
+    if ("lineage" in op) {
+      requireThat(target.range && Array.isArray(op.lineage) && op.lineage.length <= 1024, "Invalid lineage");
+      let end = 0;
+      for (const part of op.lineage) {
+        fields(part, ["from", "range"]);
+        validateNodeAddress(part.from, i);
+        range(part.range);
+        requireThat(!part.from.edge && !part.from.row && !("field" in part.from) && end <= part.range[0], "Invalid lineage source");
+        end = part.range[1];
+      }
+    }
+    if (target.range) {
+      requireThat(op.kind === "replace" && typeof op.value === "string" && new TextEncoder().encode(op.value).length <= 1048576, "Invalid text replacement");
+    } else if ("field" in target || target.row) {
+      if (encoding === "json" && !target.row && "value" in op) op.value = pageValueFromJSON(op.value);
+    } else {
+      const entry = op.value;
+      fields(entry, ["node", "file", "supply"]);
+      requireThat("node" in entry ? hash(entry.node) && !("file" in entry) : hash(entry.file) && Object.keys(target).length, "Expected entry value");
+      if ("supply" in entry) op.value = { ...entry, supply: decodeSupply(entry.supply, encoding) };
+    }
+  }
+  return op as NodeOperation;
+}
+
+export function decodeNodeUpdateRequest(tree: string, raw: unknown, encoding: "json" | "cbor"): NodeUpdateRequest {
+  fields(raw, ["base", "updates"]);
+  requireThat((raw.base === null || string(raw.base)) && Array.isArray(raw.updates) && raw.updates.length, "Invalid request");
+  let previous = -Infinity;
+  const updates = raw.updates.map((value): SubmittedNodeUpdate => {
+    fields(value, ["authoredAt", "onlyIfHeadIs", "operations", "resolves", "changeId"]);
+    const at = time(value.authoredAt);
+    requireThat(at >= previous && hash(value.changeId), "Invalid update time or ID");
+    previous = at;
+    requireThat(!("onlyIfHeadIs" in value) || string(value.onlyIfHeadIs), "Invalid head guard");
+    const resolves = "resolves" in value ? value.resolves : [];
+    requireThat(Array.isArray(resolves), "Invalid resolutions");
+    for (const declaration of resolves) {
+      fields(declaration, ["commitId", "conflict", "alternatives"]);
+      requireThat(string(declaration.commitId) && string(declaration.conflict) && Array.isArray(declaration.alternatives) &&
+        declaration.alternatives.length && declaration.alternatives.every(string) &&
+        new Set(declaration.alternatives).size === declaration.alternatives.length, "Invalid resolution");
+    }
+    requireThat(Array.isArray(value.operations) && value.operations.length <= 1024 && (value.operations.length || resolves.length), "Invalid operation count");
+    const operations = value.operations.map((op, i) => operation(op, i, at, encoding));
+    return { ...value, operations } as SubmittedNodeUpdate;
+  });
+  const request = { base: raw.base, updates };
+  verifyNodeChangeIds(tree, request);
+  return request;
+}

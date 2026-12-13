@@ -99,13 +99,11 @@ flag day, so nothing converts old roots.
    coalesced event whose `from` precedes `commit.previous`. Test the same commit ID through the SSE id, watch
    resume cursor, request base and head guard, including a same-root commit.
    Preserve watch visibility rules. Check each result against the persisted request position.
-   Add cross-language hash vectors for null/accepted bases, chained prefixes,
-   relative and cross-update addresses, equivalent supply, ID mismatch, and
-   independently identical submissions. Verify authorization before replay.
+   Verify authorization before replay.
    Persist private queue IDs and operation mappings separately from published
    hashes. Rebuild unattempted descendants in order after rebasing, preserve
    frozen attempts across restart, and retain legacy exact-replay decoding.
-   Implement the six operations and target forms in [Operations](../../docs/overstory-spec/1.4-updates-and-merging.md#operations).
+   Complete typed, historical and conflict targets for the six operations in [Operations](../../docs/overstory-spec/1.4-updates-and-merging.md#operations).
    Implement the flat address forms with strict selector validation. Translate
    parent/name and nested descendants into one relative path array; keep
    result and alternative origins intact. Validate every legacy address hash against its original authored basis before translating
@@ -113,10 +111,7 @@ flag day, so nothing converts old roots.
    to row, page/row owner to field, and text destination to edge. Use `{}`
    for the whole tree. Check the client captures ranges against its retained source version; reject
    the retired `object` address field in the new codec. Cover concurrent
-   sibling edits, ancestor replacement, absent and occupied destinations,
-   missing intermediate directories, and a ranged edit through an existing
-   final child. Cover first-member creation, null-valued page list members,
-   root activation and same-field reorder anchors. Reject mixed origins,
+   sibling edits and ancestor replacement. Cover typed membership anchors. Reject mixed origins,
    incompatible selectors and fields unused by the selected form.
    Translate legacy text edits to `replace` with a string `value`, retaining
    lineage and an explicit UTF-8 byte range. Expand omitted whole-text ranges

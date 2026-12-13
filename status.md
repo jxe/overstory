@@ -14,6 +14,8 @@ in Joe's Mac and iPhone builds), **deployed** (running on the public host),
 
 ## Filesystem 030 branch — 2026-12-12
 
+TypeScript and Swift compute the same change IDs for activation, chained edits and equivalent object transfers. The offline converter uses the activation ID. The TypeScript decoder checks selectors and hashes before replay. Object supply is checked against the preceding graph. The rehearsal executes root creation for each converted tree and compares the resulting root. The isolated executor handles ordinary entries, text and page fields, including membership order. Typed edits, historical references, conflict handling and production writes still need integration.
+
 The host accepts TreeID-root updates, watches and view subscriptions alongside
 the older routes. TypeScript and Swift clients request resolution records and
 distinct snapshot and path media types. Story Sync serves these reads for local

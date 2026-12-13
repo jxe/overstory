@@ -2,6 +2,8 @@
 
 These language-neutral vectors accompany the portable [Overstory specification](../../../README.md). Independent implementations use them to verify exact authored-format, locator, synchronized-configuration, wire-object, request-identity, HTTP-value, and observation behavior.
 
+`node-changes.json` checks the [change ID](../1.4-updates-and-merging.md#computing-the-change-id) across activation, accepted and chained bases, operation references and equivalent object transfers. Regenerate it with `bun docs/overstory-spec/conformance/node-change-vectors.ts`.
+
 The vectors are normative only where their owning specification defines an exact representation or result. Reference daemon responses, client presentation values, and replaceable host algorithms live under [`tests/fixtures`](../../../tests/fixtures) instead.
 
 `url-resolution.json` and `node-targets.json` are the shared TypeScript/Swift

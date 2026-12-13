@@ -379,7 +379,7 @@ public enum ProtocolObjectCodec {
 
     /// A row value as canonical CBOR. A Date read as text stays text: only an
     /// entry decoded from bytes keeps its tags (`ProtocolLog.encoded`).
-    private static func cborValue(_ value: ProtocolReadValue) -> CanonicalCBORValue {
+    static func cborValue(_ value: ProtocolReadValue) -> CanonicalCBORValue {
         switch value {
         case .null: return .null
         case let .bool(flag): return .bool(flag)
