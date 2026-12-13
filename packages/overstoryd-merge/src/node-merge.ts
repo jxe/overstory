@@ -1,3 +1,5 @@
+import { mergeChildren } from "./node-children.ts";
+import type { NodeChildScope } from "@ovst/merge-protocol";
 import { canonicalCBORHash, decodeNodeDirectory, decodeNodeProperties, decodeNodeRoot, encodeNodeDirectory,
   encodeNodeProperties, encodeNodeRoot, hashObject, type NodeDirectory, type PageProperty,
   type ProtocolEntry, type ProtocolNode } from "@ovst/protocol";
@@ -17,6 +19,7 @@ function scalar<T>(base: T, current: T, candidate: T): T {
  * ambiguous edits until the worker can retain their alternative origins. */
 export async function mergeNodeRoots(base: string, current: string, candidate: string,
   read: (hash: string) => Promise<Uint8Array>) {
+  const nodeChildren: NodeChildScope[] = [];
   const nodeProperties: { path: string[]; property: string }[] = [];
   const objects = new Map<string, Uint8Array>();
   function put(bytes: Uint8Array) {
@@ -75,7 +78,10 @@ export async function mergeNodeRoots(base: string, current: string, candidate: s
     if (props) output.properties = props;
     const schema = scalar(b?.schema, l.schema, r.schema);
     if (schema) output.schema = schema;
-    const content = schema || b?.schema ? scalar(b?.children, l.children, r.children) :
+    const content = schema && b?.schema === schema && l.schema === schema && r.schema === schema &&
+      l.children !== r.children && b.children !== l.children && b.children !== r.children
+      ? await mergeChildren(schema, path, [b.children, l.children, r.children], read, put, nodeChildren)
+      : schema || b?.schema ? scalar(b?.children, l.children, r.children) :
       await children(path, b?.children, l.children, r.children);
     if (content) output.children = content;
     return output;
@@ -83,5 +89,5 @@ export async function mergeNodeRoots(base: string, current: string, candidate: s
   const merged = await merge([], decodeNodeRoot(await read(base)), decodeNodeRoot(await read(current)), decodeNodeRoot(await read(candidate)));
   if (!merged || "tree" in merged || "file" in merged) return conflict();
   const root = put(encodeNodeRoot(merged));
-  return { root, objects, nodeProperties };
+  return { root, objects, nodeProperties, nodeChildren };
 }

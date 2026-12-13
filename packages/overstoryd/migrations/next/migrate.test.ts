@@ -24,7 +24,7 @@ test("reset a stopped host copy including a typed collection, preserving the sou
       const head = (await client.descriptor(tree)).tree;
       const { objects } = await client.snapshot(tree, head.root);
       const top = decodeProtocolDirectory(objects.get(head.root)!);
-      const games = collectionDirectory("main table Game:\n  name: Text\n", { Game: [idRow("g", { name: "Go" })] }, objects);
+      const games = collectionDirectory("main table Game:\n  name: unique Text\n", { Game: [idRow("g", { name: "Go" })] }, objects);
       const entries = [...top.entries, { name: "games", directory: games }].sort((a,b) => Buffer.compare(Buffer.from(a.name), Buffer.from(b.name)));
       const bytes = encodeProtocolDirectory({ ...top, entries });
       const root = hashObject(bytes);
@@ -215,6 +215,42 @@ test("reset a stopped host copy including a typed collection, preserving the sou
           expect((await inspect(resolved.head.commitId)).decisions).toEqual([]);
           expect(await inspect(conflict.head.commitId)).toEqual(review);
           expect(await writer.submitNodeUpdates(community, resolution)).toEqual(resolved);
+          const rename = (key: string, name: string) => ({ authoredAt, operations: [{
+            kind: "replace" as const, at: { path: ["games"], row: { table: "Game", key: JSON.stringify([["id", key]]) }, field: "name" },
+            value: name,
+          }] });
+          const names = resolved.head.commitId;
+          const one = await writer.submitNodeUpdates(community, prepareNodeUpdates(community, names, [rename("g", "Goban")]));
+          const two = await writer.submitNodeUpdates(community, prepareNodeUpdates(community, names, [rename("chess", "Chess III")]));
+          expect(two.head.conflicted).toBe(false);
+          expect((await writer.pathReadAnswer(community, two.head.root, "/games/g")).rows)
+            .toMatchObject([{ row: { fields: { name: "Goban" } } }]);
+          expect((await writer.pathReadAnswer(community, two.head.root, "/games/chess")).rows)
+            .toMatchObject([{ row: { fields: { name: "Chess III" } } }]);
+          // The identical duplicate name is invalid on the current basis, but
+          // independently valid on the older one. Only the latter can merge.
+          expect((await post(prepareNodeUpdates(community, two.head.commitId, [rename("g", "Chess III")]))).status).toBe(409);
+          const duplicate = await writer.submitNodeUpdates(community,
+            prepareNodeUpdates(community, one.head.commitId, [rename("g", "Chess III")]));
+          expect(duplicate.head.conflicted).toBe(true);
+          expect(duplicate.head.root).toBe(two.head.root);
+          const constraint = (await inspect(duplicate.head.commitId)).decisions[0]!;
+          expect(constraint).toMatchObject({ kind: "typed-node", affected: [{ path: ["games"] }] });
+          const repair = prepareNodeUpdates(community, duplicate.head.commitId, [{
+            ...rename("g", "Go"), resolves: [{ commitId: duplicate.head.commitId,
+              conflict: constraint.id, alternatives: constraint.alternatives.map(a => a.id) }],
+          }]);
+          const fixed = await writer.submitNodeUpdates(community, repair);
+          expect(fixed.head.conflicted).toBe(false);
+          const race = (name: string) => writer.submitNodeUpdates(community,
+            prepareNodeUpdates(community, fixed.head.commitId, [rename("g", name)]));
+          await race("First");
+          const competing = await race("Second");
+          expect(competing.head.conflicted).toBe(true);
+          expect((await inspect(competing.head.commitId)).decisions).toMatchObject([{
+            kind: "field", child: { table: "Game", field: "name" },
+            alternatives: [{ value: { value: "First" } }, { value: { value: "Second" } }],
+          }]);
         } finally {
           converted.server.stop(true);
           await converted.overstoryd[Symbol.asyncDispose]();

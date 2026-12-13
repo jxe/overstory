@@ -250,7 +250,9 @@ export function parseQuestion(raw: unknown): MergeQuestion {
   return question;
 }
 
+export type NodeChildScope = { path: string[]; child: { table: string; key: string; field: string | null } | null };
 export interface MergeAnswer {
+  nodeChildren?: NodeChildScope[];
   nodeProperties?: { path: string[]; property: string }[];
   /** The projection to accept. */
   root: ObjectHash;
@@ -267,6 +269,9 @@ export interface MergeAnswer {
 }
 const answerSchema = z
   .object({ root: hash, objects: z.array(hash), decisions: logDecisions,
+    nodeChildren: z.array(z.object({ path: z.array(name), child: z.object({
+      table: modelName, key: z.string().min(1), field: modelName.nullable(),
+    }).strict().nullable() }).strict()).optional(),
     nodeProperties: z.array(z.object({ path: z.array(name), property: token }).strict()).optional(), evidence: z.unknown(), provenance: hash.optional() })
   .strict();
 

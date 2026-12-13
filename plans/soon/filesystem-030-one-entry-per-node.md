@@ -96,7 +96,7 @@ flag day, so nothing converts old roots.
    Persist private queue IDs and operation mappings separately from published
    hashes. Rebuild unattempted descendants in order after rebasing, preserve
    frozen attempts across restart, and retain legacy exact-replay decoding.
-   Complete typed, historical and conflict targets for the six operations in [Operations](../../docs/overstory-spec/1.4-updates-and-merging.md#operations).
+   Complete membership-field, historical and conflict targets for the six operations in [Operations](../../docs/overstory-spec/1.4-updates-and-merging.md#operations).
    Implement the flat address forms with strict selector validation. Translate
    parent/name and nested descendants into one relative path array; keep
    result and alternative origins intact. Validate every legacy address hash against its original authored basis before translating

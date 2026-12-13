@@ -19,8 +19,11 @@ The merge worker compares three node graphs and combines independent changes
 to ordinary entries and page properties. Competing scalar property writes
 retain both values for inspection. The tests cover a stale prefix followed by
 a dependent suffix, rejection of an incomplete review, resolution without
-changing the root, and exact retry. Ambiguous text, entry and typed changes
-still need retained decisions. Production clients still use schema 34.
+changing the root, and exact retry. Typed merges combine independent rows and
+fields. Competing field values retain a field decision. A unique constraint
+violation in an authored tree rejects that update, while a violation introduced
+by merging two valid trees retains a typed-node decision. The fixture repairs
+it with a guarded rename. Text and entry conflicts still need retained decisions. Production clients still use schema 34.
 
 TypeScript and Swift compute the same change IDs for activation, chained edits
 and equivalent object transfers. The converter executes root creation for each

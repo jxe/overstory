@@ -3,7 +3,7 @@ import { MergeRefusal } from "@ovst/merge-protocol";
 import { childEditor, validateChildren } from "./node-rows.ts";
 import type { Database } from "bun:sqlite";
 import type { ObjectStore } from "@ovst/object-store";
-import { encodeNodeEntry, propertyDecision, propertyValue, readNodeEntry } from "./node-history.ts";
+import { encodeNodeEntry, nodeDecision, decisionValue, readNodeEntry } from "./node-history.ts";
 import { canonicalCBORHash, encodeBase64, executeNodeUpdate, nodeAuthoredOperation, hashObject, walkNodeObjects, encodeCanonicalCBOR, type AcceptedUpdate, type NodeUpdateRequest } from "@ovst/protocol";
 import type { AcceptedUpdateStore } from "./store.ts";
 
@@ -92,9 +92,9 @@ export async function submitNodes(db: Database, store: AcceptedUpdateStore, vaul
         const graph = await walkNodeObjects(root, async hash =>
           merged.objects.get(hash) ?? authored.objects.get(hash) ?? vault.read(hash));
         candidate = { root, objects: graph };
-        for (const scope of merged.answer.nodeProperties ?? []) {
-          const value = await propertyValue(authored.root, scope, async hash => authored.objects.get(hash)!);
-          decisions.push(await propertyDecision(vault, prior, scope, update, value));
+        for (const scope of [...merged.answer.nodeProperties ?? [], ...merged.answer.nodeChildren ?? []]) {
+          const value = await decisionValue(authored.root, scope, async hash => authored.objects.get(hash)!);
+          decisions.push(await nodeDecision(vault, prior, scope, update, value));
         }
       } catch (error) {
         if (error instanceof MergeRefusal) return reject("Requires retained alternatives");
@@ -104,8 +104,9 @@ export async function submitNodes(db: Database, store: AcceptedUpdateStore, vaul
       catch { return reject("Concurrent schema conflict"); }
     }
     for (const decision of decisions) {
-      const scope = { path: decision.affected[0].path ?? [], property: decision.property };
-      const visible = await propertyValue(candidate.root, scope, async hash => candidate.objects.get(hash)!);
+      const path = decision.affected[0].path ?? [];
+      const scope = decision.property ? { path, property: decision.property } : { path, child: decision.child ?? null };
+      const visible = await decisionValue(candidate.root, scope, async hash => candidate.objects.get(hash)!);
       if (canonicalCBORHash(visible) !== canonicalCBORHash(decision.alternatives[0]!.value)) return reject("Unreviewed decision");
     }
     const changed = candidate.root !== head.root || canonicalCBORHash(decisions) !== canonicalCBORHash(prior.decisions);
