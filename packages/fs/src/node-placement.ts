@@ -1,3 +1,4 @@
+import { loadIgnorePolicy, membershipSkip } from "./ignore-policy.ts";
 import { mkdir, writeFile, utimes, readFile, readdir, stat } from "node:fs/promises";
 import { join, relative } from "node:path";
 import { encodeNodeProperties, encodeNodeDirectory, encodeNodeRoot, hashObject, parsePage, type NodeDirectory, decodeNodeRoot, decodeNodeProperties, decodeNodeDirectory, walkNodeObjects,
@@ -8,6 +9,7 @@ type Project = (directory: string, node: ProtocolNode, load: (hash: string) => P
 /** Materialize into a new staging directory only. No existing placement
  * is modified, including when a representation collides on this volume. */
 export async function writeNodePlacement(directory: string, state: NodeState, project?: Project, existing?: ReadonlyMap<string, Uint8Array>) {
+  const mounts = new Map<string, string>();
   const objects = await walkNodeObjects(state.root, async hash => {
     const bytes = state.objects.get(hash);
     if (!bytes) throw new Error("Missing placement object " + hash);
@@ -35,14 +37,18 @@ export async function writeNodePlacement(directory: string, state: NodeState, pr
       await project(path, node, read);
     } else if (node.children) {
       for (const [name, child] of Object.entries(decodeNodeDirectory(await read(node.children)))) {
-        if ("tree" in child) throw new Error("Nested placement requires its own tree binding");
         const dest = join(path, name);
+        if ("tree" in child) {
+          mounts.set("/" + relative(directory, dest), child.tree);
+          continue;
+        }
         if ("file" in child) await file(dest, await read(child.file), child.meta.modified);
         else await visit(dest, child, false);
       }
     }
   }
   await visit(directory, decodeNodeRoot(await read(state.root)), true);
+  return mounts;
 }
 
 type ProjectionReader = (directory: string, names: string[], schema: Uint8Array,
@@ -59,13 +65,24 @@ export async function scanNodePlacement(directory: string, directoryTime: number
     if (!bytes || hashObject(bytes) !== hash) throw new Error("Missing or corrupt placement object");
     return bytes;
   };
-  async function checkMounts(node: ProtocolNode): Promise<void> {
+  const tracked = new Set<string>();
+  const mounts = new Map<string, string>();
+  async function collect(node: ProtocolNode, prefix: string): Promise<void> {
+    if (node.schema) tracked.add(prefix + "/schema.beetle");
+    if (!prefix && (node.id || node.properties)) tracked.add("/_index.md");
     if (!node.children || node.schema) return;
-    for (const child of Object.values(decodeNodeDirectory(await load(node.children)))) {
-      if ("tree" in child) throw new Error("Nested placement requires its own tree binding");
-      if (!("file" in child)) await checkMounts(child);
+    for (const [name, child] of Object.entries(decodeNodeDirectory(await load(node.children)))) {
+      const path = prefix + "/" + name;
+      if ("tree" in child) { mounts.set(path, child.tree); continue; }
+      if ("file" in child) { tracked.add(path); continue; }
+      if (child.children || child.schema || child.meta.style?.file) tracked.add(path);
+      if (child.id || child.properties || (!child.schema && !child.children)) {
+        tracked.add(path + (child.meta.style?.file ? "/_index.md" : ".md"));
+      }
+      await collect(child, path);
     }
   }
+  const skip = membershipSkip(await loadIgnorePolicy(directory), async path => tracked.has(path));
   const issues: PlacementIssue[] = [];
   function store(bytes: Uint8Array) {
     const hash = hashObject(bytes);
@@ -77,7 +94,15 @@ export async function scanNodePlacement(directory: string, directoryTime: number
     return { created: modified, modified };
   }
   async function visit(dir: string, folder: boolean, sibling?: string, prior?: ProtocolNode): Promise<ProtocolNode | null> {
-    const entries = folder ? await readdir(dir, { withFileTypes: true }) : [];
+    const entries = [];
+    if (folder) for (const entry of await readdir(dir, { withFileTypes: true })) {
+      const path = "/" + relative(directory, join(dir, entry.name));
+      if (mounts.has(path)) {
+        if (!entry.isDirectory()) throw new Error("File shadows a nested placement");
+        continue;
+      }
+      if (!await skip(path, entry.isDirectory())) entries.push(entry);
+    }
     if (entries.some(e => !e.isFile() && !e.isDirectory())) throw new Error("Unsupported placement entry in " + dir);
     const files = new Set(entries.filter(e => e.isFile()).map(e => e.name));
     const folders = new Set(entries.filter(e => e.isDirectory()).map(e => e.name));
@@ -121,6 +146,11 @@ export async function scanNodePlacement(directory: string, directoryTime: number
       return finish();
     }
     const children: NodeDirectory = Object.create(null);
+    for (const [name, entry] of Object.entries(before)) if ("tree" in entry) {
+      if (files.has(name + ".md")) throw new Error("Page shadows a nested placement");
+      children[name] = entry;
+      mounts.delete("/" + relative(directory, join(dir, name)));
+    }
     const pages = new Map<string, string>();
     for (const name of files) if (name.endsWith(".md") && name.length > 3) {
       const key = name.slice(0, -3);
@@ -149,7 +179,8 @@ export async function scanNodePlacement(directory: string, directoryTime: number
     return file || node.children || dir === directory ? finish() : null;
   }
   const previous = basis ? decodeNodeRoot(await load(basis.root)) : undefined;
-  if (previous) await checkMounts(previous);
+  if (previous) await collect(previous, "");
   const root = store(encodeNodeRoot((await visit(directory, true, undefined, previous))!));
+  if (mounts.size) throw new Error("Missing parent of a nested placement");
   return { root, objects: await walkNodeObjects(root, load), issues };
 }

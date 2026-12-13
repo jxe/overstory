@@ -47,13 +47,23 @@ archive only. See the [offline check](packages/overstoryd/migrations/next/README
 A scan against a retained graph preserves entry creation times, unchanged
 file metadata and existing typed logs. One row edit appends one child
 change in both SQLite and JSONL. A repeat scan produces the same root.
-A missing typed store or unbound nested mount stops the rescan.
+A missing typed store or missing mount parent stops the rescan. The
+writer returns nested mount bindings. The scanner retains those entries
+without reading content in another tree, and applies ignore rules while
+preserving already tracked pages.
+
+The converted folder publisher freezes a single snapshot request in a
+per-placement SQLite journal before sending. Its integration test loses
+the reply, changes the folder, reopens and sends identical bytes, then
+reopens after acceptance without another send. Only acknowledgement of
+the installed commit releases the next scan. This publisher still needs
+the running daemon's install and watch loop.
 
 Fresh placements can be written and scanned directly as node graphs.
 The disposable rehearsal compares Markdown and binary bytes and verifies
 identical roots after projecting typed children to SQLite and JSONL and
 rescanning with a new reader. Initial import reports shadowed pages and
-duplicate representations. Ongoing Story Sync still uses its existing
+duplicate representations. The deployed Story Sync still uses its existing
 placement and journal formats.
 
 The disposable host records the authored and accepted roots separately.

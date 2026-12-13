@@ -7,3 +7,4 @@ export * from "./providers/collection-projection.ts";
 export * from "./providers/discovery.ts";
 export * from "./object-index.ts";
 
+export * from "./node-publication.ts";

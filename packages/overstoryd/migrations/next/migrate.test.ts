@@ -1,8 +1,10 @@
 import { expect, test } from "bun:test";
 import { Database } from "bun:sqlite";
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdtemp, rm, writeFile, mkdir } from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
+import { NodePublication, CollectionProjections } from "@ovst/story-sync/state";
+import { writeNodePlacement } from "@ovst/fs";
 import { serveHost } from "@ovst/overstoryd";
 import { encodeProtocolPage, decodeNodeProperties, resolveNodeSupply, prepareNodeUpdates, decodeNodeRoot, decodeNodeDirectory, decodeProtocolDirectory, encodeProtocolDirectory, hashObject } from "@ovst/protocol";
 import { deviceClient, deviceSession, testAccount } from "../../../../tests/helpers/devices.ts";
@@ -396,6 +398,59 @@ test("reset a stopped host copy including a typed collection, preserving the sou
             { value: { absent: true } }, { value: { file: binary(3).file }, placement: at },
           ] });
           expect(absent.alternatives[0]).not.toHaveProperty("placement");
+          const placement = join(dataRoot, "test-placement");
+          const dbPath = join(dataRoot, "test-pending.sqlite3");
+          const projections = new CollectionProjections({});
+          const base = { ...deletion.head, ...await resumed.snapshot(community, deletion.head.root), root: deletion.head.root };
+          const mounts = await writeNodePlacement(placement, base, projections.writeNode.bind(projections));
+          expect(mounts.size).toBeGreaterThan(0);
+          for (const path of mounts.keys()) {
+            const dir = join(placement, path);
+            await mkdir(dir, { recursive: true });
+            await writeFile(join(dir, "private.md"), "must not cross mount");
+          }
+          await mkdir(join(placement, ".git"));
+          await writeFile(join(placement, ".git/config"), "not published");
+          await writeFile(join(placement, "local.md"), "first");
+          await writeFile(join(placement, ".overstoryignore"), "renamed.md\nignore.md\n");
+          await writeFile(join(placement, "ignore.md"), "untracked");
+          const sent: string[] = [];
+          const clientWithLoss = { origin: resumed.origin,
+            submitNodeUpdates: async (...args: Parameters<typeof resumed.submitNodeUpdates>) => {
+              sent.push(canonicalCBORHash(args[1]));
+              const result = await resumed.submitNodeUpdates(...args);
+              if (sent.length === 1) throw new Error("Lost reply");
+              return result;
+            },
+          };
+          let journal = new NodePublication(dbPath);
+          try {
+            await expect(journal.publish(clientWithLoss, base, placement, projections)).rejects.toThrow("Lost reply");
+            await writeFile(join(placement, "local.md"), "second");
+            journal.close();
+            journal = new NodePublication(dbPath);
+            const accepted = (await journal.publish(clientWithLoss, base, placement, projections))!;
+            expect(sent).toEqual([sent[0]!, sent[0]!]);
+            expect(await (await markdown("/local")).text()).toBe("first");
+            const top = decodeNodeRoot(accepted.objects.get(accepted.root)!);
+            const entries = decodeNodeDirectory(accepted.objects.get(top.children!)!);
+            expect(Object.keys(entries)).not.toContain(".git");
+            expect(Object.keys(entries)).not.toContain("ignore");
+            expect(Object.keys(entries)).toContain("renamed");
+            for (const [path, tree] of mounts) expect(entries[path.slice(1)]).toEqual({ tree });
+            expect([...accepted.objects.values()].some(bytes => new TextDecoder().decode(bytes).includes("must not cross mount"))).toBe(false);
+            journal.close();
+            journal = new NodePublication(dbPath);
+            expect((await journal.publish(clientWithLoss, base, placement, projections))?.commitId).toBe(accepted.commitId);
+            expect(sent.length).toBe(2);
+            expect(() => journal.installed(base)).toThrow("differs");
+            journal.installed(accepted);
+            const successor = (await journal.publish(clientWithLoss, accepted, placement, projections))!;
+            expect(successor.previous?.commitId).toBe(accepted.commitId);
+            expect(await (await markdown("/local")).text()).toBe("second");
+            journal.installed(successor);
+            expect(await journal.publish(clientWithLoss, successor, placement, projections)).toBeNull();
+          } finally { journal.close(); }
         } finally {
           converted.server.stop(true);
           await converted.overstoryd[Symbol.asyncDispose]();
