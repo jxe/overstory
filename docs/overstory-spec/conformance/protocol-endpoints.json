@@ -1,5 +1,5 @@
 {
-  "version": 8,
+  "version": 9,
   "tree": {
     "id": "tr_atlas",
     "kind": "ordinary",
@@ -205,25 +205,20 @@
       "name": "query-derived-model-state",
       "request": {
         "method": "QUERY",
-        "path": "/.overstory/trees/tr_atlas/queries",
+        "path": "/@@tr_atlas",
         "headers": {
           "Authorization": "Bearer <account-device-token>",
           "Content-Type": "application/json",
           "Accept": "text/event-stream"
         },
         "body": {
-          "document": {
-            "tree": "tr_atlas",
-            "path": "/Practice",
-            "version": "sha256:6666666666666666666666666666666666666666666666666666666666666666"
-          },
-          "queries": [
+          "views": [
             {
               "id": "practice",
               "handle": {
                 "tree": "tr_atlas",
-                "module": "/queries/practice",
-                "export": "practice",
+                "path": "/practices/schema.beetle",
+                "name": "practice",
                 "version": "sha256:7777777777777777777777777777777777777777777777777777777777777777"
               },
               "input": {
@@ -237,8 +232,8 @@
         "status": 200,
         "contentType": "text/event-stream; charset=utf-8",
         "frames": [
-          "event: result\ndata: {\"id\":\"practice\",\"observedThrough\":\"query:41\",\"outputHash\":\"sha256:8888888888888888888888888888888888888888888888888888888888888888\",\"value\":{\"name\":\"Walking\"}}\n\n",
-          "event: ready\ndata: {\"queries\":[{\"id\":\"practice\",\"observedThrough\":\"query:41\",\"outputHash\":\"sha256:8888888888888888888888888888888888888888888888888888888888888888\"}]}\n\n"
+          "event: result\ndata: {\"id\":\"practice\",\"outputHash\":\"sha256:8888888888888888888888888888888888888888888888888888888888888888\",\"value\":{\"name\":\"Walking\"}}\n\n",
+          "event: ready\ndata: {\"views\":[{\"id\":\"practice\",\"outputHash\":\"sha256:8888888888888888888888888888888888888888888888888888888888888888\"}]}\n\n"
         ]
       }
     },
@@ -246,23 +241,13 @@
       "name": "mutate-reviewed-model-intent",
       "request": {
         "method": "POST",
-        "path": "/.overstory/trees/tr_atlas/mutate",
+        "path": "/@@tr_atlas/practices?mutation=renamePractice",
         "headers": {
           "Authorization": "Bearer <account-device-token>",
           "Content-Type": "application/json"
         },
         "body": {
-          "document": {
-            "tree": "tr_atlas",
-            "path": "/Practice",
-            "version": "sha256:6666666666666666666666666666666666666666666666666666666666666666"
-          },
-          "handle": {
-            "tree": "tr_atlas",
-            "module": "/mutations/practice",
-            "export": "renamePractice",
-            "version": "sha256:9999999999999999999999999999999999999999999999999999999999999999"
-          },
+          "version": "sha256:9999999999999999999999999999999999999999999999999999999999999999",
           "mutationID": "mutation-client-41",
           "input": {
             "id": "p_123",
@@ -275,11 +260,16 @@
         "body": {
           "mutationID": "mutation-client-41",
           "requestDigest": "sha256:1010101010101010101010101010101010101010101010101010101010101010",
-          "observedThrough": "query:42",
-          "result": {
-            "id": "p_123",
-            "name": "Long walk"
-          }
+          "affected": {
+            "tree": "tr_atlas",
+            "commitId": "42"
+          },
+          "rows": [
+            {
+              "table": "Practice",
+              "key": "[[\"id\",\"p_123\"]]"
+            }
+          ]
         }
       }
     }

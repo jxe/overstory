@@ -100,14 +100,14 @@ describe("unified node-model conformance", () => {
       version: number;
       cases: Array<{ name: string; request: { method: string; path: string } }>;
     };
-    expect(endpoints.version).toBe(8);
+    expect(endpoints.version).toBe(9);
     expect(endpoints.cases.find((item) => item.name === "query-derived-model-state")?.request).toMatchObject({
       method: "QUERY",
-      path: "/.overstory/trees/tr_atlas/queries",
+      path: "/@@tr_atlas",
     });
     expect(endpoints.cases.find((item) => item.name === "mutate-reviewed-model-intent")?.request).toMatchObject({
       method: "POST",
-      path: "/.overstory/trees/tr_atlas/mutate",
+      path: "/@@tr_atlas/practices?mutation=renamePractice",
     });
   });
 });

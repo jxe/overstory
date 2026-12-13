@@ -55,15 +55,11 @@ flag day, so nothing converts old roots.
    configuration activation.
    Test JSON/CBOR retries with identical durable bytes after a lost response,
    partial batch acceptance, and rejection of tree-update submissions to pinned and child URLs.
-   Serve mutations at the collection URL. Resolve named page and schema declarations
+   Resolve named page and schema declarations
    without shadowing. Test a typed node with Markdown content, unnamed
    fallback, duplicate public names, and direct standalone HTML views.
-   Route `POST ?mutation=name` at live mount and TreeID URLs before redirects
-   and root-update dispatch. Derive the original source handle from the URL
-   and expected version. Exercise actions embedded elsewhere, access without
-   source-read permission, stale versions, and retries across both live URL
-   forms with one effect. Refuse invocation at pinned URLs. Migrate host,
-   action clients, protocol-endpoints.json and the route-name tests together.
+   Exercise actions embedded elsewhere and invocation without source-read
+   permission. Migrate remaining action callers and retire the legacy route.
    Exercise wildcard browser requests and use explicit protocol types on reads.
    Extend the converted listing and resolution descriptor (`flags`, `commitId`,
    `canonical.origin`) to account responses, custom-domain tests, and persisted

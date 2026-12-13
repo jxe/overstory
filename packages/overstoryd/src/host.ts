@@ -481,7 +481,8 @@ export async function serveHost(options: {
           /^\/\.overstory\/trees\/[^/]+\/objects\/sha256:[a-f0-9]{64}$/.test(path) || /^\/\.overstory\/trees\/[^/]+\/conflicts$/.test(path));
         const page = request.method === "GET" && !path.startsWith("/.") &&
           (accept === "text/markdown" || target.searchParams.has("view") || path.endsWith("/schema.beetle"));
-        if (!session && !read && !write && !list && !page) return protocolError("unsupported-operation", "Unsupported converted tree operation", 405);
+        const mutation = request.method === "POST" && !path.startsWith("/.") && target.searchParams.has("mutation");
+        if (!mutation && !session && !read && !write && !list && !page) return protocolError("unsupported-operation", "Unsupported converted tree operation", 405);
       }
       const token = bearer(request);
       const execution = token?.startsWith("execution_") ? overstoryd.execution.resolve(token) : undefined;
@@ -562,8 +563,9 @@ export async function serveHost(options: {
       const notFound = (message = "Not found") => protocolError("not-found", message, 404);
       const methodNotAllowed = () => protocolError("invalid-request", "Method not allowed", 405);
       try {
-        if (overstoryd.nodeRoots && request.method === "GET" && !url.pathname.startsWith("/.") &&
-            (accept === "text/markdown" || url.searchParams.has("view") || url.pathname.endsWith("/schema.beetle"))) {
+        const mutation = request.method === "POST" && url.searchParams.has("mutation");
+        if (overstoryd.nodeRoots && !url.pathname.startsWith("/.") && (mutation || (request.method === "GET" &&
+            (accept === "text/markdown" || url.searchParams.has("view") || url.pathname.endsWith("/schema.beetle"))))) {
           let tree: HostTree;
           let path = treeURL?.[3] ?? "/";
           if (treeURL) tree = readableTree(treeURL[1]!).tree;
@@ -586,20 +588,36 @@ export async function serveHost(options: {
           if (tree.kind !== "ordinary") return notFound();
           const root = treeURL?.[2] ? "sha256:" + treeURL[2] : tree.ref;
           if (!overstoryd.hasRetainedRoot(tree.id, root)) return notFound();
-          if (accept !== "text/markdown") {
+          if (mutation || accept !== "text/markdown") {
             let parts: string[];
             try { parts = path === "/" ? [] : path.slice(1).split("/").map(decodeURIComponent); }
             catch { return notFound(); }
             if (parts.some(name => !name || /[\\/\0]/.test(name))) return notFound();
             const logical = "/" + parts.join("/");
             if (parts.at(-1) === "schema.beetle") {
-              if (url.searchParams.has("view")) return notFound();
+              if (mutation || url.searchParams.has("view")) return notFound();
               const source = await beetle.nodeSource(root as ObjectHash, logical);
               return source === undefined ? notFound() : new Response(source, { headers: {
                 "content-type": "text/plain; charset=utf-8", "cache-control": "no-store", "x-content-type-options": "nosniff",
               } });
             }
             try {
+              if (mutation) {
+                if (treeURL?.[2]) return methodNotAllowed();
+                if (!account || !authentication || execution || !overstoryd.canWrite(account, tree.id)) return notFound();
+                const name = url.searchParams.get("mutation");
+                const body = await request.json().catch(() => null);
+                if (!name || url.searchParams.size !== 1 || !body || typeof body.version !== "string" ||
+                    typeof body.mutationID !== "string" || !Object.hasOwn(body, "input") ||
+                    Object.keys(body).length !== 3) return protocolError("invalid-request", "Invalid mutation", 400);
+                const source = await beetle.fileAt(root as ObjectHash, logical);
+                if (!source) return notFound();
+                const receipt = await beetle.mutate({ handle: { tree: tree.id, path: source, name, version: body.version },
+                  mutationID: body.mutationID, input: body.input }, { user: { profile: account.id }, caller: { account, authentication } });
+                if (!overstoryd.authenticationIsActive(authentication) || !overstoryd.canWrite(account, tree.id)) return notFound();
+                const { affected, mutationID, requestDigest, rows } = receipt;
+                return Response.json({ mutationID, requestDigest, rows, ...(affected ? { affected: { tree: tree.id, commitId: affected.update } } : {}) });
+              }
               const drawn = await beetle.draw(tree.id, root as ObjectHash, logical, url.searchParams,
                 { caller: { account, ...(link ? { linkDigest: link } : {}), ...(authentication ? { authentication } : {}) }, me: account?.id ?? null });
               if (drawn?.kind === "data") return Response.json(drawn.value, { headers: { "cache-control": "no-store" } });

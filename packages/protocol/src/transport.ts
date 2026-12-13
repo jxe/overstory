@@ -1,3 +1,4 @@
+import type { MutationCallRequest } from "./model/protocol.ts";
 import { decodeNodeEvent, decodeNodeResponse } from "./updates/node-contract.ts";
 import { verifyNodeChangeIds, type NodeUpdateRequest } from "./updates/node-update.ts";
 import { decodeAcceptedWatchChange, decodeDecisionPage, type AcceptedWatchChange, type DecisionPage } from "./updates/accepted-contract.ts";
@@ -564,6 +565,30 @@ export class ProtocolClient {
   }
 
   /** Submit logical node values as CBOR so byte strings and page tags stay intact. */
+  /** Invoke a declaration at its live public address, even when embedded elsewhere. */
+  async invokeMutation({ handle, mutationID, input }: MutationCallRequest) {
+    const { tree, path, name, version } = handle;
+    const parts = path === "/" ? [] : path.split("/").slice(1);
+    if (!path.startsWith("/") || parts.some(part => !part || part === "." || part === ".." || /[\\\0]/.test(part))) {
+      throw new Error("Invalid mutation source");
+    }
+    if (parts.at(-1) === "schema.beetle") parts.pop();
+    const suffix = parts.map(part => "/" + encodeURIComponent(part)).join("");
+    const response = await this.checked(await this.request(`/@@${encodeURIComponent(tree)}${suffix}?mutation=${encodeURIComponent(name)}`, {
+      method: "POST", redirect: "error", headers: { ...this.headers(), "content-type": "application/json" },
+      body: JSON.stringify({ version, mutationID, input }),
+    }));
+    const receipt = await response.json() as {
+      mutationID: string; requestDigest: string; rows: { table: string; key: string; deleted?: true }[];
+      affected?: { tree: string; commitId: string };
+    };
+    if (receipt.mutationID !== mutationID || !/^sha256:[a-f0-9]{64}$/.test(receipt.requestDigest) ||
+        !Array.isArray(receipt.rows) || (receipt.affected && (receipt.affected.tree !== tree || !receipt.affected.commitId))) {
+      throw new Error("Invalid mutation response");
+    }
+    return receipt;
+  }
+
   async submitNodeUpdates(tree: string, request: NodeUpdateRequest, options: { objects?: "none" } = {}) {
     verifyNodeChangeIds(tree, request);
     const response = await this.request(`/@@${encodeURIComponent(tree)}${options.objects === "none" ? "?objects=none" : ""}`, {

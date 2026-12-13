@@ -615,7 +615,7 @@ struct UpdateProtocolTests {
     func endpointResult() throws {
         let data = try Data(contentsOf: fixtures.appending(path: "protocol-endpoints.json"))
         let fixture = try #require(JSONSerialization.jsonObject(with: data) as? [String: Any])
-        #expect(fixture["version"] as? Int == 8)
+        #expect(fixture["version"] as? Int == 9)
         let cases = try #require(fixture["cases"] as? [[String: Any]])
         let submit = try #require(cases.first { $0["name"] as? String == "submit-current-update" })
         let response = try #require(submit["response"] as? [String: Any])

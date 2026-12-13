@@ -19,7 +19,11 @@ the requested root. A mixed subscription reads schema, standalone and
 embedded views and follows accepted row edits. Repeated mounts keep separate
 inputs and reconnects suppress results matching the supplied output hash. Named data views work at
 the collection and standalone file URLs, including retained roots.
-The schema file URL serves source.
+The schema file URL serves source. The converted host invokes schema
+mutations at live mount and TreeID URLs. The TypeScript client derives
+the collection URL from a schema handle. A guarded row update is retained
+before submission so a restart between acceptance and recording the reply
+can recover the same commit. Pinned writes and changed retry inputs fail.
 
 The rehearsal host records operation results and the edits that shift,
 move or invalidate them. A restarted publisher can replay a completed

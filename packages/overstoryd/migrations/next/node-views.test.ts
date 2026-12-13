@@ -1,3 +1,4 @@
+import { Database } from "bun:sqlite";
 import { expect, test } from "bun:test";
 import { mkdtemp, rm } from "node:fs/promises";
 import { join } from "node:path";
@@ -50,7 +51,7 @@ test("converted schema subscriptions follow accepted child changes", async () =>
       const head = (await client.descriptor(tree)).tree;
       const { objects } = await client.snapshot(tree, head.root);
       const top = decodeProtocolDirectory(objects.get(head.root)!);
-      const games = collectionDirectory("main table Game:\n  name: unique Text\n\nview Games() {\n  games: { name } for={g in Game} orderBy={g.name}\n}\n", { Game: [idRow("g", { name: "Go" })] }, objects);
+      const games = collectionDirectory("main table Game:\n  name: unique Text\n\nview Games() {\n  games: { name } for={g in Game} orderBy={g.name}\n}\n\nmutation rename(g: Game, name: Text):\n  g.name = name\n", { Game: [idRow("g", { name: "Go" })] }, objects);
       const feed = new TextEncoder().encode("import games/schema.beetle\n\nview List(wanted: Text) {\n  names: { name } for={g in Game} where={g.name == wanted}\n}\n");
       const today = encodeProtocolPage({ type: "page", id: "today", properties: [],
         body: new TextEncoder().encode("# Today\n\n```view\n<Text>Today: {count(page.children)}</Text>\n```\n") });
@@ -68,8 +69,9 @@ test("converted schema subscriptions follow accepted child changes", async () =>
       await host.overstoryd[Symbol.asyncDispose]();
     }
     await rehearseHost(fixture, async dataRoot => {
-      const converted = await serveHost({ dataRoot, hostname: "127.0.0.1", port: 0,
+      const open = () => serveHost({ dataRoot, hostname: "127.0.0.1", port: 0,
         publicOrigin: "http://127.0.0.1:0", nodeRoots: true });
+      let converted = await open();
       const controller = new AbortController();
       try {
         const client = await deviceClient(converted.url, "migration-test");
@@ -77,7 +79,7 @@ test("converted schema subscriptions follow accepted child changes", async () =>
         const path = "/games/schema.beetle";
         const { version } = await converted.beetle!.check(head.root, path);
         const handle = { tree: community, path, version, name: "Games" };
-        const token = await deviceSession(converted.url, "migration-test");
+        let token = await deviceSession(converted.url, "migration-test");
         const mount = async (path: string, name: string) => ({
           tree: community, path, name, version: (await converted.beetle!.check(head.root, path)).version,
         });
@@ -130,6 +132,35 @@ test("converted schema subscriptions follow accepted child changes", async () =>
         const first = await resumed.next();
         expect(first.value).toMatchObject({ event: "ready", data: { views: [{ id: "games", outputHash: knownOutputHash }] } });
         await resumed.return(undefined);
+        const rename = (url: string, name = "Shogi", code = version) => fetch(converted.url + url + "?mutation=rename", {
+          method: "POST", headers: { authorization: "Bearer " + token, "content-type": "application/json" },
+          body: JSON.stringify({ version: code, mutationID: "rename-1", input: { g: "g", name } }),
+        });
+        expect((await rename(base + "~" + head.root.slice(7) + "/games")).status).toBe(405);
+        expect((await rename("/games", "Shogi", "sha256:" + "0".repeat(64))).status).toBe(404);
+        const firstWrite = await rename("/games");
+        if (!firstWrite.ok) throw new Error(await firstWrite.text());
+        const receipt = await firstWrite.json();
+        const latest = (await client.descriptor(community)).tree.update;
+        expect(receipt).toMatchObject({ affected: { tree: community, commitId: latest } });
+        // Reproduce a process exit after the accepted write but before
+        // the separate mutation database received the response.
+        converted.server.stop(true);
+        await converted.overstoryd[Symbol.asyncDispose]();
+        const db = new Database(join(dataRoot, "beetle", "receipts.sqlite3"));
+        try {
+          expect(db.query("UPDATE receipts SET receipt_json = NULL WHERE mutation_id = 'rename-1' AND request_json IS NOT NULL").run().changes).toBe(1);
+        } finally { db.close(); }
+        converted = await open();
+        token = await deviceSession(converted.url, "migration-test");
+        expect(await (await rename(base + "/games")).json()).toEqual(receipt);
+        expect(await (await rename("/games")).json()).toEqual(receipt);
+        expect((await rename("/games", "Checkers")).status).toBe(409);
+        const restarted = await deviceClient(converted.url, "migration-test");
+        expect(await restarted.invokeMutation({ handle: { ...handle, name: "rename" }, mutationID: "rename-1",
+          input: { g: "g", name: "Shogi" } })).toEqual(receipt);
+        expect((await restarted.descriptor(community)).tree.update).toBe(latest);
+        expect(await (await get("/games?view=Games")).json()).toEqual({ games: [{ name: "Shogi" }] });
       } finally {
         controller.abort();
         converted.server.stop(true);
