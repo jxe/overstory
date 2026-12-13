@@ -741,13 +741,15 @@ public enum ProtocolObjectGraph {
         var visiting = Set<String>()
         var visited = Set<String>()
         var kinds: [String: ProtocolObjectKind] = [:]
-        func visit(_ hash: String, kind: ProtocolObjectKind) throws {
+        /// Checks and decodes `hash`, returning the children still to walk,
+        /// or nil when it needs no walk (already visited, or allowed missing).
+        func enter(_ hash: String, kind: ProtocolObjectKind) throws -> [(hash: String, kind: ProtocolObjectKind)]? {
             if let prior = kinds[hash], prior != kind { throw ProtocolValidationError.invalidValue("Object kind conflict") }
             kinds[hash] = kind
             if visiting.contains(hash) { throw ProtocolValidationError.cyclicGraph(hash) }
-            if visited.contains(hash) { return }
+            if visited.contains(hash) { return nil }
             guard let bytes = bytesByHash[hash] else {
-                if hash != snapshot.root && mode.allowsMissing(kind) { visited.insert(hash); return }
+                if hash != snapshot.root && mode.allowsMissing(kind) { visited.insert(hash); return nil }
                 throw ProtocolValidationError.incompleteGraph(hash)
             }
             let object: ProtocolObject
@@ -758,11 +760,24 @@ public enum ProtocolObjectGraph {
             }
             objects[hash] = object
             visiting.insert(hash)
-            for child in object.references { try visit(child.hash, kind: child.kind) }
-            visiting.remove(hash)
-            visited.insert(hash)
+            return object.references
         }
-        try visit(snapshot.root, kind: .directory)
+        // Depth-first with an explicit stack: a collection's log is a chain as
+        // long as its entries since the last snapshot, and recursing once per
+        // entry overflowed the 512 KB stack of a Swift task on iOS.
+        var stack: [(hash: String, children: [(hash: String, kind: ProtocolObjectKind)], next: Int)] = []
+        if let children = try enter(snapshot.root, kind: .directory) { stack.append((snapshot.root, children, 0)) }
+        while let top = stack.last {
+            if top.next < top.children.count {
+                stack[stack.count - 1].next += 1
+                let child = top.children[top.next]
+                if let children = try enter(child.hash, kind: child.kind) { stack.append((child.hash, children, 0)) }
+            } else {
+                stack.removeLast()
+                visiting.remove(top.hash)
+                visited.insert(top.hash)
+            }
+        }
         if let unreachable = Set(bytesByHash.keys).subtracting(visited).sorted().first {
             throw ProtocolValidationError.unreachableObject(unreachable)
         }
@@ -798,13 +813,14 @@ public extension ProtocolSnapshot {
         bytesByHash[nextRoot.hash] = nextRoot.bytes
         // Every unchanged child was decoded by the validation above; walk those
         // decodings to keep exactly the objects the new root still reaches.
+        // A worklist, not recursion: a collection's log chain can be long.
         var reachable: Set<String> = [nextRoot.hash, file.hash]
-        func visit(_ hash: String) {
-            guard reachable.insert(hash).inserted else { return }
-            for child in objects[hash]?.references ?? [] { visit(child.hash) }
+        var pending = entries.filter { $0.name != name }.compactMap(\.hash)
+        if let collection { pending.append(collection.log) }
+        while let hash = pending.popLast() {
+            guard reachable.insert(hash).inserted else { continue }
+            pending.append(contentsOf: (objects[hash]?.references ?? []).map(\.hash))
         }
-        for entry in entries where entry.name != name { if let hash = entry.hash { visit(hash) } }
-        if let collection { visit(collection.log) }
         return ProtocolSnapshot(
             root: nextRoot.hash,
             objects: reachable.sorted().compactMap { hash in bytesByHash[hash].map { ProtocolObjectEnvelope(hash: hash, bytes: $0) } }

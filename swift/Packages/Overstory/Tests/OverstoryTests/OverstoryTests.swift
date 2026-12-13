@@ -261,6 +261,32 @@ struct ProtocolObjectTests {
         }
     }
 
+    @Test("Graph validation walks a 10,000-entry log chain without running out of stack")
+    func longLogChainValidation() throws {
+        let schema = try ProtocolObjectCodec.object(.file(Data("main table Game (id):\n".utf8)))
+        let zero = "sha256:" + String(repeating: "3", count: 64)
+        var entries: [ProtocolObjectEnvelope] = []
+        var previous: String?
+        for _ in 0..<10_000 {
+            let entry = try ProtocolObjectCodec.object(.log(ProtocolLog(previous: previous, rows: 0, rowsHash: zero, body: .changes([]))))
+            entries.append(entry)
+            previous = entry.hash
+        }
+        let root = try ProtocolObjectCodec.object(.directory(
+            [.init(name: "schema.beetle", file: schema.hash, created: 0, modified: 0)],
+            collection: ProtocolCollectionReference(modelFingerprint: schema.hash, log: try #require(previous))
+        ))
+        let snapshot = ProtocolSnapshot(root: root.hash, objects: [root, schema] + entries)
+        #expect(try ProtocolObjectGraph.validate(snapshot).count == 10_002)
+        // Missing the oldest entry still fails as an incomplete graph.
+        #expect(throws: ProtocolValidationError.self) {
+            _ = try ProtocolObjectGraph.validate(.init(root: root.hash, objects: [root, schema] + entries.dropFirst()))
+        }
+        let changed = try snapshot.replacingRootFile(named: "schema.beetle", with: Data("main table Game (id, name):\n".utf8), at: 1)
+        #expect(changed.objects.count == 10_002)
+        #expect(try ProtocolObjectGraph.validate(changed).count == 10_002)
+    }
+
     @Test("A log entry refuses changes out of order and a row whose key isn't its change's")
     func logEntryChecks() throws {
         let zero = "sha256:" + String(repeating: "3", count: 64)
