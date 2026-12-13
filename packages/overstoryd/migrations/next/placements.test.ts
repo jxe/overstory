@@ -1,5 +1,7 @@
 import { expect, test } from "bun:test";
-import { mkdtemp, rm } from "node:fs/promises";
+import { Database } from "bun:sqlite";
+import { decodeChildLog, decodeNodeDirectory, decodeNodeRoot } from "@ovst/protocol";
+import { mkdtemp, rm, readFile, readdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { scanNodePlacement, writeNodePlacement, materializeTree, resolveSnapshot, snapshotDirectory } from "@ovst/fs";
@@ -46,6 +48,34 @@ table List:
       const roundTrip = convertRoot(rescanned.root, rescanned.objects, 1);
       expect(roundTrip.root).toBe(converted.root);
       await expect(writeNodePlacement(destination, converted)).rejects.toThrow("EEXIST");
+      const scan = (basis: typeof converted) => scanNodePlacement(destination, 100,
+        (dir, names, schema, previous) => fresh.readNode(dir, names, schema, previous), basis);
+      expect((await scan(converted)).root).toBe(converted.root);
+      const items = join(destination, "items");
+      if (form.kind === "sqlite") {
+        const db = new Database(join(items, "_store.sqlite3"), { readwrite: true, create: false });
+        try { db.run("UPDATE Game SET name = 'Go II' WHERE name = 'Go'"); } finally { db.close(); }
+      } else {
+        const name = (await readdir(items)).find(n => /^game.*jsonl$/i.test(n))!;
+        const path = join(items, name);
+        await writeFile(path, (await readFile(path, "utf8")).replace('"Go"', '"Go II"'));
+      }
+      const changed = await scan(converted);
+      expect(changed.root).not.toBe(converted.root);
+      function typed(graph: typeof converted) {
+        const root = decodeNodeRoot(graph.objects.get(graph.root)!);
+        const node = decodeNodeDirectory(graph.objects.get(root.children!)!).items!;
+        if (!("schema" in node)) throw new Error("Expected a typed node");
+        return node;
+      }
+      const prior = typed(converted);
+      const current = typed(changed);
+      const log = decodeChildLog(changed.objects.get(current.children!)!);
+      expect(String(log.previous)).toBe(prior.children!);
+      if (!("changes" in log)) throw new Error("Expected incremental log");
+      expect(log.changes).toHaveLength(1);
+      expect(log.changes[0]).toMatchObject({ table: "Game", child: { fields: { name: "Go II" } } });
+      expect((await scan(changed)).root).toBe(changed.root);
     }
   } finally { await rm(folder, { recursive: true, force: true }); }
 });

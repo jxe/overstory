@@ -44,6 +44,11 @@ three distinct older Beetle schemas and compared the profiles read from
 the new roots against the stored facts. This exercises the historical
 archive only. See the [offline check](packages/overstoryd/migrations/next/README.md#offline-check).
 
+A scan against a retained graph preserves entry creation times, unchanged
+file metadata and existing typed logs. One row edit appends one child
+change in both SQLite and JSONL. A repeat scan produces the same root.
+A missing typed store or unbound nested mount stops the rescan.
+
 Fresh placements can be written and scanned directly as node graphs.
 The disposable rehearsal compares Markdown and binary bytes and verifies
 identical roots after projecting typed children to SQLite and JSONL and

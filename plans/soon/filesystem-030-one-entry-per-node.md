@@ -182,11 +182,9 @@ flag day, so nothing converts old roots.
    the parent, then the node's properties, children and schema), the merge tool (a node's properties,
    children, schema and each `meta` member merge independently; rename and move carry them all), and the provenance index, which
    is keyed by path. Views are served at their `.beetle` file's path with its extension.
-3. **Story Sync:** integrate the initial node reader and staging writer with
-   tracked placements, ignore policies, mounts, incremental scans and recovery.
-   Check that an incremental scan reads `x.md` beside `x/`, or `x/_index.md`, as one node and records the
-   style; writes each page back where its style says; writes an empty node as an empty `x.md`;
-   ignores empty folders; reports `shadowed-body` and `duplicate-node-representation`.
+3. **Story Sync:** integrate the retained-basis scanner and staging writer with
+   tracked placements, ignore policies, mounts, filesystem events and recovery.
+   Exercise both page spellings and collision reports through the running publisher.
    **Typed nodes** (spec 2026-11-18, same flag day): a node's `schema` names its
    schema file and its `children` then names the head log entry; the directory's `collection`
    reference, `modelFingerprint` and `version` go (the fingerprint is computed from the schema),

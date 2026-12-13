@@ -657,7 +657,8 @@ export class CollectionProjections {
   }
 
   /** Initial node import. Never recover malformed rows from a previous scan. */
-  async readNode(directory: string, names: string[], schemaBytes: Uint8Array) {
+  async readNode(directory: string, names: string[], schemaBytes: Uint8Array,
+    basis?: { node: ProtocolNode; load: Load }) {
     const { logical, files, database } = this.compile(schemaBytes);
     const form = detectForm(names, files);
     if (form === "mixed") throw new Error("Mixed collection projections");
@@ -666,12 +667,15 @@ export class CollectionProjections {
     const time = this.options.now?.();
     const tables = logicalFromRows(logical.result, layout, rows, { now: time ? Date.parse(time) : Date.now() });
     if (checkLogicalTables(logical, tables).length) throw new Error("Invalid typed placement");
-    const changes = rowChangesTo(logical, EMPTY_COLLECTION_STATE, treeTables(logical, tables));
+    const previous = basis?.node.children as Hash | undefined;
+    if (previous && !form) throw new Error("Missing typed projection on rescan");
+    const base = basis ? await loadChildState(logical, previous, basis.load) : EMPTY_COLLECTION_STATE;
+    const changes = rowChangesTo(logical, base, treeTables(logical, tables));
     const replaces = form ? formFiles(form, layout) : [];
-    if (!changes.length) return { replaces };
-    const applied = applyRowChanges(logical, EMPTY_COLLECTION_STATE, changes, null);
+    if (!changes.length) return { replaces, reuse: previous };
+    const applied = applyRowChanges(logical, base, changes, null);
     return { replaces, log: encodeCanonicalCBOR({
-      previous: null, children: applied.rows, childrenHash: applied.rowsHash,
+      previous: previous ?? null, children: applied.rows, childrenHash: applied.rowsHash,
       changes: changes.map(({ model, key, row }) => ({ table: model, key, child: row })),
     }) };
   }

@@ -45,14 +45,27 @@ export async function writeNodePlacement(directory: string, state: NodeState, pr
   await visit(directory, decodeNodeRoot(await read(state.root)), true);
 }
 
-type ProjectionReader = (directory: string, names: string[], schema: Uint8Array) =>
-  Promise<{ replaces: readonly string[]; log?: Uint8Array }>;
+type ProjectionReader = (directory: string, names: string[], schema: Uint8Array,
+  basis?: { node: ProtocolNode; load: (hash: string) => Promise<Uint8Array> }) =>
+  Promise<{ replaces: readonly string[]; log?: Uint8Array; reuse?: string }>;
 type PlacementIssue = { kind: "shadowed-body" | "duplicate-node-representation"; path: string };
 
-/** Initial import, before a placement has a retained basis. Report collisions
- * to the caller while keeping the selected page readable. */
-export async function scanNodePlacement(directory: string, directoryTime: number, project?: ProjectionReader) {
-  const objects = new Map<string, Uint8Array>();
+/** An initial import or a rescan against a retained graph. The caller must
+ * resolve collisions before publishing. Never turn a missing mount into a deletion. */
+export async function scanNodePlacement(directory: string, directoryTime: number, project?: ProjectionReader, basis?: NodeState) {
+  const objects = new Map(basis?.objects);
+  const load = async (hash: string) => {
+    const bytes = objects.get(hash);
+    if (!bytes || hashObject(bytes) !== hash) throw new Error("Missing or corrupt placement object");
+    return bytes;
+  };
+  async function checkMounts(node: ProtocolNode): Promise<void> {
+    if (!node.children || node.schema) return;
+    for (const child of Object.values(decodeNodeDirectory(await load(node.children)))) {
+      if ("tree" in child) throw new Error("Nested placement requires its own tree binding");
+      if (!("file" in child)) await checkMounts(child);
+    }
+  }
   const issues: PlacementIssue[] = [];
   function store(bytes: Uint8Array) {
     const hash = hashObject(bytes);
@@ -63,7 +76,7 @@ export async function scanNodePlacement(directory: string, directoryTime: number
     const modified = Number((await stat(file, { bigint: true })).mtimeNs / 1_000_000n);
     return { created: modified, modified };
   }
-  async function visit(dir: string, folder: boolean, sibling?: string): Promise<ProtocolNode | null> {
+  async function visit(dir: string, folder: boolean, sibling?: string, prior?: ProtocolNode): Promise<ProtocolNode | null> {
     const entries = folder ? await readdir(dir, { withFileTypes: true }) : [];
     if (entries.some(e => !e.isFile() && !e.isDirectory())) throw new Error("Unsupported placement entry in " + dir);
     const files = new Set(entries.filter(e => e.isFile()).map(e => e.name));
@@ -80,15 +93,32 @@ export async function scanNodePlacement(directory: string, directoryTime: number
       if (properties) node.properties = store(properties);
       if (indexed && dir !== directory && (node.id || properties)) node.meta.style = { file: "_index" };
     }
+    const before: NodeDirectory = prior?.children && !prior.schema
+      ? decodeNodeDirectory(await load(prior.children)) : Object.create(null);
+    function finish() {
+      if (prior) {
+        const samePage = node.id === prior.id && node.properties === prior.properties &&
+          node.meta.style?.file === prior.meta.style?.file;
+        const style = { ...prior.meta.style };
+        if (node.meta.style?.file) style.file = node.meta.style.file;
+        else delete style.file;
+        node.meta = { created: prior.meta.created,
+          modified: samePage && prior.schema === node.schema && (!node.schema || node.children === prior.children)
+            ? prior.meta.modified : Math.max(prior.meta.modified, node.meta.modified, directoryTime),
+          ...(Object.keys(style).length ? { style } : {}) };
+      }
+      return node;
+    }
     if (files.delete("schema.beetle")) {
       if (!project) throw new Error("Typed placement needs a projection reader");
       const schema = await readFile(join(dir, "schema.beetle"));
-      const projection = await project(dir, [...files], schema);
+      node.schema = store(schema);
+      const projection = await project(dir, [...files], schema, prior?.schema === node.schema ? { node: prior, load } : undefined);
       for (const name of projection.replaces) files.delete(name);
       if (files.size || folders.size) throw new Error("Unexpected contents in typed placement " + dir);
-      node.schema = store(schema);
       if (projection.log) node.children = store(projection.log);
-      return node;
+      else if (projection.reuse) node.children = projection.reuse;
+      return finish();
     }
     const children: NodeDirectory = Object.create(null);
     const pages = new Map<string, string>();
@@ -99,17 +129,27 @@ export async function scanNodePlacement(directory: string, directoryTime: number
       files.delete(name);
     }
     for (const name of new Set([...folders, ...pages.keys()])) {
-      const child = await visit(join(dir, name), folders.has(name), pages.get(name));
+      const previous = Object.hasOwn(before, name) ? before[name] : undefined;
+      const child = await visit(join(dir, name), folders.has(name), pages.get(name),
+        previous && !("file" in previous || "tree" in previous) ? previous : undefined);
       if (child) children[name] = child;
     }
     for (const name of files) {
       const path = join(dir, name);
       if (children[name]) { issues.push({ kind: "duplicate-node-representation", path }); continue; }
-      children[name] = { file: store(await readFile(path)), meta: await times(path) };
+      const file = store(await readFile(path));
+      const previous = Object.hasOwn(before, name) ? before[name] : undefined;
+      const meta = await times(path);
+      if (previous && "file" in previous) {
+        children[name] = previous.file === file ? previous : { file, meta: { ...previous.meta,
+          modified: Math.max(directoryTime, previous.meta.modified, meta.modified) } };
+      } else children[name] = { file, meta };
     }
     if (Object.keys(children).length) node.children = store(encodeNodeDirectory(children));
-    return file || node.children || dir === directory ? node : null;
+    return file || node.children || dir === directory ? finish() : null;
   }
-  const root = store(encodeNodeRoot((await visit(directory, true))!));
-  return { root, objects, issues };
+  const previous = basis ? decodeNodeRoot(await load(basis.root)) : undefined;
+  if (previous) await checkMounts(previous);
+  const root = store(encodeNodeRoot((await visit(directory, true, undefined, previous))!));
+  return { root, objects: await walkNodeObjects(root, load), issues };
 }

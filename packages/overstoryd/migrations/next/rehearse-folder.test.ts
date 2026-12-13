@@ -42,3 +42,34 @@ test("initial import reports collisions without deleting either spelling", async
     expect((await scanNodePlacement(target, 1)).root).toBe(scan.root);
   } finally { await rm(scratch, { recursive: true, force: true }); }
 });
+
+test("rescanning a retained page keeps its creation time, child objects and index spelling", async () => {
+  const { scanNodePlacement, writeNodePlacement } = await import("@ovst/fs");
+  const { decodeNodeDirectory, decodeNodeRoot } = await import("@ovst/protocol");
+  const scratch = await mkdtemp(join(tmpdir(), "arbor-rescan-"));
+  const source = join(scratch, "input");
+  try {
+    await mkdir(join(source, "guide"), { recursive: true });
+    await writeFile(join(source, "guide/_index.md"), "Before");
+    await writeFile(join(source, "guide/child.md"), "Child");
+    const before = await scanNodePlacement(source, 1);
+    const changedAt = Date.now() + 1000;
+    await writeFile(join(source, "guide/_index.md"), "After");
+    const after = await scanNodePlacement(source, changedAt, undefined, before);
+    const guide = (state: typeof before) => {
+      const root = decodeNodeRoot(state.objects.get(state.root)!);
+      const entry = decodeNodeDirectory(state.objects.get(root.children!)!).guide!;
+      if (!("children" in entry)) throw new Error("Missing guide");
+      return entry;
+    };
+    expect(guide(after).meta).toEqual({ created: guide(before).meta.created,
+      modified: changedAt, style: { file: "_index" } });
+    expect(guide(after).children).toEqual(guide(before).children);
+    const staged = join(scratch, "output");
+    await writeNodePlacement(staged, after);
+    const again = await scanNodePlacement(staged, changedAt + 1000, undefined, after);
+    expect(again.root).toBe(after.root);
+    expect(again.objects).toEqual(after.objects);
+    expect(await readFile(join(staged, "guide/_index.md"), "utf8")).toBe("After");
+  } finally { await rm(scratch, { recursive: true, force: true }); }
+});
