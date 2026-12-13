@@ -1,3 +1,4 @@
+import { readNodeEntry } from "./updates/node-history.ts";
 import { nodeTransition, submitNodes } from "./updates/node-submit.ts";
 import { entryChanges, type EntryChanges } from "./updates/document-versions.ts";
 import { AlreadyClaimedError, AuthenticationRequiredError, ExpiredChallengeError, HomeHostUnavailableError, NotFoundError, PermissionDeniedError, PlacementAccountError, RefConflictError, ReservedBoundaryConflictError, ServerBusyError, ServerFaultError, UpdateProtocolError } from "./errors.ts";
@@ -742,7 +743,7 @@ export class HostDaemon implements AsyncDisposable {
 
   submitNodeUpdate(tree: string, request: import("@ovst/protocol").NodeUpdateRequest, subject: string, authorized: () => boolean, omitObjects: boolean) {
     if (!this.nodeRoots) throw new Error("Requires a converted host");
-    return this.withTreeLock(tree, () => submitNodes(this.db, this.acceptedStore, this.objects, tree, request, subject, authorized, omitObjects,
+    return this.withTreeLock(tree, () => submitNodes(this.db, this.acceptedStore, this.objects, this.mergeTool, tree, request, subject, authorized, omitObjects,
       update => this.notifyObservation({ tree, id: update.id, ordinal: Number(update.id) })));
   }
 
@@ -798,6 +799,15 @@ export class HostDaemon implements AsyncDisposable {
   }
 
   /** Decision inspection is pinned to one retained accepted state. */
+  async nodeConflictPage(tree: string, commitId: string, after?: string, conflict?: string) {
+    const update = this.update(commitId);
+    const hash = this.acceptedStore.entryOf(commitId);
+    if (!this.nodeRoots || !update || update.tree !== tree || !hash) return null;
+    const entry = await readNodeEntry(this.objects, hash, tree);
+    const page = decisionPage(entry.decisions, tree, commitId, after, conflict);
+    return page && { tree, commitId, root: update.root, conflicted: update.conflicted, decisions: page.selected, next: page.next };
+  }
+
   async conflictPage(
     tree: string,
     state: string,

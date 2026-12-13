@@ -2,7 +2,7 @@ import { mkdir, mkdtemp, rm, rmdir } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { hashObject, sha256, type ObjectHash } from "@ovst/protocol";
+import { walkNodeObjects, hashObject, sha256, type ObjectHash } from "@ovst/protocol";
 import { absentFrom, ObjectStore } from "@ovst/object-store";
 import { MergeRefusal, parseAnswer, rawAlternatives, type LogDecision, type MergeAnswer, type MergeQuestion } from "@ovst/merge-protocol";
 import { PersistentMergeWorker } from "./merge-worker.ts";
@@ -205,7 +205,12 @@ export class MergeTool {
       // shared store is freshened, so a concurrent object collection cannot
       // take it before the accepted row names it.
       const available = new Map([...inputs, ...objects]);
-      await this.shared.verifyReachable(answerRoots(answer.root, answer.decisions), available, { freshen: true, retained });
+      if (question.nodeRoots) {
+        if (answer.decisions.length || answer.provenance) throw new Error("Unexpected node decision");
+        const graph = await walkNodeObjects(answer.root, async hash => available.get(hash) ?? this.shared.read(hash));
+        for (const hash of objects.keys()) if (!graph.has(hash)) throw new Error("Unreachable merge output");
+        await this.shared.freshen([...graph.keys()].filter(hash => !available.has(hash)));
+      } else await this.shared.verifyReachable(answerRoots(answer.root, answer.decisions), available, { freshen: true, retained });
       for (const d of answer.decisions)
         if (rawAlternatives(d)) for (const hash of [...d.alternatives.map((a) => a.object), ...(d.at ? [d.at] : [])]) {
           await this.shared.load(hash, available);

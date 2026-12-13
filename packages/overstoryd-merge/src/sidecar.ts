@@ -1,3 +1,4 @@
+import { mergeNodeRoots } from "./node-merge.ts";
 import { encodeProvenance, entryProvenance, hashObject, rebindProvenance, type ObjectHash, type ProvenanceNode, isPropertyOperation, pageValueJSON, stableJSONString, type PageValue, validateSourceTrace, type SourceFrame, type SourceOperation } from "@ovst/protocol";
 import { replayCollectionRows } from "@ovst/collection-schema";
 import {
@@ -163,6 +164,16 @@ export class Sidecar {
 
   async answer(raw: unknown): Promise<MergeAnswer> {
     const question = parseQuestion(raw);
+    if (question.nodeRoots) {
+      if (question.rules.id !== "node-properties" || question.rules.revision !== 1 || question.validate ||
+          question.prefix || question.candidate.trace || question.candidate.resolves.length || question.candidate.alternatives) {
+        throw new MergeRefusal("invalid", "Unsupported node question");
+      }
+      const { root, objects, nodeProperties } = await mergeNodeRoots(question.base, question.head, question.candidate.root, this.objects.read);
+      const generated = [...objects].map(([hash, bytes]) => ({ hash, bytes }));
+      await this.stores.staging.stage(generated);
+      return { root, objects: [...objects.keys()], nodeProperties, decisions: [], evidence: question.rules };
+    }
     const rules = this.rules(question);
     if (this.memoryBytes > this.cacheBytes) this.clear();
     this.replayed = 0;

@@ -25,7 +25,7 @@ refuses unresolved conflicts, missing trees and heads changed since planning.
 After reopening the destination store, the rehearsal follows every root,
 checks object hashes and canonical encodings, and validates the typed
 children against the schema. It removes the temporary copy on exit. The
-first commit still uses the current internal merge record. The deployed
+first commit uses the same node history format as subsequent writes. The deployed
 host cannot read this format of root. There is no live migration command.
 
 From the repository root, run the migration tests and check a disposable
@@ -57,8 +57,9 @@ and Swift clients to fetch full and shallow roots and look up typed children.
 The converted listener also accepts authenticated ordinary tree edits on the
 current head. The suite restarts the host and repeats a request containing an
 unchanged result, checks a shorter retry against the later head, and verifies
-that a failed guard leaves the completed prefix in place. Divergent histories
-still require a new merge worker.
+that a failed guard leaves the completed prefix in place. The worker combines independent page edits.
+The suite inspects a competing property write and resolves it without
+changing the projected tree. Other ambiguous edits still need integration.
 The Swift check runs when `STORY_REHEARSE_SWIFT=1`. No production
 backup or installed client was involved.
 

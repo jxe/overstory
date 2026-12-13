@@ -3,7 +3,7 @@ import { cp, mkdtemp, rm } from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { ObjectStore } from "@ovst/object-store";
-import { decodeLogEntry, LOG_ENTRY_FORMAT, validatedLogEntry } from "@ovst/merge-protocol";
+import { encodeNodeEntry, readNodeEntry } from "../../src/updates/node-history.ts";
 import { prepareNodeUpdates, decodeNodeUpdateRequest, executeNodeUpdate, hashObject } from "@ovst/protocol";
 import { assertCurrentHostSchema, assertHostData } from "../../src/schema.ts";
 import { runBatch } from "../tools/batch.ts";
@@ -47,9 +47,7 @@ export async function rehearseHost(fixture: string, exercise?: (root: string, pl
         const replay = await executeNodeUpdate(null, activation);
         if (replay.root !== root) throw new Error("Activation differs from converted root");
         const change = activation.changeId;
-        // Exercise the existing host's internal merge record until its replacement lands.
-        const { bytes } = validatedLogEntry({ format: LOG_ENTRY_FORMAT, tree: head.id, previous: null,
-          root, change, at: head.accepted_at, trace: null, resolves: [], decisions: [] });
+        const bytes = encodeNodeEntry({ tree: head.id, previous: null, root, authoredRoot: root, update: activation, decisions: [] });
         const entry = hashObject(bytes);
         objects.set(entry, bytes);
         await store.store([...objects].map(([hash, bytes]) => ({ hash, bytes })));
@@ -68,9 +66,9 @@ export async function rehearseHost(fixture: string, exercise?: (root: string, pl
     try {
       reopened.recover();
       for (const plan of plans) {
-        const entry = decodeLogEntry(await reopened.read(plan.entry));
+        const entry = await readNodeEntry(reopened, plan.entry, plan.id);
         if (entry.tree !== plan.id || entry.root !== plan.root || entry.previous !== null ||
-            entry.change !== plan.change) throw new Error("Invalid first commit for " + plan.id);
+            entry.update.changeId !== plan.change) throw new Error("Invalid first commit for " + plan.id);
         expected.delete(plan.entry);
         const reached = await verifyRoot(entry.root, hash => reopened.read(hash));
         for (const hash of reached) expected.delete(hash);

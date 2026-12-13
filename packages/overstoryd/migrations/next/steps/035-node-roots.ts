@@ -41,6 +41,7 @@ export function nodeRoots(plans: readonly Plan[]): MigrationStep {
         ordinal INTEGER NOT NULL REFERENCES accepted_updates(ordinal),
         outcome TEXT NOT NULL CHECK(outcome IN ('accepted','unchanged')),
         evidence BLOB,
+        authored_root TEXT NOT NULL,
         PRIMARY KEY (tree_id, change_id)
       )`);
       const insert = db.prepare(`INSERT INTO accepted_updates
@@ -50,8 +51,8 @@ export function nodeRoots(plans: readonly Plan[]): MigrationStep {
       const profile = db.prepare("UPDATE profile_facts SET index_hash = ? WHERE tree_id = ?");
       for (const plan of plans) {
         insert.run(plan.id, plan.root, plan.accepted_at, plan.change, plan.entry);
-        db.run("INSERT INTO node_changes (tree_id, change_id, ordinal, outcome) VALUES (?, ?, last_insert_rowid(), 'accepted')",
-          [plan.id, plan.change]);
+        db.run("INSERT INTO node_changes (tree_id, change_id, ordinal, outcome, authored_root) VALUES (?, ?, last_insert_rowid(), 'accepted', ?)",
+          [plan.id, plan.change, plan.root]);
         update.run(plan.root, plan.id);
         profile.run(plan.root, plan.id);
       }

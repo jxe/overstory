@@ -4,7 +4,7 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { serveHost } from "@ovst/overstoryd";
-import { resolveNodeSupply, prepareNodeUpdates, decodeNodeRoot, decodeNodeDirectory, decodeProtocolDirectory, encodeProtocolDirectory, hashObject } from "@ovst/protocol";
+import { decodeNodeProperties, resolveNodeSupply, prepareNodeUpdates, decodeNodeRoot, decodeNodeDirectory, decodeProtocolDirectory, encodeProtocolDirectory, hashObject } from "@ovst/protocol";
 import { deviceClient, deviceSession, testAccount } from "../../../../tests/helpers/devices.ts";
 import { collectionDirectory, idRow } from "../../../../tests/support/collection-trees.ts";
 import { runBatch } from "../tools/batch.ts";
@@ -166,6 +166,55 @@ test("reset a stopped host copy including a typed collection, preserving the sou
           const rejected = await post(invalid);
           expect(rejected.status).toBe(409);
           expect(await rejected.json()).toMatchObject({ details: { failedIndex: 1, completed: [{ outcome: "accepted" }] } });
+          // A peer creates a field after our basis. The authored suffix must
+          // still see it absent, even on a retry after the first merge.
+          const stale = (await writer.descriptor(community)).tree;
+          const source = await writer.snapshot(community, stale.root);
+          const field = (name: string, value: string) => ({ authoredAt, operations: [
+            { kind: "create" as const, at: { field: name }, value },
+          ] });
+          const peer = await writer.submitNodeUpdates(community,
+            prepareNodeUpdates(community, stale.update, [field("peer", "shared")]));
+          const edits = prepareNodeUpdates(community, stale.update, [field("mine", "mine"), field("peer", "shared")]);
+          const prefix = await writer.submitNodeUpdates(community, { ...edits, updates: edits.updates.slice(0, 1) });
+          expect(prefix.head.previous?.commitId).toBe(peer.head.commitId);
+          const reconstructed = await resolveNodeSupply({ node: prefix.head.root, supply: prefix.results[0]!.supply }, source.objects);
+          const merged = decodeNodeRoot(reconstructed.get(prefix.head.root)!);
+          const fields = decodeNodeProperties(reconstructed.get(merged.properties!)!).properties;
+          expect(fields.slice(-2)).toEqual([["peer", "shared"], ["mine", "mine"]]);
+          const extended = await writer.submitNodeUpdates(community, edits);
+          expect(extended.results[0]).toEqual(prefix.results[0]!);
+          expect(extended.results[1]!.outcome).toBe("unchanged");
+          expect(extended.head).toEqual(prefix.head);
+          const conflicting = prepareNodeUpdates(community, stale.update, [field("peer", "different")]);
+          const conflict = await writer.submitNodeUpdates(community, conflicting);
+          expect(conflict.head.conflicted).toBe(true);
+          expect(conflict.head.root).toBe(extended.head.root);
+          expect(conflict.head.commitId).not.toBe(extended.head.commitId);
+          const inspect = async (id: string) => {
+            const response = await fetch(converted.url + "/.overstory/trees/" + community + "/conflicts?commitId=" + id,
+              { headers: { authorization: "Bearer " + token } });
+            expect(response.ok).toBe(true);
+            return await response.json() as { decisions: { id: string; alternatives: { id: string }[] }[] };
+          };
+          const review = await inspect(conflict.head.commitId);
+          expect(review.decisions).toMatchObject([{ property: "peer", alternatives: [
+            { value: { value: "shared" }, contributions: [{ changeId: peer.results[0]!.changeId, operation: 0 }] },
+            { value: { value: "different" }, contributions: [{ changeId: conflict.results[0]!.changeId, operation: 0 }] },
+          ] }]);
+          const decision = review.decisions[0]!;
+          const resolve = (alternatives: string[]) => prepareNodeUpdates(community, conflict.head.commitId, [{
+            authoredAt, operations: [], resolves: [{ commitId: conflict.head.commitId, conflict: decision.id, alternatives }],
+          }]);
+          expect((await post(resolve(["wrong"]))).status).toBe(409);
+          const resolution = resolve(decision.alternatives.map(a => a.id));
+          const resolved = await writer.submitNodeUpdates(community, resolution);
+          expect(resolved.head.conflicted).toBe(false);
+          expect(resolved.head.root).toBe(conflict.head.root);
+          expect(resolved.head.previous?.commitId).toBe(conflict.head.commitId);
+          expect((await inspect(resolved.head.commitId)).decisions).toEqual([]);
+          expect(await inspect(conflict.head.commitId)).toEqual(review);
+          expect(await writer.submitNodeUpdates(community, resolution)).toEqual(resolved);
         } finally {
           converted.server.stop(true);
           await converted.overstoryd[Symbol.asyncDispose]();

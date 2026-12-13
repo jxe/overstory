@@ -221,8 +221,7 @@ flag day, so nothing converts old roots.
    no object carries a `type` tag.
 4. **Story and StoryKit:** `presentPage` and the sidebar read one entry per node, and the pairing
    code goes. Folders show their own times. Links to a `.beetle` file keep its extension.
-5. **Rehearsal:** replace the provisional first merge record with the final commit
-   format, convert schema source where necessary, and resolve any mixed typed
+5. **Rehearsal:** convert schema source where necessary, and resolve any mixed typed
    and ordinary children reported by preflight. Verify profile facts and cache
    rebuilding. Exercise the new host and all clients on a restored disposable
    copy, including writing converted typed placements and comparing manifests.

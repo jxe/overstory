@@ -475,7 +475,7 @@ export async function serveHost(options: {
           "application/vnd.overstory.resolution+json", "text/event-stream",
         ].includes(accept ?? "");
         const write = request.method === "POST" && /^\/@@[^/~]+$/.test(path);
-        const list = request.method === "GET" && path === "/.overstory/trees";
+        const list = request.method === "GET" && (path === "/.overstory/trees" || /^\/\.overstory\/trees\/[^/]+\/conflicts$/.test(path));
         if (!session && !read && !write && !list) return protocolError("unsupported-operation", "Unsupported converted tree operation", 405);
       }
       const token = bearer(request);
@@ -832,10 +832,15 @@ export async function serveHost(options: {
         const conflicts = /^\/\.overstory\/trees\/([^/]+)\/conflicts$/.exec(url.pathname);
         if (conflicts && request.method === "GET") {
           const tree = readableTree(conflicts[1]!).tree.id;
-          const state = url.searchParams.get("update"), after = url.searchParams.get("after"), selected = url.searchParams.get("conflict");
-          if (!state || ["update", "after", "conflict"].some(k => url.searchParams.getAll(k).length > 1) ||
+          const cursor = overstoryd.nodeRoots ? "commitId" : "update";
+          const state = url.searchParams.get(cursor), after = url.searchParams.get("after"), selected = url.searchParams.get("conflict");
+          if (!state || [cursor, "after", "conflict"].some(k => url.searchParams.getAll(k).length > 1) ||
               (after !== null && (!after || selected !== null)) || selected === "") {
             return protocolError("invalid-request", "Invalid conflict inspection query", 400);
+          }
+          if (overstoryd.nodeRoots) {
+            const page = await overstoryd.nodeConflictPage(tree, state, after ?? undefined, selected ?? undefined);
+            return page ? json(page) : notFound("Accepted state not found");
           }
           const page = await overstoryd.conflictPage(tree, state, after ?? undefined, selected ?? undefined);
           return page ? json(encodeDecisionPage(page)) : notFound("Accepted state not found");

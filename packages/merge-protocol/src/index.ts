@@ -214,6 +214,8 @@ export interface MergeRules { id: string; revision: number; config?: unknown }
  * authored on `base` before this one (earlier elements of the same batch);
  * applied in order, they give the author's own basis. */
 export interface MergeQuestion {
+  /** Already evaluated node graphs. Base and head name roots directly. */
+  nodeRoots?: true;
   /** Check the authored chain without merging it against the pre-prefix head. */
   validate?: true;
   base: ObjectHash;
@@ -224,6 +226,7 @@ export interface MergeQuestion {
 }
 const mergeQuestionSchema = z
   .object({
+    nodeRoots: z.literal(true).optional(),
     validate: z.literal(true).optional(),
     base: hash,
     head: hash,
@@ -248,6 +251,7 @@ export function parseQuestion(raw: unknown): MergeQuestion {
 }
 
 export interface MergeAnswer {
+  nodeProperties?: { path: string[]; property: string }[];
   /** The projection to accept. */
   root: ObjectHash;
   /** New objects the sidecar put into staging; everything the root and the
@@ -262,7 +266,8 @@ export interface MergeAnswer {
   provenance?: ObjectHash;
 }
 const answerSchema = z
-  .object({ root: hash, objects: z.array(hash), decisions: logDecisions, evidence: z.unknown(), provenance: hash.optional() })
+  .object({ root: hash, objects: z.array(hash), decisions: logDecisions,
+    nodeProperties: z.array(z.object({ path: z.array(name), property: token }).strict()).optional(), evidence: z.unknown(), provenance: hash.optional() })
   .strict();
 
 // ---- Refusals and failures -------------------------------------------------

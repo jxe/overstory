@@ -12,9 +12,23 @@ States used below: **implemented** (built and tested), **installed** (running
 in Joe's Mac and iPhone builds), **deployed** (running on the public host),
 **verified** (exercised by hand against live data).
 
-## Filesystem 030 branch — 2026-12-12
+## Filesystem 030 branch — 2026-12-13
 
-TypeScript and Swift compute the same change IDs for activation, chained edits and equivalent object transfers. The offline converter uses the activation ID. The TypeScript decoder checks selectors and hashes before replay. Object supply is checked against the preceding graph. The rehearsal executes root creation for each converted tree and compares the resulting root. The isolated executor handles ordinary entries, text and page fields, including membership order. The converted host stages typed row and field edits, folds them into one log entry per collection and validates the final state. The rehearsal checks direct and inverse plain memberships, reordering, deletion and invalid required fields. Historical references, conflict handling and production writes still need integration.
+The disposable host records the authored and accepted roots separately.
+The merge worker compares three node graphs and combines independent changes
+to ordinary entries and page properties. Competing scalar property writes
+retain both values for inspection. The tests cover a stale prefix followed by
+a dependent suffix, rejection of an incomplete review, resolution without
+changing the root, and exact retry. Ambiguous text, entry and typed changes
+still need retained decisions. Production clients still use schema 34.
+
+TypeScript and Swift compute the same change IDs for activation, chained edits
+and equivalent object transfers. The converter executes root creation for each
+tree and compares the result. The executor checks selectors and object supply
+against the preceding graph. It handles ordinary entries, text and page fields.
+The converted host stages typed row and field edits, folds them into one log
+entry per collection and validates the final state. Tests cover direct and
+inverse plain memberships, reordering, deletion and invalid required fields.
 
 The host accepts TreeID-root updates, watches and view subscriptions alongside
 the older routes. TypeScript and Swift clients request resolution records and
@@ -35,7 +49,7 @@ those graphs with independent snapshot reads. The host sends full new objects
 unless the caller requests `?objects=none`. Both clients receive converted
 watch events. The TypeScript test reconstructs a coalesced transition from
 the pre-restart basis, follows a live typed update and checks a sparse watch.
-Swift verifies the watched graph against a separate snapshot read. Stale bases still require merge integration. Tree discovery and resolution share `flags`, `commitId` and `canonical.origin` on the converted listener. Both clients adapt these to the existing local descriptor. Device sessions use the converted configuration
+Swift verifies the watched graph against a separate snapshot read.  Tree discovery and resolution share `flags`, `commitId` and `canonical.origin` on the converted listener. Both clients adapt these to the existing local descriptor. Device sessions use the converted configuration
 tree. Production hosts still require schema 34. With caching enabled, URLSession fetched a full snapshot and a
 shallow root from the same pinned URL in both orders. The app-hosted daemon
 tests ran alongside a debug Story instance with a temporary build-only

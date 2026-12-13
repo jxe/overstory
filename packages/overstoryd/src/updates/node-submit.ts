@@ -1,8 +1,10 @@
+import type { MergeTool } from "../merge-tool.ts";
+import { MergeRefusal } from "@ovst/merge-protocol";
 import { childEditor, validateChildren } from "./node-rows.ts";
 import type { Database } from "bun:sqlite";
 import type { ObjectStore } from "@ovst/object-store";
-import { validatedLogEntry, LOG_ENTRY_FORMAT } from "@ovst/merge-protocol";
-import { encodeBase64, executeNodeUpdate, nodeAuthoredOperation, hashObject, walkNodeObjects, encodeCanonicalCBOR, type AcceptedUpdate, type NodeUpdateRequest } from "@ovst/protocol";
+import { encodeNodeEntry, propertyDecision, propertyValue, readNodeEntry } from "./node-history.ts";
+import { canonicalCBORHash, encodeBase64, executeNodeUpdate, nodeAuthoredOperation, hashObject, walkNodeObjects, encodeCanonicalCBOR, type AcceptedUpdate, type NodeUpdateRequest } from "@ovst/protocol";
 import type { AcceptedUpdateStore } from "./store.ts";
 
 function commit({ id, previous, subject, ...rest }: AcceptedUpdate) {
@@ -12,12 +14,15 @@ function commit({ id, previous, subject, ...rest }: AcceptedUpdate) {
 
 type Result = { changeId: string; outcome: "accepted" | "unchanged"; commit: ReturnType<typeof commit>; supply?: { bytes: Uint8Array }[] };
 
-/** Called under the tree mailbox on a disposable converted host. Refuse
- * divergent histories until the merge worker understands node evidence. */
-export async function submitNodes(db: Database, store: AcceptedUpdateStore, vault: ObjectStore,
+/** Called under the tree mailbox on a disposable converted host. Keep the
+ * authored chain distinct from the commits returned to the client. */
+export async function submitNodes(db: Database, store: AcceptedUpdateStore, vault: ObjectStore, worker: MergeTool,
   tree: string, request: NodeUpdateRequest, subject: string, authorized: () => boolean, omitObjects: boolean, notify: (update: AcceptedUpdate) => void) {
   const results: Result[] = [];
-  let basis = request.base;
+  const start = request.base === null ? null : store.get(request.base);
+  if (request.base !== null && start?.tree !== tree) return null;
+  let basis = start?.root;
+  let transport = basis;
   const current = () => {
     const head = store.current(tree);
     if (!head) throw new Error("Missing converted head");
@@ -25,11 +30,12 @@ export async function submitNodes(db: Database, store: AcceptedUpdateStore, vaul
   };
   const deliver = async (update: AcceptedUpdate, outcome: Result["outcome"], changeId: string) => {
     const result: Result = { changeId, outcome, commit: commit(update) };
-    if (!omitObjects && outcome === "accepted") {
-      const supply = await graphDifference(vault, update.previous?.root, update.root);
+    if (!omitObjects) {
+      const supply = await graphDifference(vault, transport, update.root);
       if (supply.length) result.supply = supply;
     }
     results.push(result);
+    transport = update.root;
   };
   const reject = (reason: string) => ({ rejected: true as const, details: {
     kind: "server-update", completed: results.map(jsonNodeResult), failedIndex: results.length, head: commit(current()),
@@ -38,53 +44,94 @@ export async function submitNodes(db: Database, store: AcceptedUpdateStore, vaul
   for (const update of request.updates) {
     if (!authorized()) return null;
     const { changeId } = update;
-    const replay = db.query("SELECT ordinal, outcome FROM node_changes WHERE tree_id = ? AND change_id = ?")
-      .get(tree, changeId) as { ordinal: number; outcome: Result["outcome"] } | null;
+    const replay = db.query("SELECT ordinal, outcome, authored_root FROM node_changes WHERE tree_id = ? AND change_id = ?")
+      .get(tree, changeId) as { ordinal: number; authored_root: string; outcome: Result["outcome"] } | null;
     if (replay) {
       const previous = store.get(String(replay.ordinal));
       if (!previous || previous.tree !== tree) throw new Error("Broken change reference");
       await deliver(previous, replay.outcome, changeId);
-      basis = previous.id;
+      basis = replay.authored_root;
       continue;
     }
     const head = current();
     if (update.onlyIfHeadIs !== undefined && update.onlyIfHeadIs !== head.id) return reject("Head guard failed");
-    if (head.id !== basis || head.conflicted) return reject("Requires merge");
-    const objects = await walkNodeObjects(head.root, hash => vault.read(hash));
+    if (!basis) return reject("Requires activation");
+    const previous = store.entryOf(head.id);
+    if (!previous) throw new Error("Missing head evidence");
+    const prior = await readNodeEntry(vault, previous, tree);
+    const open = new Map(prior.decisions.map(d => [d.id, d]));
+    for (const resolution of update.resolves ?? []) {
+      const decision = open.get(resolution.conflict);
+      const reviewed = store.get(resolution.commitId);
+      const hash = reviewed?.tree === tree && store.entryOf(reviewed.id);
+      if (!decision || !hash || decision.alternatives.length !== resolution.alternatives.length ||
+        decision.alternatives.some(a => !resolution.alternatives.includes(a.id))) return reject("Invalid resolution");
+      const past = await readNodeEntry(vault, hash, tree);
+      const match = past.decisions.find(d => d.id === decision.id);
+      if (!match || canonicalCBORHash(match) !== canonicalCBORHash(decision)) return reject("Stale resolution");
+      open.delete(decision.id);
+    }
+    const decisions = [...open.values()];
+    const objects = await walkNodeObjects(basis, hash => vault.read(hash));
     let candidate;
     try {
-      candidate = await executeNodeUpdate({ root: head.root, objects }, update, childEditor());
+      candidate = await executeNodeUpdate({ root: basis, objects }, { ...update, resolves: [] }, childEditor());
       await validateChildren(candidate);
     } catch {
       return reject("Invalid or unsupported operation");
     }
-    const changed = candidate.root !== head.root;
-    const outcome = changed ? "accepted" : "unchanged";
-    const previous = store.entryOf(head.id);
-    if (!previous) throw new Error("Missing head evidence");
-    const { bytes } = validatedLogEntry({ format: LOG_ENTRY_FORMAT, tree, previous, root: candidate.root,
-      change: changeId, at: Date.parse(update.authoredAt), trace: null, resolves: [], decisions: [] });
-    const hash = hashObject(bytes);
-    if (changed) {
-      const additions = [...candidate.objects].filter(([h]) => !objects.has(h)).map(([hash, bytes]) => ({ hash, bytes }));
-      await vault.store([...additions, { hash, bytes }]);
+    const authored = candidate;
+    if (basis !== head.root) {
+      try {
+        const merged = await worker.ask({
+          nodeRoots: true, base: basis, head: head.root,
+          candidate: { root: authored.root, change: changeId, at: Date.parse(update.authoredAt), trace: null, resolves: [] },
+          rules: { id: "node-properties", revision: 1 },
+        }, authored.objects);
+        const root = merged.answer.root;
+        const graph = await walkNodeObjects(root, async hash =>
+          merged.objects.get(hash) ?? authored.objects.get(hash) ?? vault.read(hash));
+        candidate = { root, objects: graph };
+        for (const scope of merged.answer.nodeProperties ?? []) {
+          const value = await propertyValue(authored.root, scope, async hash => authored.objects.get(hash)!);
+          decisions.push(await propertyDecision(vault, prior, scope, update, value));
+        }
+      } catch (error) {
+        if (error instanceof MergeRefusal) return reject("Requires retained alternatives");
+        throw error;
+      }
+      try { await validateChildren(candidate); }
+      catch { return reject("Concurrent schema conflict"); }
     }
+    for (const decision of decisions) {
+      const scope = { path: decision.affected[0].path ?? [], property: decision.property };
+      const visible = await propertyValue(candidate.root, scope, async hash => candidate.objects.get(hash)!);
+      if (canonicalCBORHash(visible) !== canonicalCBORHash(decision.alternatives[0]!.value)) return reject("Unreviewed decision");
+    }
+    const changed = candidate.root !== head.root || canonicalCBORHash(decisions) !== canonicalCBORHash(prior.decisions);
+    const outcome = changed ? "accepted" : "unchanged";
+    const bytes = encodeNodeEntry({ tree, previous, root: candidate.root, authoredRoot: authored.root, update, decisions });
+    const hash = hashObject(bytes);
+    const additions = new Map([...authored.objects, ...candidate.objects]);
+    for (const key of objects.keys()) additions.delete(key);
+    if (changed) additions.set(hash, bytes);
+    if (additions.size) await vault.store([...additions].map(([hash, bytes]) => ({ hash, bytes })));
     if (!authorized()) return null;
     const accepted = db.transaction(() => {
       if (current().id !== head.id) return null;
       const next = changed ? store.advance({
         tree, root: candidate.root, previousRoot: head.root, acceptedAt: Date.now(), subject,
-        change: changeId, entry: { hash, conflicted: false }, entryChanges: { set: [], removed: [], collections: [] },
+        change: changeId, entry: { hash, conflicted: decisions.length > 0 }, entryChanges: { set: [], removed: [], collections: [] },
       }) : head;
       if (!next) throw new Error("Inconsistent converted head");
-      db.run("INSERT INTO node_changes (tree_id, change_id, ordinal, outcome, evidence) VALUES (?, ?, ?, ?, ?)",
-        [tree, changeId, Number(next.id), outcome, encodeCanonicalCBOR({ ...update, operations: update.operations.map(nodeAuthoredOperation) })]);
+      db.run("INSERT INTO node_changes (tree_id, change_id, ordinal, outcome, authored_root, evidence) VALUES (?, ?, ?, ?, ?, ?)",
+        [tree, changeId, Number(next.id), outcome, authored.root, encodeCanonicalCBOR({ ...update, operations: update.operations.map(nodeAuthoredOperation) })]);
       return next;
     })();
     if (!accepted) return reject("Head moved");
     if (changed) notify(accepted);
     await deliver(accepted, outcome, changeId);
-    basis = accepted.id;
+    basis = authored.root;
   }
   if (!authorized()) return null;
   return { rejected: false as const, results, head: commit(current()) };
