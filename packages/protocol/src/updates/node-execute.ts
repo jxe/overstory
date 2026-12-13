@@ -18,9 +18,12 @@ function node(entry?: ProtocolEntry): ProtocolNode {
   return entry;
 }
 
+export type EditRow = (entry: ProtocolNode, op: Extract<import("./node-update.ts").NodeOperation, { at: unknown }>,
+  modified: number, read: (hash: string) => Uint8Array, store: (bytes: Uint8Array) => string) => Promise<ProtocolNode>;
+
 /** Evaluate one decoded change in isolation. Only the graph reachable after
  * each operation can supply the next one. The input graph is never mutated. */
-export async function executeNodeUpdate(basis: NodeState | null, update: NodeUpdate) {
+export async function executeNodeUpdate(basis: NodeState | null, update: NodeUpdate, editRow?: EditRow) {
   if (update.resolves?.length) throw new Error("Resolution requires retained decisions");
   const time = Date.parse(update.authoredAt);
   const results = new Map<number, Result>();
@@ -64,7 +67,7 @@ export async function executeNodeUpdate(basis: NodeState | null, update: NodeUpd
     put(parentPath, parent);
   }
   function locate(address: NodeAddress): Result {
-    if (address.changeId || address.commitId || address.row) throw new Error("Requires retained history or typed schema");
+    if (address.changeId || address.commitId) throw new Error("Requires retained history or typed schema");
     const previous = address.operation === undefined ? { path: [] } : results.get(address.operation);
     if (!previous) throw new Error("Missing operation result");
     if (previous.range) {
@@ -149,7 +152,10 @@ export async function executeNodeUpdate(basis: NodeState | null, update: NodeUpd
       const location = locate(op.at);
       const { path } = location;
       const current = get(path);
-      if ("field" in op.at) {
+      if (op.at.row) {
+        if (!editRow) throw new Error("Requires typed schema");
+        put(path, await editRow(node(current), op, op.authoredAt ? Date.parse(op.authoredAt) : time, read, store));
+      } else if ("field" in op.at) {
         const entry = node(current);
         writePage(path, entry, editNodeField(page(entry), op), op.authoredAt ? Date.parse(op.authoredAt) : time);
       } else if (location.range) {

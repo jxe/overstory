@@ -92,7 +92,7 @@ flag day, so nothing converts old roots.
    results. Update the server, TypeScript and Swift codecs, clients, persisted
    records and cross-language fixtures together. Return the full `Commit` under `commit` in both `UpdateResult`
    and `TreeUpdateEvent`. Return a full `Commit` under `head` in successful responses
-   and reconciliation rejection details. Test a rejection with an empty completed prefix.
+   and reconciliation rejection details. Check rejection details in each publisher.
    Map the stored caller identifier to `Commit.submittedBy`,
    preserving null for commits with no recorded caller. Use `CommitRef` for their shared commit ID and root pair. Keep the SSE event name `tree.update`. Test a
    coalesced event whose `from` precedes `commit.previous`. Test the same commit ID through the SSE id, watch
@@ -110,7 +110,7 @@ flag day, so nothing converts old roots.
    to row, page/row owner to field, and text destination to edge. Use `{}`
    for the whole tree. Check the client captures ranges against its retained source version; reject
    the retired `object` address field in the new codec. Cover concurrent
-   sibling edits and ancestor replacement. Cover typed membership anchors. Reject mixed origins,
+   sibling edits and ancestor replacement. Reject mixed origins,
    incompatible selectors and fields unused by the selected form.
    Translate legacy text edits to `replace` with a string `value`, retaining
    lineage and an explicit UTF-8 byte range. Expand omitted whole-text ranges
@@ -142,10 +142,8 @@ flag day, so nothing converts old roots.
    and translate legacy page and row membership moves to `reorder` with that
    member at `at` and a required top-level `after`. Reject membership targets
    on `move` and the old `{ after }` destination in the new address codec. Migrate both
-   publishers, local replay and host validation together. Check append to
-   an absent field, empty page list versus omitted typed field after last
-   removal, reordering to first and after an anchor, and rejection of unordered
-   fields, absent or self anchors, and no-op reorders.
+   publishers and local replay together. Check unordered reorder rejection and
+   publisher parity with the host membership tests.
    Preserve opposite-end connection identity, operation timestamps, and
    whole-list replacement for ambiguous duplicate members or null anchors.
    Replace operation keys with zero-based integer indices in result references,

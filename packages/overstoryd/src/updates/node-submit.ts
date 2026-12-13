@@ -1,3 +1,4 @@
+import { childEditor, validateChildren } from "./node-rows.ts";
 import type { Database } from "bun:sqlite";
 import type { ObjectStore } from "@ovst/object-store";
 import { validatedLogEntry, LOG_ENTRY_FORMAT } from "@ovst/merge-protocol";
@@ -44,7 +45,8 @@ export async function submitNodes(db: Database, store: AcceptedUpdateStore, vaul
     const objects = await walkNodeObjects(head.root, hash => vault.read(hash));
     let candidate;
     try {
-      candidate = await executeNodeUpdate({ root: head.root, objects }, update);
+      candidate = await executeNodeUpdate({ root: head.root, objects }, update, childEditor());
+      await validateChildren(candidate);
     } catch {
       return reject("Invalid or unsupported operation");
     }

@@ -103,9 +103,25 @@ test("reset a stopped host copy including a typed collection, preserving the sou
           const shorter = { ...request, updates: request.updates.slice(0, 1) };
           expect(await (await post(shorter)).json()).toEqual({ head: answer.head, results: answer.results.slice(0, 1) });
           expect((await (await deviceClient(converted.url, "migration-test")).snapshot(community, answer.head.root)).root).toBe(answer.head.root);
-          const invalid = prepareNodeUpdates(community, answer.head.commitId, [
+          const writer = await deviceClient(converted.url, "migration-test");
+          const row = { path: ["games"], row: { table: "Game", key: JSON.stringify([["id", "chess"]]) } };
+          const create = prepareNodeUpdates(community, answer.head.commitId, [{ authoredAt, operations: [
+            { kind: "create", at: row, value: { id: "chess", name: "Chess" } },
+            { kind: "replace", at: { ...row, field: "name" }, value: "Chess 960" },
+          ] }]);
+          const typed = await writer.submitNodeUpdates(community, create);
+          expect((await writer.pathReadAnswer(community, typed.head.root, "/games/chess")).rows)
+            .toMatchObject([{ model: "Game", row: { fields: { name: "Chess 960" } } }]);
+          const broken = prepareNodeUpdates(community, typed.head.commitId, [{ authoredAt, operations: [
+            { kind: "remove", at: { ...row, field: "name" } },
+          ] }]);
+          const failure = await post(broken);
+          expect(failure.status).toBe(409);
+          expect(await failure.json()).toMatchObject({ details: { completed: [], failedIndex: 0, head: typed.head } });
+          expect((await writer.descriptor(community)).tree.root).toBe(typed.head.root);
+          const invalid = prepareNodeUpdates(community, typed.head.commitId, [
             { authoredAt, operations: [{ kind: "remove", at: { field: "test" } }] },
-            { authoredAt, onlyIfHeadIs: answer.head.commitId, operations: [{ kind: "create", at: { field: "test" }, value: false }] },
+            { authoredAt, onlyIfHeadIs: typed.head.commitId, operations: [{ kind: "create", at: { field: "test" }, value: false }] },
           ]);
           const rejected = await post(invalid);
           expect(rejected.status).toBe(409);
