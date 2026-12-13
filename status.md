@@ -37,7 +37,9 @@ transaction. A move onto existing content is refused.
 
 Swift's working tree can install a complete converted snapshot and
 retain node metadata, typed log objects, mounts and page IDs through
-restart. The loopback test edits a page through the document provider,
+restart. Retention follows both accepted and pending graphs, including
+shared directories and the log back to its SQLite snapshot. The loopback
+test edits a page through the document provider,
 reopens the replica, submits its whole snapshot and checks the neighboring
 typed view from TypeScript. This does not switch Story's publication queue.
 

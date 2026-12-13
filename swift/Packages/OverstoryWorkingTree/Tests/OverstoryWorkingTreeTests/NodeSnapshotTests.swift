@@ -1,3 +1,4 @@
+import OverstoryObjectStore
 import Foundation
 import Testing
 import Overstory
@@ -29,6 +30,9 @@ func nodeSnapshotRoundTrip() async throws {
         "mounted": .mount("tr_aaaaaaaaaaaaaaaaaaaaaaaaaa")
     ]))
     let hash = put(try NodeObjectCodec.encodeRoot(ProtocolNode(meta: meta, children: directory)))
+    let overlay = InMemoryObjectOverlay()
+    try overlay.store(objects)
+    #expect(try overlay.reachableHashes(from: [hash]) == Set(objects.keys))
     let snapshot = ProtocolSnapshot(root: hash, objects: objects.map { .init(hash: $0.key, bytes: $0.value) })
     let tree = TreeID(rawValue: "tr_bbbbbbbbbbbbbbbbbbbbbbbbbb")
     let replacement = try SnapshotBridge.replacement(snapshot: snapshot, tree: tree, update: "7")
@@ -53,12 +57,23 @@ func nodeSnapshotRoundTrip() async throws {
     let edited = try await reopened.localSnapshot()
     #expect(edited.root != hash)
     _ = try NodeObjectCodec.verifyBundle(edited, path: nil)
+    let unused = Data("unreachable".utf8)
+    let unusedHash = ProtocolObjectCodec.hash(unused)
+    try overlay.store([unusedHash: unused])
+    try overlay.store(Dictionary(uniqueKeysWithValues: edited.objects.map { ($0.hash, $0.bytes) }))
+    try overlay.retain(reachableFrom: [hash, edited.root])
+    #expect(try overlay.storedBytes(unusedHash) == nil)
+    for object in edited.objects + snapshot.objects {
+        #expect(try overlay.storedBytes(object.hash) == object.bytes)
+    }
     let projected = try SnapshotBridge.replacement(snapshot: edited, tree: tree, update: "8")
     #expect(projected.nodes.first { $0.path == "/page" }?.pageID == "x7")
     #expect(projected.nodes.first { $0.path == "/folder" }?.times?.modified == 200)
     await reopened.close()
     let again = try await WorkingTree.open(at: home, tree: tree)
     #expect(try await again.currentSnapshot().root == edited.root)
+    let basis = try await again.acceptedGraph(root: hash)
+    #expect(Set(basis.objects.map(\.hash)) == Set(objects.keys))
     await again.close()
 }
 
@@ -83,6 +98,8 @@ func convertedReplicaEdit() async throws {
     await session.close()
     await replica.close()
     let reopened = try await WorkingTree.open(at: home, tree: tree)
+    let accepted = try await reopened.acceptedGraph(root: head.root)
+    #expect(Set(accepted.objects.map(\.hash)) == Set(snapshot.objects.map(\.hash)))
     let proposal = try await reopened.localSnapshot()
     let result = try await client.submitNodeSnapshot(tree: id, snapshot: proposal, base: head.update,
         authoredAt: Date().ISO8601Format(.init(includingFractionalSeconds: true)))

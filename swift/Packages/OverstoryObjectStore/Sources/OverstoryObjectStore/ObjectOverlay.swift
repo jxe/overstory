@@ -49,7 +49,19 @@ extension ObjectOverlay {
     }
 
     public func reachableHashes(from roots: Set<String>) throws -> Set<String> {
-        var pending = roots.map { (hash: $0, kind: ProtocolObjectKind.directory) }
+        var pending: [(hash: String, kind: ProtocolObjectKind)] = []
+        var nodes = Set<String>()
+        for root in roots {
+            guard let bytes = try storedBytes(root) else { throw ObjectStoreError.missing(root) }
+            if try NodeObjectCodec.hasNodeRoot(bytes) {
+                var walk = try NodeGraphWalk(root: root, bytes: bytes)
+                while let hash = walk.next {
+                    guard let child = try storedBytes(hash) else { throw ObjectStoreError.missing(hash) }
+                    try walk.consume(child)
+                }
+                nodes.formUnion(walk.hashes)
+            } else { pending.append((root, .directory)) }
+        }
         var visited = Set<String>()
         while let (hash, kind) = pending.popLast() {
             guard visited.insert(hash).inserted else { continue }
@@ -57,7 +69,7 @@ extension ObjectOverlay {
             guard let bytes = try storedBytes(hash) else { throw ObjectStoreError.missing(hash) }
             pending += try ProtocolObjectCodec.references(bytes, kind: kind)
         }
-        return visited
+        return visited.union(nodes)
     }
 }
 

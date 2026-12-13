@@ -656,6 +656,20 @@ public actor WorkingTree {
     /// spine walk.
     public func acceptedGraph(root: String, fallback: (@Sendable (String) async throws -> Data)? = nil) async throws -> ProtocolSnapshot {
         try requireOpen()
+        if state.nodes.contains(where: { $0.path == "/" && $0.nodeTemplate != nil }) {
+            let bytes = try await readObject(root, fallback: fallback)
+            var walk = try NodeGraphWalk(root: root, bytes: bytes)
+            var objects = [root: bytes]
+            while let hash = walk.next {
+                let child = try await readObject(hash, fallback: fallback)
+                objects[hash] = child
+                try walk.consume(child)
+            }
+            let leaves = try await readObjects(Array(walk.hashes.subtracting(objects.keys)), fallback: fallback)
+            objects.merge(leaves) { original, _ in original }
+            let snapshot = ProtocolSnapshot(root: root, objects: objects.map { ProtocolObjectEnvelope(hash: $0.key, bytes: $0.value) })
+            return try NodeObjectCodec.verifyBundle(snapshot, path: nil)
+        }
         let loaded = Set(state.nodes.lazy.filter { $0.kind == .directory && $0.subtree == nil }.map(\.path))
         var objects: [String: Data] = [:]
         var level: [(path: String, hash: String)] = [(path: "/", hash: root)], seen = Set<String>()

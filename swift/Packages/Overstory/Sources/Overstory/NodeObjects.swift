@@ -241,3 +241,56 @@ public extension NodeObjectCodec {
         return ProtocolSnapshot(root: root, objects: snapshot.objects.filter { reached.contains($0.hash) })
     }
 }
+
+/// Walk structural objects by their role. A file may contain the exact bytes
+/// of a directory and must not prevent that directory from being visited.
+public struct NodeGraphWalk {
+    private enum Role: Hashable { case directory, log }
+    private struct Reference: Hashable {
+        let hash: String
+        let role: Role
+    }
+    private var pending: [Reference] = []
+    private var queued: Set<Reference> = []
+    public private(set) var hashes: Set<String> = []
+
+    public init(root: String, bytes: Data) throws {
+        guard ProtocolObjectCodec.hash(bytes) == root else { throw ProtocolValidationError.invalidValue("Wrong graph root") }
+        hashes.insert(root)
+        include(try NodeObjectCodec.decodeRoot(bytes))
+    }
+
+    private mutating func include(_ node: ProtocolNode) {
+        if let properties = node.properties { hashes.insert(properties) }
+        if let schema = node.schema { hashes.insert(schema) }
+        if let children = node.children { enqueue(children, node.schema == nil ? .directory : .log) }
+    }
+
+    private mutating func enqueue(_ hash: String, _ role: Role) {
+        hashes.insert(hash)
+        let reference = Reference(hash: hash, role: role)
+        if queued.insert(reference).inserted { pending.append(reference) }
+    }
+
+    public var next: String? { pending.last?.hash }
+
+    public mutating func consume(_ bytes: Data) throws {
+        guard let ref = pending.popLast(), ProtocolObjectCodec.hash(bytes) == ref.hash else {
+            throw ProtocolValidationError.invalidValue("Wrong graph object")
+        }
+        switch ref.role {
+        case .directory:
+            for child in try NodeObjectCodec.decodeDirectory(bytes).values {
+                switch child {
+                case .mount: break
+                case let .file(hash, _): hashes.insert(hash)
+                case let .node(node): include(node)
+                }
+            }
+        case .log:
+            let log = try ProtocolObjectCodec.decodeLog(bytes, childLog: true)
+            if let file = log.snapshot { hashes.insert(file) }
+            else if let previous = log.previous { enqueue(previous, .log) }
+        }
+    }
+}
