@@ -37,7 +37,7 @@ export type ChangeBasis = string | null | { changeId: Hash };
 
 /** Strip transport bytes only for whole-entry values. A property map or
  * typed row may legitimately have fields named node, file and supply. */
-function authoredOperation(operation: NodeOperation): NodeOperation {
+export function nodeAuthoredOperation(operation: NodeOperation): NodeOperation {
   if (operation.kind !== "create" && operation.kind !== "replace") return operation;
   const { at, value } = operation;
   if ("row" in at || "field" in at || "range" in at || !value || typeof value !== "object" || !("supply" in value)) return operation;
@@ -49,7 +49,7 @@ function authoredOperation(operation: NodeOperation): NodeOperation {
 export function nodeChangeId(tree: string, base: ChangeBasis, update: NodeUpdate): Hash {
   return canonicalCBORHash({
     domain: "overstory-update/3", tree, base, authoredAt: update.authoredAt,
-    operations: update.operations.map(authoredOperation),
+    operations: update.operations.map(nodeAuthoredOperation),
     resolves: update.resolves ?? [], onlyIfHeadIs: update.onlyIfHeadIs ?? null,
   });
 }

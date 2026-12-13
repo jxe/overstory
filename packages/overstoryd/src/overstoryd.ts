@@ -1,3 +1,4 @@
+import { submitNodes } from "./updates/node-submit.ts";
 import { entryChanges, type EntryChanges } from "./updates/document-versions.ts";
 import { AlreadyClaimedError, AuthenticationRequiredError, ExpiredChallengeError, HomeHostUnavailableError, NotFoundError, PermissionDeniedError, PlacementAccountError, RefConflictError, ReservedBoundaryConflictError, ServerBusyError, ServerFaultError, UpdateProtocolError } from "./errors.ts";
 import { PackMaintenance } from "./pack-maintenance.ts";
@@ -737,6 +738,11 @@ export class HostDaemon implements AsyncDisposable {
   /** Latest retained observation cursor for one tree, or for the whole server. */
   observedThrough(treeID?: string): string {
     return this.observations.latestCursor(treeID) ?? "0";
+  }
+
+  submitNodeUpdate(tree: string, request: import("@ovst/protocol").NodeUpdateRequest, subject: string, authorized: () => boolean) {
+    if (!this.nodeRoots) throw new Error("Requires a converted host");
+    return this.withTreeLock(tree, () => submitNodes(this.db, this.acceptedStore, this.objects, tree, request, subject, authorized));
   }
 
   update(id: string): AcceptedUpdate | null {

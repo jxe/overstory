@@ -286,6 +286,33 @@ public actor ProtocolClient {
         )
     }
 
+    public func submitNodeUpdates(tree: String, base: String?, updates: [[String: ProtocolReadValue]]) async throws -> NodeUpdateAnswer {
+        let ids = try NodeChange.ids(tree: tree, base: base, updates: updates)
+        let elements = try zip(updates, ids).map { update, id -> ProtocolReadValue in
+            var element = update
+            if let supplied = element["changeId"], supplied != .string(id) {
+                throw ProtocolValidationError.invalidValue("Incorrect change ID")
+            }
+            element["changeId"] = .string(id)
+            return .object(element)
+        }
+        var request = try await authorizedRequest(path: "/@@\(component(tree))")
+        request.httpMethod = "POST"
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.setValue("application/json", forHTTPHeaderField: "Accept")
+        request.httpBody = try JSONEncoder().encode(ProtocolReadValue.object([
+            "base": base.map(ProtocolReadValue.string) ?? .null, "updates": .array(elements)
+        ]))
+        let (data, response) = try await logged(request, kind: .update, name: "updates", tree: tree)
+        try validate(data: data, status: statusCode(response))
+        let answer = try JSONDecoder().decode(NodeUpdateAnswer.self, from: data)
+        guard answer.head.tree == tree, answer.results.map({ $0.changeId }) == ids,
+              answer.results.allSatisfy({ $0.commit.tree == tree }) else {
+            throw ProtocolValidationError.invalidValue("Unexpected update result")
+        }
+        return answer
+    }
+
     public func submitUpdate(_ prepared: PreparedProtocolUpdate) async throws -> ProtocolUpdateResult {
         (try await submitUpdateResponse(prepared)).result
     }

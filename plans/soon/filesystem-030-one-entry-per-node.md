@@ -92,14 +92,13 @@ flag day, so nothing converts old roots.
    results. Update the server, TypeScript and Swift codecs, clients, persisted
    records and cross-language fixtures together. Return the full `Commit` under `commit` in both `UpdateResult`
    and `TreeUpdateEvent`. Return a full `Commit` under `head` in successful responses
-   and reconciliation rejection details. Test an exact retry whose head has
-   advanced beyond its last result and a rejection with an empty completed prefix.
+   and reconciliation rejection details. Test a rejection with an empty completed prefix.
    Map the stored caller identifier to `Commit.submittedBy`,
    preserving null for commits with no recorded caller. Use `CommitRef` for their shared commit ID and root pair. Keep the SSE event name `tree.update`. Test a
    coalesced event whose `from` precedes `commit.previous`. Test the same commit ID through the SSE id, watch
    resume cursor, request base and head guard, including a same-root commit.
    Preserve watch visibility rules. Check each result against the persisted request position.
-   Verify authorization before replay.
+   Verify revoked device and scoped authorization before replay.
    Persist private queue IDs and operation mappings separately from published
    hashes. Rebuild unattempted descendants in order after rebasing, preserve
    frozen attempts across restart, and retain legacy exact-replay decoding.

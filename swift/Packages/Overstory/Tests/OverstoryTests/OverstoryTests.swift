@@ -1021,6 +1021,19 @@ struct LiveProtocolTests {
         let missing = try await client.pathReadAnswer(tree: tree, root: root, path: "/games/missing")
         #expect(missing.children == [])
         #expect(game.objects == missing.objects)
+        let base = try await client.descriptor(tree: tree).tree.update
+        let changes: [[String: ProtocolReadValue]] = [[
+            "authoredAt": .string(Date().ISO8601Format(.init(includingFractionalSeconds: true))),
+            "operations": .array([.object([
+                "kind": .string("create"), "at": .object(["field": .string("swiftDate")]),
+                "value": .object(["$date": .string("2026-12-12")])
+            ])])
+        ]]
+        let answer = try await client.submitNodeUpdates(tree: tree, base: base, updates: changes)
+        #expect(answer.results.first?.outcome == .accepted)
+        #expect(answer.head.previous?.commitId == base)
+        let retry = try await client.submitNodeUpdates(tree: tree, base: base, updates: changes)
+        #expect(answer == retry)
     }
 
 

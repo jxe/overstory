@@ -54,6 +54,11 @@ back the history reset and schema stamp. SQLite and JSONL placements of the
 same ordered collection produced the same converted root. The suite reopened the
 converted database on an ephemeral loopback listener and used the TypeScript
 and Swift clients to fetch full and shallow roots and look up typed children.
+The converted listener also accepts authenticated ordinary tree edits on the
+current head. The suite restarts the host and repeats a request containing an
+unchanged result, checks a shorter retry against the later head, and verifies
+that a failed guard leaves the completed prefix in place. Divergent histories
+still require a new merge worker.
 The Swift check runs when `STORY_REHEARSE_SWIFT=1`. No production
 backup or installed client was involved.
 

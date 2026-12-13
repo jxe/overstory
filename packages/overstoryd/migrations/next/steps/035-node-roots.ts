@@ -35,6 +35,14 @@ export function nodeRoots(plans: readonly Plan[]): MigrationStep {
       }
       db.run("DELETE FROM document_versions");
       db.run("DELETE FROM accepted_updates");
+      db.run(`CREATE TABLE node_changes (
+        tree_id TEXT NOT NULL REFERENCES trees(id),
+        change_id TEXT NOT NULL,
+        ordinal INTEGER NOT NULL REFERENCES accepted_updates(ordinal),
+        outcome TEXT NOT NULL CHECK(outcome IN ('accepted','unchanged')),
+        evidence BLOB,
+        PRIMARY KEY (tree_id, change_id)
+      )`);
       const insert = db.prepare(`INSERT INTO accepted_updates
         (tree_id, root, accepted_at, change_id, entry) VALUES (?, ?, ?, ?, ?)`);
       const update = db.prepare("UPDATE trees SET ref = ? WHERE id = ?");
@@ -42,6 +50,8 @@ export function nodeRoots(plans: readonly Plan[]): MigrationStep {
       const profile = db.prepare("UPDATE profile_facts SET index_hash = ? WHERE tree_id = ?");
       for (const plan of plans) {
         insert.run(plan.id, plan.root, plan.accepted_at, plan.change, plan.entry);
+        db.run("INSERT INTO node_changes (tree_id, change_id, ordinal, outcome) VALUES (?, ?, last_insert_rowid(), 'accepted')",
+          [plan.id, plan.change]);
         update.run(plan.root, plan.id);
         profile.run(plan.root, plan.id);
       }

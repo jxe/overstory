@@ -1,3 +1,5 @@
+import { decodeNodeResponse } from "./updates/node-contract.ts";
+import { verifyNodeChangeIds, type NodeUpdateRequest } from "./updates/node-update.ts";
 import { decodeAcceptedWatchChange, decodeDecisionPage, type AcceptedWatchChange, type DecisionPage } from "./updates/accepted-contract.ts";
 import type {
   AcceptedTransition,
@@ -557,6 +559,19 @@ export class ProtocolClient {
    */
   async resolveConfiguration(path: string): Promise<LocatorResolution> {
     return this.resolution(`${encodedCanonicalPath(path) || "/"};overstory-config`);
+  }
+
+  /** Submit logical node values as CBOR so byte strings and page tags stay intact. */
+  async submitNodeUpdates(tree: string, request: NodeUpdateRequest, options: { objects?: "none" } = {}) {
+    verifyNodeChangeIds(tree, request);
+    const response = await this.request(`/@@${encodeURIComponent(tree)}${options.objects === "none" ? "?objects=none" : ""}`, {
+      method: "POST",
+      headers: { ...this.headers(), "content-type": WIRE_CONTENT_TYPE.cbor, accept: WIRE_CONTENT_TYPE.cbor },
+      body: encodeWireBody(request, "cbor") as Uint8Array<ArrayBuffer>,
+    });
+    if (!response.ok) throw httpError(response, await response.text());
+    const encoding = wireEncodingOf(response.headers.get("content-type"));
+    return decodeNodeResponse(tree, request, decodeWireBody(new Uint8Array(await response.arrayBuffer()), encoding), encoding);
   }
 
   /**

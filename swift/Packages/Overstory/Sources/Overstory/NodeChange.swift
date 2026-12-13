@@ -49,3 +49,28 @@ public enum NodeChange {
         return ProtocolObjectCodec.cborValue(.object(op))
     }
 }
+
+public struct NodeUpdateAnswer: Decodable, Sendable, Equatable {
+    public struct Commit: Decodable, Sendable, Equatable {
+        public struct Reference: Decodable, Sendable, Equatable {
+            public let commitId: String
+            public let root: String
+        }
+        public let commitId: String
+        public let tree: String
+        public let root: String
+        public let previous: Reference?
+        public let acceptedAt: Int
+        public let submittedBy: String?
+        public let conflicted: Bool
+    }
+    public struct Element: Decodable, Sendable, Equatable {
+        public enum Outcome: String, Decodable, Sendable { case accepted, unchanged }
+        public let changeId: String
+        public let outcome: Outcome
+        public let commit: Commit
+        public let supply: [ProtocolReadValue]?
+    }
+    public let head: Commit
+    public let results: [Element]
+}

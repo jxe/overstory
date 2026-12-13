@@ -26,7 +26,10 @@ directories and ordered property objects against the same 18 byte vectors.
 The two readers also check 13 shared bundle cases for complete snapshots
 and path reads, including typed log and mount boundaries. The TypeScript and Swift clients select the graph format from the verified
 root bytes. A converted test host supports authenticated snapshot, path and
-typed child reads on loopback. Device sessions use the converted configuration
+typed child reads on loopback. On the same disposable listener, authenticated
+ordinary tree writes from Swift (JSON) and TypeScript (CBOR) against the current head record change IDs and operation
+evidence. Exact retries include unchanged results, with the current head
+reported separately after restart. Stale bases still require merge integration. Device sessions use the converted configuration
 tree. Production hosts still require schema 34. With caching enabled, URLSession fetched a full snapshot and a
 shallow root from the same pinned URL in both orders. The app-hosted daemon
 tests ran alongside a debug Story instance with a temporary build-only

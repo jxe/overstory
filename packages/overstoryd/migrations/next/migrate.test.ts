@@ -4,7 +4,7 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { serveHost } from "@ovst/overstoryd";
-import { decodeNodeRoot, decodeNodeDirectory, decodeProtocolDirectory, encodeProtocolDirectory, hashObject } from "@ovst/protocol";
+import { prepareNodeUpdates, decodeNodeRoot, decodeNodeDirectory, decodeProtocolDirectory, encodeProtocolDirectory, hashObject } from "@ovst/protocol";
 import { deviceClient, deviceSession, testAccount } from "../../../../tests/helpers/devices.ts";
 import { collectionDirectory, idRow } from "../../../../tests/support/collection-trees.ts";
 import { runBatch } from "../tools/batch.ts";
@@ -40,7 +40,7 @@ test("reset a stopped host copy including a typed collection, preserving the sou
       const history = () => db.query("SELECT * FROM accepted_updates ORDER BY ordinal").all();
       const before = history();
       const result = await rehearseHost(fixture, async (dataRoot, plans) => {
-        const converted = await serveHost({ dataRoot, hostname: "127.0.0.1", port: 0,
+        let converted = await serveHost({ dataRoot, hostname: "127.0.0.1", port: 0,
           publicOrigin: "http://127.0.0.1:0", nodeRoots: true });
         try {
           const client = await deviceClient(converted.url, "migration-test");
@@ -69,9 +69,47 @@ test("reset a stopped host copy including a typed collection, preserving the sou
               stdout: "pipe", stderr: "inherit",
             });
             const output = await new Response(swift.stdout).text();
-            expect(await swift.exited).toBe(0);
+            expect(await swift.exited, output).toBe(0);
             expect(output).toContain("1 test");
           }
+          let token = await deviceSession(converted.url, "migration-test");
+          const post = (request: unknown, authenticated = true) => fetch(converted.url + "/@@" + community + "?objects=none", {
+            method: "POST", headers: { "content-type": "application/json", ...(authenticated ? { authorization: "Bearer " + token } : {}) },
+            body: JSON.stringify(request),
+          });
+          const authoredAt = new Date().toISOString();
+          const active = (await client.descriptor(community)).tree.update;
+          const request = prepareNodeUpdates(community, active, [
+            { authoredAt, onlyIfHeadIs: active, operations: [{ kind: "create", at: { field: "test" }, value: null }] },
+            { authoredAt, operations: [{ kind: "replace", at: { field: "test" }, value: null }] },
+            { authoredAt, operations: [{ kind: "replace", at: { field: "test" }, value: "final" }] },
+          ]);
+          const submitted = await client.submitNodeUpdates(community, request);
+          const response = await post(request);
+          if (!response.ok) throw new Error(response.status + " " + await response.text());
+          const answer = await response.json() as { head: { commitId: string; root: string }; results: { outcome: string; commit: { commitId: string; root: string } }[] };
+          expect(answer.head).toEqual(submitted.head);
+          expect(answer.results).toEqual(submitted.results.map(({ supply, ...result }) => result));
+          expect(answer.results.map(r => r.outcome)).toEqual(["accepted", "unchanged", "accepted"]);
+          expect(answer.results[0]!.commit).toEqual(answer.results[1]!.commit);
+          expect(answer.head).toEqual(answer.results[2]!.commit);
+          converted.server.stop(true);
+          await converted.overstoryd[Symbol.asyncDispose]();
+          converted = await serveHost({ dataRoot, hostname: "127.0.0.1", port: 0,
+            publicOrigin: "http://127.0.0.1:0", nodeRoots: true });
+          token = await deviceSession(converted.url, "migration-test");
+          expect(await (await post(request)).json()).toEqual(answer);
+          expect((await post(request, false)).ok).toBe(false);
+          const shorter = { ...request, updates: request.updates.slice(0, 1) };
+          expect(await (await post(shorter)).json()).toEqual({ head: answer.head, results: answer.results.slice(0, 1) });
+          expect((await (await deviceClient(converted.url, "migration-test")).snapshot(community, answer.head.root)).root).toBe(answer.head.root);
+          const invalid = prepareNodeUpdates(community, answer.head.commitId, [
+            { authoredAt, operations: [{ kind: "remove", at: { field: "test" } }] },
+            { authoredAt, onlyIfHeadIs: answer.head.commitId, operations: [{ kind: "create", at: { field: "test" }, value: false }] },
+          ]);
+          const rejected = await post(invalid);
+          expect(rejected.status).toBe(409);
+          expect(await rejected.json()).toMatchObject({ details: { failedIndex: 1, completed: [{ outcome: "accepted" }] } });
         } finally {
           converted.server.stop(true);
           await converted.overstoryd[Symbol.asyncDispose]();

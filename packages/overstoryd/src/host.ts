@@ -3,7 +3,7 @@ import { MergeWorkerError } from "./merge-tool.ts";
 import { AttemptLimiter } from "./attempt-limiter.ts";
 import { resolve } from "node:path";
 import { HOST_PROTOCOL, decodePresenceAgentLabel, decodePresenceDevice, decodePresenceUpdate, decodePresenceMessagePost, decodePresenceRunnerLabel, PRESENCE_LIMITS, PresenceDecodeError, treeConfigurationID, parseTreeReference, decodeCandidateUpdateJSON, encodeSnapshotBundle, encodeSparseSnapshotBundle, encodeUpdateConflictJSON, encodeUpdateResponseJSON, type UpdateHead, buildNetworkLocator, canonicalOverstoryLocator, encodeSSEFrame, markdownSourceDirectory, resolveLogicalURL, sha256, DOMAIN_PROFILE_PATH, validateAccountChallenge } from "@ovst/protocol";
-import { isCollectionSchemaName, decodePathReadPath, encodePathReadPath, encodePathReadBundle, WIRE_CONTENT_TYPE, acceptsCBOR, decodeWireBody, encodeWireBody, wireEncodingOf, type TreeSnapshot, type WireEncoding } from "@ovst/protocol";
+import { decodeCanonicalCBOR, decodeNodeUpdateRequest, isCollectionSchemaName, decodePathReadPath, encodePathReadPath, encodePathReadBundle, WIRE_CONTENT_TYPE, acceptsCBOR, decodeWireBody, encodeWireBody, wireEncodingOf, type TreeSnapshot, type WireEncoding } from "@ovst/protocol";
 import type { LocatorResolution, MutationCallRuntime, ViewsRuntime, ReadWriteAccess, RemoteTreeDescriptor } from "@ovst/protocol";
 import { treeMutationResponse, treeViewsResponse } from "./view-routes.ts";
 import { BeetleHost, BeetleRefusal, type BeetleHostOptions } from "./beetle-host.ts";
@@ -459,7 +459,8 @@ export async function serveHost(options: {
           "application/vnd.overstory.snapshot+cbor", "application/vnd.overstory.path+cbor",
           "application/vnd.overstory.resolution+json",
         ].includes(accept ?? "");
-        if (!session && !read) return protocolError("unsupported-operation", "Unsupported converted tree operation", 405);
+        const write = request.method === "POST" && /^\/@@[^/~]+$/.test(path);
+        if (!session && !read && !write) return protocolError("unsupported-operation", "Unsupported converted tree operation", 405);
       }
       const token = bearer(request);
       const execution = token?.startsWith("execution_") ? overstoryd.execution.resolve(token) : undefined;
@@ -845,6 +846,27 @@ export async function serveHost(options: {
           // The root and the path name the body: it is as immutable as the snapshot.
           // The path is percent-encoded as in the URL, since a header holds only ASCII.
           return new Response(encodePathReadBundle(read.objects, read.rows, overstoryd.nodeRoots) as Uint8Array<ArrayBuffer>, { headers: pinned ? { ...immutableHeaders(request, "path-" + root + encodePathReadPath(path)), "content-type": accept!, vary: "Accept, Authorization, Overstory-Access-Link" } : immutableHeaders(request, `${root}${encodePathReadPath(path)}`) });
+        }
+        if (overstoryd.nodeRoots && liveRoot && request.method === "POST") {
+          if (url.search && url.search !== "?objects=none") return protocolError("invalid-request", "Invalid update options", 400);
+          const tree = liveRoot[1]!;
+          if (!authentication || execution) return notFound();
+          const authorized = () => overstoryd.authenticationIsActive(authentication) &&
+            overstoryd.get(tree)?.kind === "ordinary" && overstoryd.canWrite(account, tree);
+          if (!authorized()) return notFound();
+          let update;
+          try {
+            const encoding = wireEncodingOf(request.headers.get("content-type"));
+            const bytes = new Uint8Array(await request.arrayBuffer());
+            const raw = encoding === "cbor" ? decodeCanonicalCBOR(bytes, { tags: [0, 1004] }) : decodeWireBody(bytes, encoding);
+            update = decodeNodeUpdateRequest(tree, raw, encoding);
+          } catch {
+            return protocolError("invalid-request", "Invalid node update", 400);
+          }
+          const result = await overstoryd.submitNodeUpdate(tree, update, authentication.subject, authorized);
+          if (!result) return notFound();
+          if (result.rejected) return protocolError("conflict", "Could not apply update", 409, false, result.details);
+          return wire({ head: result.head, results: result.results }, answerEncoding(request));
         }
         const updates = (request.method === "POST" && !url.search ? liveRoot : null) ?? /^\/\.overstory\/trees\/([^/]+)\/updates$/.exec(url.pathname);
         if (updates) {

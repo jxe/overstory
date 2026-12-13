@@ -163,3 +163,40 @@ export function decodeNodeUpdateRequest(tree: string, raw: unknown, encoding: "j
   verifyNodeChangeIds(tree, request);
   return request;
 }
+
+export interface NodeCommit {
+  commitId: string;
+  tree: string;
+  root: Hash;
+  previous: { commitId: string; root: Hash } | null;
+  acceptedAt: number;
+  submittedBy: string | null;
+  conflicted: boolean;
+}
+
+function decodeCommit(raw: unknown, tree: string): NodeCommit {
+  fields(raw, ["commitId", "tree", "root", "previous", "acceptedAt", "submittedBy", "conflicted"]);
+  requireThat(raw.tree === tree && string(raw.commitId) && hash(raw.root) && natural(raw.acceptedAt) &&
+    (raw.submittedBy === null || string(raw.submittedBy)) && typeof raw.conflicted === "boolean", "Invalid commit");
+  if (raw.previous !== null) {
+    fields(raw.previous, ["commitId", "root"]);
+    requireThat(string(raw.previous.commitId) && raw.previous.commitId !== raw.commitId && hash(raw.previous.root), "Invalid predecessor");
+  }
+  return raw as unknown as NodeCommit;
+}
+
+export function decodeNodeResponse(tree: string, request: NodeUpdateRequest, raw: unknown, encoding: "json" | "cbor") {
+  fields(raw, ["head", "results"]);
+  requireThat(Array.isArray(raw.results) && raw.results.length === request.updates.length, "Wrong result count");
+  const head = decodeCommit(raw.head, tree);
+  const results = raw.results.map((value, i) => {
+    fields(value, ["changeId", "commit", "outcome", "supply"]);
+    const changeId = request.updates[i]!.changeId;
+    requireThat(value.changeId === changeId, "Unexpected result changeId");
+    const outcome = value.outcome;
+    requireThat(outcome === "accepted" || outcome === "unchanged", "Unexpected outcome");
+    return { changeId, outcome, commit: decodeCommit(value.commit, tree),
+      supply: "supply" in value ? decodeSupply(value.supply, encoding) : [] };
+  });
+  return { head, results };
+}
