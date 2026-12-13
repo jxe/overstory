@@ -29,7 +29,10 @@ root bytes. A converted test host supports authenticated snapshot, path and
 typed child reads on loopback. On the same disposable listener, authenticated
 ordinary tree writes from Swift (JSON) and TypeScript (CBOR) against the current head record change IDs and operation
 evidence. Exact retries include unchanged results, with the current head
-reported separately after restart. Stale bases still require merge integration. Device sessions use the converted configuration
+reported separately after restart. Swift and TypeScript reconstruct results
+from the preceding snapshot and supplied objects, and the rehearsal compares
+those graphs with independent snapshot reads. The host sends full new objects
+unless the caller requests `?objects=none`. Stale bases still require merge integration. Device sessions use the converted configuration
 tree. Production hosts still require schema 34. With caching enabled, URLSession fetched a full snapshot and a
 shallow root from the same pinned URL in both orders. The app-hosted daemon
 tests ran alongside a debug Story instance with a temporary build-only

@@ -2,7 +2,7 @@ import { childEditor, validateChildren } from "./node-rows.ts";
 import type { Database } from "bun:sqlite";
 import type { ObjectStore } from "@ovst/object-store";
 import { validatedLogEntry, LOG_ENTRY_FORMAT } from "@ovst/merge-protocol";
-import { executeNodeUpdate, nodeAuthoredOperation, hashObject, walkNodeObjects, encodeCanonicalCBOR, type AcceptedUpdate, type NodeUpdateRequest } from "@ovst/protocol";
+import { encodeBase64, executeNodeUpdate, nodeAuthoredOperation, hashObject, walkNodeObjects, encodeCanonicalCBOR, type AcceptedUpdate, type NodeUpdateRequest } from "@ovst/protocol";
 import type { AcceptedUpdateStore } from "./store.ts";
 
 function commit({ id, previous, subject, ...rest }: AcceptedUpdate) {
@@ -10,12 +10,12 @@ function commit({ id, previous, subject, ...rest }: AcceptedUpdate) {
     previous: previous && { commitId: previous.update, root: previous.root } };
 }
 
-type Result = { changeId: string; outcome: "accepted" | "unchanged"; commit: ReturnType<typeof commit> };
+type Result = { changeId: string; outcome: "accepted" | "unchanged"; commit: ReturnType<typeof commit>; supply?: { bytes: Uint8Array }[] };
 
 /** Called under the tree mailbox on a disposable converted host. Refuse
  * divergent histories until the merge worker understands node evidence. */
 export async function submitNodes(db: Database, store: AcceptedUpdateStore, vault: ObjectStore,
-  tree: string, request: NodeUpdateRequest, subject: string, authorized: () => boolean) {
+  tree: string, request: NodeUpdateRequest, subject: string, authorized: () => boolean, omitObjects: boolean) {
   const results: Result[] = [];
   let basis = request.base;
   const current = () => {
@@ -23,8 +23,19 @@ export async function submitNodes(db: Database, store: AcceptedUpdateStore, vaul
     if (!head) throw new Error("Missing converted head");
     return head;
   };
+  const deliver = async (update: AcceptedUpdate, outcome: Result["outcome"], changeId: string) => {
+    const result: Result = { changeId, outcome, commit: commit(update) };
+    if (!omitObjects && outcome === "accepted") {
+      const load = (hash: string) => vault.read(hash);
+      const before = update.previous ? await walkNodeObjects(update.previous.root, load) : new Map();
+      const after = await walkNodeObjects(update.root, load);
+      const supply = [...after].filter(([hash]) => !before.has(hash)).map(([, bytes]) => ({ bytes }));
+      if (supply.length) result.supply = supply;
+    }
+    results.push(result);
+  };
   const reject = (reason: string) => ({ rejected: true as const, details: {
-    kind: "server-update", completed: results, failedIndex: results.length, head: commit(current()),
+    kind: "server-update", completed: results.map(jsonNodeResult), failedIndex: results.length, head: commit(current()),
     conflicts: [{ path: "/", reason }],
   } });
   for (const update of request.updates) {
@@ -35,7 +46,7 @@ export async function submitNodes(db: Database, store: AcceptedUpdateStore, vaul
     if (replay) {
       const previous = store.get(String(replay.ordinal));
       if (!previous || previous.tree !== tree) throw new Error("Broken change reference");
-      results.push({ changeId, outcome: replay.outcome, commit: commit(previous) });
+      await deliver(previous, replay.outcome, changeId);
       basis = previous.id;
       continue;
     }
@@ -74,8 +85,15 @@ export async function submitNodes(db: Database, store: AcceptedUpdateStore, vaul
       return next;
     })();
     if (!accepted) return reject("Head moved");
-    results.push({ changeId, outcome, commit: commit(accepted) });
+    await deliver(accepted, outcome, changeId);
     basis = accepted.id;
   }
+  if (!authorized()) return null;
   return { rejected: false as const, results, head: commit(current()) };
+}
+
+
+export function jsonNodeResult(result: Result) {
+  if (!result.supply) return result;
+  return { ...result, supply: result.supply.map(({ bytes }) => ({ bytes: encodeBase64(bytes) })) };
 }

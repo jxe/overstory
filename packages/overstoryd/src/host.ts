@@ -1,3 +1,4 @@
+import { jsonNodeResult } from "./updates/node-submit.ts";
 import { AlreadyClaimedError, AuthenticationRequiredError, ExpiredChallengeError, HomeHostUnavailableError, isServerFault, NotFoundError, PermissionDeniedError, PlacementAccountError, RefConflictError, ReservedBoundaryConflictError, ServerBusyError, ServerFaultError, UpdateProtocolError } from "./errors.ts";
 import { MergeWorkerError } from "./merge-tool.ts";
 import { AttemptLimiter } from "./attempt-limiter.ts";
@@ -863,10 +864,12 @@ export async function serveHost(options: {
           } catch {
             return protocolError("invalid-request", "Invalid node update", 400);
           }
-          const result = await overstoryd.submitNodeUpdate(tree, update, authentication.subject, authorized);
+          const result = await overstoryd.submitNodeUpdate(tree, update, authentication.subject, authorized, url.search === "?objects=none");
           if (!result) return notFound();
           if (result.rejected) return protocolError("conflict", "Could not apply update", 409, false, result.details);
-          return wire({ head: result.head, results: result.results }, answerEncoding(request));
+          const encoding = answerEncoding(request);
+          const results = encoding === "json" ? result.results.map(jsonNodeResult) : result.results;
+          return wire({ head: result.head, results }, encoding, results.some(r => r.outcome === "accepted") ? 201 : 200);
         }
         const updates = (request.method === "POST" && !url.search ? liveRoot : null) ?? /^\/\.overstory\/trees\/([^/]+)\/updates$/.exec(url.pathname);
         if (updates) {

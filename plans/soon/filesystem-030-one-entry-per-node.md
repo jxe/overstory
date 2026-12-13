@@ -168,11 +168,8 @@ flag day, so nothing converts old roots.
    and verify the destination graph before installing it. Update transport
    vectors for a coalesced transition, a delta against a skipped state, a
    corrupt destination root, and a same-root cursor advance with empty supply.
-   Support `?objects=none` on update POSTs, including completed prefix receipts.
-   Test a retry with a different delivery option and verify every per-result
-   digest, accepted record and outcome against the original submission. Version the digest and test equivalent transfer encodings, prefix
-   replay, resolution-only commits, invalid later operations and authorization
-   of delta bases. Update conflict contributions and material references together.
+   Test `?objects=none` for merged results and completed prefixes, including
+   resolution-only commits and invalid later operations. Update conflict contributions and material references together.
    In StoryKit and TypeScript, compile captured generations into sequential
    scripts. Test variable-length disjoint replacements, duplicate paragraphs,
    UTF-8 offsets, cross-document moves followed by edits, independent copies

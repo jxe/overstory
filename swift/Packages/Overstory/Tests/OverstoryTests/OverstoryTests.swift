@@ -33,6 +33,31 @@ struct ProtocolObjectTests {
     }
 
 
+    @Test("Node deltas use only the verified previous graph")
+    func nodeResultDeltas() throws {
+        let source = try NodeObjectCodec.encodeRoot(.init(meta: .init(created: 0, modified: 0)))
+        let target = try NodeObjectCodec.encodeRoot(.init(meta: .init(created: 0, modified: 1)))
+        let base = ProtocolObjectCodec.hash(source)
+        let root = ProtocolObjectCodec.hash(target)
+        let previous = ProtocolSnapshot(root: base, objects: [.init(hash: base, bytes: source)])
+        let commit = NodeUpdateAnswer.Commit(commitId: "2", tree: "tree", root: root,
+            previous: .init(commitId: "1", root: base), acceptedAt: 1, submittedBy: nil, conflicted: false)
+        let delta = ProtocolReadValue.object(["base": .string(base), "instructions": .array([
+            .object(["copy": .array([.number(0), .number(1)])]),
+            .object(["insert": .string(target.dropFirst().base64EncodedString())])
+        ])])
+        func apply(_ items: [ProtocolReadValue], to basis: ProtocolSnapshot?) throws -> ProtocolSnapshot {
+            try NodeUpdateAnswer.Element(changeId: "change", outcome: .accepted,
+                commit: commit, supply: items).snapshot(from: basis)
+        }
+        #expect(try apply([delta], to: previous).objects == [.init(hash: root, bytes: target)])
+        #expect(throws: ProtocolValidationError.self) { try apply([delta, delta], to: previous) }
+        let extra = ProtocolReadValue.object(["bytes": .string(source.base64EncodedString())])
+        #expect(throws: ProtocolValidationError.self) { try apply([extra, delta], to: nil) }
+        #expect(throws: ProtocolValidationError.self) { try apply([extra, delta], to: previous) }
+        #expect(throws: ProtocolValidationError.self) { try apply([], to: previous) }
+    }
+
     @Test("Shared node bundles require exactly the requested objects")
     func nodeBundles() throws {
         struct Vector: Decodable {
@@ -1032,6 +1057,9 @@ struct LiveProtocolTests {
         let answer = try await client.submitNodeUpdates(tree: tree, base: base, updates: changes)
         #expect(answer.results.first?.outcome == .accepted)
         #expect(answer.head.previous?.commitId == base)
+        let reconstructed = try answer.results[0].snapshot(from: full)
+        let fetched = try await client.snapshot(tree: tree, root: answer.head.root)
+        #expect(reconstructed.objects.sorted { $0.hash < $1.hash } == fetched.objects.sorted { $0.hash < $1.hash })
         let retry = try await client.submitNodeUpdates(tree: tree, base: base, updates: changes)
         #expect(answer == retry)
     }

@@ -74,3 +74,51 @@ public struct NodeUpdateAnswer: Decodable, Sendable, Equatable {
     public let head: Commit
     public let results: [Element]
 }
+
+public extension NodeUpdateAnswer.Element {
+    /// Reconstruct against the preceding accepted graph. A delta cannot use
+    /// bytes from this same supply or an unrelated local object.
+    func snapshot(from previous: ProtocolSnapshot?) throws -> ProtocolSnapshot {
+        let invalid = ProtocolValidationError.invalidValue("Invalid node supply")
+        let verified = try previous.map { try NodeObjectCodec.verifyBundle($0, path: nil) }
+        let base = Dictionary(uniqueKeysWithValues: (verified?.objects ?? []).map { ($0.hash, $0.bytes) })
+        var objects = base
+        var supplied = Set<String>()
+        func bytes(_ value: ProtocolReadValue) throws -> Data {
+            guard case let .string(text) = value, let data = Data(base64Encoded: text),
+                  data.base64EncodedString() == text else { throw invalid }
+            return data
+        }
+        for item in supply ?? [] {
+            guard case let .object(fields) = item else { throw invalid }
+            var data = Data()
+            if let value = fields["bytes"], fields.count == 1 {
+                data = try bytes(value)
+            } else {
+                guard fields.count == 2, case let .string(key)? = fields["base"], let source = base[key],
+                      case let .array(parts)? = fields["instructions"], !parts.isEmpty else { throw invalid }
+                for part in parts {
+                    guard case let .object(op) = part, op.count == 1 else { throw invalid }
+                    let chunk: Data
+                    if let value = op["insert"] {
+                        chunk = try bytes(value)
+                    } else {
+                        guard case let .array(pair)? = op["copy"], pair.count == 2,
+                              case let .number(a) = pair[0], case let .number(b) = pair[1],
+                              let start = Int(exactly: a), let count = Int(exactly: b),
+                              start >= 0, count > 0, count <= source.count - start else { throw invalid }
+                        chunk = source.dropFirst(start).prefix(count)
+                    }
+                    guard !chunk.isEmpty, chunk.count <= 1_000_000_000 - data.count else { throw invalid }
+                    data.append(chunk)
+                }
+            }
+            let hash = ProtocolObjectCodec.hash(data)
+            guard supplied.insert(hash).inserted else { throw invalid }
+            objects[hash] = data
+        }
+        let snapshot = ProtocolSnapshot(root: commit.root, objects: objects.map { .init(hash: $0.key, bytes: $0.value) })
+        return try NodeObjectCodec.verifiedGraph(snapshot, path: nil, includesChildAnswer: false,
+            basis: Set(base.keys).subtracting(supplied))
+    }
+}

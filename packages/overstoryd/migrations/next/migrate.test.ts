@@ -4,7 +4,7 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { serveHost } from "@ovst/overstoryd";
-import { prepareNodeUpdates, decodeNodeRoot, decodeNodeDirectory, decodeProtocolDirectory, encodeProtocolDirectory, hashObject } from "@ovst/protocol";
+import { resolveNodeSupply, prepareNodeUpdates, decodeNodeRoot, decodeNodeDirectory, decodeProtocolDirectory, encodeProtocolDirectory, hashObject } from "@ovst/protocol";
 import { deviceClient, deviceSession, testAccount } from "../../../../tests/helpers/devices.ts";
 import { collectionDirectory, idRow } from "../../../../tests/support/collection-trees.ts";
 import { runBatch } from "../tools/batch.ts";
@@ -78,14 +78,22 @@ test("reset a stopped host copy including a typed collection, preserving the sou
             body: JSON.stringify(request),
           });
           const authoredAt = new Date().toISOString();
-          const active = (await client.descriptor(community)).tree.update;
+          const latest = (await client.descriptor(community)).tree;
+          const active = latest.update;
+          const basis = await client.snapshot(community, latest.root);
           const request = prepareNodeUpdates(community, active, [
             { authoredAt, onlyIfHeadIs: active, operations: [{ kind: "create", at: { field: "test" }, value: null }] },
             { authoredAt, operations: [{ kind: "replace", at: { field: "test" }, value: null }] },
             { authoredAt, operations: [{ kind: "replace", at: { field: "test" }, value: "final" }] },
           ]);
           const submitted = await client.submitNodeUpdates(community, request);
+          let graph = basis.objects;
+          for (const result of submitted.results) {
+            graph = await resolveNodeSupply({ node: result.commit.root, supply: result.supply }, graph);
+          }
+          expect(graph).toEqual((await client.snapshot(community, submitted.head.root)).objects);
           const response = await post(request);
+          expect(response.status).toBe(201);
           if (!response.ok) throw new Error(response.status + " " + await response.text());
           const answer = await response.json() as { head: { commitId: string; root: string }; results: { outcome: string; commit: { commitId: string; root: string } }[] };
           expect(answer.head).toEqual(submitted.head);
@@ -104,6 +112,7 @@ test("reset a stopped host copy including a typed collection, preserving the sou
           expect(await (await post(shorter)).json()).toEqual({ head: answer.head, results: answer.results.slice(0, 1) });
           expect((await (await deviceClient(converted.url, "migration-test")).snapshot(community, answer.head.root)).root).toBe(answer.head.root);
           const writer = await deviceClient(converted.url, "migration-test");
+          expect(await writer.submitNodeUpdates(community, request)).toEqual(submitted);
           const row = { path: ["games"], row: { table: "Game", key: JSON.stringify([["id", "chess"]]) } };
           const create = prepareNodeUpdates(community, answer.head.commitId, [{ authoredAt, operations: [
             { kind: "create", at: row, value: { id: "chess", name: "Chess" } },

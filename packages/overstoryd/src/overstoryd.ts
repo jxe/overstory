@@ -740,9 +740,9 @@ export class HostDaemon implements AsyncDisposable {
     return this.observations.latestCursor(treeID) ?? "0";
   }
 
-  submitNodeUpdate(tree: string, request: import("@ovst/protocol").NodeUpdateRequest, subject: string, authorized: () => boolean) {
+  submitNodeUpdate(tree: string, request: import("@ovst/protocol").NodeUpdateRequest, subject: string, authorized: () => boolean, omitObjects: boolean) {
     if (!this.nodeRoots) throw new Error("Requires a converted host");
-    return this.withTreeLock(tree, () => submitNodes(this.db, this.acceptedStore, this.objects, tree, request, subject, authorized));
+    return this.withTreeLock(tree, () => submitNodes(this.db, this.acceptedStore, this.objects, tree, request, subject, authorized, omitObjects));
   }
 
   update(id: string): AcceptedUpdate | null {

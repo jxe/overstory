@@ -168,8 +168,18 @@ public extension NodeObjectCodec {
     }
 
     static func verifyBundle(_ snapshot: ProtocolSnapshot, path: String?, includesChildAnswer: Bool = false) throws -> ProtocolSnapshot {
+        try verifiedGraph(snapshot, path: path, includesChildAnswer: includesChildAnswer, basis: [])
+    }
+
+    internal static func verifiedGraph(_ snapshot: ProtocolSnapshot, path: String?, includesChildAnswer: Bool, basis: Set<String>) throws -> ProtocolSnapshot {
         let root = snapshot.root
-        let objects = Dictionary(uniqueKeysWithValues: snapshot.objects.map { ($0.hash, $0.bytes) })
+        var objects: [String: Data] = [:]
+        for object in snapshot.objects {
+            guard objects[object.hash] == nil, ProtocolObjectCodec.hash(object.bytes) == object.hash else {
+                throw invalid("Duplicate or corrupt object")
+            }
+            objects[object.hash] = object.bytes
+        }
         var reached = Set<String>()
         func read(_ hash: String) throws -> Data {
             guard let bytes = objects[hash] else { throw invalid("Missing object " + hash) }
@@ -225,7 +235,9 @@ public extension NodeObjectCodec {
                 }
             }
         }
-        guard reached.count == objects.count else { throw invalid("Unreachable bundle objects") }
-        return snapshot
+        guard objects.keys.allSatisfy({ reached.contains($0) || basis.contains($0) }) else {
+            throw invalid("Unreachable bundle objects")
+        }
+        return ProtocolSnapshot(root: root, objects: snapshot.objects.filter { reached.contains($0.hash) })
     }
 }
