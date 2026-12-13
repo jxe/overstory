@@ -169,10 +169,10 @@ export class Sidecar {
           question.prefix || question.candidate.trace || question.candidate.resolves.length || question.candidate.alternatives) {
         throw new MergeRefusal("invalid", "Unsupported node question");
       }
-      const { root, objects, nodeProperties, nodeChildren } = await mergeNodeRoots(question.base, question.head, question.candidate.root, this.objects.read);
+      const { root, objects, nodeProperties, nodeChildren, nodeFiles } = await mergeNodeRoots(question.base, question.head, question.candidate.root, this.objects.read);
       const generated = [...objects].map(([hash, bytes]) => ({ hash, bytes }));
       await this.stores.staging.stage(generated);
-      return { root, objects: [...objects.keys()], nodeProperties, nodeChildren, decisions: [], evidence: question.rules };
+      return { root, objects: [...objects.keys()], nodeProperties, nodeChildren, nodeFiles, decisions: [], evidence: question.rules };
     }
     const rules = this.rules(question);
     if (this.memoryBytes > this.cacheBytes) this.clear();

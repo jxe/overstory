@@ -126,7 +126,7 @@ flag day, so nothing converts old roots.
    Removing the destination and copying into its slot creates a new identity.
    Test alternatives with identical visible bytes and distinct descendant
    origins, including a guarded resolution that selects one of them.
-   Cover hidden alternatives, guard failures, subtree replacement with a peer
+   Cover edits to hidden alternatives, finer text merges, guard failures, subtree replacement with a peer
    edit to an untouched descendant and concurrent independent creations.
    Replace legacy verb fixtures only with the matching codecs; retain replay
    support for already-attempted requests.

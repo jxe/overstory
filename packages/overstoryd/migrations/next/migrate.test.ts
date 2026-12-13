@@ -326,6 +326,76 @@ test("reset a stopped host copy including a typed collection, preserving the sou
           expect(await (await markdown("/@x7")).text()).toEndWith("éfirstRoadmap");
           expect((await post(prepareNodeUpdates(community, replaced.head.commitId, edit.updates))).status).toBe(409);
           expect(await (await markdown("/@x7")).text()).toEndWith("éfirstRoadmap");
+          const body = (value: string) => prepareNodeUpdates(community, replaced.head.commitId, [{
+            authoredAt, operations: [{ kind: "replace", at: { path: ["renamed"], range: [2, 7] }, value }],
+          }]);
+          const left = body("left"), right = body("right");
+          await resumed.submitNodeUpdates(community, left);
+          const raced = await resumed.submitNodeUpdates(community, right);
+          const reviewText = (await inspect(raced.head.commitId)).decisions.find(d =>
+            (d as { kind?: string }).kind === "text")!;
+          expect(reviewText).toMatchObject({
+            affected: [{ path: ["renamed"], range: [0, 13] }],
+            alternatives: [
+              { value: { text: "éleftRoadmap" }, contributions: [{ changeId: left.updates[0]!.changeId, operation: 0 }] },
+              { value: { text: "érightRoadmap" }, contributions: [{ changeId: right.updates[0]!.changeId, operation: 0 }] },
+            ],
+          });
+          const hidden = { commitId: raced.head.commitId, conflict: reviewText.id, alternative: reviewText.alternatives[1]!.id };
+          const copyHidden = (alternative: string) => prepareNodeUpdates(community, raced.head.commitId, [{
+            authoredAt, operations: [{ kind: "copy", from: { ...hidden, alternative },
+              to: { path: ["@x7"], edge: "after" } }],
+          }]);
+          expect((await post(copyHidden("missing"))).status).toBe(409);
+          const copied = await resumed.submitNodeUpdates(community, copyHidden(hidden.alternative));
+          expect(await (await markdown("/%40x7")).text()).toEndWith("LiteralérightRoadmap");
+          expect(copied.head.conflicted).toBe(true);
+          const acceptRight = prepareNodeUpdates(community, copied.head.commitId, [{ authoredAt,
+            operations: [{ kind: "replace", at: { path: ["renamed"], range: [2, 6] }, value: "right",
+              lineage: [{ from: { ...hidden, range: [2, 7] }, range: [0, 5] }] }],
+            resolves: [{ commitId: raced.head.commitId, conflict: reviewText.id, alternatives: reviewText.alternatives.map(a => a.id) }],
+          }]);
+          const resolvedText = await resumed.submitNodeUpdates(community, acceptRight);
+          expect(await (await markdown("/@x7")).text()).toEndWith("érightRoadmap");
+          expect((await inspect(resolvedText.head.commitId)).decisions.map(d => d.id)).not.toContain(reviewText.id);
+          expect(resolvedText.head.conflicted).toBe(true); // the unrelated row choice remains
+          const binary = (value: number) => {
+            const bytes = new Uint8Array([255, value]);
+            return { file: hashObject(bytes), supply: [{ bytes }] };
+          };
+          const at = { path: ["binary"] };
+          const initialFile = await resumed.submitNodeUpdates(community, prepareNodeUpdates(community, resolvedText.head.commitId,
+            [{ authoredAt, operations: [{ kind: "create", at, value: binary(0) }] }]));
+          const changeFile = (value: number) => resumed.submitNodeUpdates(community,
+            prepareNodeUpdates(community, initialFile.head.commitId, [{ authoredAt, operations: [
+              { kind: "replace", at, value: binary(value) },
+            ] }]));
+          await changeFile(1);
+          const fileRace = await changeFile(2);
+          const fileDecision = (await inspect(fileRace.head.commitId)).decisions.find(d =>
+            (d as { kind?: string }).kind === "file")!;
+          expect(fileDecision).toMatchObject({ affected: [at], alternatives: [
+            { value: { file: binary(1).file }, placement: at }, { value: { file: binary(2).file }, placement: at },
+          ] });
+          const hiddenFile = await fetch(converted.url + "/.overstory/trees/" + community + "/objects/" + binary(2).file,
+            { headers: { authorization: "Bearer " + token } });
+          expect(hiddenFile.headers.get("etag")).toBe('"' + binary(2).file + '"');
+          expect(new Uint8Array(await hiddenFile.arrayBuffer())).toEqual(binary(2).supply[0]!.bytes);
+          const resolvedFile = await resumed.submitNodeUpdates(community, prepareNodeUpdates(community, fileRace.head.commitId, [{
+            authoredAt, operations: [{ kind: "replace", at, value: binary(2) }],
+            resolves: [{ commitId: fileRace.head.commitId, conflict: fileDecision.id, alternatives: fileDecision.alternatives.map(a => a.id) }],
+          }]));
+          expect((await inspect(resolvedFile.head.commitId)).decisions.map(d => d.id)).not.toContain(fileDecision.id);
+          await resumed.submitNodeUpdates(community, prepareNodeUpdates(community, resolvedFile.head.commitId,
+            [{ authoredAt, operations: [{ kind: "remove", at }] }]));
+          const deletion = await resumed.submitNodeUpdates(community, prepareNodeUpdates(community, resolvedFile.head.commitId,
+            [{ authoredAt, operations: [{ kind: "replace", at, value: binary(3) }] }]));
+          const absent = (await inspect(deletion.head.commitId)).decisions.find(d =>
+            (d as { kind?: string }).kind === "file")!;
+          expect(absent).toMatchObject({ alternatives: [
+            { value: { absent: true } }, { value: { file: binary(3).file }, placement: at },
+          ] });
+          expect(absent.alternatives[0]).not.toHaveProperty("placement");
         } finally {
           converted.server.stop(true);
           await converted.overstoryd[Symbol.asyncDispose]();

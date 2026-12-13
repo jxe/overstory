@@ -476,7 +476,8 @@ export async function serveHost(options: {
           "application/vnd.overstory.resolution+json", "text/event-stream",
         ].includes(accept ?? "");
         const write = request.method === "POST" && /^\/@@[^/~]+$/.test(path);
-        const list = request.method === "GET" && (path === "/.overstory/trees" || /^\/\.overstory\/trees\/[^/]+\/conflicts$/.test(path));
+        const list = request.method === "GET" && (path === "/.overstory/trees" ||
+          /^\/\.overstory\/trees\/[^/]+\/objects\/sha256:[a-f0-9]{64}$/.test(path) || /^\/\.overstory\/trees\/[^/]+\/conflicts$/.test(path));
         const page = request.method === "GET" && accept === "text/markdown" && !path.startsWith("/.");
         if (!session && !read && !write && !list && !page) return protocolError("unsupported-operation", "Unsupported converted tree operation", 405);
       }

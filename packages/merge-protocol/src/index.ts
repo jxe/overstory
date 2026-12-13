@@ -252,6 +252,7 @@ export function parseQuestion(raw: unknown): MergeQuestion {
 
 export type NodeChildScope = { path: string[]; child: { table: string; key: string; field: string | null } | null };
 export interface MergeAnswer {
+  nodeFiles?: { path: string[]; file: true }[];
   nodeChildren?: NodeChildScope[];
   nodeProperties?: { path: string[]; property: string }[];
   /** The projection to accept. */
@@ -269,10 +270,11 @@ export interface MergeAnswer {
 }
 const answerSchema = z
   .object({ root: hash, objects: z.array(hash), decisions: logDecisions,
+    nodeFiles: z.array(z.object({ path: z.array(name).min(1), file: z.literal(true) }).strict()).optional(),
     nodeChildren: z.array(z.object({ path: z.array(name), child: z.object({
       table: modelName, key: z.string().min(1), field: modelName.nullable(),
     }).strict().nullable() }).strict()).optional(),
-    nodeProperties: z.array(z.object({ path: z.array(name), property: token }).strict()).optional(), evidence: z.unknown(), provenance: hash.optional() })
+    nodeProperties: z.array(z.object({ path: z.array(name), property: z.union([token, z.literal("")]) }).strict()).optional(), evidence: z.unknown(), provenance: hash.optional() })
   .strict();
 
 // ---- Refusals and failures -------------------------------------------------

@@ -19,6 +19,7 @@ function scalar<T>(base: T, current: T, candidate: T): T {
  * ambiguous edits until the worker can retain their alternative origins. */
 export async function mergeNodeRoots(base: string, current: string, candidate: string,
   read: (hash: string) => Promise<Uint8Array>) {
+  const nodeFiles: { path: string[]; file: true }[] = [];
   const nodeChildren: NodeChildScope[] = [];
   const nodeProperties: { path: string[]; property: string }[] = [];
   const objects = new Map<string, Uint8Array>();
@@ -42,7 +43,10 @@ export async function mergeNodeRoots(base: string, current: string, candidate: s
       const value = competing ? current : scalar(prior, current, proposed);
       if (value !== undefined) properties.push([key, value]);
     }
-    const bytes = encodeNodeProperties({ type: "page", properties, body: scalar(before.body, left.body, right.body) });
+    const competing = !same(before.body, left.body) && !same(before.body, right.body) && !same(left.body, right.body);
+    if (competing) nodeProperties.push({ path, property: "" });
+    const body = competing ? left.body : scalar(before.body, left.body, right.body);
+    const bytes = encodeNodeProperties({ type: "page", properties, body });
     return bytes && put(bytes);
   }
   async function directory(hash?: string): Promise<NodeDirectory> {
@@ -62,6 +66,13 @@ export async function mergeNodeRoots(base: string, current: string, candidate: s
   async function merge(path: string[], b?: ProtocolEntry, l?: ProtocolEntry, r?: ProtocolEntry): Promise<ProtocolEntry | undefined> {
     if (same(b, r) || same(l, r)) return l;
     if (same(b, l)) return r;
+    if ((!b || "file" in b) && (!l || "file" in l) && (!r || "file" in r) &&
+        l?.file !== r?.file && l?.file !== b?.file && r?.file !== b?.file) {
+      nodeFiles.push({ path, file: true });
+      if (!l || !r) return l;
+      return { file: l.file, meta: { ...l.meta, created: b?.meta.created ?? Math.min(l.meta.created, r.meta.created),
+        modified: Math.max(l.meta.modified, r.meta.modified) } };
+    }
     if (!l || !r || "tree" in l || "tree" in r || (b && "tree" in b)) return conflict();
     const style = scalar(b?.meta.style, l.meta.style, r.meta.style);
     const meta = { created: b?.meta.created ?? Math.min(l.meta.created, r.meta.created),
@@ -89,5 +100,5 @@ export async function mergeNodeRoots(base: string, current: string, candidate: s
   const merged = await merge([], decodeNodeRoot(await read(base)), decodeNodeRoot(await read(current)), decodeNodeRoot(await read(candidate)));
   if (!merged || "tree" in merged || "file" in merged) return conflict();
   const root = put(encodeNodeRoot(merged));
-  return { root, objects, nodeProperties, nodeChildren };
+  return { root, objects, nodeProperties, nodeChildren, nodeFiles };
 }

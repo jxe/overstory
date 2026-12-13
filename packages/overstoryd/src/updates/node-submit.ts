@@ -87,6 +87,20 @@ export async function submitNodes(db: Database, store: AcceptedUpdateStore, vaul
     if (!previous) throw new Error("Missing head evidence");
     const prior = await readNodeEntry(vault, previous, tree);
     const open = new Map(prior.decisions.map(d => [d.id, d]));
+    const readAlternative = async (address: import("@ovst/protocol").NodeAddress) => {
+      const reviewed = store.get(address.commitId!);
+      const hash = reviewed?.tree === tree && store.entryOf(reviewed.id);
+      if (!hash) throw new Error("Missing alternative commit");
+      const past = await readNodeEntry(vault, hash, tree);
+      const decision = past.decisions.find(d => d.id === address.conflict);
+      const current = prior.decisions.find(d => d.id === address.conflict);
+      if (!decision || !current || canonicalCBORHash(decision) !== canonicalCBORHash(current)) {
+        throw new Error("Stale alternative");
+      }
+      const source = decision.alternatives.find(a => a.id === address.alternative);
+      if (!source || !("text" in source.value)) throw new Error("Missing text alternative");
+      return source.value.text;
+    };
     for (const resolution of update.resolves ?? []) {
       const decision = open.get(resolution.conflict);
       const reviewed = store.get(resolution.commitId);
@@ -103,7 +117,7 @@ export async function submitNodes(db: Database, store: AcceptedUpdateStore, vaul
     let candidate;
     let applyProfile: () => void;
     try {
-      candidate = await executeNodeUpdate({ root: basis, objects }, { ...update, resolves: [] }, childEditor(), bindings);
+      candidate = await executeNodeUpdate({ root: basis, objects }, { ...update, resolves: [] }, childEditor(), bindings, readAlternative);
       await validateChildren(candidate);
       applyProfile = await prepare(candidate);
     } catch {
@@ -122,7 +136,7 @@ export async function submitNodes(db: Database, store: AcceptedUpdateStore, vaul
         const graph = await walkNodeObjects(root, async hash =>
           merged.objects.get(hash) ?? authored.objects.get(hash) ?? vault.read(hash));
         candidate = { root, objects: graph };
-        for (const scope of [...merged.answer.nodeProperties ?? [], ...merged.answer.nodeChildren ?? []]) {
+        for (const scope of [...merged.answer.nodeProperties ?? [], ...merged.answer.nodeChildren ?? [], ...merged.answer.nodeFiles ?? []]) {
           const value = await decisionValue(authored.root, scope, async hash => authored.objects.get(hash)!);
           decisions.push(await nodeDecision(vault, prior, scope, update, value));
         }
@@ -138,7 +152,8 @@ export async function submitNodes(db: Database, store: AcceptedUpdateStore, vaul
     }
     for (const decision of decisions) {
       const path = decision.affected[0].path ?? [];
-      const scope = decision.property ? { path, property: decision.property } : { path, child: decision.child ?? null };
+      const scope = decision.kind === "file" ? { path, file: true as const }
+        : decision.kind === "text" ? { path, property: "" } : decision.property ? { path, property: decision.property } : { path, child: decision.child ?? null };
       const visible = await decisionValue(candidate.root, scope, async hash => candidate.objects.get(hash)!);
       if (canonicalCBORHash(visible) !== canonicalCBORHash(decision.alternatives[0]!.value)) return reject("Unreviewed decision");
     }

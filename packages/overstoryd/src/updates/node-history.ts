@@ -4,12 +4,12 @@ import type { ObjectStore } from "@ovst/object-store";
 import { canonicalCBORHash, logicalRowKey, type Hash, decodeCanonicalCBOR, decodeNodeDirectory, decodeNodeProperties, decodeNodeRoot,
   encodeCanonicalCBOR, hashObject, nodeAuthoredOperation, pageValueJSON, type SubmittedNodeUpdate } from "@ovst/protocol";
 
-type Scope = { path: string[]; property: string } | NodeChildScope;
-type Value = { absent: true } | { value: unknown };
+type Scope = { path: string[]; file: true } | { path: string[]; property: string } | NodeChildScope;
+type Value = { file: string } | { text: string } | { absent: true } | { value: unknown };
 type Source = { changeId: string; operation: number | null };
 export type NodeDecision = {
-  id: string; kind: "property" | "field" | "typed-node"; affected: [{ path?: string[] }]; property?: string; child?: NonNullable<NodeChildScope["child"]>; selected: string;
-  alternatives: { id: string; revision: string; value: Value; contributions: Source[] }[];
+  id: string; kind: "file" | "text" | "property" | "field" | "typed-node"; affected: [{ path?: string[]; range?: [number, number] }]; property?: string; child?: NonNullable<NodeChildScope["child"]>; selected: string;
+  alternatives: { id: string; revision: string; value: Value; placement?: { path: string[] }; contributions: Source[] }[];
   dependencies: string[];
 };
 type Entry = {
@@ -32,12 +32,15 @@ export async function readNodeEntry(vault: ObjectStore, hash: string, tree: stri
 
 export async function decisionValue(root: string, scope: Scope, read: (hash: string) => Promise<Uint8Array>): Promise<Value> {
   let node = decodeNodeRoot(await read(root));
-  for (const name of scope.path) {
+  for (const [i, name] of scope.path.entries()) {
     if (!node.children || node.schema) return { absent: true };
-    const entry = decodeNodeDirectory(await read(node.children))[name];
+    const entries = decodeNodeDirectory(await read(node.children));
+    const entry = Object.hasOwn(entries, name) ? entries[name] : undefined;
+    if ("file" in scope && i === scope.path.length - 1 && entry && "file" in entry) return { file: entry.file };
     if (!entry || "tree" in entry || "file" in entry) return { absent: true };
     node = entry;
   }
+  if ("file" in scope) return { absent: true };
   if ("child" in scope) {
     if (!node.schema) return { absent: true };
     const schema = compileLogicalSchema(await read(node.schema));
@@ -49,6 +52,10 @@ export async function decisionValue(root: string, scope: Scope, read: (hash: str
     if (!row || (field !== null && !Object.hasOwn(row.fields, field))) return { absent: true };
     return { value: field === null ? row : row.fields[field] };
   }
+  if (scope.property === "") {
+    const body = node.properties ? decodeNodeProperties(await read(node.properties), node.id).body : new Uint8Array();
+    return { text: new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(body) };
+  }
   if (!node.properties) return { absent: true };
   const pair = decodeNodeProperties(await read(node.properties), node.id).properties.find(([name]) => name === scope.property);
   return pair ? { value: pageValueJSON(pair[1]) } : { absent: true };
@@ -56,7 +63,13 @@ export async function decisionValue(root: string, scope: Scope, read: (hash: str
 
 function source(update: SubmittedNodeUpdate, scope: Scope): Source {
   const index = update.operations.findLastIndex(op => {
-    if (!("at" in op) || JSON.stringify(op.at.path ?? []) !== JSON.stringify(scope.path)) return false;
+    const matches = (path?: string[]) => JSON.stringify(path ?? []) === JSON.stringify(scope.path);
+    if ("file" in scope) return "at" in op ? matches(op.at.path) :
+      matches(op.to.path) || (op.kind === "move" && matches(op.from.path));
+    if (!("at" in op)) return "property" in scope && scope.property === "" &&
+      (matches(op.to.path) || (op.kind === "move" && matches(op.from.path)));
+    if (!matches(op.at.path)) return false;
+    if ("property" in scope && scope.property === "" && op.at.range) return true;
     if ("property" in scope) return !op.at.row && op.at.field === scope.property;
     const { row, field } = op.at;
     return !!row && (!scope.child || (scope.child.table === row.table && scope.child.key === row.key &&
@@ -80,11 +93,17 @@ export async function nodeDecision(vault: ObjectStore, current: Entry, scope: Sc
   const id = canonicalCBORHash([current.tree, scope, current.update.changeId, update.changeId]);
   function alternative(value: Value, from: SubmittedNodeUpdate, index: number) {
     const contributions = [source(from, scope)];
-    return { id: canonicalCBORHash([id, index]), revision: canonicalCBORHash([value, contributions]), value, contributions };
+    const placement = "file" in value ? { placement: { path: scope.path } } : {};
+    return { id: canonicalCBORHash([id, index]), revision: canonicalCBORHash([value, contributions, placement]),
+      value, contributions, ...placement };
   }
   const selected = alternative(visible, origin.update, 0);
-  const target = "property" in scope ? { kind: "property" as const, property: scope.property }
+  const affected: NodeDecision["affected"][0] = scope.path.length ? { path: scope.path } : {};
+  if ("text" in visible) affected.range = [0, new TextEncoder().encode(visible.text).length];
+  const target = "file" in scope ? { kind: "file" as const }
+    : "property" in scope && scope.property === "" ? { kind: "text" as const }
+    : "property" in scope ? { kind: "property" as const, property: scope.property }
     : scope.child ? { kind: "field" as const, child: scope.child } : { kind: "typed-node" as const };
-  return { id, ...target, affected: [scope.path.length ? { path: scope.path } : {}],
+  return { id, ...target, affected: [affected],
     selected: selected.id, alternatives: [selected, alternative(proposed, update, 1)], dependencies: [] };
 }

@@ -60,7 +60,14 @@ changing the root, and exact retry. Typed merges combine independent rows and
 fields. Competing field values retain a field decision. A unique constraint
 violation in an authored tree rejects that update, while a violation introduced
 by merging two valid trees retains a typed-node decision. The fixture repairs
-it with a guarded rename. Text and entry conflicts still need retained decisions. Production clients still use schema 34.
+it with a guarded rename. Competing edits of a Markdown body retain both
+whole texts. A client can copy a retained text alternative or use it as
+lineage in a reviewed replacement. The integration test resolves that
+choice while a row decision stays open. Concurrent file changes keep
+both hashes and placements, including the case where one side deletes
+the file. The retained object route serves the hidden bytes. Finer
+text merging, editing hidden material and subtree conflicts remain. Production clients still
+use schema 34.
 
 TypeScript and Swift compute the same change IDs for activation, chained edits
 and equivalent object transfers. The converter executes root creation for each

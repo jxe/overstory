@@ -24,7 +24,8 @@ export type EditRow = (entry: ProtocolNode, op: Extract<import("./node-update.ts
 
 /** Evaluate one decoded change in isolation. Only the graph reachable after
  * each operation can supply the next one. The input graph is never mutated. */
-export async function executeNodeUpdate(basis: NodeState | null, update: NodeUpdate, editRow?: EditRow, results = new NodeBindings()) {
+export async function executeNodeUpdate(basis: NodeState | null, update: NodeUpdate, editRow?: EditRow,
+  results = new NodeBindings(), alternativeText?: (address: NodeAddress) => Promise<string>) {
   if (update.resolves?.length) throw new Error("Resolution requires retained decisions");
   const time = Date.parse(update.authoredAt);
   let objects = new Map<string, Uint8Array>();
@@ -93,7 +94,15 @@ export async function executeNodeUpdate(basis: NodeState | null, update: NodeUpd
     const { path } = location;
     const entry = get(path);
     const bytes = entry && "file" in entry ? read(entry.file) : page(node(entry)).body;
-    const [start, end] = location.range ?? [0, bytes.length];
+    return sliceText(path, bytes, location.range);
+  }
+  async function sourceText(address: NodeAddress) {
+    if (!address.commitId) return select(locate(address));
+    if (!alternativeText || address.path || address.row || "field" in address) throw new Error("Expected text alternative");
+    return sliceText([], encoder.encode(await alternativeText(address)), address.range);
+  }
+  function sliceText(path: string[], bytes: Uint8Array, range?: [number, number]) {
+    const [start, end] = range ?? [0, bytes.length];
     if (end > bytes.length) throw new Error("Outside text");
     utf8.decode(bytes);
     for (const i of [start, end]) if ((bytes[i]! & 192) === 128) throw new Error("Split UTF-8 scalar");
@@ -113,10 +122,12 @@ export async function executeNodeUpdate(basis: NodeState | null, update: NodeUpd
   }
   for (const [index, op] of update.operations.entries()) {
     if ("from" in op) {
-      const source = locate(op.from), destination = locate(op.to);
-      const from = source.path, to = destination.path;
+      const destination = locate(op.to);
+      const to = destination.path;
       if (op.to.edge) {
-        const text = select(source), target = select(destination);
+        if (op.kind === "move" && op.from.commitId) throw new Error("Cannot cut a retained alternative");
+        const text = await sourceText(op.from), target = select(destination);
+        const from = text.path;
         let offset = op.to.edge === "before" ? target.start : target.end;
         if (op.kind === "move") {
           if (under(from, to) && from.length === to.length) {
@@ -128,6 +139,8 @@ export async function executeNodeUpdate(basis: NodeState | null, update: NodeUpd
         }
         results.set(index, splice(to, offset, offset, text.selected, op.kind !== "move"));
       } else {
+        const source = locate(op.from);
+        const from = source.path;
         const entry = get(from);
         if (!entry || "tree" in entry || !from.length || source.range || destination.range ||
           get(to) || under(to, from)) throw new Error("Invalid entry transfer");
@@ -155,7 +168,7 @@ export async function executeNodeUpdate(basis: NodeState | null, update: NodeUpd
         const bytes = encoder.encode(op.value);
         for (const part of op.lineage ?? []) {
           const [a, b] = part.range;
-          const source = select(locate(part.from));
+          const source = await sourceText(part.from);
           if (b > bytes.length || !Buffer.from(bytes.subarray(a, b)).equals(source.selected)) throw new Error("Invalid lineage");
         }
         results.set(index, splice(path, target.start, target.end, bytes));
