@@ -1,0 +1,103 @@
+import { collectionRowProperties, compileLogicalSchema, loadChildState, nameCollectionRows, plainTables } from "@ovst/collection-schema";
+import { canonicalPageFile, decodeNodeRoot, decodeNodeDirectory, decodeNodeProperties, decodeStableKey,
+  encodeStableKey, hashObject, type Hash, type NodeDirectory, type ProtocolNode } from "@ovst/protocol";
+import { protocolCollectionRowMarkdown } from "./projection.ts";
+
+type Link = { name: string; href: string };
+type List = (title: string, children: Link[]) => string;
+
+/** The graph and Link come from one retained read. Never look up a mutable
+ * head again to build a child link, resolve a selector or read a row. */
+export async function nodeMarkdown(tree: string, root: string, load: (hash: string) => Promise<Uint8Array>,
+  rawPath: string, list: List): Promise<Response | null> {
+  const prefix = "/@@" + tree + "~" + root.slice(7);
+  async function bytes(hash: string) {
+    const value = await load(hash);
+    if (hashObject(value) !== hash) throw new Error("Invalid page object");
+    return value;
+  }
+  const top = decodeNodeRoot(await bytes(root));
+  const entries = async (node: ProtocolNode): Promise<NodeDirectory> =>
+    node.children && !node.schema ? decodeNodeDirectory(await bytes(node.children)) : Object.create(null);
+  const path: string[] = [];
+  const url = () => prefix + path.map(name => "/" + encodeURIComponent(name)).join("");
+  const response = (body: string | Uint8Array) => new Response(typeof body === "string" ? body : new Uint8Array(body), {
+    headers: { "content-type": "text/markdown; charset=utf-8", "cache-control": "private, no-cache",
+      vary: "Accept, Authorization, Overstory-Access-Link", link: '<' + url() + '>; rel="urn:overstory:pinned"' },
+  });
+  const listing = (links: Link[]) => response(list(path.at(-1) ?? tree,
+    links.sort((a, b) => Buffer.compare(Buffer.from(a.name), Buffer.from(b.name)))));
+  const parts = rawPath === "/" ? [] : rawPath.slice(1).split("/");
+  let node = top;
+  if (parts[0]?.startsWith("@") && !parts[0].startsWith("@(")) {
+    const token = parts.shift()!.slice(1);
+    if (!token || token.includes(",") || !decodeStableKey("id:" + token)) return null;
+    const id = decodeURIComponent(token);
+    const matches: { node: ProtocolNode; path: string[] }[] = [];
+    async function find(current: ProtocolNode, names: string[]): Promise<void> {
+      if (matches.length > 1) return;
+      if (current.id === id) matches.push({ node: current, path: names });
+      for (const [name, child] of Object.entries(await entries(current))) {
+        if (!("file" in child || "tree" in child)) await find(child, [...names, name]);
+      }
+    }
+    await find(top, []);
+    if (matches.length !== 1) return null;
+    node = matches[0]!.node;
+    path.push(...matches[0]!.path);
+  }
+  while (!node.schema && parts.length) {
+    const raw = parts.shift()!;
+    if (raw.startsWith("@(")) return null;
+    const name = literal(raw);
+    if (!name) return null;
+    const directory = await entries(node);
+    if (!Object.hasOwn(directory, name)) return null;
+    const child = directory[name];
+    if (!child || "file" in child || "tree" in child) return null;
+    node = child;
+    path.push(name);
+  }
+  if (!parts.length && (node.properties || node.id)) {
+    const page = node.properties ? decodeNodeProperties(await bytes(node.properties), node.id)
+      : { type: "page" as const, id: node.id!, properties: [], body: new Uint8Array() };
+    return response(canonicalPageFile(page));
+  }
+  if (!node.schema) {
+    return listing(Object.entries(await entries(node)).map(([name, child]) => ({
+      name, href: "tree" in child ? "/@@" + child.tree :
+        "id" in child && child.id ? prefix + "/@" + encodeStableKey(JSON.stringify([["id", child.id]])).slice(3)
+        : url() + "/" + encodeURIComponent(name),
+    })));
+  }
+  const schema = compileLogicalSchema(await bytes(node.schema));
+  const state = await loadChildState(schema, node.children as Hash | undefined, bytes);
+  const { main, rows } = nameCollectionRows([], schema, plainTables(schema, state));
+  const first = parts[0] && literal(parts[0]);
+  const table = first && first !== main && !parts[0]!.startsWith("@(") && rows.has(first) ? first : main;
+  if (table && table !== main) { path.push(table); parts.shift(); }
+  const children = table ? rows.get(table) ?? [] : [];
+  if (!parts.length) {
+    const links = children.map(row => ({ name: row.name, href: url() + "/@(" + encodeStableKey(row.stableKey) + ")" }));
+    if (table === main) for (const name of rows.keys()) {
+      if (name !== main) links.push({ name, href: url() + "/" + encodeURIComponent(name) });
+    }
+    return listing(links);
+  }
+  if (parts.length !== 1) return null;
+  const raw = parts[0]!;
+  const name = literal(raw);
+  const key = raw.startsWith("@(") && raw.endsWith(")") ? decodeStableKey(raw.slice(2, -1)) : null;
+  const found = raw.startsWith("@(") ? children.find(row => row.stableKey === key) : children.find(row => row.name === name);
+  if (!found) return null;
+  path.push(found.name);
+  return response(protocolCollectionRowMarkdown({ model: found.model, path: found.name, stableKey: found.stableKey,
+    properties: collectionRowProperties(found.row) }));
+}
+
+function literal(raw: string) {
+  try {
+    const name = decodeURIComponent(raw);
+    return name === "." || name === ".." || /[\/\\\0]/.test(name) ? null : name;
+  } catch { return null; }
+}

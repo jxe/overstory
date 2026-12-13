@@ -822,6 +822,10 @@ export class HostDaemon implements AsyncDisposable {
     return { tree, update: state, root: update.root, conflicted: update.conflicted, decisions: page.selected, next: page.next };
   }
 
+  hasRetainedRoot(tree: string, root: string): boolean {
+    return this.acceptedStore.hasRoot(tree, root);
+  }
+
   /** Complete graph for one retained accepted root, without exposing history metadata. */
   async snapshotForRoot(treeID: string, root: ObjectHash): Promise<TreeSnapshot | null> {
     if (!this.acceptedStore.hasRoot(treeID, root)) return null;

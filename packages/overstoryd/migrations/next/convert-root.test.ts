@@ -59,3 +59,22 @@ test("a shadowed body, duplicate representation or corrupt source stops conversi
   objects.set(photo.file, new Uint8Array());
   expect(() => convertRoot(old, objects, 42)).toThrow("corrupt");
 });
+
+test("Markdown ID lookup checks uniqueness without loading unrelated files", async () => {
+  const { nodeMarkdown } = await import("../../src/node-markdown.ts");
+  const { directory, objects, sibling, photo } = fixture();
+  const render = async (source: string, path: string) => {
+    const graph = convertRoot(source, objects, 4);
+    return nodeMarkdown("tr_sample", graph.root, async hash => {
+      if (hash === photo.file) throw new Error("Read unrelated photo");
+      return graph.objects.get(hash)!;
+    }, path, () => "list");
+  };
+  const source = directory(sibling, photo);
+  const page = await render(source, "/@p1");
+  expect(page?.headers.get("link")).toMatch(/^<\/@@tr_sample~[a-f0-9]{64}\/a>; rel="urn:overstory:pinned"$/);
+  expect(await page?.text()).toEndWith("Café\r\n");
+  expect(await render(source, "/constructor")).toBeNull();
+  expect(await render(source, "/@%701")).toBeNull();
+  expect(await render(directory(sibling, { ...sibling, name: "b.md" }, photo), "/@p1")).toBeNull();
+});

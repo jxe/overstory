@@ -14,6 +14,12 @@ in Joe's Mac and iPhone builds), **deployed** (running on the public host),
 
 ## Filesystem 030 branch — 2026-12-13
 
+The converted loopback listener serves Markdown from mounted paths and
+live and pinned TreeID paths. It derives the pinned Link and body from
+the same graph, including for page IDs and parent-scoped row keys.
+Path reads load only the selected branch. An ID search scans directory
+objects to detect duplicates without reading unrelated file bodies.
+
 The TypeScript and Swift Markdown writers put a page ID in `#@id` or
 in `?@id` when the fragment names a heading. Link healing preserves
 either spelling and the raw application query. Both URL parsers read

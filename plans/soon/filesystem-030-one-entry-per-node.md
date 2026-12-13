@@ -34,9 +34,7 @@ flag day, so nothing converts old roots.
    tree-rooted paths preserve a pinned authority, `/@id` selects a page, and `/%40name` opens
    a literal root child. Cover live HTTPS mount selectors (`/@id`) and origin-level TreeID selectors
    (`/@@T~R/@id`), ordinary `/~alice` mounts, nested literal punctuation and parent-scoped keys.
-   Emit the pinned TreeID link on Markdown page responses. Check live and pinned reads,
-   root pages, encoded child names and served domains. Advance the head during a live
-   read and verify the link identifies the root that supplied the returned page.
+   Exercise served domains, private nested mounts and overlapping reads and writes.
    Distinguish account-specific invitation handling. Keep reading existing
    `#overstory-key=`, `;overstory-key=` and `;overstory-rev=` links, including relative pinned links.
    Extend shared vectors for ambiguous or wrongly scoped keys, nested mounts, duplicate markers,

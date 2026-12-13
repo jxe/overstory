@@ -34,6 +34,7 @@ import {
   nodeBodyName,
 } from "@ovst/protocol";
 import { escapeHTML, publicTreePath, renderNoticePage, renderPublicDataPage, renderPublicMarkdownPage, renderReservedPage, RESERVED_PAGE_SCRIPT, PAGE_ASSETS, type PublicPageChild, type StoryDownloads, type ViewTree } from "./public-page.ts";
+import { nodeMarkdown } from "./node-markdown.ts";
 import { ProtocolProjection, protocolCollectionRowMarkdown, protocolCollectionRowTitle, type ProtocolCollectionRow } from "./projection.ts";
 import { buildDirectory } from "./directory.ts";
 import { DOMAIN_CHECK_PATH, domainOrigin, type CustomDomains } from "./custom-domains.ts";
@@ -56,7 +57,7 @@ function collectionRowChildren(prefix: string, rows: readonly ProtocolCollection
  * The Markdown a folder with no index page, or a collection table, answers
  * (tree operations §1.3): its name as a title, then a link to each child.
  */
-function childListMarkdown(title: string, children: readonly PublicPageChild[]): string {
+function childListMarkdown(title: string, children: readonly Pick<PublicPageChild, "name" | "href">[]): string {
   const text = (value: string) => value.replace(/[\\`*_[\]<>#]/g, "\\$&");
   const lines = children.map((child) => `- [${text(child.name)}](<${child.href}>)`);
   return `# ${text(title)}\n${lines.length ? `\n${lines.join("\n")}\n` : ""}`;
@@ -476,7 +477,8 @@ export async function serveHost(options: {
         ].includes(accept ?? "");
         const write = request.method === "POST" && /^\/@@[^/~]+$/.test(path);
         const list = request.method === "GET" && (path === "/.overstory/trees" || /^\/\.overstory\/trees\/[^/]+\/conflicts$/.test(path));
-        if (!session && !read && !write && !list) return protocolError("unsupported-operation", "Unsupported converted tree operation", 405);
+        const page = request.method === "GET" && accept === "text/markdown" && !path.startsWith("/.");
+        if (!session && !read && !write && !list && !page) return protocolError("unsupported-operation", "Unsupported converted tree operation", 405);
       }
       const token = bearer(request);
       const execution = token?.startsWith("execution_") ? overstoryd.execution.resolve(token) : undefined;
@@ -557,6 +559,35 @@ export async function serveHost(options: {
       const notFound = (message = "Not found") => protocolError("not-found", message, 404);
       const methodNotAllowed = () => protocolError("invalid-request", "Method not allowed", 405);
       try {
+        if (overstoryd.nodeRoots && accept === "text/markdown" && request.method === "GET") {
+          let tree: HostTree;
+          let path = treeURL?.[3] ?? "/";
+          if (treeURL) tree = readableTree(treeURL[1]!).tree;
+          else {
+            if (url.pathname.startsWith("/@@") || url.pathname.includes("//")) return notFound();
+            // Select the longest mount before checking access. Keep raw
+            // segments for the selector parser, including literal %40.
+            let mounted;
+            try {
+              const names = url.pathname.split("/").map(part => decodeURIComponent(part));
+              if (names.some(name => /[\\/\0]/.test(name))) return notFound();
+              // resolve() decodes URI escapes, leaving reserved bytes alone.
+              mounted = overstoryd.resolve(names.join("/").replaceAll("%", "%25"));
+            } catch { return notFound(); }
+            if (!mounted || !levelOf(mounted.tree)) return notFound();
+            tree = mounted.tree;
+            const depth = tree.canonicalPath!.split("/").filter(Boolean).length;
+            path = "/" + url.pathname.split("/").slice(depth + 1).join("/");
+          }
+          if (tree.kind !== "ordinary") return notFound();
+          const root = treeURL?.[2] ? "sha256:" + treeURL[2] : tree.ref;
+          if (!overstoryd.hasRetainedRoot(tree.id, root)) return notFound();
+          return await nodeMarkdown(tree.id, root, async hash => {
+            const bytes = await overstoryd.retainedObject(hash);
+            if (!bytes) throw new Error("Missing object in retained page");
+            return bytes;
+          }, path, childListMarkdown) ?? notFound();
+        }
         const viewsRoute = liveRoot ?? /^\/\.overstory\/trees\/([^/]+)\/views$/.exec(url.pathname);
         if (request.method === "QUERY" && viewsRoute) {
           if (!viewsRuntime) return protocolError("unsupported-operation", "No view runtime is active", 422);

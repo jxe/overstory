@@ -4,7 +4,7 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { serveHost } from "@ovst/overstoryd";
-import { decodeNodeProperties, resolveNodeSupply, prepareNodeUpdates, decodeNodeRoot, decodeNodeDirectory, decodeProtocolDirectory, encodeProtocolDirectory, hashObject } from "@ovst/protocol";
+import { encodeProtocolPage, decodeNodeProperties, resolveNodeSupply, prepareNodeUpdates, decodeNodeRoot, decodeNodeDirectory, decodeProtocolDirectory, encodeProtocolDirectory, hashObject } from "@ovst/protocol";
 import { deviceClient, deviceSession, testAccount } from "../../../../tests/helpers/devices.ts";
 import { collectionDirectory, idRow } from "../../../../tests/support/collection-trees.ts";
 import { runBatch } from "../tools/batch.ts";
@@ -27,7 +27,13 @@ test("reset a stopped host copy including a typed collection, preserving the sou
       const { objects } = await client.snapshot(tree, head.root);
       const top = decodeProtocolDirectory(objects.get(head.root)!);
       const games = collectionDirectory("main table Game:\n  name: unique Text\n", { Game: [idRow("g", { name: "Go" })] }, objects);
-      const entries = [...top.entries, { name: "games", directory: games }].sort((a,b) => Buffer.compare(Buffer.from(a.name), Buffer.from(b.name)));
+      const pages = [["roadmap.md", "x7", "Roadmap"], ["@x7.md", "literal", "Literal"]].map(parts => {
+        const bytes = encodeProtocolPage({ type: "page", id: parts[1]!, properties: [], body: new TextEncoder().encode(parts[2]!) });
+        const page = hashObject(bytes);
+        objects.set(page, bytes);
+        return { name: parts[0]!, page, created: 1, modified: 1 };
+      });
+      const entries = [...top.entries, ...pages, { name: "games", directory: games }].sort((a,b) => Buffer.compare(Buffer.from(a.name), Buffer.from(b.name)));
       const bytes = encodeProtocolDirectory({ ...top, entries });
       const root = hashObject(bytes);
       objects.set(root, bytes);
@@ -86,6 +92,27 @@ test("reset a stopped host copy including a typed collection, preserving the sou
             expect(output).toContain("1 test");
           }
           let token = await deviceSession(converted.url, "migration-test");
+          const markdown = (suffix: string) => fetch(converted.url + "/@@" + community + suffix, {
+            headers: { accept: "text/markdown", authorization: "Bearer " + token },
+          });
+          const mounted = await fetch(converted.url + "/games/@(id:g)", {
+            headers: { accept: "text/markdown", authorization: "Bearer " + token },
+          });
+          expect(await mounted.text()).toContain("Go");
+          const pinned = "~" + (await client.descriptor(community)).tree.root.slice(7);
+          const page = await markdown("/games/@(id:g)");
+          expect(page.status).toBe(200);
+          expect(mounted.headers.get("link")).toBe(page.headers.get("link"));
+          expect(await (await markdown("/@x7")).text()).toContain("Roadmap");
+          expect(await (await markdown("/%40x7")).text()).toContain("Literal");
+          expect((await markdown("/@missing")).status).toBe(404);
+          expect(page.headers.get("link")).toBe('</@@' + community + pinned + '/games/g>; rel="urn:overstory:pinned"');
+          expect(await page.text()).toContain("Go");
+          expect(await (await markdown("/games")).text()).toContain("/games/@(id:g)");
+          expect((await markdown("/games/@(id:missing)")).status).toBe(404);
+          expect((await markdown("/games/%40(id:g)")).status).toBe(404);
+          expect((await markdown("~" + "a".repeat(64))).status).toBe(404);
+          const originalPage = await (await markdown("")).text();
           const post = (request: unknown, authenticated = true) => fetch(converted.url + "/@@" + community + "?objects=none", {
             method: "POST", headers: { "content-type": "application/json", ...(authenticated ? { authorization: "Bearer " + token } : {}) },
             body: JSON.stringify(request),
@@ -100,6 +127,8 @@ test("reset a stopped host copy including a typed collection, preserving the sou
             { authoredAt, operations: [{ kind: "replace", at: { field: "test" }, value: "final" }] },
           ]);
           const submitted = await client.submitNodeUpdates(community, request);
+          expect(await (await markdown(pinned)).text()).toBe(originalPage);
+          expect(await (await markdown("")).text()).toContain("final");
           let graph = basis.objects;
           for (const result of submitted.results) {
             graph = await resolveNodeSupply({ node: result.commit.root, supply: result.supply }, graph);
