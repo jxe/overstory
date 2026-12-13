@@ -39,7 +39,8 @@ pinned tree URLs so healing cannot silently switch them to live links.
 
 Two offline rehearsals on the same restored November 16 backup produced
 the same inventory digest. All 28 converted trees reopened with one
-commit each. The converter checked the retained model fingerprints for
+commit each. Both JSONL and SQLite staging passes reproduced every
+root and all stored mount bindings. The converter checked the retained model fingerprints for
 three distinct older Beetle schemas and compared the profiles read from
 the new roots against the stored facts. This exercises the historical
 archive only. See the [offline check](packages/overstoryd/migrations/next/README.md#offline-check).
