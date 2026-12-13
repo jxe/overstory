@@ -1,0 +1,140 @@
+import { expect, test } from "bun:test";
+import { mkdtemp, rm } from "node:fs/promises";
+import { join } from "node:path";
+import { tmpdir } from "node:os";
+import { serveHost } from "@ovst/overstoryd";
+import { encodeProtocolPage, prepareNodeUpdates, decodeProtocolDirectory, encodeProtocolDirectory, hashObject } from "@ovst/protocol";
+import { deviceClient, deviceSession, testAccount } from "../../../../tests/helpers/devices.ts";
+import { collectionDirectory, idRow } from "../../../../tests/support/collection-trees.ts";
+import { rehearseHost } from "./run.ts";
+
+async function* events(response: Response): AsyncGenerator<{ event: string; data: any }> {
+  const reader = response.body!.getReader();
+  const decoder = new TextDecoder();
+  let buffer = "";
+  try {
+    while (true) {
+      const { value, done } = await reader.read();
+      if (done) return;
+      buffer += decoder.decode(value, { stream: true });
+      for (let end = buffer.indexOf("\n\n"); end >= 0; end = buffer.indexOf("\n\n")) {
+        const frame = buffer.slice(0, end);
+        buffer = buffer.slice(end + 2);
+        const event = /^event: (.*)$/m.exec(frame)?.[1];
+        const data = /^data: (.*)$/m.exec(frame)?.[1];
+        if (event && data) yield { event, data: JSON.parse(data) };
+      }
+    }
+  } finally { await reader.cancel().catch(() => {}); }
+}
+
+async function nextResult(stream: AsyncGenerator<{ event: string; data: any }>): Promise<any> {
+  const timeout = Bun.sleep(10_000).then(() => { throw new Error("Timed out waiting for a view result"); });
+  while (true) {
+    const next = await Promise.race([stream.next(), timeout]);
+    if (next.done) throw new Error("The view stream closed");
+    if (next.value.event === "result") return next.value.data;
+  }
+}
+
+test("converted schema subscriptions follow accepted child changes", async () => {
+  const fixture = await mkdtemp(join(tmpdir(), "arbor-034-"));
+  try {
+    let community = "";
+    const host = await serveHost({ dataRoot: fixture, hostname: "127.0.0.1", port: 0,
+      publicOrigin: "http://127.0.0.1:0", accounts: [testAccount("owner", "migration-test", { communityWriter: true })] });
+    try {
+      const client = await deviceClient(host.url, "migration-test");
+      const tree = (await client.account()).account.community.id;
+      community = tree;
+      const head = (await client.descriptor(tree)).tree;
+      const { objects } = await client.snapshot(tree, head.root);
+      const top = decodeProtocolDirectory(objects.get(head.root)!);
+      const games = collectionDirectory("main table Game:\n  name: unique Text\n\nview Games() {\n  games: { name } for={g in Game} orderBy={g.name}\n}\n", { Game: [idRow("g", { name: "Go" })] }, objects);
+      const feed = new TextEncoder().encode("import games/schema.beetle\n\nview List(wanted: Text) {\n  names: { name } for={g in Game} where={g.name == wanted}\n}\n");
+      const today = encodeProtocolPage({ type: "page", id: "today", properties: [],
+        body: new TextEncoder().encode("# Today\n\n```view\n<Text>Today: {count(page.children)}</Text>\n```\n") });
+      objects.set(hashObject(feed), feed);
+      objects.set(hashObject(today), today);
+      const entries = [...top.entries,
+        { name: "Feeds.beetle", file: hashObject(feed), created: 1, modified: 1 },
+        { name: "Today.md", page: hashObject(today), created: 1, modified: 1 }, { name: "games", directory: games }].sort((a,b) => Buffer.compare(Buffer.from(a.name), Buffer.from(b.name)));
+      const bytes = encodeProtocolDirectory({ ...top, entries });
+      const root = hashObject(bytes);
+      objects.set(root, bytes);
+      await client.submitUpdate(tree, head.update, { root, objects });
+    } finally {
+      host.server.stop(true);
+      await host.overstoryd[Symbol.asyncDispose]();
+    }
+    await rehearseHost(fixture, async dataRoot => {
+      const converted = await serveHost({ dataRoot, hostname: "127.0.0.1", port: 0,
+        publicOrigin: "http://127.0.0.1:0", nodeRoots: true });
+      const controller = new AbortController();
+      try {
+        const client = await deviceClient(converted.url, "migration-test");
+        const head = (await client.descriptor(community)).tree;
+        const path = "/games/schema.beetle";
+        const { version } = await converted.beetle!.check(head.root, path);
+        const handle = { tree: community, path, version, name: "Games" };
+        const token = await deviceSession(converted.url, "migration-test");
+        const mount = async (path: string, name: string) => ({
+          tree: community, path, name, version: (await converted.beetle!.check(head.root, path)).version,
+        });
+        const feed = await mount("/Feeds.beetle", "List");
+        const today = await mount("/Today", "#1");
+        const get = (path: string) => fetch(converted.url + path, { headers: { authorization: "Bearer " + token } });
+        const base = "/@@" + community;
+        expect(await (await get("/games/schema.beetle")).text()).toContain("view Games");
+        expect((await get("/games/schema.beetle?view=Games")).status).toBe(404);
+        expect(await (await get("/games?view=Games")).json()).toEqual({ games: [{ name: "Go" }] });
+        expect(await (await get(base + "/Feeds.beetle?view=List&wanted=Go")).json()).toEqual({ names: [{ name: "Go" }] });
+        const subscribe = (views: unknown[]) => fetch(converted.url + "/@@" + community, {
+          method: "QUERY", headers: { authorization: "Bearer " + token, "content-type": "application/json" },
+          body: JSON.stringify({ views }), signal: controller.signal,
+        });
+        const stale = await subscribe([{ id: "obsolete", handle: { ...handle, version: "sha256:" + "0".repeat(64) } }]);
+        expect(stale.status).toBe(404);
+        const response = await subscribe([{ id: "games", handle }, { id: "feed", handle: feed, input: { wanted: "Go" } },
+          { id: "second", handle: feed, input: { wanted: "Chess" } }, { id: "page", handle: today }]);
+        if (!response.ok) throw new Error(await response.text());
+        const stream = events(response);
+        const hashes = new Map<string, string>();
+        const results = async (count: number) => {
+          const values = new Map();
+          for (let i = 0; i < count; i++) {
+            const result = await nextResult(stream);
+            expect(result.error).toBeUndefined();
+            hashes.set(result.id, result.outputHash);
+            values.set(result.id, result.value);
+          }
+          return values;
+        };
+        const initial = await results(4);
+        expect(initial.get("second")).toEqual({ names: [] });
+        expect(JSON.stringify(initial.get("page"))).toContain("Today");
+        for (const id of ["games", "feed"]) expect(JSON.stringify(initial.get(id))).toContain('"Go"');
+        const at = { path: ["games"], row: { table: "Game", key: JSON.stringify([["id", "g"]]) }, field: "name" };
+        await client.submitNodeUpdates(community, prepareNodeUpdates(community, head.update, [{
+          authoredAt: new Date().toISOString(), operations: [{ kind: "replace", at, value: "Chess" }],
+        }]));
+        const changed = await results(3);
+        expect(changed.get("feed")).toEqual({ names: [] });
+        for (const id of ["games", "second"]) expect(JSON.stringify(changed.get(id))).toContain('"Chess"');
+        expect(await (await get(base + "/games?view=Games")).json()).toEqual({ games: [{ name: "Chess" }] });
+        expect(await (await get(base + "~" + head.root.slice(7) + "/games?view=Games")).json()).toEqual({ games: [{ name: "Go" }] });
+        await stream.return(undefined);
+        const knownOutputHash = hashes.get("games");
+        expect(knownOutputHash).toBeDefined();
+        const resumed = events(await subscribe([{ id: "games", handle, knownOutputHash }]));
+        const first = await resumed.next();
+        expect(first.value).toMatchObject({ event: "ready", data: { views: [{ id: "games", outputHash: knownOutputHash }] } });
+        await resumed.return(undefined);
+      } finally {
+        controller.abort();
+        converted.server.stop(true);
+        await converted.overstoryd[Symbol.asyncDispose]();
+      }
+    });
+  } finally { await rm(fixture, { recursive: true, force: true }); }
+}, 30000);

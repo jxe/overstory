@@ -14,6 +14,13 @@ in Joe's Mac and iPhone builds), **deployed** (running on the public host),
 
 ## Filesystem 030 branch — 2026-12-13
 
+On the isolated schema-35 host, Beetle evaluates converted child logs at
+the requested root. A mixed subscription reads schema, standalone and
+embedded views and follows accepted row edits. Repeated mounts keep separate
+inputs and reconnects suppress results matching the supplied output hash. Named data views work at
+the collection and standalone file URLs, including retained roots.
+The schema file URL serves source.
+
 The rehearsal host records operation results and the edits that shift,
 move or invalidate them. A restarted publisher can replay a completed
 prefix and address text from an earlier change, including after a rename

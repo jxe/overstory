@@ -468,17 +468,19 @@ export async function serveHost(options: {
     clientAddress(request.headers.get("x-forwarded-for"), server.requestIP(request)?.address, trustedProxyHops);
   async function answer(request: Request, server: HostServer): Promise<Response> {
       if (options.nodeRoots) {
-        const path = new URL(request.url).pathname;
+        const target = new URL(request.url);
+        const path = target.pathname;
         const session = request.method === "POST" && ["/.overstory/challenges", "/.overstory/device-sessions"].includes(path);
         const accept = request.headers.get("accept")?.split(";")[0]?.trim().toLowerCase();
         const read = request.method === "GET" && path.startsWith("/@@") && [
           "application/vnd.overstory.snapshot+cbor", "application/vnd.overstory.path+cbor",
           "application/vnd.overstory.resolution+json", "text/event-stream",
         ].includes(accept ?? "");
-        const write = request.method === "POST" && /^\/@@[^/~]+$/.test(path);
+        const write = (request.method === "POST" || request.method === "QUERY") && /^\/@@[^/~]+$/.test(path);
         const list = request.method === "GET" && (path === "/.overstory/trees" ||
           /^\/\.overstory\/trees\/[^/]+\/objects\/sha256:[a-f0-9]{64}$/.test(path) || /^\/\.overstory\/trees\/[^/]+\/conflicts$/.test(path));
-        const page = request.method === "GET" && accept === "text/markdown" && !path.startsWith("/.");
+        const page = request.method === "GET" && !path.startsWith("/.") &&
+          (accept === "text/markdown" || target.searchParams.has("view") || path.endsWith("/schema.beetle"));
         if (!session && !read && !write && !list && !page) return protocolError("unsupported-operation", "Unsupported converted tree operation", 405);
       }
       const token = bearer(request);
@@ -560,7 +562,8 @@ export async function serveHost(options: {
       const notFound = (message = "Not found") => protocolError("not-found", message, 404);
       const methodNotAllowed = () => protocolError("invalid-request", "Method not allowed", 405);
       try {
-        if (overstoryd.nodeRoots && accept === "text/markdown" && request.method === "GET") {
+        if (overstoryd.nodeRoots && request.method === "GET" && !url.pathname.startsWith("/.") &&
+            (accept === "text/markdown" || url.searchParams.has("view") || url.pathname.endsWith("/schema.beetle"))) {
           let tree: HostTree;
           let path = treeURL?.[3] ?? "/";
           if (treeURL) tree = readableTree(treeURL[1]!).tree;
@@ -583,6 +586,35 @@ export async function serveHost(options: {
           if (tree.kind !== "ordinary") return notFound();
           const root = treeURL?.[2] ? "sha256:" + treeURL[2] : tree.ref;
           if (!overstoryd.hasRetainedRoot(tree.id, root)) return notFound();
+          if (accept !== "text/markdown") {
+            let parts: string[];
+            try { parts = path === "/" ? [] : path.slice(1).split("/").map(decodeURIComponent); }
+            catch { return notFound(); }
+            if (parts.some(name => !name || /[\\/\0]/.test(name))) return notFound();
+            const logical = "/" + parts.join("/");
+            if (parts.at(-1) === "schema.beetle") {
+              if (url.searchParams.has("view")) return notFound();
+              const source = await beetle.nodeSource(root as ObjectHash, logical);
+              return source === undefined ? notFound() : new Response(source, { headers: {
+                "content-type": "text/plain; charset=utf-8", "cache-control": "no-store", "x-content-type-options": "nosniff",
+              } });
+            }
+            try {
+              const drawn = await beetle.draw(tree.id, root as ObjectHash, logical, url.searchParams,
+                { caller: { account, ...(link ? { linkDigest: link } : {}), ...(authentication ? { authentication } : {}) }, me: account?.id ?? null });
+              if (drawn?.kind === "data") return Response.json(drawn.value, { headers: { "cache-control": "no-store" } });
+              if (drawn?.kind !== "view") return notFound();
+              return html(renderPublicMarkdownPage({
+                source: "```view\n```\n", views: [drawn.tree as ViewTree], fallbackTitle: url.searchParams.get("view") ?? logical,
+                origin: shownOrigin, treeCanonicalPath: treeURL ? "/@@" + treeURL[1] + (treeURL[2] ? "~" + treeURL[2] : "") : shown(tree.canonicalPath!),
+                sourceDirectory: markdownSourceDirectory(logical, "sibling"), publicPath: url.pathname, storyDownloads: options.storyDownloads,
+              }));
+            } catch (error) {
+              if (error instanceof BeetleRefusal) return protocolError(error.code, error.message, error.status);
+              if (error instanceof BeetleError) return protocolError("invalid-request", error.message, 422);
+              throw error;
+            }
+          }
           return await nodeMarkdown(tree.id, root, async hash => {
             const bytes = await overstoryd.retainedObject(hash);
             if (!bytes) throw new Error("Missing object in retained page");

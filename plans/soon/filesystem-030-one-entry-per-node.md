@@ -55,13 +55,9 @@ flag day, so nothing converts old roots.
    configuration activation.
    Test JSON/CBOR retries with identical durable bytes after a lost response,
    partial batch acceptance, and rejection of tree-update submissions to pinned and child URLs.
-   Exercise `QUERY /@@T` with mixed schema, page-block
-   and standalone handles, repeated mounts with different inputs, stale code
-   versions, cancellation, and reconnect with known output hashes.
-   Serve schema views and mutations at the collection URL and the readable
-   schema source at its file URL. Resolve named page and schema declarations
+   Serve mutations at the collection URL. Resolve named page and schema declarations
    without shadowing. Test a typed node with Markdown content, unnamed
-   fallback, duplicate public names, and direct standalone HTML and data views.
+   fallback, duplicate public names, and direct standalone HTML views.
    Route `POST ?mutation=name` at live mount and TreeID URLs before redirects
    and root-update dispatch. Derive the original source handle from the URL
    and expected version. Exercise actions embedded elsewhere, access without

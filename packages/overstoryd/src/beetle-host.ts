@@ -27,7 +27,7 @@ import {
   type WriteStore,
 } from "@ovst/beetle";
 import {
-  CBORTag,
+  CBORTag, decodeNodeRoot, decodeNodeProperties, decodeNodeDirectory, type ProtocolNode, type Hash,
   canonicalNodePath,
   decodeProtocolDirectory,
   decodeProtocolPage,
@@ -52,10 +52,10 @@ import {
   type ViewsRequest,
   type ViewsRuntime,
 } from "@ovst/protocol";
-import { rowOperationsBetween, type LogicalSchema } from "@ovst/collection-schema";
+import { compileLogicalSchema, loadChildState, plainTables, rowOperationsBetween, type LogicalSchema } from "@ovst/collection-schema";
 import { SQLiteStore, SQLiteWriteStore } from "@ovst/beetle/sqlite";
 import { CollectionDatabases, type CollectionDatabase } from "./collection-databases.ts";
-import type { LogicalTables } from "@ovst/beetle/tables";
+import { rowsFromLogical, type LogicalTables } from "@ovst/beetle/tables";
 import type { HostDaemon, UpdateCaller } from "./overstoryd.ts";
 
 type Read = (hash: ObjectHash) => Promise<Uint8Array>;
@@ -163,6 +163,36 @@ export class BeetleHost implements AsyncDisposable {
 
   // ---------------------------------------------------------------- reading files
 
+  private async nodeAt(root: string, path: string): Promise<ProtocolNode | undefined> {
+    let node = decodeNodeRoot(await this.read(root));
+    for (const name of path.split("/").filter(Boolean)) {
+      if (!node.children || node.schema) return;
+      const children = decodeNodeDirectory(await this.read(node.children));
+      const entry = Object.hasOwn(children, name) ? children[name] : undefined;
+      if (!entry || "file" in entry || "tree" in entry) return;
+      node = entry;
+    }
+    return node;
+  }
+
+  async nodeSource(root: string, path: string) {
+    if (path.endsWith(".md")) {
+      const node = await this.nodeAt(root, canonicalNodePath(path));
+      if (!node?.properties) return;
+      const page = decodeNodeProperties(await this.read(node.properties), node.id);
+      return new TextDecoder().decode(page.body);
+    }
+    const at = path.lastIndexOf("/");
+    const parent = await this.nodeAt(root, path.slice(0, at));
+    if (!parent) return;
+    const name = path.slice(at + 1);
+    if (parent.schema) return name === "schema.beetle" ? new TextDecoder().decode(await this.read(parent.schema)) : undefined;
+    if (!parent.children) return;
+    const entries = decodeNodeDirectory(await this.read(parent.children));
+    const entry = Object.hasOwn(entries, name) ? entries[name] : undefined;
+    if (entry && "file" in entry) return new TextDecoder().decode(await this.read(entry.file));
+  }
+
   private async directoryAt(root: ObjectHash, path: string): Promise<{ directory: ProtocolDirectory; hash: ObjectHash } | null> {
     let hash = root;
     let directory = decodeProtocolDirectory(await this.read(root));
@@ -177,6 +207,7 @@ export class BeetleHost implements AsyncDisposable {
 
   /** A file's text at a root: a file entry's bytes, or a page's body. */
   private async textAt(root: ObjectHash, path: string): Promise<string | undefined> {
+    if (this.daemon.nodeRoots) return this.nodeSource(root, path);
     const slash = path.lastIndexOf("/");
     const parent = await this.directoryAt(root, path.slice(0, slash));
     if (!parent) return undefined;
@@ -194,6 +225,12 @@ export class BeetleHost implements AsyncDisposable {
    */
   async fileAt(root: ObjectHash, path: string): Promise<string | undefined> {
     if (isBeetlePath(path)) return path;
+    if (this.daemon.nodeRoots) {
+      const node = await this.nodeAt(root, path);
+      if (node?.schema) return (path === "/" ? "" : path) + "/schema.beetle";
+      if (!node?.properties) return;
+      return path === "/" ? "/_index.md" : node.meta.style?.file ? path + "/_index.md" : path + ".md";
+    }
     const node = await resolveProtocolLogicalNode(root, path, this.read).catch(() => null);
     if (!node) return undefined;
     const at = canonicalNodePath(path), parent = at.slice(0, at.lastIndexOf("/"));
@@ -273,6 +310,22 @@ export class BeetleHost implements AsyncDisposable {
    * `root` while another was caught up (the caller asks again at the new head).
    */
   private async sqliteEvaluator(tree: string, root: ObjectHash, checked: Checked, caller: UpdateCaller | undefined, me: string | null, now: Date, people?: Set<string>, held = false): Promise<{ ev: Evaluator; sources: Map<string, { path: string; directory: ObjectHash }>; copies: Map<string, Copy> } | null> {
+    if (this.daemon.nodeRoots) {
+      // Every table and imported schema belongs to the selected root, even
+      // if the current head changes during evaluation.
+      const person = this.personFields(caller, people);
+      const stores = new Map<string, Store>();
+      for (const [schemaPath, entry] of checked.program.checker.schemas) {
+        const node = await this.nodeAt(root, schemaPath.slice(0, schemaPath.lastIndexOf("/")));
+        if (!node?.schema) throw new BeetleRefusal("not-found", "Missing typed node", 404);
+        const logical = compileLogicalSchema(await this.read(node.schema));
+        const state = await loadChildState(logical, node.children as Hash | undefined, this.read);
+        const schema = new StoreSchema(entry.result);
+        stores.set(schemaPath, new Store(schema, rowsFromLogical(logical.result, schema.layout, plainTables(logical, state)), person));
+      }
+      const page = await this.pageAt(root, checked);
+      return { ev: new Evaluator(checked.program, stores, { me, now, person, page }), sources: new Map(), copies: new Map() };
+    }
     const copies = new Map<string, Copy & { head: ObjectHash | null }>();
     for (const schemaPath of checked.program.checker.schemas.keys()) {
       const path = schemaPath.slice(0, schemaPath.lastIndexOf("/")) || "/";
@@ -319,6 +372,24 @@ export class BeetleHost implements AsyncDisposable {
   private async pageAt(root: ObjectHash, checked: Checked): Promise<Record<string, unknown> | null> {
     if (!checked.readsPage || isSchemaPath(checked.file)) return null;
     const path = canonicalNodePath(checked.file);
+    if (this.daemon.nodeRoots) {
+      const own = await this.nodeAt(root, path);
+      if (!own) return null;
+      const fields = async (node: ProtocolNode, name: string) => {
+        const props = node.properties ? decodeNodeProperties(await this.read(node.properties), node.id).properties : [];
+        return { ...Object.fromEntries(props.map(([key, value]) => [key, propertyValue(value)])), name };
+      };
+      const children = [];
+      if (own.children && !own.schema) {
+        const entries = decodeNodeDirectory(await this.read(own.children));
+        for (const name of Object.keys(entries).sort()) {
+          const child = entries[name]!;
+          if ("tree" in child) continue;
+          children.push("file" in child ? { name } : await fields(child, name));
+        }
+      }
+      return { ...await fields(own, path.split("/").at(-1)!), children };
+    }
     const fields = async (at: string): Promise<Record<string, unknown> | null> => {
       const node = await resolveProtocolLogicalNode(root, at, this.read).catch(() => null);
       if (!node) return null;

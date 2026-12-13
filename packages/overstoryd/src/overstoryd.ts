@@ -784,7 +784,10 @@ export class HostDaemon implements AsyncDisposable {
     if (!this.nodeRoots) throw new Error("Requires a converted host");
     return this.withTreeLock(tree, () => submitNodes(this.db, this.acceptedStore, this.objects, this.mergeTool, tree, request, subject, authorized, omitObjects,
       snapshot => this.prepareNodeHead(tree, snapshot),
-      update => this.notifyObservation({ tree, id: update.id, ordinal: Number(update.id) })));
+      update => {
+        this.notifyObservation({ tree, id: update.id, ordinal: Number(update.id) });
+        this.notifyViews(update);
+      }));
   }
 
   nodeWatch(tree: string, after: string, through: string, subject: string | undefined, omitObjects: boolean) {
@@ -2968,10 +2971,7 @@ export class HostDaemon implements AsyncDisposable {
   /** What runs as each accepted update is published, before any consumer reads the feed. */
   private published(record: ChangeRecord): void {
     const { update } = record;
-    this.execution.invalidate();
-    for (const listener of [...this.acceptedListeners]) {
-      try { listener(update); } catch (error) { console.error("overstoryd accepted-update listener failed", error); }
-    }
+    this.notifyViews(update);
     this.packing.notify();
     const observation = this.observations.get(update.id);
     if (observation) this.notifyObservation(observation);
@@ -2979,6 +2979,13 @@ export class HostDaemon implements AsyncDisposable {
     if (this.get(update.tree)?.kind === "tree-configuration") void this.remoteGroups.prefetch(this.namedRemoteGroups());
     // Its collections' databases apply the update's log entries before anything reads them.
     this.collectionFollower(update.tree, record.ordinal - 1);
+  }
+
+  private notifyViews(update: AcceptedUpdate) {
+    this.execution.invalidate();
+    for (const listener of [...this.acceptedListeners]) {
+      try { listener(update); } catch (error) { console.error("overstoryd accepted-update listener failed", error); }
+    }
   }
 
   /** Each tree's collections follower: a feed consumer that moves the tree's collection databases along its log. */
