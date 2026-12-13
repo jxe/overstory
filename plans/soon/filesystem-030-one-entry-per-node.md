@@ -71,14 +71,9 @@ flag day, so nothing converts old roots.
    forms with one effect. Refuse invocation at pinned URLs. Migrate host,
    action clients, protocol-endpoints.json and the route-name tests together.
    Exercise wildcard browser requests and use explicit protocol types on reads.
-   Replace the descriptor's `kind` with a required `flags` array. Test both
-   `[]` for ordinary trees and `["configuration"]` for configuration trees,
-   including clients that use the flag to recognize a configuration tree.
-   Test that the resolution envelope’s descriptor has the same fields as an entry in
-   `GET /.overstory/trees`, including `canonical.origin` when a canonical
-   placement exists. Replace `canonical.endpoint` with the host origin wherever
-   the descriptor is sent. Update clients to derive the tree API endpoint from
-   the origin and tree ID. Cover a host mount and a custom-domain URL in tests. The listing still returns `{ trees: [...] }`.
+   Extend the converted listing and resolution descriptor (`flags`, `commitId`,
+   `canonical.origin`) to account responses, custom-domain tests, and persisted
+   placements. Retire client adapters once all local readers have switched.
    Migrate both clients, host codecs, merge worker, accepted evidence and wire
    vectors to hash-derived `changeId` (overstory-update/3), `authoredAt`, ordered `operations`, `resolves` and
    `onlyIfHeadIs`. Keep the watch framing. Encode operation addresses as `at` or `from` and

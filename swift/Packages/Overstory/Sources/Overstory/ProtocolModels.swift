@@ -118,17 +118,40 @@ public struct ProtocolTreeDescriptor: Codable, Sendable, Equatable {
         case conflicted, id, kind, access, canonical, root, update
     }
 
+    private enum NodeKeys: String, CodingKey { case flags, commitId }
+
     /// `conflicted` arrived after early placements were saved on disk; a
     /// descriptor stored without it is not conflicted. The host always sends it.
     public init(from decoder: any Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
         conflicted = try container.decodeIfPresent(Bool.self, forKey: .conflicted) ?? false
         id = try container.decode(String.self, forKey: .id)
-        kind = try container.decode(String.self, forKey: .kind)
         access = try container.decode(String.self, forKey: .access)
-        canonical = try container.decodeIfPresent(ProtocolCanonicalDescriptor.self, forKey: .canonical)
         root = try container.decode(String.self, forKey: .root)
-        update = try container.decode(String.self, forKey: .update)
+        let node = try decoder.container(keyedBy: NodeKeys.self)
+        if node.contains(.flags) {
+            let flags = try node.decode([String].self, forKey: .flags)
+            guard (flags.isEmpty || flags == ["configuration"]), !container.contains(.kind),
+                  !container.contains(.update), container.contains(.conflicted), container.contains(.canonical) else {
+                throw ProtocolValidationError.invalidValue("Malformed node descriptor")
+            }
+            kind = flags.isEmpty ? "ordinary" : "tree-configuration"
+            update = try node.decode(String.self, forKey: .commitId)
+            canonical = nil
+            if let location = try container.decodeIfPresent(NodeWatchEvent.Location.self, forKey: .canonical) {
+                guard let origin = URLComponents(string: location.origin), ["http", "https"].contains(origin.scheme),
+                      origin.host != nil, origin.path.isEmpty, origin.user == nil, origin.password == nil,
+                      origin.query == nil, origin.fragment == nil else {
+                    throw ProtocolValidationError.invalidValue("Invalid canonical origin")
+                }
+                canonical = .init(path: location.path, endpoint: location.origin + "/@@" + id,
+                    parentTree: location.parentTree, url: location.url)
+            }
+        } else {
+            kind = try container.decode(String.self, forKey: .kind)
+            canonical = try container.decodeIfPresent(ProtocolCanonicalDescriptor.self, forKey: .canonical)
+            update = try container.decode(String.self, forKey: .update)
+        }
     }
 
     public func validated() throws -> Self {

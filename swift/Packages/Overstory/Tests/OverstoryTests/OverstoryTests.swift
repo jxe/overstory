@@ -1036,7 +1036,12 @@ struct LiveProtocolTests {
         let tree = try #require(env["STORY_CONVERTED_TREE"])
         let token = try #require(env["STORY_CONVERTED_TOKEN"])
         let client = ProtocolClient(origin: try #require(URL(string: address)), credential: token)
-        let root = try await client.descriptor(tree: tree).tree.root
+        let descriptor = try await client.descriptor(tree: tree).tree
+        let trees = try await client.trees().trees
+        #expect(trees.first { $0.id == tree } == descriptor)
+        #expect(trees.contains { $0.kind == "tree-configuration" })
+        #expect(descriptor.canonical?.endpoint == address + "/@@" + tree)
+        let root = descriptor.root
         let full = try await client.snapshot(tree: tree, root: root)
         let shallow = try await client.pathRead(tree: tree, root: root, path: "/")
         #expect(shallow.count < full.objects.count)

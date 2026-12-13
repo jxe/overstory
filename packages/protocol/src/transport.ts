@@ -436,6 +436,7 @@ export class ProtocolClient {
     const response = await this.checked(await this.request("/.overstory/trees", { headers: this.headers() }));
     const value = await response.json() as RemoteTreeList;
     if (!Array.isArray(value?.trees)) throw new Error("Tree list has no trees");
+    value.trees = value.trees.map(normalizeDescriptor);
     return value;
   }
 
@@ -541,7 +542,8 @@ export class ProtocolClient {
       throw new Error("Unexpected resolution content type");
     }
     const value = await response.json() as LocatorResolution & { enclosingTree: RemoteTreeDescriptor };
-    const tree = value.enclosingTree;
+    const tree = normalizeDescriptor(value.enclosingTree);
+    value.enclosingTree = tree;
     if (!tree?.id || tree.id !== value.ref?.tree || typeof tree.root !== "string" || !tree.update || typeof tree.conflicted !== "boolean") {
       throw new Error("Malformed locator resolution");
     }
@@ -827,4 +829,27 @@ export class ProtocolClient {
 /** A canonical path as URL segments, each encoded once; `/` is empty. */
 function encodedCanonicalPath(path: string): string {
   return path === "/" ? "" : `/${path.split("/").filter(Boolean).map(encodeURIComponent).join("/")}`;
+}
+
+
+// The existing placement model still stores a derived endpoint.
+function normalizeDescriptor(tree: RemoteTreeDescriptor): RemoteTreeDescriptor {
+  if (!tree || !("flags" in tree)) return tree;
+  const { flags, canonical, root, id, access, conflicted } = tree;
+  if (!Array.isArray(flags) || (flags.length !== 0 && (flags.length !== 1 || flags[0] !== "configuration")) ||
+      !("commitId" in tree) || typeof tree.commitId !== "string" || !tree.commitId ||
+      Object.hasOwn(tree, "kind") || Object.hasOwn(tree, "update") || typeof conflicted !== "boolean" ||
+      typeof id !== "string" || !id || (access !== "read" && access !== "write") || !/^sha256:[a-f0-9]{64}$/.test(root)) {
+    throw new Error("Malformed node descriptor");
+  }
+  let location: RemoteTreeDescriptor["canonical"] = null;
+  if (canonical !== null) {
+    if (flags.length || !canonical || !("origin" in canonical) || typeof canonical.origin !== "string" ||
+      new URL(canonical.origin).origin !== canonical.origin || !/^https?:/.test(canonical.origin) ||
+      !canonical.path?.startsWith("/") || Object.hasOwn(canonical, "endpoint")) throw new Error("Malformed canonical origin");
+    location = { path: canonical.path, parentTree: canonical.parentTree,
+      endpoint: canonical.origin + "/@@" + encodeURIComponent(id), ...(canonical.url ? { url: canonical.url } : {}) };
+  }
+  return { id, access, root, conflicted, canonical: location, update: tree.commitId,
+    kind: flags.length ? "tree-configuration" : "ordinary" };
 }

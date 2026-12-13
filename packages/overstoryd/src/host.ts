@@ -175,6 +175,20 @@ function overstoryLocator(origin: string, tree: HostTree): string | null {
 }
 
 /** A tree's descriptor at `head`, one of its accepted updates. */
+function nodeLocation(origin: string, tree: HostTree, domains?: CustomDomains) {
+  const location = canonicalOf(origin, tree, domains);
+  return location && { path: location.path, origin, parentTree: location.parentTree,
+    ...(location.url ? { url: location.url } : {}) };
+}
+
+function nodeDescriptor(origin: string, daemon: HostDaemon, tree: HostTree, level: ReadWriteAccess) {
+  const { update, kind, ...rest } = descriptorWithUpdate(origin, daemon, tree, level);
+  return {
+    ...rest, flags: kind === "ordinary" ? [] : ["configuration"], commitId: update,
+    canonical: nodeLocation(origin, tree, daemon.customDomains),
+  };
+}
+
 function descriptor(origin: string, tree: HostTree, access: ReadWriteAccess, head: Pick<AcceptedUpdate, "id" | "root" | "conflicted">, domains?: CustomDomains): RemoteTreeDescriptor {
   return {
     id: tree.id,
@@ -461,7 +475,8 @@ export async function serveHost(options: {
           "application/vnd.overstory.resolution+json", "text/event-stream",
         ].includes(accept ?? "");
         const write = request.method === "POST" && /^\/@@[^/~]+$/.test(path);
-        if (!session && !read && !write) return protocolError("unsupported-operation", "Unsupported converted tree operation", 405);
+        const list = request.method === "GET" && path === "/.overstory/trees";
+        if (!session && !read && !write && !list) return protocolError("unsupported-operation", "Unsupported converted tree operation", 405);
       }
       const token = bearer(request);
       const execution = token?.startsWith("execution_") ? overstoryd.execution.resolve(token) : undefined;
@@ -682,7 +697,9 @@ export async function serveHost(options: {
                 : tree.canonicalPath !== null || (account !== null && overstoryd.canAdminister(account, tree)))
               .flatMap((tree) => {
                 const level = levelOf(tree);
-                return level ? [descriptorWithUpdate(publicOrigin, overstoryd, tree, level)] : [];
+                if (!level) return [];
+                return [overstoryd.nodeRoots ? nodeDescriptor(publicOrigin, overstoryd, tree, level)
+                  : descriptorWithUpdate(publicOrigin, overstoryd, tree, level)];
               }),
             });
           }
@@ -771,10 +788,14 @@ export async function serveHost(options: {
           try { path = decodePathReadPath(treeURL[3] ?? "/"); }
           catch { return protocolError("invalid-request", "Invalid logical path", 400); }
           if (revision && !await overstoryd.pathRead(tree.id, revision, path)) return notFound();
-          return resolution({
-            ref: { tree: tree.id, path, stableKey: null },
-            enclosingTree: descriptorWithUpdate(publicOrigin, overstoryd, tree, level),
-          }, revision);
+          const ref = { tree: tree.id, path, stableKey: null };
+          if (overstoryd.nodeRoots) {
+            return json({ ref, revision, enclosingTree: nodeDescriptor(publicOrigin, overstoryd, tree, level) }, 200, {
+              "content-type": "application/vnd.overstory.resolution+json",
+              "cache-control": "no-cache", vary: "Accept, Authorization, Overstory-Access-Link",
+            });
+          }
+          return resolution({ ref, enclosingTree: descriptorWithUpdate(publicOrigin, overstoryd, tree, level) }, revision);
         }
         const wellKnown = resolving ? decodeURIComponent(url.pathname) : url.pathname === "/.well-known/overstory"
           ? "/"
@@ -1140,9 +1161,7 @@ export async function serveHost(options: {
                     if (closed) return;
                     if (!authorized()) return end();
                     if (!event) return end("Missing node watch basis");
-                    const location = canonicalOf(publicOrigin, overstoryd.get(tree.id) ?? tree, overstoryd.customDomains);
-                    const canonical = location && { path: location.path, origin: publicOrigin, parentTree: location.parentTree,
-                      ...(location.url ? { url: location.url } : {}) };
+                    const canonical = nodeLocation(publicOrigin, overstoryd.get(tree.id) ?? tree, overstoryd.customDomains);
                     delivered = last.ordinal;
                     frames = [encodeSSEFrame({ id: last.id, event: "tree.update", data: { ...event, access, canonical } })];
                     continue;

@@ -47,6 +47,17 @@ test("reset a stopped host copy including a typed collection, preserving the sou
           const plan = plans.find(p => p.id === community)!;
           const descriptor = await client.descriptor(community);
           expect(String(descriptor.tree.root)).toBe(plan.root);
+          expect((await client.list()).trees.find(t => t.id === community)).toEqual(descriptor.tree);
+          const rawList = await fetch(converted.url + "/.overstory/trees", {
+            headers: { authorization: "Bearer " + await deviceSession(converted.url, "migration-test") },
+          });
+          const listing = await rawList.json() as { trees: Record<string, unknown>[] };
+          const listed = listing.trees.find(t => t.id === community);
+          expect(listed).toMatchObject({ flags: [], commitId: descriptor.tree.update, canonical: { origin: converted.url } });
+          expect(listed).not.toHaveProperty("kind");
+          expect(listed).not.toHaveProperty("update");
+          expect(listed?.canonical).not.toHaveProperty("endpoint");
+          expect(listing.trees.some(t => JSON.stringify(t.flags) === '["configuration"]')).toBe(true);
           const full = await client.snapshot(community, plan.root);
           const root = decodeNodeRoot(full.objects.get(plan.root)!);
           const entries = decodeNodeDirectory(full.objects.get(root.children!)!);

@@ -35,7 +35,7 @@ those graphs with independent snapshot reads. The host sends full new objects
 unless the caller requests `?objects=none`. Both clients receive converted
 watch events. The TypeScript test reconstructs a coalesced transition from
 the pre-restart basis, follows a live typed update and checks a sparse watch.
-Swift verifies the watched graph against a separate snapshot read. Stale bases still require merge integration. Device sessions use the converted configuration
+Swift verifies the watched graph against a separate snapshot read. Stale bases still require merge integration. Tree discovery and resolution share `flags`, `commitId` and `canonical.origin` on the converted listener. Both clients adapt these to the existing local descriptor. Device sessions use the converted configuration
 tree. Production hosts still require schema 34. With caching enabled, URLSession fetched a full snapshot and a
 shallow root from the same pinned URL in both orders. The app-hosted daemon
 tests ran alongside a debug Story instance with a temporary build-only
