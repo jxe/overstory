@@ -1,4 +1,16 @@
 [
+  {"sourceDirectory": "/", "href": "overstory://tr_7k3m~0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef/%40note?q#h", "expected": {"kind": "overstory", "authority": {"treeID": "tr_7k3m"}, "path": "/@note", "stableKey": null, "revision": "sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef", "applicationQuery": "q", "contentFragment": "h"}},
+  {"sourceDirectory": "/", "href": "overstory://tr_7k3m~bad/", "expected": null},
+  {"sourceDirectory": "/", "href": "overstory://tr_7k3m~0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef/p;overstory-rev=sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef", "expected": null},
+  {"sourceDirectory": "/", "href": "overstory://example.org~0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef/", "expected": null},
+  {"sourceDirectory": "/", "href": "old.md?@%787", "expected": null},
+  {"sourceDirectory": "/", "href": "old.md?@x7&x=%20&x=2#part", "expected": {"kind": "local", "path": "/old", "stableKey": "[[\"id\",\"x7\"]]", "revision": null, "applicationQuery": "x=%20&x=2", "contentFragment": "part"}},
+  {"sourceDirectory": "/", "href": "old.md?foo#@x7", "expected": {"kind": "local", "path": "/old", "stableKey": "[[\"id\",\"x7\"]]", "revision": null, "applicationQuery": "foo", "contentFragment": null}},
+  {"sourceDirectory": "/", "href": "old.md?%40x7#%40x7", "expected": {"kind": "local", "path": "/old", "stableKey": null, "revision": null, "applicationQuery": "%40x7", "contentFragment": "%40x7"}},
+  {"sourceDirectory": "/", "href": "old.md?@x7#@x7", "expected": null},
+  {"sourceDirectory": "/", "href": "old.md?@", "expected": null},
+  {"sourceDirectory": "/", "href": "old.md#@%FF", "expected": null},
+  {"sourceDirectory": "/", "href": "old.md?@x7#overstory-key=id:y", "expected": null},
   {
     "sourceDirectory": "/projects/atlas",
     "href": "notes",
@@ -20,7 +32,7 @@
     "sourceDirectory": "/projects/atlas",
     "href": "../roadmap?view=board#overstory-key=id:x7f3q2",
     "rewriteTarget": {"path": "/projects/current-roadmap", "body": "sibling"},
-    "expectedRewritten": "../current-roadmap.md?view=board#overstory-key=id:x7f3q2",
+    "expectedRewritten": "../current-roadmap.md?view=board#@x7f3q2",
     "expected": {"kind": "local", "path": "/projects/roadmap", "stableKey": "[[\"id\",\"x7f3q2\"]]", "revision": null, "applicationQuery": "view=board", "contentFragment": null}
   },
   {

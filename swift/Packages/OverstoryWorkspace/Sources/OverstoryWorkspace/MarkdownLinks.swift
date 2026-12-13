@@ -70,7 +70,7 @@ private func healedHref(
     let path: String
     let locator: ResolvedLocatorState
     switch resolveLogicalURL(sourceDirectory: resolveFrom, href: href) {
-    case let .overstory(.treeID(treeID), resolvedPath, resolvedLocator) where treeID == tree:
+    case let .overstory(.treeID(treeID), resolvedPath, resolvedLocator) where treeID == tree && resolvedLocator.revision == nil:
         (path, locator) = (resolvedPath, resolvedLocator)
     case let .local(resolvedPath, resolvedLocator):
         (path, locator) = (resolvedPath, resolvedLocator)
@@ -85,7 +85,7 @@ private func healedHref(
         revision: locator.revision,
         applicationQuery: locator.applicationQuery,
         contentFragment: locator.contentFragment
-    ))
+    ), original: href)
 }
 
 /// The edits that keep a source's relative links pointing where they did when

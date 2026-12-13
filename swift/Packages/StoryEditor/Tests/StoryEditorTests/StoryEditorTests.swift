@@ -824,7 +824,7 @@ struct StoryEditorTests {
         #expect(firstReference.path == "/welcome/Story-demo")
         #expect(firstReference.stableKey != nil)
         // The created page's link is the relative Markdown link this page stores, unchanged by linkURL.
-        #expect(first.rawValue.hasPrefix("welcome/Story-demo.md#overstory-key=id:pg_"))
+        #expect(first.rawValue.hasPrefix("welcome/Story-demo.md#@pg_"))
         let authoredLink = try #require(host.linkURL(for: first, in: binding.document))
         #expect(authoredLink.relativeString == first.rawValue)
         #expect(authoredLink.scheme == nil)
@@ -870,9 +870,10 @@ struct StoryEditorTests {
 
         #expect(suggestions.first?.title == "Values")
         let targetKey = try #require(target.reference.stableKey.flatMap(encodeStableKey))
-        #expect(suggestions.first?.id == DocumentReference("Values.md#overstory-key=\(targetKey)"))
+        #expect(targetKey.hasPrefix("id:"))
+        #expect(suggestions.first?.id == DocumentReference("Values.md#@\(targetKey.dropFirst(3))"))
         #expect(host.linkURL(for: try #require(suggestions.first?.id), in: binding.document)?.relativeString
-            == "Values.md#overstory-key=\(targetKey)")
+            == "Values.md#@\(targetKey.dropFirst(3))")
         #expect(suggestions.allSatisfy {
             $0.title.localizedCaseInsensitiveContains("Values")
                 || ($0.subtitle?.localizedCaseInsensitiveContains("Values") == true)
@@ -1283,7 +1284,7 @@ struct StoryEditorTests {
         _ = document.insertCopies(of: [generated], at: DropPath(parent: parent.id, position: 0))
         let admitted = StoryMarkdownCodec.admission(blocks: document.body, ledger: opened.ledger).0.source
         #expect(StoryMarkdownCodec.placeDirectoryChildren([child], in: document.children, directory: directory, sourceDirectory: "/parent").remainder.isEmpty)
-        #expect(admitted.contains("[Child](child.md#overstory-key=id:pg_child)"))
+        #expect(admitted.contains("[Child](child.md#@pg_child)"))
         let linkRange = try #require(admitted.range(of: "[Child]("))
         let beforeRange = try #require(admitted.range(of: "Before"))
         #expect(linkRange.lowerBound < beforeRange.lowerBound)
@@ -2198,13 +2199,13 @@ extension StoryEditorTests {
         )
 
         let healed = try await provider.openDocument(source.reference).snapshot()
-        #expect(healed.source == "[Target](private-name.md#overstory-key=id:pg_target)\n")
+        #expect(healed.source == "[Target](private-name.md#@pg_target)\n")
         // A keyless inbound link gains its target's key as its path is rewritten.
         let healedChildBacklink = try await provider.openDocument(childBacklink.reference).snapshot()
-        #expect(healedChildBacklink.source == "[Child](private-name/child.md#overstory-key=id:pg_child)\n")
+        #expect(healedChildBacklink.source == "[Child](private-name/child.md#@pg_child)\n")
         let movedChild = try await provider.resolve(.init(tree: tree, path: "/private-name/child", stableKey: child.reference.stableKey))
         let healedChild = try await provider.openDocument(movedChild.reference).snapshot()
-        #expect(healedChild.source == "[Source](../source.md#overstory-key=id:pg_source)\n")
+        #expect(healedChild.source == "[Source](../source.md#@pg_source)\n")
         #expect(renamed.title == "A Different Title")
         await workspace.closeAll()
     }
@@ -2701,8 +2702,8 @@ struct MarkdownLinkWritingTests {
                 sourceDirectory: directory.sourceDirectory
             ).document).map(\.rawValue)
         }
-        #expect(rows(.index) == ["overstory://tr_other/", "alpha.md#overstory-key=id:a1", "folder/_index.md#overstory-key=id:f1"])
-        #expect(rows(.sibling) == ["overstory://tr_other/", "notes/alpha.md#overstory-key=id:a1", "notes/folder/_index.md#overstory-key=id:f1"])
+        #expect(rows(.index) == ["overstory://tr_other/", "alpha.md#@a1", "folder/_index.md#@f1"])
+        #expect(rows(.sibling) == ["overstory://tr_other/", "notes/alpha.md#@a1", "notes/folder/_index.md#@f1"])
     }
 
     @MainActor
@@ -2724,7 +2725,7 @@ struct MarkdownLinkWritingTests {
 
         let suggestions = await host.suggestDocuments("Folder", in: binding.document)
         let folderLink = try #require(suggestions.first { $0.title == "Folder" }?.id)
-        #expect(folderLink.rawValue == "../Folder/_index.md#overstory-key=id:f1")
+        #expect(folderLink.rawValue == "../Folder/_index.md#@f1")
         #expect(host.linkURL(for: folderLink, in: binding.document)?.relativeString == folderLink.rawValue)
         #expect(host.workspaceReference(for: folderLink) == folder.reference)
 
@@ -2733,7 +2734,7 @@ struct MarkdownLinkWritingTests {
             from: URL(string: "overstory://tr_mentions/Folder;overstory-key=id:f1")!,
             in: binding.document
         ))
-        #expect(converted.rawValue == "../Folder/_index.md#overstory-key=id:f1")
+        #expect(converted.rawValue == "../Folder/_index.md#@f1")
 
         let other = WorkspaceReference(tree: "tr_elsewhere", path: "/x", stableKey: markdownStableKey("x1"))
         #expect(host.documentReference(for: other, body: .sibling).rawValue == "overstory://tr_elsewhere/x;overstory-key=id:x1")
@@ -2825,7 +2826,7 @@ struct MarkdownLinkWritingTests {
         await workspace.healLinks(in: sources, movedFrom: mover.reference.path, to: moved.reference)
 
         let healed = try await provider.openDocument(moved.reference).snapshot()
-        #expect(healed.source == "[S](../../source.md#overstory-key=id:pg_source) and [W](https://example.com/x)\n")
+        #expect(healed.source == "[S](../../source.md#@pg_source) and [W](https://example.com/x)\n")
         await workspace.closeAll()
     }
 }

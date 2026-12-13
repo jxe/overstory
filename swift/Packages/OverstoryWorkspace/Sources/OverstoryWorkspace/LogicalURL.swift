@@ -341,9 +341,16 @@ private func resolveTreePath(sourceDirectory: String, rawDestination: String, cl
 private func parseOverstoryURL(_ href: String) -> ResolvedLink? {
     let withoutScheme = String(href.dropFirst(overstoryScheme.count))
     let (destination, fragment) = splitOnce(withoutScheme, separator: "#")
-    guard let parsed = locatorState(destination: destination, fragment: fragment) else { return nil }
+    guard var parsed = locatorState(destination: destination, fragment: fragment) else { return nil }
     var parts = parsed.rawPath.split(separator: "/", omittingEmptySubsequences: false).map(String.init)
-    guard let authorityPart = parts.first, !authorityPart.isEmpty else { return nil }
+    guard let rawAuthority = parts.first, !rawAuthority.isEmpty else { return nil }
+    let (authorityPart, digest) = splitOnce(rawAuthority, separator: "~")
+    if let digest {
+        let revision = "sha256:" + digest
+        guard TreeID.isWellFormed(authorityPart), !parsed.locator.configuration, parsed.locator.revision == nil,
+              revision.range(of: revisionPattern, options: .regularExpression) != nil else { return nil }
+        parsed.locator.revision = revision
+    }
     parts.removeFirst()
     // `_` cannot occur in a DNS label, so a `tr_` authority is a TreeID and nothing else.
     let isTreeID = TreeID.isWellFormed(authorityPart)
@@ -357,6 +364,21 @@ private func parseOverstoryURL(_ href: String) -> ResolvedLink? {
     return .overstory(authority: authority, path: path, locator: parsed.locator)
 }
 
+private func markdownState(destination: String, fragment: String?) -> (rawPath: String, locator: ResolvedLocatorState)? {
+    guard var parsed = locatorState(destination: destination, fragment: fragment) else { return nil }
+    let query = parsed.locator.applicationQuery
+    let inQuery = query?.hasPrefix("@") == true
+    let inFragment = fragment?.hasPrefix("@") == true
+    guard inQuery || inFragment else { return parsed }
+    guard parsed.locator.stableKey == nil, !(inQuery && inFragment) else { return nil }
+    let (token, rest) = inQuery ? splitOnce(String(query!.dropFirst()), separator: "&") : (String(fragment!.dropFirst()), query)
+    guard !token.isEmpty, !token.contains(","), let key = decodeStableKey("id:" + token) else { return nil }
+    parsed.locator.stableKey = key
+    parsed.locator.applicationQuery = rest
+    if inFragment { parsed.locator.contentFragment = nil }
+    return parsed
+}
+
 /// Resolve an href found in a Markdown source. A relative href resolves against `sourceDirectory`,
 /// the tree directory holding the source file (see `markdownSourceDirectory`), exactly as an
 /// ordinary Markdown reader resolves it. `x.md`, `x/_index.md`, `x/` and `x` all name the node `x`.
@@ -365,7 +387,7 @@ public func resolveLogicalURL(sourceDirectory: String, href: String) -> Resolved
     if raw.isEmpty { return nil }
     if raw.hasPrefix("#") {
         let fragment = String(raw.dropFirst())
-        guard !fragment.isEmpty, !fragment.hasPrefix(markdownKeyPrefix) else { return nil }
+        guard !fragment.isEmpty, !fragment.hasPrefix("@"), !fragment.hasPrefix(markdownKeyPrefix) else { return nil }
         return .fragment(contentFragment: fragment)
     }
 
@@ -392,7 +414,7 @@ public func resolveLogicalURL(sourceDirectory: String, href: String) -> Resolved
 
     let (destination, fragment) = splitOnce(raw, separator: "#")
     guard
-        let parsed = locatorState(destination: destination, fragment: fragment),
+        let parsed = markdownState(destination: destination, fragment: fragment),
         // An invitation goes only on an account locator at a host.
         parsed.locator.invite == nil,
         let path = resolveTreePath(sourceDirectory: sourceDirectory, rawDestination: parsed.rawPath,
@@ -502,12 +524,22 @@ public struct MarkdownLinkTarget: Sendable, Equatable, Codable {
     }
 }
 
-/// The href a Markdown writer emits for a node in the same tree: the target's file relative to the
-/// source directory, so any Markdown reader follows it, with the stable key as the `#overstory-key=`
-/// fragment. A key together with a content fragment, or a revision, needs the
-/// `;overstory-key=`/`;overstory-rev=` segment form. Nil only for a key that is not canonical.
-public func buildMarkdownLink(from sourceDirectory: String, to target: MarkdownLinkTarget) -> String? {
+/// Keep the raw ID spelling and application suffix when healing a moved page.
+public func buildMarkdownLink(from sourceDirectory: String, to target: MarkdownLinkTarget, original: String? = nil) -> String? {
     let reference = relativeFileReference(from: sourceDirectory, toFile: markdownLinkFile(nodePath: target.path, body: target.body))
+    if target.revision == nil, target.body != nil, let stableKey = target.stableKey,
+       let key = encodeStableKey(stableKey), key.hasPrefix("id:"), key.count > 3, !key.contains(",") {
+        if let original, let start = original.firstIndex(where: { $0 == "?" || $0 == "#" }) {
+            let suffix = original[start...]
+            if suffix.hasPrefix("?@") || suffix.contains("#@") { return reference + suffix }
+        }
+        let id = String(key.dropFirst(3))
+        if let heading = target.contentFragment {
+            let rest = target.applicationQuery.map { "&" + $0 } ?? ""
+            return reference + "?@" + id + rest + "#" + heading
+        }
+        return reference + querySuffix(target.applicationQuery) + "#@" + id
+    }
     if target.revision != nil || (target.stableKey != nil && target.contentFragment != nil) {
         return buildNetworkLocator(
             rawPath: reference,
@@ -615,6 +647,7 @@ public func resolveNodeTarget(sourceDirectory: String, href: String) -> Resolved
     case let .local(path, locator):
         return ResolvedNodeTarget(path: path, stableKey: locator.stableKey)
     case let .overstory(.treeID(tree), path, locator):
+        guard locator.revision == nil else { return nil }
         return ResolvedNodeTarget(tree: tree, path: path, stableKey: locator.stableKey)
     default:
         return nil
@@ -667,7 +700,7 @@ private func parseWebLocator(_ href: String) -> (authority: String, path: String
 public func rewriteLocalLinkPath(sourceDirectory: String, href: String, target: MarkdownLinkTarget) -> String? {
     switch resolveLogicalURL(sourceDirectory: sourceDirectory, href: href) {
     case let .overstory(authority, _, locator):
-        guard case let .treeID(tree) = authority else { return nil }
+        guard case let .treeID(tree) = authority, locator.revision == nil else { return nil }
         return buildOverstoryLocator(tree: tree, path: target.path, stableKey: locator.stableKey)
     case let .local(_, locator):
         return buildMarkdownLink(from: sourceDirectory, to: MarkdownLinkTarget(
@@ -677,7 +710,7 @@ public func rewriteLocalLinkPath(sourceDirectory: String, href: String, target: 
             revision: locator.revision,
             applicationQuery: locator.applicationQuery,
             contentFragment: locator.contentFragment
-        ))
+        ), original: href)
     default:
         return nil
     }

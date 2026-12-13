@@ -27,10 +27,10 @@ flag day, so nothing converts old roots.
    Recognize raw `@(` before decoding, including at the tree root; test literal `%40(` parents
    followed by keyed children. Test `/@@T` routing before served-domain prefixing, and escape a
    literal origin-level `@@` as `%40@`. Round-trip hyphens in mount names and ordinary paths,
-   including an immediate `-` directory at the origin root. Migrate
-   authored link handling to both `#@id` and the leading query component `?@id`. Cover heading navigation,
-   raw remaining queries, encoded at signs and duplicate IDs. Use HTTPS for canonical tree URLs and
-   parse `overstory://T/` and `overstory://T~R/` with the same path rules. Test that relative and
+   including an immediate `-` directory at the origin root. Exercise both
+   Markdown ID forms in the renderer and verify heading navigation after moves.
+   Use HTTPS for canonical tree URLs and apply the same selector rules
+   beneath live and pinned TreeID authorities. Test that relative and
    tree-rooted paths preserve a pinned authority, `/@id` selects a page, and `/%40name` opens
    a literal root child. Cover live HTTPS mount selectors (`/@id`) and origin-level TreeID selectors
    (`/@@T~R/@id`), ordinary `/~alice` mounts, nested literal punctuation and parent-scoped keys.

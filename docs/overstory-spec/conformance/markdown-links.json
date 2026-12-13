@@ -2,12 +2,12 @@
   {
     "sourceDirectory": "/",
     "target": {"path": "/Calendar", "body": "sibling", "stableKey": "[[\"id\",\"h31mlm\"]]"},
-    "expected": "Calendar.md#overstory-key=id:h31mlm"
+    "expected": "Calendar.md#@h31mlm"
   },
   {
     "sourceDirectory": "/",
     "target": {"path": "/Picture-of-Life/Foo", "body": "sibling", "stableKey": "[[\"id\",\"abc123\"]]"},
-    "expected": "Picture-of-Life/Foo.md#overstory-key=id:abc123"
+    "expected": "Picture-of-Life/Foo.md#@abc123"
   },
   {
     "sourceDirectory": "/x",
@@ -57,7 +57,7 @@
   {
     "sourceDirectory": "/",
     "target": {"path": "/Calendar", "body": "sibling", "stableKey": "[[\"id\",\"h31mlm\"]]", "contentFragment": "june"},
-    "expected": "Calendar.md;overstory-key=id:h31mlm#june"
+    "expected": "Calendar.md?@h31mlm#june"
   },
   {
     "sourceDirectory": "/",
@@ -72,7 +72,7 @@
   {
     "sourceDirectory": "/projects/atlas",
     "target": {"path": "/projects/roadmap", "body": "sibling", "stableKey": "[[\"id\",\"x7f3q2\"]]", "applicationQuery": "view=board&edit"},
-    "expected": "../roadmap.md?view=board&edit#overstory-key=id:x7f3q2"
+    "expected": "../roadmap.md?view=board&edit#@x7f3q2"
   },
   {
     "sourceDirectory": "/",

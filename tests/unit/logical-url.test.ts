@@ -184,6 +184,6 @@ describe("logical URL resolution", () => {
     expect(buildNetworkLocator("../roadmap.md", { stableKey, applicationQuery: "view=board&edit", contentFragment: "implementation" }))
       .toBe("../roadmap.md;overstory-key=id:x7f3q2?view=board&edit#implementation");
     expect(buildMarkdownLink("/projects/atlas", { path: "/projects/roadmap", body: "sibling", stableKey, applicationQuery: "view=board&edit" }))
-      .toBe("../roadmap.md?view=board&edit#overstory-key=id:x7f3q2");
+      .toBe("../roadmap.md?view=board&edit#@x7f3q2");
   });
 });

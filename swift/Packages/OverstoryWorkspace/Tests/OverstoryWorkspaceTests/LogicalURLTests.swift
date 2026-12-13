@@ -361,7 +361,7 @@ final class LogicalURLTests: XCTestCase {
                 from: "/projects/atlas",
                 to: MarkdownLinkTarget(path: "/projects/roadmap", body: .sibling, stableKey: stableKey, applicationQuery: "view=board&edit")
             ),
-            "../roadmap.md?view=board&edit#overstory-key=id:x7f3q2"
+            "../roadmap.md?view=board&edit#@x7f3q2"
         )
     }
 

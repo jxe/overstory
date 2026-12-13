@@ -203,7 +203,13 @@ function parseOverstoryURL(href: string): ResolvedLink {
   const [destination, fragment] = splitOnce(withoutScheme, "#");
   const parsed = locatorState(destination, fragment);
   if (!parsed) return null;
-  const [authorityPart, ...pathParts] = parsed.rawPath.split("/");
+  const [rawAuthority, ...pathParts] = parsed.rawPath.split("/");
+  const [authorityPart, digest] = splitOnce(rawAuthority!, "~");
+  if (digest !== null) {
+    if (!TREE_ID_AUTHORITY.test(authorityPart) || parsed.state.configuration || parsed.state.revision ||
+        !REVISION_PATTERN.test("sha256:" + digest)) return null;
+    parsed.state.revision = "sha256:" + digest;
+  }
   if (!authorityPart) return null;
 
   // `_` cannot occur in a DNS label, so a `tr_` authority is a TreeID and nothing else.
@@ -220,6 +226,24 @@ function parseOverstoryURL(href: string): ResolvedLink {
   return { kind: "overstory", authority, path, ...parsed.state };
 }
 
+function markdownState(destination: string, fragment: string | null) {
+  const parsed = locatorState(destination, fragment);
+  if (!parsed) return null;
+  const state = parsed.state;
+  const query = state.applicationQuery;
+  const inQuery = query?.startsWith("@");
+  const inFragment = fragment?.startsWith("@");
+  if (!inQuery && !inFragment) return parsed;
+  if (state.stableKey || (inQuery && inFragment)) return null;
+  const [token, rest] = inQuery ? splitOnce(query!.slice(1), "&") : [fragment!.slice(1), query];
+  if (!token || token.includes(",")) return null;
+  state.stableKey = decodeStableKey("id:" + token);
+  if (!state.stableKey) return null;
+  state.applicationQuery = rest;
+  if (inFragment) state.contentFragment = null;
+  return parsed;
+}
+
 /**
  * Resolve an href found in a Markdown source. A relative href resolves against
  * `sourceDirectory`, the tree directory holding the source file (see
@@ -230,6 +254,7 @@ export function resolveLogicalURL(sourceDirectory: LogicalPath, href: string): R
   const raw = href.trim();
   if (!raw) return null;
 
+  if (raw.startsWith("#@")) return null;
   if (raw.startsWith("#")) {
     const contentFragment = raw.slice(1);
     if (!contentFragment || contentFragment.startsWith(MARKDOWN_KEY_PREFIX)) return null;
@@ -249,7 +274,7 @@ export function resolveLogicalURL(sourceDirectory: LogicalPath, href: string): R
   if (scheme) return { kind: "external", href: raw };
 
   const [destination, fragment] = splitOnce(raw, "#");
-  const parsed = locatorState(destination, fragment);
+  const parsed = markdownState(destination, fragment);
   if (!parsed) return null;
   // An invitation goes only on an account locator at a host.
   if (parsed.state.invite) return null;
@@ -316,15 +341,21 @@ export interface MarkdownLinkTarget {
   contentFragment?: string | null;
 }
 
-/**
- * The href a Markdown writer emits for a node in the same tree: the target's
- * file relative to the source directory, so any Markdown reader follows it,
- * with the stable key as the `#overstory-key=` fragment. A key together with a
- * content fragment, or a revision, needs the `;overstory-key=`/`;overstory-rev=`
- * segment form.
- */
-export function buildMarkdownLink(sourceDirectory: LogicalPath, target: MarkdownLinkTarget): string {
+/** The page ID takes the fragment unless a heading needs it. Keep the
+ * original raw selector suffix when healing a moved page. */
+export function buildMarkdownLink(sourceDirectory: LogicalPath, target: MarkdownLinkTarget, original?: string): string {
   const reference = relativeFileReference(sourceDirectory, markdownLinkFile(target.path, target.body));
+  if (target.stableKey && !target.revision && target.body) {
+    const key = encodeStableKey(target.stableKey);
+    if (key.startsWith("id:") && key.length > 3 && !key.includes(",")) {
+      const suffix = original?.match(/[?#].*$/)?.[0];
+      if (suffix && (suffix.startsWith("?@") || suffix.includes("#@"))) return reference + suffix;
+      const id = key.slice(3);
+      if (target.contentFragment) return reference + "?@" + id +
+        (target.applicationQuery == null ? "" : "&" + target.applicationQuery) + "#" + target.contentFragment;
+      return reference + querySuffix(target.applicationQuery) + "#@" + id;
+    }
+  }
   if (target.revision || (target.stableKey && target.contentFragment)) return buildNetworkLocator(reference, target);
   const query = querySuffix(target.applicationQuery);
   if (target.stableKey) return `${reference}${query}#${MARKDOWN_KEY_PREFIX}${encodeStableKey(target.stableKey)}`;
@@ -400,6 +431,7 @@ export function resolveNodeTarget(sourceDirectory: LogicalPath, href: string): R
   const resolved = resolveLogicalURL(sourceDirectory, href);
   if (resolved?.kind === "local") return { tree: null, path: resolved.path, stableKey: resolved.stableKey };
   if (resolved?.kind !== "overstory" || !("treeID" in resolved.authority)) return null;
+  if (resolved.revision) return null; // This helper can only return live targets.
   return { tree: resolved.authority.treeID, path: resolved.path, stableKey: resolved.stableKey };
 }
 
@@ -416,8 +448,9 @@ export function rewriteLocalLinkPath(
   const resolved = resolveLogicalURL(sourceDirectory, href);
   if (resolved?.kind === "overstory") {
     if (!("treeID" in resolved.authority)) return null;
+    if (resolved.revision) return null;
     return buildOverstoryLocator(resolved.authority.treeID, target.path, resolved.stableKey);
   }
   if (resolved?.kind !== "local") return null;
-  return buildMarkdownLink(sourceDirectory, { ...resolved, ...target });
+  return buildMarkdownLink(sourceDirectory, { ...resolved, ...target }, href);
 }

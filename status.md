@@ -14,6 +14,12 @@ in Joe's Mac and iPhone builds), **deployed** (running on the public host),
 
 ## Filesystem 030 branch — 2026-12-13
 
+The TypeScript and Swift Markdown writers put a page ID in `#@id` or
+in `?@id` when the fragment names a heading. Link healing preserves
+either spelling and the raw application query. Both URL parsers read
+a revision in the TreeID authority. Live-only target helpers refuse
+pinned tree URLs so healing cannot silently switch them to live links.
+
 Two offline rehearsals on the same restored November 16 backup produced
 the same inventory digest. All 28 converted trees reopened with one
 commit each. The converter checked the retained model fingerprints for

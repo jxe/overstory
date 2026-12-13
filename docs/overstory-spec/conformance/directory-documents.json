@@ -30,7 +30,7 @@
         { "name": "alpha", "path": "/notes/alpha", "body": "sibling", "stableKey": "[[\"id\",\"a1\"]]" },
         { "name": "beta", "path": "/notes/beta", "body": "sibling" }
       ],
-      "expectedBlockPaths": ["notes/beta.md", "notes/alpha.md#overstory-key=id:a1"],
+      "expectedBlockPaths": ["notes/beta.md", "notes/alpha.md#@a1"],
       "expectedGeneratedChildren": ["/notes/alpha"]
     },
     {
@@ -50,7 +50,7 @@
       "children": [
         { "name": "Moved", "path": "/dir/new", "body": "sibling", "stableKey": "[[\"id\",\"page-opaque\"]]" }
       ],
-      "expectedBlockPaths": ["old#page-opaque", "new.md#overstory-key=id:page-opaque"],
+      "expectedBlockPaths": ["old#page-opaque", "new.md#@page-opaque"],
       "expectedGeneratedChildren": ["/dir/new"]
     },
     {

@@ -1,4 +1,5 @@
 [
+  {"name": "retain page ID spelling, raw query and heading", "source": "[a](old.md?@x7&x=%26#part) [b](old.md?@x7)", "resolveFrom": "/", "writeFrom": "/", "tree": "tr_same", "nodes": [{"path": "/new", "body": "sibling", "stableKey": "[[\"id\",\"x7\"]]"}], "expected": "[a](new.md?@x7&x=%26#part) [b](new.md?@x7)"},
   {
     "name": "a moved leaf's keyless outbound link",
     "source": "[C](../Calendar.md)\n",
@@ -6,7 +7,7 @@
     "writeFrom": "/b/c",
     "tree": "tr_same",
     "nodes": [{"path": "/Calendar", "body": "sibling", "stableKey": "[[\"id\",\"h31mlm\"]]"}],
-    "expected": "[C](../../Calendar.md#overstory-key=id:h31mlm)\n"
+    "expected": "[C](../../Calendar.md#@h31mlm)\n"
   },
   {
     "name": "x.md becomes x/_index.md: its own links move down a level",
@@ -15,7 +16,7 @@
     "writeFrom": "/x",
     "tree": "tr_same",
     "nodes": [{"path": "/Calendar", "body": "sibling", "stableKey": "[[\"id\",\"h31mlm\"]]"}],
-    "expected": "[C](../Calendar.md#overstory-key=id:h31mlm)"
+    "expected": "[C](../Calendar.md#@h31mlm)"
   },
   {
     "name": "an inbound spelling of p.md after p becomes p/_index.md",
@@ -24,7 +25,7 @@
     "writeFrom": "/",
     "tree": "tr_same",
     "nodes": [{"path": "/p", "body": "index", "stableKey": "[[\"id\",\"p1\"]]"}],
-    "expected": "[P](p/_index.md#overstory-key=id:p1)"
+    "expected": "[P](p/_index.md#@p1)"
   },
   {
     "name": "a contentless directory materializes _index.md",
@@ -42,7 +43,7 @@
     "writeFrom": "/",
     "tree": "tr_same",
     "nodes": [{"path": "/Life", "body": "sibling", "stableKey": "[[\"id\",\"m98whi\"]]"}],
-    "expected": "[Life](Life.md#overstory-key=id:m98whi)\n[Other](overstory://tr_other/x;overstory-key=id:q)"
+    "expected": "[Life](Life.md#@m98whi)\n[Other](overstory://tr_other/x;overstory-key=id:q)"
   },
   {
     "name": "a stale path heals by key",
@@ -51,7 +52,7 @@
     "writeFrom": "/",
     "tree": "tr_same",
     "nodes": [{"path": "/Calendar", "body": "sibling", "stableKey": "[[\"id\",\"h31mlm\"]]"}],
-    "expected": "see [C](Calendar.md#overstory-key=id:h31mlm) today"
+    "expected": "see [C](Calendar.md#@h31mlm) today"
   },
   {
     "name": "only healed hrefs change",
@@ -60,7 +61,7 @@
     "writeFrom": "/",
     "tree": "tr_same",
     "nodes": [{"path": "/Calendar", "body": "sibling", "stableKey": "[[\"id\",\"h31mlm\"]]"}],
-    "expected": "﻿# T\r\n[C](Calendar.md#overstory-key=id:h31mlm)\r\n[W](https://example.com/a#b) [top](#top) ![i](Assets/p.png) [D](Missing.md) [K](Gone.md#overstory-key=id:zzz)\r\n"
+    "expected": "﻿# T\r\n[C](Calendar.md#@h31mlm)\r\n[W](https://example.com/a#b) [top](#top) ![i](Assets/p.png) [D](Missing.md) [K](Gone.md#overstory-key=id:zzz)\r\n"
   },
   {
     "name": "a keyed link whose stale path climbs above the root heals by key",
@@ -73,6 +74,6 @@
       { "path": "/Social/Dating", "body": "sibling", "stableKey": "[[\"id\",\"24vifr\"]]" },
       { "path": "/Lost", "body": "sibling", "stableKey": "[[\"id\",\"lost01\"]]" }
     ],
-    "expected": "[Q](Work/Questions.md#overstory-key=id:341rcu)\n\n[D](Social/Dating.md#overstory-key=id:24vifr)\n\n[Lost](../Lost.md)\n"
+    "expected": "[Q](Work/Questions.md#@341rcu)\n\n[D](Social/Dating.md#@24vifr)\n\n[Lost](../Lost.md)\n"
   }
 ]

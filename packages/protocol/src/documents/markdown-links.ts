@@ -62,7 +62,7 @@ export function healMarkdownLinks(source: string, healing: MarkdownLinkHealing):
 function healedHref(href: string, healing: MarkdownLinkHealing): string | null {
   const resolved = resolveLogicalURL(healing.resolveFrom, href);
   if (resolved?.kind === "overstory") {
-    if (!("treeID" in resolved.authority) || resolved.authority.treeID !== healing.tree) return null;
+    if (resolved.revision || !("treeID" in resolved.authority) || resolved.authority.treeID !== healing.tree) return null;
   } else if (resolved?.kind !== "local") {
     return null;
   }
@@ -74,5 +74,5 @@ function healedHref(href: string, healing: MarkdownLinkHealing): string | null {
     revision: resolved.revision,
     applicationQuery: resolved.applicationQuery,
     contentFragment: resolved.contentFragment,
-  });
+  }, href);
 }
