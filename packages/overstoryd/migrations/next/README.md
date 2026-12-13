@@ -38,20 +38,22 @@ bun packages/overstoryd/migrations/next/rehearse-folder.ts <fixture-directory>
 
 The rehearsal copies the fixture to a temporary directory. It compares every
 reconstructed path and file hash against the original manifest and checks all
-destination objects for reachability. Use canonical Markdown fixtures. A
-difference introduced by the existing scanner also fails this check.
+destination objects for reachability. The staged writer reuses local Markdown
+spelling when the logical page is unchanged. A fresh scan of the staged
+directory must produce the same node root.
 
 Directory-only nodes use the head acceptance time because the old format
 stored no directory times. Shadowed pages, name collisions and typed nodes
 with ordinary children require review before conversion.
 
-## Disposable rehearsal on 2026-12-12
+## Disposable rehearsal on 2026-12-13
 
 The suite created a local host, submitted a typed collection and stopped
 the host. Two independent copies produced identical roots. A repeated batch
 left the converted database alone. An injected verification failure rolled
 back the history reset and schema stamp. SQLite and JSONL placements of the
-same ordered collection produced the same converted root. The suite reopened the
+same ordered collection produced the same converted root. Both projections
+were written again from that root and rescanned with a new reader. The suite reopened the
 converted database on an ephemeral loopback listener and used the TypeScript
 and Swift clients to fetch full and shallow roots and look up typed children.
 The converted listener also accepts authenticated ordinary tree edits on the

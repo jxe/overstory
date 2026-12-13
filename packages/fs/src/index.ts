@@ -12,3 +12,4 @@ export {
   removeIfExists,
   writeAtomic,
 } from "@ovst/protocol/file-ops";
+export * from "./node-placement.ts";

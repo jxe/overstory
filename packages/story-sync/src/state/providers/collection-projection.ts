@@ -9,6 +9,7 @@ import { readdir, readFile, rm } from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
 import { tmpdir } from "node:os";
 import {
+  encodeCanonicalCBOR,
   compareUTF8,
   hashObject as hashBytes,
   logicalRowKey,
@@ -21,11 +22,16 @@ import {
   type LogicalRow,
   type ObjectHash,
   type ProtocolDirectory,
+  type ProtocolNode,
   collectionSchemaName,
   decodeProtocolLog,
 } from "@ovst/protocol";
 import { writeAtomic } from "@ovst/protocol/file-ops";
 import {
+  loadChildState,
+  EMPTY_COLLECTION_STATE,
+  applyRowChanges,
+  rowChangesTo,
   appendRowChanges,
   checkCollectionNames,
   checkLogicalTables,
@@ -648,6 +654,45 @@ export class CollectionProjections {
     this.last.set(directory, { tables: collection.tables, fingerprint: collection.schema.fingerprint, state: collection.state });
     await rm(join(directory, LEFTOVER_SCHEMA), { force: true });
     return formFiles(form, form.kind === "sqlite" ? database : files);
+  }
+
+  /** Initial node import. Never recover malformed rows from a previous scan. */
+  async readNode(directory: string, names: string[], schemaBytes: Uint8Array) {
+    const { logical, files, database } = this.compile(schemaBytes);
+    const form = detectForm(names, files);
+    if (form === "mixed") throw new Error("Mixed collection projections");
+    const layout = form?.kind === "sqlite" ? database : files;
+    const rows = form ? await this.readRows(directory, form, layout, schemaBytes) : {};
+    const time = this.options.now?.();
+    const tables = logicalFromRows(logical.result, layout, rows, { now: time ? Date.parse(time) : Date.now() });
+    if (checkLogicalTables(logical, tables).length) throw new Error("Invalid typed placement");
+    const changes = rowChangesTo(logical, EMPTY_COLLECTION_STATE, treeTables(logical, tables));
+    const replaces = form ? formFiles(form, layout) : [];
+    if (!changes.length) return { replaces };
+    const applied = applyRowChanges(logical, EMPTY_COLLECTION_STATE, changes, null);
+    return { replaces, log: encodeCanonicalCBOR({
+      previous: null, children: applied.rows, childrenHash: applied.rowsHash,
+      changes: changes.map(({ model, key, row }) => ({ table: model, key, child: row })),
+    }) };
+  }
+
+  /** The node placement writer has already written schema.beetle. Do not
+   * seed the schema-34 scan cache with a child-log reference. */
+  async writeNode(directory: string, node: ProtocolNode, load: Load): Promise<void> {
+    if (!node.schema) throw new Error("Expected typed node");
+    const schemaBytes = await load(node.schema);
+    const { logical, files, database } = this.compile(schemaBytes);
+    const state = await loadChildState(logical, node.children as Hash | undefined, load);
+    const tables = plainTables(logical, state);
+    if (checkLogicalTables(logical, tables).length) throw new Error("Invalid typed node");
+    const form = this.options.form?.(directory) ?? { kind: "files", format: "jsonl" } as const;
+    const layout = form.kind === "sqlite" ? database : files;
+    const names = formFiles(form, layout);
+    const existing = await readdir(directory);
+    if (names.some(name => existing.includes(name))) throw new Error("Projection destination is occupied");
+    const wanted = rowsFromLogical(logical.result, layout, tables);
+    if (form.kind === "sqlite") await this.writeSQLite(directory, database, schemaBytes, wanted, undefined);
+    else await this.writeFiles(directory, form.format, files, schemaBytes, wanted);
   }
 
   private async writeFiles(directory: string, format: CollectionFileFormat, tables: Table[], schemaBytes: Uint8Array, wanted: RowsByTable): Promise<void> {

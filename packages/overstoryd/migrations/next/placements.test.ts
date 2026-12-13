@@ -2,7 +2,7 @@ import { expect, test } from "bun:test";
 import { mkdtemp, rm } from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
-import { materializeTree, resolveSnapshot, snapshotDirectory } from "@ovst/fs";
+import { scanNodePlacement, writeNodePlacement, materializeTree, resolveSnapshot, snapshotDirectory } from "@ovst/fs";
 import { CollectionProjections, type CollectionProjectionForm } from "@ovst/story-sync/state";
 import { collectionTree, idRow } from "../../../../tests/support/collection-trees.ts";
 import { convertRoot } from "./convert-root.ts";
@@ -35,6 +35,17 @@ table List:
       expect(converted.root).toBe(expected.root);
       const reached = await verifyRoot(converted.root, async hash => converted.objects.get(hash)!);
       expect(reached).toEqual(new Set(converted.objects.keys()));
+      const destination = join(folder, "converted-" + form.kind);
+      await writeNodePlacement(destination, converted, (dir, node, read) => projections.writeNode(dir, node, read));
+      const fresh = new CollectionProjections({ form: () => form, now: () => "2026-10-24T12:00:00.000Z" });
+      const initial = await scanNodePlacement(destination, 1, (dir, names, schema) => fresh.readNode(dir, names, schema));
+      expect(initial.issues).toEqual([]);
+      expect(initial.root).toBe(converted.root);
+      const rescanned = await resolveSnapshot(await snapshotDirectory(destination, new Map(), [],
+        (dir, names) => fresh.read(dir, names)));
+      const roundTrip = convertRoot(rescanned.root, rescanned.objects, 1);
+      expect(roundTrip.root).toBe(converted.root);
+      await expect(writeNodePlacement(destination, converted)).rejects.toThrow("EEXIST");
     }
   } finally { await rm(folder, { recursive: true, force: true }); }
 });

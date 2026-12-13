@@ -184,7 +184,9 @@ flag day, so nothing converts old roots.
    the parent, then the node's properties, children and schema), the merge tool (a node's properties,
    children, schema and each `meta` member merge independently; rename and move carry them all), and the provenance index, which
    is keyed by path. Views are served at their `.beetle` file's path with its extension.
-3. **Story Sync:** a scan reads `x.md` beside `x/`, or `x/_index.md`, as one node and records the
+3. **Story Sync:** integrate the initial node reader and staging writer with
+   tracked placements, ignore policies, mounts, incremental scans and recovery.
+   Check that an incremental scan reads `x.md` beside `x/`, or `x/_index.md`, as one node and records the
    style; writes each page back where its style says; writes an empty node as an empty `x.md`;
    ignores empty folders; reports `shadowed-body` and `duplicate-node-representation`.
    **Typed nodes** (spec 2026-11-18, same flag day): a node's `schema` names its
@@ -224,7 +226,7 @@ flag day, so nothing converts old roots.
 5. **Rehearsal:** convert schema source where necessary, and resolve any mixed typed
    and ordinary children reported by preflight. Verify profile facts and cache
    rebuilding. Exercise the new host and all clients on a restored disposable
-   copy, including writing converted typed placements and comparing manifests.
+   copy and compare manifests with those of the running clients.
 6. **Flag day:** host, Story, Story Sync and npm `@ovst/cli` ship together. Trees restart from
    their current state with no history, as on 2026-11-16, and each tree's `_index.md` pages keep
    their spelling through `style`. Joe's go, the release and the deploy go in

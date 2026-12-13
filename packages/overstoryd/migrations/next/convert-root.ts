@@ -66,7 +66,10 @@ export function convertRoot(root: string, source: ReadonlyMap<string, Uint8Array
     for (const [name, pair] of grouped) {
       if (Object.hasOwn(entries, name)) throw new Error("duplicate-node-representation at " + path + name);
       const child = node(path + name + "/", pair.directory, pair.page);
-      if (child.schema || child.id || child.properties || child.children) entries[name] = child;
+      if (pair.page || child.schema || child.id || child.properties || child.children ||
+          (pair.directory && decodeProtocolDirectory(read(pair.directory)).entries.some(e => e.name === "_index.md" && e.page))) {
+        entries[name] = child;
+      }
     }
     const entry = index ?? sibling;
     const value: ProtocolNode = { meta: times(entry) };

@@ -14,6 +14,13 @@ in Joe's Mac and iPhone builds), **deployed** (running on the public host),
 
 ## Filesystem 030 branch — 2026-12-13
 
+Fresh placements can be written and scanned directly as node graphs.
+The disposable rehearsal compares Markdown and binary bytes and verifies
+identical roots after projecting typed children to SQLite and JSONL and
+rescanning with a new reader. Initial import reports shadowed pages and
+duplicate representations. Ongoing Story Sync still uses its existing
+placement and journal formats.
+
 The disposable host records the authored and accepted roots separately.
 The merge worker compares three node graphs and combines independent changes
 to ordinary entries and page properties. Competing scalar property writes
