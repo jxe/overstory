@@ -223,8 +223,8 @@ flag day, so nothing converts old roots.
    no object carries a `type` tag.
 4. **Story and StoryKit:** `presentPage` and the sidebar read one entry per node, and the pairing
    code goes. Folders show their own times. Links to a `.beetle` file keep its extension.
-5. **Rehearsal:** convert schema source where necessary, and resolve any mixed typed
-   and ordinary children reported by preflight. Verify profile facts and cache
+5. **Rehearsal:** check for additional schema dialects and resolve any mixed typed
+   and ordinary children reported by preflight. Verify profile updates and cache
    rebuilding. Exercise the new host and all clients on a restored disposable
    copy and compare manifests with those of the running clients.
 6. **Flag day:** host, Story, Story Sync and npm `@ovst/cli` ship together. Trees restart from

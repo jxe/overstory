@@ -8,6 +8,25 @@ cutover commit. The previous batch is
 [034-protocol-003](../034-protocol-003/README.md); copy its `run.ts`,
 `migrate.test.ts` and README shape when adding the first step.
 
+## Offline check
+
+Run twice on the same stopped, restored schema-34 backup. Compare the
+inventory digests. Each run opens the converted database with the host,
+checks every tree has exactly one commit and reads its full snapshot.
+It starts no listener. Keep the input separate from the running host.
+
+```sh
+bun packages/overstoryd/migrations/next/rehearse.ts /path/to/restored-copy
+```
+
+On December 13 the November 16 archive passed twice after replaying the
+previous migration with the historical USL converter and schema packages.
+All 28 trees reopened. Three distinct legacy schemas needed rewriting.
+Only simple fields and separate inverse declarations from that converter
+are handled. A rewrite requires the original model fingerprint and every
+converted profile must match the persisted facts, including any avatar.
+This archive predates subsequent edits on the host.
+
 ## Steps
 
 The live schema is 34. Step 035 is available for rehearsal only.

@@ -14,6 +14,13 @@ in Joe's Mac and iPhone builds), **deployed** (running on the public host),
 
 ## Filesystem 030 branch — 2026-12-13
 
+Two offline rehearsals on the same restored November 16 backup produced
+the same inventory digest. All 28 converted trees reopened with one
+commit each. The converter checked the retained model fingerprints for
+three distinct older Beetle schemas and compared the profiles read from
+the new roots against the stored facts. This exercises the historical
+archive only. See the [offline check](packages/overstoryd/migrations/next/README.md#offline-check).
+
 Fresh placements can be written and scanned directly as node graphs.
 The disposable rehearsal compares Markdown and binary bytes and verifies
 identical roots after projecting typed children to SQLite and JSONL and

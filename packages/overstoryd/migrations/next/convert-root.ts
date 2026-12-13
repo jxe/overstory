@@ -1,3 +1,4 @@
+import { schemaSource } from "./schema-source.ts";
 import { typedHead } from "./typed-head.ts";
 import {
   decodeProtocolDirectory, decodeProtocolPage, encodeNodeProperties, encodeNodeRoot, encodeNodeDirectory, hashObject,
@@ -81,7 +82,7 @@ export function convertRoot(root: string, source: ReadonlyMap<string, Uint8Array
       if (index && path !== "/" && (value.id || value.properties)) value.meta.style = { file: "_index" };
     }
     if (schema) {
-      const bytes = read(schema);
+      const bytes = schemaSource(read(schema), dir?.collection?.modelFingerprint);
       value.schema = put(bytes);
       const head = typedHead(bytes, dir?.collection, read);
       if (head) value.children = put(head);

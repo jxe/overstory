@@ -9,6 +9,8 @@ import { deviceClient, deviceSession, testAccount } from "../../../../tests/help
 import { collectionDirectory, idRow } from "../../../../tests/support/collection-trees.ts";
 import { runBatch } from "../tools/batch.ts";
 import { heads, nodeRoots } from "./steps/035-node-roots.ts";
+import { rehearseOffline } from "./rehearse.ts";
+import { canonicalCBORHash } from "@ovst/protocol";
 import { rehearseHost } from "./run.ts";
 
 test("reset a stopped host copy including a typed collection, preserving the source and rolling back failed verification", async () => {
@@ -259,7 +261,7 @@ test("reset a stopped host copy including a typed collection, preserving the sou
       expect(result.batch).toMatchObject({ migrated: true, from: 34, to: 35 });
       expect(result.previousCommits).toBeGreaterThan(original.length);
       expect(result.trees.map(t => t.id)).toEqual(original.map(t => t.id));
-      expect((await rehearseHost(fixture)).trees).toEqual(result.trees);
+      expect(await rehearseOffline(fixture)).toEqual({ trees: original.length, previousCommits: before.length, inventory: canonicalCBORHash(result.trees) });
       expect(history()).toEqual(before);
       const plans = original.map(h => ({ ...h, root: h.ref, change: "test", entry: h.ref }));
       expect(() => runBatch(fixture, [nodeRoots(plans.slice(1))])).toThrow("inventory");
@@ -271,3 +273,38 @@ test("reset a stopped host copy including a typed collection, preserving the sou
     } finally { db.close(); }
   } finally { await rm(fixture, { recursive: true, force: true }); }
 }, 180_000);
+
+test("November schema conversion preserves comments, order, array ownership and the retained model", async () => {
+  const { schemaSource } = await import("./schema-source.ts");
+  const { compileLogicalSchema } = await import("@ovst/collection-schema");
+  const source = new TextEncoder().encode(`main table Game:
+  authors Person[] // contributors
+  lists List[] // inverse
+  status Status
+table List:
+  games Game[]
+enum Status:
+  Draft
+Game.authors[] @fold <-> Person.games[]
+ordered List.games[] @fold <-> Game.lists[]
+Game.status <-> Status.games[]
+`);
+  const { fingerprint } = compileLogicalSchema(`main table Game:
+  authors: unordered Person[] (inverse Person.games[])
+  status: Status (inverse Status.games[])
+table List:
+  games: ordered Game[] (inverse Game.lists[])
+enum Status:
+  Draft
+`);
+  const result = schemaSource(source, fingerprint);
+  const text = new TextDecoder().decode(result);
+  expect(text).toContain("games: ordered Game[] (inverse Game.lists[])");
+  expect(text).toContain("authors: unordered Person[] (inverse Person.games[]) // contributors");
+  expect(text).toContain("// inverse");
+  expect(schemaSource(result, fingerprint)).toBe(result);
+  expect(schemaSource(source)).toBe(source);
+  expect(() => schemaSource(source, hashObject(source))).toThrow("changed the model");
+  expect(() => schemaSource(new TextEncoder().encode(new TextDecoder().decode(source).replace("@fold ", "")), fingerprint))
+    .toThrow("Unsupported legacy connection");
+});

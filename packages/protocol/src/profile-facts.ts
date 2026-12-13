@@ -2,6 +2,8 @@
 // (accounts §1): read from objects alone, so a host and any client reading
 // through the API agree on them.
 
+import { decodeNodeRoot, decodeNodeProperties, decodeNodeDirectory } from "./node-objects.ts";
+import { canonicalPageFile } from "./pages.ts";
 import { parseMarkdown, parseMarkdownFrontmatter } from "./documents/markdown.ts";
 import { plainMarkdownTitle } from "./documents/display-title.ts";
 import { parseProfileLocator } from "./model/resource-policy.ts";
@@ -101,6 +103,46 @@ export async function readRootProfile(root: ObjectHash, load: (hash: ObjectHash)
   const indexHash = protocolContentObject(index);
   if (!index || !indexHash) return none;
   const file = await loadProtocolContent(index, load);
+  return profileFromPage(indexHash, file, options, async avatarPath => {
+    const parts = avatarPath.split("/");
+    let current = directory;
+    for (const part of parts.slice(0, -1)) {
+      const entry = current.entries.find((candidate) => candidate.name === part);
+      if (!entry?.directory) throw new Error("Avatar directory is missing");
+      current = decodeProtocolDirectory(await load(entry.directory));
+    }
+    const file = current.entries.find((entry) => entry.name === parts.at(-1))?.file;
+    if (!file) throw new Error("Avatar file is missing");
+    await load(file);
+    return file;
+  });
+}
+
+export async function readNodeProfile(root: string, load: (hash: string) => Promise<Uint8Array>,
+  options: { avatar?: boolean } = {}): Promise<RootProfileRead> {
+  const node = decodeNodeRoot(await load(root));
+  if (!node.properties) return { facts: { type: null, members: [] }, indexHash: null, avatarPath: null };
+  const page = decodeNodeProperties(await load(node.properties), node.id);
+  return profileFromPage(root, canonicalPageFile(page), options, async path => {
+    let current = node;
+    const parts = path.split("/");
+    for (const [i, part] of parts.entries()) {
+      if (current.schema || !current.children) break;
+      const entry = decodeNodeDirectory(await load(current.children))[part];
+      if (!entry || "tree" in entry) break;
+      if ("file" in entry) {
+        if (i !== parts.length - 1) break;
+        await load(entry.file);
+        return entry.file;
+      }
+      current = entry;
+    }
+    throw new Error("Avatar file is missing");
+  });
+}
+
+async function profileFromPage(indexHash: string, file: Uint8Array, options: { avatar?: boolean },
+  avatarHash: (path: string) => Promise<string>): Promise<RootProfileRead> {
   // The body only supplies a group's title; a large index is edited often.
   const source = new TextDecoder().decode(file);
   const frontmatter = parseMarkdownFrontmatter(source);
@@ -118,16 +160,7 @@ export async function readRootProfile(root: ObjectHash, load: (hash: ObjectHash)
   let avatar: RootProfileFacts["avatar"];
   if (avatarPath && options.avatar !== false) {
     try {
-      const parts = avatarPath.split("/");
-      let current = directory;
-      for (const part of parts.slice(0, -1)) {
-        const entry = current.entries.find((candidate) => candidate.name === part);
-        if (!entry?.directory) throw new Error("Avatar directory is missing");
-        current = decodeProtocolDirectory(await load(entry.directory));
-      }
-      const file = current.entries.find((entry) => entry.name === parts.at(-1))?.file;
-      if (!file) throw new Error("Avatar file is missing");
-      await load(file);
+      const file = await avatarHash(avatarPath);
       avatar = { path: avatarPath, hash: file };
     } catch {}
   }

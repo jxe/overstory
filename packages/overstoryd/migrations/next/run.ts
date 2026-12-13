@@ -1,10 +1,12 @@
+import { isDeepStrictEqual } from "node:util";
+import { readStoredProfile, storedProfileOf } from "../../src/profile.ts";
 import { Database } from "bun:sqlite";
 import { cp, mkdtemp, rm } from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { ObjectStore } from "@ovst/object-store";
 import { encodeNodeEntry, readNodeEntry } from "../../src/updates/node-history.ts";
-import { prepareNodeUpdates, decodeNodeUpdateRequest, executeNodeUpdate, hashObject } from "@ovst/protocol";
+import { readNodeProfile, prepareNodeUpdates, decodeNodeUpdateRequest, executeNodeUpdate, hashObject } from "@ovst/protocol";
 import { assertCurrentHostSchema, assertHostData } from "../../src/schema.ts";
 import { runBatch } from "../tools/batch.ts";
 import { verifyRoot } from "./verify-root.ts";
@@ -63,6 +65,7 @@ export async function rehearseHost(fixture: string, exercise?: (root: string, pl
     const batch = runBatch(scratch, steps);
     if (runBatch(scratch, steps).migrated) throw new Error("Repeated migration rewrote history");
     const reopened = new ObjectStore(join(scratch, "objects"));
+    const converted = new Database(database, { readonly: true });
     try {
       reopened.recover();
       for (const plan of plans) {
@@ -71,10 +74,12 @@ export async function rehearseHost(fixture: string, exercise?: (root: string, pl
             entry.update.changeId !== plan.change) throw new Error("Invalid first commit for " + plan.id);
         expected.delete(plan.entry);
         const reached = await verifyRoot(entry.root, hash => reopened.read(hash));
+        const profile = storedProfileOf(await readNodeProfile(entry.root, hash => reopened.read(hash)));
+        if (!isDeepStrictEqual(profile, readStoredProfile(converted, plan.id))) throw new Error("Converted profile differs for " + plan.id);
         for (const hash of reached) expected.delete(hash);
       }
       if (expected.size) throw new Error("Unreachable converted objects");
-    } finally { reopened.packs.close(); }
+    } finally { converted.close(); reopened.packs.close(); }
     await exercise?.(scratch, plans);
     return { batch, previousCommits, trees: plans.map(({ id, root }) => ({ id, root })) };
   } finally {
