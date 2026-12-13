@@ -3,12 +3,12 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { serveHost } from "@ovst/overstoryd";
-import { generateOverstoryID, directoryStamper, snapshotTreeConfig, treeConfigurationID, encodeNodeRoot, hashObject, prepareNodeUpdates } from "@ovst/protocol";
+import { decodeNodeDirectory, decodeNodeRoot, generateOverstoryID, directoryStamper, snapshotTreeConfig, treeConfigurationID, encodeNodeRoot, hashObject, prepareNodeUpdates } from "@ovst/protocol";
 import { deviceClient, testAccount } from "../../../../tests/helpers/devices.ts";
 import { convertRoot } from "./convert-root.ts";
 import { rehearseHost } from "./run.ts";
 
-test("declare and activate an unmounted tree on a converted host", async () => {
+test("reserve, activate and move a mounted tree on a converted host", async () => {
   const fixture = await mkdtemp(join(tmpdir(), "activation-"));
   const local = { hostname: "127.0.0.1", port: 0, publicOrigin: "http://127.0.0.1:0" };
   try {
@@ -42,7 +42,49 @@ test("declare and activate an unmounted tree on a converted host", async () => {
         expect(await client.submitNodeUpdates(route, declaration)).toEqual(declared);
         expect(host.overstoryd.get(tree)).toBeNull();
         await expect(other.submitNodeUpdates(tree, activation)).rejects.toThrow();
+        const parent = owner.profileTree!;
+        const parentConfig = treeConfigurationID(parent);
+        const mount = async (path: string) => {
+          const head = (await client.descriptor(parentConfig)).tree.update;
+          const bytes = new TextEncoder().encode(path ? path + ": " + tree + "\n" : "{}\n");
+          return client.submitNodeUpdates(parentConfig, prepareNodeUpdates(parentConfig, head, [{
+            authoredAt: new Date().toISOString(), onlyIfHeadIs: head,
+            operations: [{ kind: "replace", at: { path: ["mounts.yaml"] }, value: { file: hashObject(bytes), supply: [{ bytes }] } }],
+          }]));
+        };
+        const originalParent = (await client.descriptor(parent)).tree;
+        await mount("shelf/games");
+        expect((await client.descriptor(parent)).tree.root).toBe(originalParent.root);
+        expect(host.overstoryd.get(tree)).toBeNull();
         const activated = await client.submitNodeUpdates(tree, activation);
+        expect((await client.descriptor(tree)).tree.canonical?.path).toBe("/~owner/shelf/games");
+        expect((await client.descriptor(parent)).tree.root).not.toBe(originalParent.root);
+        const children = async () => {
+          const current = (await client.descriptor(parent)).tree;
+          const { objects } = await client.snapshot(parent, current.root);
+          const node = decodeNodeRoot(objects.get(current.root)!);
+          return node.children ? decodeNodeDirectory(objects.get(node.children)!) : {};
+        };
+        const shelf = (await children()).shelf;
+        expect(shelf && "children" in shelf && !!shelf.children).toBe(true);
+        await mount("other");
+        expect((await children()).shelf).toBeUndefined();
+        expect((await children()).other).toEqual({ tree });
+        expect((await client.descriptor(tree)).tree.canonical?.path).toBe("/~owner/other");
+        const prior = (await client.descriptor(parent)).tree.update;
+        const file = new Uint8Array([1, 2]);
+        await client.submitNodeUpdates(parent, prepareNodeUpdates(parent, prior, [{
+          authoredAt: new Date().toISOString(), operations: [{ kind: "create", at: { path: ["occupied"] },
+            value: { file: hashObject(file), supply: [{ bytes: file }] } }],
+        }]));
+        const preserved = (await client.descriptor(parentConfig)).tree;
+        await expect(mount("occupied")).rejects.toThrow();
+        expect((await client.descriptor(parentConfig)).tree).toEqual(preserved);
+        expect((await children()).occupied).toMatchObject({ file: hashObject(file) });
+        expect((await children()).other).toEqual({ tree });
+        await mount("");
+        expect((await children()).other).toBeUndefined();
+        expect((await client.descriptor(tree)).tree.canonical).toBeNull();
         expect(String(activated.head.root)).toBe(root);
         expect(await client.submitNodeUpdates(tree, activation)).toEqual(activated);
         const second = create(tree, root, objects, 2);

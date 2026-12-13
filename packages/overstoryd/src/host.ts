@@ -971,9 +971,11 @@ export async function serveHost(options: {
           } catch {
             return protocolError("invalid-request", "Invalid node update", 400);
           }
-          if (update.base !== null && (governs || !authorized())) return notFound();
+          const config = overstoryd.get(tree);
+          if (update.base !== null && !config?.governs && !authorized()) return notFound();
           const result = update.base === null
             ? await overstoryd.initializeNodeTree(tree, governs, update, authentication)
+            : config?.governs ? await overstoryd.submitNodeConfig(config, update, authentication, url.search === "?objects=none")
             : await overstoryd.submitNodeUpdate(tree, update, authentication.subject, authorized, url.search === "?objects=none");
           if (!result) return notFound();
           if (result.rejected) return protocolError("conflict", "Could not apply update", 409, false, result.details);

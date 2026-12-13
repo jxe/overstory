@@ -1,3 +1,4 @@
+import { stageMounts } from "./updates/node-mounts.ts";
 import { validateChildren } from "./updates/node-rows.ts";
 import { encodeNodeEntry, readNodeEntry } from "./updates/node-history.ts";
 import { nodeTransition, submitNodes } from "./updates/node-submit.ts";
@@ -756,7 +757,7 @@ export class HostDaemon implements AsyncDisposable {
       }
     }
     visit(decodeNodeRoot(read(snapshot.root)), "");
-    const reserved = this.db.query("SELECT path, tree_id FROM mounts WHERE parent_tree = ?").all(tree) as
+    const reserved = this.db.query("SELECT path, tree_id FROM mounts WHERE parent_tree = ? AND tree_id IN (SELECT id FROM trees)").all(tree) as
       { path: string; tree_id: string }[];
     if (reserved.length !== mounts.size || reserved.some(m => mounts.get(m.path) !== m.tree_id)) {
       throw new Error("Only configuration changes may alter mounts");
@@ -781,7 +782,72 @@ export class HostDaemon implements AsyncDisposable {
     return () => this.applyProfileUpdate(tree, community, { update, placements });
   }
 
-  /** First writes reserve a generated ID, then activate its unmounted content.
+  private async nodeMountChange(parent: string, before: Record<string, string>, after: Record<string, string>, subject: string) {
+    const head = this.currentUpdate(parent);
+    if (!head) throw new Error("Mount parent is not active");
+    const time = Date.now();
+    const staged = await stageMounts(this.objects, head, this.acceptedStore.entryOf(head.id)!, before, after, time);
+    return () => {
+      if (!staged) return;
+      if (this.currentUpdate(parent)?.id !== head.id) throw new RefConflictError(head.root);
+      const accepted = this.acceptedStore.advance({ ...staged, acceptedAt: time, subject });
+      if (!accepted) throw new RefConflictError(head.root);
+      this.db.run("UPDATE profile_facts SET index_hash = ? WHERE tree_id = ?", [staged.root, parent]);
+      this.treeProfiles.delete(parent);
+      return accepted;
+    };
+  }
+
+  private publishNode(update: AcceptedUpdate) {
+    this.notifyObservation({ tree: update.tree, id: update.id, ordinal: Number(update.id) });
+    this.notifyViews(update);
+  }
+
+  /** Refuse stale policy edits until configuration-specific merging is available. */
+  async submitNodeConfig(tree: HostTree, request: NodeUpdateRequest, auth: HostAuthentication, omit: boolean) {
+    const governed = tree.governs!;
+    const allowed = () => this.authenticationIsActive(auth) && this.access.administers(auth.account.id, governed);
+    if (auth.account.homeHost || !allowed() || request.updates.length !== 1) return null;
+    return this.withTreeLock(tree.id, async () => {
+      let deviceConfig = this.currentUpdate(treeConfigurationID(auth.account.id))?.id;
+      if (!await this.isAdministratorDevice(auth.account, auth.device)) return null;
+      let boundary: AcceptedUpdate | undefined;
+      return submitNodes(this.db, this.acceptedStore, this.objects, this.mergeTool, tree.id, request, auth.subject,
+        () => allowed() && deviceConfig === this.currentUpdate(treeConfigurationID(auth.account.id))?.id, omit, async snapshot => {
+          if (this.currentUpdate(tree.id)?.id !== request.base) throw new Error("Configuration changed");
+          const kind = this.treeConfigKind(governed);
+          const current = await this.treeConfig(governed);
+          const next = readTreeConfigGraph(snapshot, kind, governed);
+          if (!current || configLocators(next).length || configLocators(current).length) throw new Error("Offline configuration only");
+          if (kind === "person") authorizePersonConfigTransition(current, next, auth.device, current);
+          this.checkMountAdditions(governed, auth.account, current.mounts, next.mounts);
+          const live = (mounts: Record<string, string>) => Object.fromEntries(Object.entries(mounts).filter(([, child]) => !!this.get(child)));
+          const was = live(current.mounts), now = live(next.mounts);
+          const change = await this.nodeMountChange(governed, was, now, auth.subject);
+          return () => {
+            if (stableJSONString(was) !== stableJSONString(live(current.mounts)) ||
+                stableJSONString(now) !== stableJSONString(live(next.mounts))) throw new Error("Mount state changed");
+            this.checkMountAdditions(governed, auth.account, current.mounts, next.mounts);
+            // Recheck ancestry under the write transaction, since another
+            // parent may have committed while the directories were staged.
+            const ancestors = new Set<string>();
+            for (let id: string | undefined = governed; id; id = this.mountOf(id)?.parent) {
+              if (ancestors.has(id)) throw new Error("Existing mount cycle");
+              ancestors.add(id);
+            }
+            if (Object.values(next.mounts).some(id => ancestors.has(id))) throw new Error("Mount would create a cycle");
+            this.indexTreeConfig(governed, kind, current, next);
+            if (governed === auth.account.id) deviceConfig = this.currentUpdate(tree.id)?.id;
+            boundary = change();
+          };
+        }, update => {
+          this.publishNode(update);
+          if (boundary) this.publishNode(boundary);
+        });
+    });
+  }
+
+  /** First writes reserve a generated ID, then activate its content.
    * Both the new head and its replay identity must survive the same crash. */
   async initializeNodeTree(tree: string, governs: string | undefined, request: NodeUpdateRequest, auth: HostAuthentication) {
     if (!this.nodeRoots || request.base !== null || request.updates.length !== 1) throw new Error("Expected one initial snapshot");
@@ -794,6 +860,7 @@ export class HostDaemon implements AsyncDisposable {
     const active = () => this.authenticationIsActive(auth);
     const admin = () => this.access.administers(auth.account.id, target);
     return this.withTreeLock(tree, async () => {
+      const deviceConfig = this.currentUpdate(treeConfigurationID(auth.account.id))?.id;
       if (!active() || auth.account.homeHost || !await this.isAdministratorDevice(auth.account, auth.device)) return null;
       const snapshot = await executeNodeUpdate(null, update);
       const existing = this.currentUpdate(tree);
@@ -806,7 +873,10 @@ export class HostDaemon implements AsyncDisposable {
             [tree, update.changeId, Number(existing.id), snapshot.root]);
         }
       } else {
-        if (governs ? this.get(target) : !this.get(treeConfigurationID(tree)) || !admin() || this.mountOf(tree)) return null;
+        if (governs ? this.get(target) : !this.get(treeConfigurationID(tree)) || !admin()) return null;
+        const mount = governs ? null : this.mountOf(tree);
+        const attach = mount ? await this.nodeMountChange(mount.parent, {}, { [mount.path]: tree }, auth.subject) : null;
+        let boundary: AcceptedUpdate | undefined;
         await validateChildren(snapshot);
         const bytes = encodeNodeEntry({ tree, previous: null, root: snapshot.root, authoredRoot: snapshot.root, update, decisions: [] });
         const hash = hashObject(bytes);
@@ -823,7 +893,8 @@ export class HostDaemon implements AsyncDisposable {
           config = { tree: governs, kind: "tree", root: snapshot.root, values, pins: new Map(), entry, entryChanges };
         } else apply = await this.prepareNodeHead(tree, snapshot);
         await this.objects.store([{ hash, bytes }, ...Array.from(snapshot.objects, ([hash, bytes]) => ({ hash, bytes }))]);
-        if (!active() || (!governs && (!admin() || this.mountOf(tree)))) return null;
+        if (!active() || deviceConfig !== this.currentUpdate(treeConfigurationID(auth.account.id))?.id ||
+            (!governs && (!admin() || stableJSONString(mount) !== stableJSONString(this.mountOf(tree))))) return null;
         const accepted = this.db.transaction(() => {
           let first: AcceptedUpdate;
           if (config) first = this.insertConfig(config, Date.now(), auth.subject, undefined, update.changeId);
@@ -832,13 +903,15 @@ export class HostDaemon implements AsyncDisposable {
             first = this.acceptedStore.insert({ tree, root: snapshot.root, previousRoot: null, acceptedAt: Date.now(),
               subject: auth.subject, change: update.changeId, entry, entryChanges });
             apply!();
+            boundary = attach?.();
+            this.recomputeBoundaries();
           }
           this.db.run("INSERT INTO node_changes (tree_id, change_id, ordinal, outcome, authored_root) VALUES (?, ?, ?, 'accepted', ?)",
             [tree, update.changeId, Number(first.id), snapshot.root]);
           return first;
         })();
-        this.notifyObservation({ tree, id: accepted.id, ordinal: Number(accepted.id) });
-        this.notifyViews(accepted);
+        this.publishNode(accepted);
+        if (boundary) this.publishNode(boundary);
       }
       // No reconciliation is required for a complete initial snapshot.
       return submitNodes(this.db, this.acceptedStore, this.objects, this.mergeTool, tree, request, auth.subject,

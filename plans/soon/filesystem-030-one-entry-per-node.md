@@ -51,8 +51,10 @@ flag day, so nothing converts old roots.
    validators through a shared cache. Check unexpected media types for every
    negotiated operation.
    Verify SSE through a proxy with cursor, cancellation, idle timeout,
-   coalescing, payload suppression and resync. Check pending mounts and remote administrators during
-   declaration and activation.
+   coalescing, payload suppression and resync. Exercise remote administrators during declaration
+   and activation. Support configuration-specific merging, configuration
+   batches, remote locator pins, and mounts in the initial declaration.
+   Check parent updates with open conflicts and racing mount changes.
    Test JSON/CBOR retries with identical durable bytes after a lost response,
    partial batch acceptance, and rejection of tree-update submissions to pinned and child URLs.
    Resolve named page and schema declarations
