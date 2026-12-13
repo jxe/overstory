@@ -590,15 +590,17 @@ export class ProtocolClient {
   }
 
   async submitNodeUpdates(tree: string, request: NodeUpdateRequest, options: { objects?: "none" } = {}) {
-    verifyNodeChangeIds(tree, request);
-    const response = await this.request(`/@@${encodeURIComponent(tree)}${options.objects === "none" ? "?objects=none" : ""}`, {
+    const reference = parseTreeReference(tree);
+    const id = reference.configuration ? treeConfigurationID(reference.tree) : tree;
+    verifyNodeChangeIds(id, request);
+    const response = await this.request(`/@@${tree}${options.objects === "none" ? "?objects=none" : ""}`, {
       method: "POST",
       headers: { ...this.headers(), "content-type": WIRE_CONTENT_TYPE.cbor, accept: WIRE_CONTENT_TYPE.cbor },
       body: encodeWireBody(request, "cbor") as Uint8Array<ArrayBuffer>,
     });
     if (!response.ok) throw httpError(response, await response.text());
     const encoding = wireEncodingOf(response.headers.get("content-type"));
-    return decodeNodeResponse(tree, request, decodeWireBody(new Uint8Array(await response.arrayBuffer()), encoding), encoding);
+    return decodeNodeResponse(id, request, decodeWireBody(new Uint8Array(await response.arrayBuffer()), encoding), encoding);
   }
 
   /**

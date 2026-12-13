@@ -1,4 +1,5 @@
-import { readNodeEntry } from "./updates/node-history.ts";
+import { validateChildren } from "./updates/node-rows.ts";
+import { encodeNodeEntry, readNodeEntry } from "./updates/node-history.ts";
 import { nodeTransition, submitNodes } from "./updates/node-submit.ts";
 import { entryChanges, type EntryChanges } from "./updates/document-versions.ts";
 import { AlreadyClaimedError, AuthenticationRequiredError, ExpiredChallengeError, HomeHostUnavailableError, NotFoundError, PermissionDeniedError, PlacementAccountError, RefConflictError, ReservedBoundaryConflictError, ServerBusyError, ServerFaultError, UpdateProtocolError } from "./errors.ts";
@@ -21,7 +22,7 @@ import { Recent } from "./recent.ts";
 import { LOG_ENTRY_FORMAT, MergeRefusal, type Asked, type Candidate, type LogDecision, type MergeAnswer, type MergeQuestion } from "@ovst/merge-protocol";
 import { MergeTool, type MergeToolOptions } from "./merge-tool.ts";
 import { retainedObjects } from "./retention.ts";
-import { readNodeProfile, decodeNodeRoot, decodeNodeDirectory, type ProtocolNode, type Hash, treeConfigFilesOf, walkNodeObjects, pathReadComponents, pathReadObjects, checkPlainTrace, deriveTrace, encodeProtocolPage, isPageName, isRowOperation, loadProtocolContent, parsePage, protocolContentObject, isStatedUpdate, TreeReader, UnsupportedDerivation, type DecisionPage, type PathReadRow, type ProtocolDirectory, type DerivableUpdateRequest } from "@ovst/protocol";
+import { executeNodeUpdate, type NodeUpdateRequest, readNodeProfile, decodeNodeRoot, decodeNodeDirectory, type ProtocolNode, type Hash, treeConfigFilesOf, walkNodeObjects, pathReadComponents, pathReadObjects, checkPlainTrace, deriveTrace, encodeProtocolPage, isPageName, isRowOperation, loadProtocolContent, parsePage, protocolContentObject, isStatedUpdate, TreeReader, UnsupportedDerivation, type DecisionPage, type PathReadRow, type ProtocolDirectory, type DerivableUpdateRequest } from "@ovst/protocol";
 import { mkdir } from "node:fs/promises";
 import { join } from "node:path";
 import { createPublicKey, verify } from "node:crypto";
@@ -744,7 +745,7 @@ export class HostDaemon implements AsyncDisposable {
   /** Validate the authored and merged graphs separately. The returned write
    * runs in the same transaction as the head it describes. */
   private async prepareNodeHead(tree: string, snapshot: TreeSnapshot): Promise<() => void> {
-    const parent = this.get(tree)!;
+    const parent = this.get(tree);
     const read = (hash: string) => snapshot.objects.get(hash)!;
     const mounts = new Map<string, string>();
     function visit(node: ProtocolNode, prefix: string) {
@@ -761,9 +762,9 @@ export class HostDaemon implements AsyncDisposable {
       throw new Error("Only configuration changes may alter mounts");
     }
     const profile = await readNodeProfile(snapshot.root, async hash => read(hash));
-    const required = this.requiredProfileType(tree, parent.canonicalPath);
+    const required = this.requiredProfileType(tree, parent?.canonicalPath ?? null);
     if (required) checkProfileType(profile.facts, required);
-    const community = parent.canonicalPath === "/";
+    const community = parent?.canonicalPath === "/";
     if (community) this.validateCommunityReservations(profile.facts);
     if (this.administeringGroup(tree)) checkAdministeringGroup(profile.facts);
     const update = storedProfileOf(profile);
@@ -778,6 +779,71 @@ export class HostDaemon implements AsyncDisposable {
       placements = await this.preparePlacements(tree, members, community);
     }
     return () => this.applyProfileUpdate(tree, community, { update, placements });
+  }
+
+  /** First writes reserve a generated ID, then activate its unmounted content.
+   * Both the new head and its replay identity must survive the same crash. */
+  async initializeNodeTree(tree: string, governs: string | undefined, request: NodeUpdateRequest, auth: HostAuthentication) {
+    if (!this.nodeRoots || request.base !== null || request.updates.length !== 1) throw new Error("Expected one initial snapshot");
+    const update = request.updates[0]!;
+    const operation = update.operations[0];
+    if (update.onlyIfHeadIs !== undefined || update.resolves?.length || update.operations.length !== 1 ||
+        operation?.kind !== "create" || Object.keys(operation.at).length) throw new Error("Expected root creation");
+    const target = governs ?? tree;
+    if (!isGeneratedOverstoryID(target, "tr") || (governs && tree !== treeConfigurationID(target))) return null;
+    const active = () => this.authenticationIsActive(auth);
+    const admin = () => this.access.administers(auth.account.id, target);
+    return this.withTreeLock(tree, async () => {
+      if (!active() || auth.account.homeHost || !await this.isAdministratorDevice(auth.account, auth.device)) return null;
+      const snapshot = await executeNodeUpdate(null, update);
+      const existing = this.currentUpdate(tree);
+      if (existing) {
+        if (!admin()) return null;
+        const replay = this.db.query("SELECT 1 FROM node_changes WHERE tree_id = ? AND change_id = ?").get(tree, update.changeId);
+        if (!replay) {
+          if (governs || snapshot.root !== existing.root) throw new UpdateProtocolError("activation-conflict", "Already initialized");
+          this.db.run("INSERT INTO node_changes (tree_id, change_id, ordinal, outcome, authored_root) VALUES (?, ?, ?, 'unchanged', ?)",
+            [tree, update.changeId, Number(existing.id), snapshot.root]);
+        }
+      } else {
+        if (governs ? this.get(target) : !this.get(treeConfigurationID(tree)) || !admin() || this.mountOf(tree)) return null;
+        await validateChildren(snapshot);
+        const bytes = encodeNodeEntry({ tree, previous: null, root: snapshot.root, authoredRoot: snapshot.root, update, decisions: [] });
+        const hash = hashObject(bytes);
+        const entry = { hash, conflicted: false };
+        const entryChanges = { set: [], removed: [], collections: [] };
+        let config: PreparedConfig | undefined;
+        let apply: (() => void) | undefined;
+        if (governs) {
+          const values = readTreeConfigGraph(snapshot, "tree", governs);
+          if (configLocators(values).length || Object.keys(values.mounts).length ||
+              !adminProfiles(values.access).some(id => id === auth.account.id || this.access.isGroupMember(id, auth.account.id))) {
+            throw new Error("Expected an unmounted local configuration granting administrator access");
+          }
+          config = { tree: governs, kind: "tree", root: snapshot.root, values, pins: new Map(), entry, entryChanges };
+        } else apply = await this.prepareNodeHead(tree, snapshot);
+        await this.objects.store([{ hash, bytes }, ...Array.from(snapshot.objects, ([hash, bytes]) => ({ hash, bytes }))]);
+        if (!active() || (!governs && (!admin() || this.mountOf(tree)))) return null;
+        const accepted = this.db.transaction(() => {
+          let first: AcceptedUpdate;
+          if (config) first = this.insertConfig(config, Date.now(), auth.subject, undefined, update.changeId);
+          else {
+            this.db.run("INSERT INTO trees (id, ref) VALUES (?, ?)", [tree, snapshot.root]);
+            first = this.acceptedStore.insert({ tree, root: snapshot.root, previousRoot: null, acceptedAt: Date.now(),
+              subject: auth.subject, change: update.changeId, entry, entryChanges });
+            apply!();
+          }
+          this.db.run("INSERT INTO node_changes (tree_id, change_id, ordinal, outcome, authored_root) VALUES (?, ?, ?, 'accepted', ?)",
+            [tree, update.changeId, Number(first.id), snapshot.root]);
+          return first;
+        })();
+        this.notifyObservation({ tree, id: accepted.id, ordinal: Number(accepted.id) });
+        this.notifyViews(accepted);
+      }
+      // No reconciliation is required for a complete initial snapshot.
+      return submitNodes(this.db, this.acceptedStore, this.objects, this.mergeTool, tree, request, auth.subject,
+        () => active() && admin(), true, snapshot => this.prepareNodeHead(tree, snapshot), update => this.notifyViews(update));
+    });
   }
 
   submitNodeUpdate(tree: string, request: import("@ovst/protocol").NodeUpdateRequest, subject: string, authorized: () => boolean, omitObjects: boolean) {

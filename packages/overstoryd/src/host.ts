@@ -958,11 +958,10 @@ export async function serveHost(options: {
         }
         if (overstoryd.nodeRoots && liveRoot && request.method === "POST") {
           if (url.search && url.search !== "?objects=none") return protocolError("invalid-request", "Invalid update options", 400);
-          const tree = liveRoot[1]!;
+          const { id: tree, governs } = hostedReference(liveRoot[1]!);
           if (!authentication || execution) return notFound();
           const authorized = () => overstoryd.authenticationIsActive(authentication) &&
             overstoryd.get(tree)?.kind === "ordinary" && overstoryd.canWrite(account, tree);
-          if (!authorized()) return notFound();
           let update;
           try {
             const encoding = wireEncodingOf(request.headers.get("content-type"));
@@ -972,7 +971,10 @@ export async function serveHost(options: {
           } catch {
             return protocolError("invalid-request", "Invalid node update", 400);
           }
-          const result = await overstoryd.submitNodeUpdate(tree, update, authentication.subject, authorized, url.search === "?objects=none");
+          if (update.base !== null && (governs || !authorized())) return notFound();
+          const result = update.base === null
+            ? await overstoryd.initializeNodeTree(tree, governs, update, authentication)
+            : await overstoryd.submitNodeUpdate(tree, update, authentication.subject, authorized, url.search === "?objects=none");
           if (!result) return notFound();
           if (result.rejected) return protocolError("conflict", "Could not apply update", 409, false, result.details);
           const encoding = answerEncoding(request);

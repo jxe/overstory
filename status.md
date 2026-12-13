@@ -25,6 +25,11 @@ the collection URL from a schema handle. A guarded row update is retained
 before submission so a restart between acceptance and recording the reply
 can recover the same commit. Pinned writes and changed retry inputs fail.
 
+Local administrators can declare an unmounted tree and activate it with
+a null-base create on the converted host. An identical retry returns its
+original result after later edits. A fresh activation of the current root
+returns unchanged. A different root conflicts.
+
 The rehearsal host records operation results and the edits that shift,
 move or invalidate them. A restarted publisher can replay a completed
 prefix and address text from an earlier change, including after a rename
