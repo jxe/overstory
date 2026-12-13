@@ -397,7 +397,7 @@ public enum ProtocolObjectCodec {
         try decodeLog(bytes, childLog: false)
     }
 
-    static func decodeLog(_ bytes: Data, childLog: Bool) throws -> ProtocolLog {
+    public static func decodeLog(_ bytes: Data, childLog: Bool) throws -> ProtocolLog {
         guard case let .map(fields) = try CanonicalCBOR.decode(bytes, tags: [0, 1004]) else {
             throw ProtocolValidationError.invalidCBOR("Log object is not a map")
         }

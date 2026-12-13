@@ -225,6 +225,7 @@ public struct WorkingTreeEntryTimes: Codable, Equatable, Sendable {
 }
 
 public struct WorkingTreeSystemNode: Sendable, Equatable {
+    var nodeTemplate: ProtocolNode?
     /// Excluded from the protocol snapshot.
     public var metadata: EntryMetadata
     public var path: String
@@ -325,6 +326,7 @@ enum WorkingTreeNodeKind: String, Codable, Sendable {
 }
 
 struct WorkingTreeNode: Codable, Equatable, Sendable {
+    var nodeTemplate: ProtocolNode?
     var path: String
     var pageID: String?
     var kind: WorkingTreeNodeKind
@@ -396,7 +398,7 @@ struct WorkingTreeNode: Codable, Equatable, Sendable {
     }
 
     private enum CodingKeys: String, CodingKey {
-        case path, pageID, kind, source, ref, mediaType, trashedFrom, boundaryTree, collection, collectionObjects
+        case nodeTemplate, path, pageID, kind, source, ref, mediaType, trashedFrom, boundaryTree, collection, collectionObjects
         case directoryBodyPlacement, shadowedSiblingMarkdownSource, metadata, subtree, times, shadowedTimes
     }
 

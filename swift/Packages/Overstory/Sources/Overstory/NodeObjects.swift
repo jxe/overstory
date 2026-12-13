@@ -1,6 +1,6 @@
 import Foundation
 
-public struct NodeMeta: Hashable, Sendable {
+public struct NodeMeta: Codable, Hashable, Sendable {
     public var created: Int
     public var modified: Int
     public var indexFile: Bool
@@ -15,7 +15,7 @@ public struct NodeMeta: Hashable, Sendable {
     }
 }
 
-public struct ProtocolNode: Hashable, Sendable {
+public struct ProtocolNode: Codable, Hashable, Sendable {
     public var meta: NodeMeta
     public var id: String?
     public var properties: String?

@@ -21,6 +21,9 @@ enum WorkingTreeProtocolCodec {
         for node in active {
             if let parent = WorkingTreeSemantics.parent(of: node.path) { childrenByParent[parent, default: []].append(node) }
         }
+        if let root = byPath["/"], root.nodeTemplate != nil {
+            return try nodeSnapshot(root, children: childrenByParent, count: active.count)
+        }
         var objects: [String: Data?] = [:]
 
         func store(_ bytes: Data) -> String {

@@ -1,0 +1,117 @@
+import Foundation
+import Overstory
+import OverstoryWorkspace
+
+extension SnapshotBridge {
+    /// A complete node graph has one entry per path. Only the filesystem
+    /// projection needs to distinguish a sibling page from an index file.
+    static func nodeReplacement(_ snapshot: ProtocolSnapshot, update: String, cursor: String?, acceptedAt: Date?) throws -> WorkingTreeSystemReplacement {
+        let checked = try NodeObjectCodec.verifyBundle(snapshot, path: nil)
+        let objects = Dictionary(uniqueKeysWithValues: checked.objects.map { ($0.hash, $0.bytes) })
+        var nodes: [WorkingTreeSystemNode] = []
+        func read(_ hash: String) throws -> Data {
+            guard let bytes = objects[hash] else { throw ProtocolValidationError.incompleteGraph(hash) }
+            return bytes
+        }
+        func append(_ path: String, _ content: WorkingTreeSystemNodeContent, _ template: ProtocolNode, _ hash: String,
+                    held: [String: Data] = [:]) {
+            let meta = template.meta
+            var value = WorkingTreeSystemNode(path: path, pageID: template.id, content: content, collectionObjects: held,
+                times: WorkingTreeEntryTimes(content: hash, created: meta.created, modified: meta.modified))
+            value.nodeTemplate = template
+            value.metadata.modifiedAt = Date(timeIntervalSince1970: Double(meta.modified) / 1000)
+            if case .directory(.some) = content, path != "/", !meta.indexFile { value.directoryBodyPlacement = .siblingMarkdown }
+            nodes.append(value)
+        }
+        func visit(_ node: ProtocolNode, _ path: String) throws {
+            let page = try node.properties.map { try ProtocolPage.decodeNodeProperties(read($0), id: node.id) }
+                ?? ProtocolPage(id: node.id, body: Data())
+            let source = String(decoding: page.canonicalFile, as: UTF8.self)
+            let directory = path == "/" || node.children != nil || node.schema != nil || node.meta.indexFile
+            let body = node.properties != nil || node.id != nil ? source : nil
+            var held: [String: Data] = [:]
+            if let schema = node.schema {
+                held[schema] = try read(schema)
+                var current = node.children
+                while let hash = current {
+                    let bytes = try read(hash)
+                    held[hash] = bytes
+                    let entry = try ProtocolObjectCodec.decodeLog(bytes, childLog: true)
+                    if let file = entry.snapshot { held[file] = try read(file); break }
+                    current = entry.previous
+                }
+            }
+            append(path, directory ? .directory(source: body) : .markdown(source: source), node,
+                   WorkingTreeEntryTimes.content(of: source), held: held)
+            guard node.schema == nil, let children = node.children else { return }
+            for (name, entry) in try NodeObjectCodec.decodeDirectory(read(children)).sorted(by: { $0.key < $1.key }) {
+                let child = path == "/" ? "/" + name : path + "/" + name
+                switch entry {
+                case let .mount(tree): nodes.append(.init(path: child, content: .boundary(tree: TreeID(rawValue: tree))))
+                case let .node(next): try visit(next, child)
+                case let .file(hash, meta): append(child, .file(ref: .inline(try read(hash))), ProtocolNode(meta: meta), hash)
+                }
+            }
+        }
+        try visit(NodeObjectCodec.decodeRoot(read(snapshot.root)), "/")
+        return WorkingTreeSystemReplacement(root: snapshot.root, update: update, cursor: cursor, nodes: nodes, acceptedAt: acceptedAt)
+    }
+}
+
+extension WorkingTreeProtocolCodec {
+    static func nodeSnapshot(_ root: WorkingTreeNode, children: [String: [WorkingTreeNode]], count: Int) throws -> WorkingTreeSnapshot {
+        var objects: [String: Data?] = [:]
+        var visited = 0
+        func put(_ bytes: Data) -> String {
+            let hash = ProtocolObjectCodec.hash(bytes)
+            objects[hash] = bytes
+            return hash
+        }
+        func meta(_ node: WorkingTreeNode) -> NodeMeta {
+            var result = node.nodeTemplate?.meta ?? NodeMeta(created: 0, modified: 0)
+            if let times = node.times { result.created = times.created; result.modified = times.modified }
+            return result
+        }
+        func encode(_ node: WorkingTreeNode) throws -> ProtocolNode {
+            visited += 1
+            var value = ProtocolNode(meta: meta(node))
+            if let source = node.source {
+                guard let page = ProtocolPage.parse(Data(source.utf8)) else { throw WorkingTreeError.corruptState("Invalid node body") }
+                value.id = page.id
+                value.properties = try page.encodedNodeProperties().map(put)
+            }
+            if let schema = node.nodeTemplate?.schema {
+                guard children[node.path] == nil else { throw WorkingTreeError.corruptState("Ordinary children under typed node") }
+                value.schema = schema
+                value.children = node.nodeTemplate?.children
+                for hash in node.collectionObjects ?? [] where objects[hash] == nil { objects[hash] = .some(nil) }
+                return value
+            }
+            var entries: [String: ProtocolEntry] = [:]
+            for child in children[node.path] ?? [] {
+                let name = (child.path as NSString).lastPathComponent
+                switch child.kind {
+                case .boundary:
+                    guard let tree = child.boundaryTree else { throw WorkingTreeError.corruptState("Missing mount") }
+                    entries[name] = .mount(tree)
+                    visited += 1
+                case .file:
+                    guard let ref = child.ref else { throw WorkingTreeError.corruptState("Missing file") }
+                    switch ref {
+                    case let .inline(data): entries[name] = .file(put(data), meta(child))
+                    case let .hash(hash, _, _):
+                        if objects[hash] == nil { objects[hash] = .some(nil) }
+                        entries[name] = .file(hash, meta(child))
+                    }
+                    visited += 1
+                case .directory, .markdown: entries[name] = .node(try encode(child))
+                }
+            }
+            if !entries.isEmpty { value.children = put(try NodeObjectCodec.encodeDirectory(entries)) }
+            return value
+        }
+        let hash = put(try NodeObjectCodec.encodeRoot(encode(root)))
+        guard visited == count else { throw WorkingTreeError.corruptState("Disconnected node graph") }
+        return WorkingTreeSnapshot(root: hash, objects: objects.map { WorkingTreeStoredObject(hash: $0.key, bytes: $0.value) }.sorted { $0.hash < $1.hash })
+    }
+}

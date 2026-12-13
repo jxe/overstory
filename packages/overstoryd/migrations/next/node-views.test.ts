@@ -166,6 +166,13 @@ test("converted schema subscriptions follow accepted child changes", async () =>
           input: { g: "g", name: "Shogi" } })).toEqual(receipt);
         expect((await restarted.descriptor(community)).tree.update).toBe(latest);
         expect(await (await get("/games?view=Games")).json()).toEqual({ games: [{ name: "Shogi" }] });
+        if (process.env.STORY_REHEARSE_SWIFT === "1") {
+          await runSwiftClient("convertedReplicaEdit", { STORY_REPLICA_URL: converted.url,
+            STORY_REPLICA_TREE: community, STORY_REPLICA_TOKEN: token }, true);
+          const page = await fetch(converted.url + base + "/Today", { headers: { authorization: "Bearer " + token, accept: "text/markdown" } });
+          expect(await page.text()).toContain("Native edit");
+          expect(await (await get("/games?view=Games")).json()).toEqual({ games: [{ name: "Shogi" }] });
+        }
       } finally {
         controller.abort();
         converted.server.stop(true);

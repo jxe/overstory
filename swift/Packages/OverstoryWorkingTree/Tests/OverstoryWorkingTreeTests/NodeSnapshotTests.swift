@@ -1,0 +1,92 @@
+import Foundation
+import Testing
+import Overstory
+import OverstoryWorkspace
+@testable import OverstoryWorkingTree
+
+@Test("A complete node snapshot survives installation and restart without pairing page names")
+func nodeSnapshotRoundTrip() async throws {
+    let home = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: home) }
+    var objects: [String: Data] = [:]
+    func put(_ bytes: Data) -> String {
+        let hash = ProtocolObjectCodec.hash(bytes)
+        objects[hash] = bytes
+        return hash
+    }
+    let meta = NodeMeta(created: 100, modified: 200)
+    let source = ProtocolPage(body: Data("Hello\n".utf8))
+    let properties = put(try #require(try source.encodedNodeProperties()))
+    let file = put(Data([1, 2, 3]))
+    let nested = put(try NodeObjectCodec.encodeDirectory(["code.beetle": .file(file, meta)]))
+    let schema = put(Data("main table Game:\n  name: Text\n".utf8))
+    let directory = put(try NodeObjectCodec.encodeDirectory([
+        "page": .node(ProtocolNode(meta: meta, id: "x7", properties: properties, children: nested)),
+        "index": .node(ProtocolNode(meta: NodeMeta(created: 10, modified: 70, indexFile: true), properties: properties)),
+        "blank": .node(ProtocolNode(meta: meta)),
+        "folder": .node(ProtocolNode(meta: meta, children: nested)),
+        "games": .node(ProtocolNode(meta: meta, schema: schema)),
+        "mounted": .mount("tr_aaaaaaaaaaaaaaaaaaaaaaaaaa")
+    ]))
+    let hash = put(try NodeObjectCodec.encodeRoot(ProtocolNode(meta: meta, children: directory)))
+    let snapshot = ProtocolSnapshot(root: hash, objects: objects.map { .init(hash: $0.key, bytes: $0.value) })
+    let tree = TreeID(rawValue: "tr_bbbbbbbbbbbbbbbbbbbbbbbbbb")
+    let replacement = try SnapshotBridge.replacement(snapshot: snapshot, tree: tree, update: "7")
+    let paths = replacement.nodes.map(\.path)
+    #expect(paths.contains("/page/code.beetle"))
+    #expect(!paths.contains("/page.md"))
+    #expect(replacement.nodes.first { $0.path == "/page" }?.pageID == "x7")
+    #expect(replacement.nodes.first { $0.path == "/folder" }?.times?.modified == 200)
+    let replica = try await WorkingTree.open(at: home, tree: tree)
+    try await replica.initializeFromSystem(replacement)
+    #expect(try await replica.currentSnapshot().root == hash)
+    await replica.close()
+    let reopened = try await WorkingTree.open(at: home, tree: tree)
+    let saved = try await reopened.localSnapshot()
+    #expect(saved.root == hash)
+    #expect(try NodeObjectCodec.verifyBundle(saved, path: nil).objects.count == objects.count)
+    let provider = WorkingTreeProvider(workingTree: reopened)
+    let session = try await provider.openDocument(.init(tree: tree, path: "/page"))
+    let base = try await session.snapshot()
+    _ = try await session.admit(source: base.source + "Changed", baseContentRevision: base.contentRevision)
+    await session.close()
+    let edited = try await reopened.localSnapshot()
+    #expect(edited.root != hash)
+    _ = try NodeObjectCodec.verifyBundle(edited, path: nil)
+    let projected = try SnapshotBridge.replacement(snapshot: edited, tree: tree, update: "8")
+    #expect(projected.nodes.first { $0.path == "/page" }?.pageID == "x7")
+    #expect(projected.nodes.first { $0.path == "/folder" }?.times?.modified == 200)
+    await reopened.close()
+    let again = try await WorkingTree.open(at: home, tree: tree)
+    #expect(try await again.currentSnapshot().root == edited.root)
+    await again.close()
+}
+
+@Test("Edit a page alongside a converted typed node and publish after reopening")
+func convertedReplicaEdit() async throws {
+    let env = ProcessInfo.processInfo.environment
+    guard let address = env["STORY_REPLICA_URL"] else { return }
+    let home = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: home) }
+    let id = try #require(env["STORY_REPLICA_TREE"])
+    let tree = TreeID(rawValue: id)
+    let client = ProtocolClient(origin: try #require(URL(string: address)), credential: try #require(env["STORY_REPLICA_TOKEN"]))
+    let head = try await client.descriptor(tree: id).tree
+    let snapshot = try await client.snapshot(tree: id, root: head.root)
+    let replacement = try SnapshotBridge.replacement(snapshot: snapshot, tree: tree, update: head.update)
+    let replica = try await WorkingTree.open(at: home, tree: tree)
+    try await replica.initializeFromSystem(replacement)
+    let provider = WorkingTreeProvider(workingTree: replica)
+    let session = try await provider.openDocument(.init(tree: tree, path: "/Today"))
+    let base = try await session.snapshot()
+    _ = try await session.admit(source: base.source + "\nNative edit\n", baseContentRevision: base.contentRevision)
+    await session.close()
+    await replica.close()
+    let reopened = try await WorkingTree.open(at: home, tree: tree)
+    let proposal = try await reopened.localSnapshot()
+    let result = try await client.submitNodeSnapshot(tree: id, snapshot: proposal, base: head.update,
+        authoredAt: Date().ISO8601Format(.init(includingFractionalSeconds: true)))
+    #expect(result.head.root == proposal.root)
+    try await reopened.recordAccepted(root: result.head.root, update: result.head.commitId)
+    await reopened.close()
+}

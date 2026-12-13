@@ -35,6 +35,12 @@ configuration edits by a local administrator device. Moving or removing
 a mount updates the parent graph and canonical boundary in the same
 transaction. A move onto existing content is refused.
 
+Swift's working tree can install a complete converted snapshot and
+retain node metadata, typed log objects, mounts and page IDs through
+restart. The loopback test edits a page through the document provider,
+reopens the replica, submits its whole snapshot and checks the neighboring
+typed view from TypeScript. This does not switch Story's publication queue.
+
 Story Sync can run selected placements against the loopback rehearsal
 host. It can populate an empty directory, resume from a staged commit,
 or activate a declared tree from local content. A test stops after

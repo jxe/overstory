@@ -316,12 +316,16 @@ public actor ProtocolClient {
 
     /// Retain the timestamp with the snapshot so an ambiguous retry keeps its change ID.
     public func initializeNodeTree(tree: String, snapshot: ProtocolSnapshot, authoredAt: String) async throws -> NodeUpdateAnswer {
+        try await submitNodeSnapshot(tree: tree, snapshot: snapshot, base: nil, authoredAt: authoredAt)
+    }
+
+    public func submitNodeSnapshot(tree: String, snapshot: ProtocolSnapshot, base: String?, authoredAt: String) async throws -> NodeUpdateAnswer {
         let verified = try NodeObjectCodec.verifyBundle(snapshot, path: nil)
         let supplied = verified.objects.map { ProtocolReadValue.object(["bytes": .string($0.bytes.base64EncodedString())]) }
-        return try await submitNodeUpdates(tree: tree, base: nil, updates: [[
+        return try await submitNodeUpdates(tree: tree, base: base, updates: [[
             "authoredAt": .string(authoredAt),
             "operations": .array([.object([
-                "kind": .string("create"), "at": .object([:]),
+                "kind": .string(base == nil ? "create" : "replace"), "at": .object([:]),
                 "value": .object(["node": .string(verified.root), "supply": .array(supplied)])
             ])])
         ]])

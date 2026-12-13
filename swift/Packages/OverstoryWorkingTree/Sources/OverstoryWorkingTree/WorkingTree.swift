@@ -400,7 +400,7 @@ public actor WorkingTree {
             }
             return priorFiles?[path]
         }
-        let nodes = replacement.nodes.map { node -> WorkingTreeNode in
+        var nodes = replacement.nodes.map { node -> WorkingTreeNode in
             switch node.content {
             case let .directory(source):
                 return WorkingTreeNode(
@@ -432,6 +432,7 @@ public actor WorkingTree {
                 return WorkingTreeNode(path: node.path, kind: .boundary, boundaryTree: tree.rawValue)
             }
         }
+        for index in nodes.indices { nodes[index].nodeTemplate = replacement.nodes[index].nodeTemplate }
         return WorkingTreeState(tree: state.tree, nodes: keepingPageSpellings(nodes))
     }
 

@@ -211,8 +211,9 @@ flag day, so nothing converts old roots.
    (ordered pairs, the body as the property `""`, last); `id` moves to the node entry; times and
    `style` move into the entry's `meta`; directories are canonical CBOR maps from name to entry;
    no object carries a `type` tag.
-4. **Story and StoryKit:** `presentPage` and the sidebar read one entry per node, and the pairing
-   code goes. Folders show their own times. Links to a `.beetle` file keep its extension.
+4. **Story and StoryKit:** connect the complete snapshot bridge to sparse
+   loading, change publication, typed editing, the sidebar and `presentPage`.
+   Remove legacy pairing after migration. Folders show their own times. Links to a `.beetle` file keep its extension.
 5. **Rehearsal:** check for additional schema dialects and resolve any mixed typed
    and ordinary children reported by preflight. Exercise remote membership enrollment, profile pin changes and cache
    rebuilding. Exercise the new host and all clients on a restored disposable
