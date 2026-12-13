@@ -41,6 +41,8 @@ export function nodeRoots(plans: readonly Plan[]): MigrationStep {
         ordinal INTEGER NOT NULL REFERENCES accepted_updates(ordinal),
         outcome TEXT NOT NULL CHECK(outcome IN ('accepted','unchanged')),
         evidence BLOB,
+        bindings BLOB,
+        merged INTEGER NOT NULL DEFAULT 0,
         authored_root TEXT NOT NULL,
         PRIMARY KEY (tree_id, change_id)
       )`);

@@ -14,6 +14,12 @@ in Joe's Mac and iPhone builds), **deployed** (running on the public host),
 
 ## Filesystem 030 branch — 2026-12-13
 
+The rehearsal host records operation results and the edits that shift,
+move or invalidate them. A restarted publisher can replay a completed
+prefix and address text from an earlier change, including after a rename
+and a multibyte insertion. Earlier bindings across a concurrent merge
+are refused until their mapping is known.
+
 Converted writes check mounted children, required profile types and
 community reservations on both the authored and merged roots. Profile
 facts are committed with the accepted head. Offline membership changes

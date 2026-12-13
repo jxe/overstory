@@ -4,7 +4,7 @@ import { childEditor, validateChildren } from "./node-rows.ts";
 import type { Database } from "bun:sqlite";
 import type { ObjectStore } from "@ovst/object-store";
 import { encodeNodeEntry, nodeDecision, decisionValue, readNodeEntry } from "./node-history.ts";
-import { canonicalCBORHash, encodeBase64, executeNodeUpdate, nodeAuthoredOperation, hashObject, walkNodeObjects, encodeCanonicalCBOR, type TreeSnapshot, type AcceptedUpdate, type NodeUpdateRequest } from "@ovst/protocol";
+import { NodeBindings, type BindingRecord, decodeCanonicalCBOR, canonicalCBORHash, encodeBase64, executeNodeUpdate, nodeAuthoredOperation, hashObject, walkNodeObjects, encodeCanonicalCBOR, type TreeSnapshot, type AcceptedUpdate, type NodeUpdateRequest } from "@ovst/protocol";
 import type { AcceptedUpdateStore } from "./store.ts";
 
 function commit({ id, previous, subject, ...rest }: AcceptedUpdate) {
@@ -14,6 +14,30 @@ function commit({ id, previous, subject, ...rest }: AcceptedUpdate) {
 
 type Result = { changeId: string; outcome: "accepted" | "unchanged"; commit: ReturnType<typeof commit>; supply?: { bytes: Uint8Array }[] };
 
+/** Recreate just the referenced results along the accepted branch. A merge
+ * has two sets of coordinates, so never guess a mapping through it. */
+function retainedBindings(db: Database, tree: string, request: NodeUpdateRequest) {
+  const bindings = new NodeBindings();
+  const needed = new Set<string>();
+  for (const update of request.updates) for (const op of update.operations) {
+    const addresses = "from" in op ? [op.from, op.to] : [op.at, ...("lineage" in op ? op.lineage?.map(p => p.from) ?? [] : [])];
+    for (const address of addresses) if (address.changeId) needed.add(address.changeId);
+  }
+  if (!needed.size || !request.base) return bindings;
+  const rows = db.query("SELECT change_id, bindings, merged FROM node_changes WHERE tree_id = ? AND ordinal <= ? ORDER BY ordinal, rowid")
+    .iterate(tree, Number(request.base)) as Iterable<{ change_id: string; bindings: Uint8Array | null; merged: number }>;
+  let tracking = false;
+  for (const row of rows) {
+    if (row.merged) { bindings.reset(); tracking = false; continue; }
+    if (!row.bindings || (!tracking && !needed.has(row.change_id))) continue;
+    const record = decodeCanonicalCBOR(row.bindings) as BindingRecord;
+    if (!needed.has(row.change_id)) record.results = [];
+    bindings.replay(row.change_id, record);
+    tracking = true;
+  }
+  return bindings;
+}
+
 /** Called under the tree mailbox on a disposable converted host. Keep the
  * authored chain distinct from the commits returned to the client. */
 export async function submitNodes(db: Database, store: AcceptedUpdateStore, vault: ObjectStore, worker: MergeTool,
@@ -22,6 +46,7 @@ export async function submitNodes(db: Database, store: AcceptedUpdateStore, vaul
   const results: Result[] = [];
   const start = request.base === null ? null : store.get(request.base);
   if (request.base !== null && start?.tree !== tree) return null;
+  const bindings = retainedBindings(db, tree, request);
   let basis = start?.root;
   let transport = basis;
   const current = () => {
@@ -45,12 +70,13 @@ export async function submitNodes(db: Database, store: AcceptedUpdateStore, vaul
   for (const update of request.updates) {
     if (!authorized()) return null;
     const { changeId } = update;
-    const replay = db.query("SELECT ordinal, outcome, authored_root FROM node_changes WHERE tree_id = ? AND change_id = ?")
-      .get(tree, changeId) as { ordinal: number; authored_root: string; outcome: Result["outcome"] } | null;
+    const replay = db.query("SELECT ordinal, outcome, authored_root, bindings FROM node_changes WHERE tree_id = ? AND change_id = ?")
+      .get(tree, changeId) as { ordinal: number; authored_root: string; bindings: Uint8Array | null; outcome: Result["outcome"] } | null;
     if (replay) {
       const previous = store.get(String(replay.ordinal));
       if (!previous || previous.tree !== tree) throw new Error("Broken change reference");
       await deliver(previous, replay.outcome, changeId);
+      if (replay.bindings) bindings.replay(changeId, decodeCanonicalCBOR(replay.bindings) as BindingRecord);
       basis = replay.authored_root;
       continue;
     }
@@ -77,12 +103,13 @@ export async function submitNodes(db: Database, store: AcceptedUpdateStore, vaul
     let candidate;
     let applyProfile: () => void;
     try {
-      candidate = await executeNodeUpdate({ root: basis, objects }, { ...update, resolves: [] }, childEditor());
+      candidate = await executeNodeUpdate({ root: basis, objects }, { ...update, resolves: [] }, childEditor(), bindings);
       await validateChildren(candidate);
       applyProfile = await prepare(candidate);
     } catch {
       return reject("Invalid or unsupported operation");
     }
+    const resultsAtRoot = encodeCanonicalCBOR(bindings.finish(changeId));
     const authored = candidate;
     if (basis !== head.root) {
       try {
@@ -132,8 +159,8 @@ export async function submitNodes(db: Database, store: AcceptedUpdateStore, vaul
       }) : head;
       if (!next) throw new Error("Inconsistent converted head");
       if (changed) applyProfile();
-      db.run("INSERT INTO node_changes (tree_id, change_id, ordinal, outcome, authored_root, evidence) VALUES (?, ?, ?, ?, ?, ?)",
-        [tree, changeId, Number(next.id), outcome, authored.root, encodeCanonicalCBOR({ ...update, operations: update.operations.map(nodeAuthoredOperation) })]);
+      db.run("INSERT INTO node_changes (tree_id, change_id, ordinal, outcome, authored_root, bindings, merged, evidence) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+        [tree, changeId, Number(next.id), outcome, authored.root, resultsAtRoot, Number(basis !== head.root), encodeCanonicalCBOR({ ...update, operations: update.operations.map(nodeAuthoredOperation) })]);
       return next;
     })();
     if (!accepted) return reject("Head moved");

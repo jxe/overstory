@@ -1,3 +1,4 @@
+import { NodeBindings, type Material as Result } from "./node-bindings.ts";
 import { decodeNodeDirectory, decodeNodeProperties, decodeNodeRoot, encodeNodeDirectory, encodeNodeProperties, encodeNodeRoot, type ProtocolEntry, type ProtocolNode } from "../node-objects.ts";
 import { walkNodeObjects } from "../node-graph.ts";
 import { hashObject } from "../objects.ts";
@@ -7,7 +8,7 @@ import { resolveNodeSupply, type NodeEntryValue } from "./node-supply.ts";
 import type { NodeAddress, NodeUpdate } from "./node-update.ts";
 
 export type NodeState = { root: string; objects: ReadonlyMap<string, Uint8Array> };
-type Result = { path: string[]; range?: [number, number] };
+export { NodeBindings, type BindingRecord } from "./node-bindings.ts";
 const encoder = new TextEncoder();
 const utf8 = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
 function under(path: string[], prefix: string[]) {
@@ -23,10 +24,9 @@ export type EditRow = (entry: ProtocolNode, op: Extract<import("./node-update.ts
 
 /** Evaluate one decoded change in isolation. Only the graph reachable after
  * each operation can supply the next one. The input graph is never mutated. */
-export async function executeNodeUpdate(basis: NodeState | null, update: NodeUpdate, editRow?: EditRow) {
+export async function executeNodeUpdate(basis: NodeState | null, update: NodeUpdate, editRow?: EditRow, results = new NodeBindings()) {
   if (update.resolves?.length) throw new Error("Resolution requires retained decisions");
   const time = Date.parse(update.authoredAt);
-  const results = new Map<number, Result>();
   let objects = new Map<string, Uint8Array>();
   function read(hash: string) {
     const bytes = objects.get(hash);
@@ -67,9 +67,7 @@ export async function executeNodeUpdate(basis: NodeState | null, update: NodeUpd
     put(parentPath, parent);
   }
   function locate(address: NodeAddress): Result {
-    if (address.changeId || address.commitId) throw new Error("Requires retained history or typed schema");
-    const previous = address.operation === undefined ? { path: [] } : results.get(address.operation);
-    if (!previous) throw new Error("Missing operation result");
+    const previous = results.locate(address);
     if (previous.range) {
       if (address.path || "field" in address) throw new Error("Expected text selector");
       const [start, end] = previous.range;
@@ -101,26 +99,17 @@ export async function executeNodeUpdate(basis: NodeState | null, update: NodeUpd
     for (const i of [start, end]) if ((bytes[i]! & 192) === 128) throw new Error("Split UTF-8 scalar");
     return { path, start, end, selected: bytes.slice(start, end) };
   }
-  function splice(path: string[], start: number, end: number, insert: Uint8Array): Result {
+  function splice(path: string[], start: number, end: number, insert: Uint8Array, track = true): Result {
     const entry = get(path);
     const bytes = entry && "file" in entry ? read(entry.file) : page(node(entry)).body;
     const body = Buffer.concat([bytes.subarray(0, start), insert, bytes.subarray(end)]);
     if (entry && "file" in entry) put(path, { file: store(body), meta: { ...entry.meta, modified: time } });
     else writePage(path, node(entry), { ...page(node(entry)), body }, time);
-    for (const [key, result] of results) {
-      if (!result.range || !under(path, result.path) || path.length !== result.path.length) continue;
-      const [a, b] = result.range;
-      const delta = insert.length - (end - start);
-      if (end <= a) result.range = [a + delta, b + delta];
-      else if (start < b) results.delete(key);
-    }
+    if (track) results.edit({ path, start, end, size: insert.length });
     return { path, range: [start, start + insert.length] };
   }
   function invalidate(path: string[], to?: string[]) {
-    for (const [key, result] of results) if (under(result.path, path)) {
-      if (to) result.path = [...to, ...result.path.slice(path.length)];
-      else results.delete(key);
-    }
+    results.edit(to ? { path, to } : { path });
   }
   for (const [index, op] of update.operations.entries()) {
     if ("from" in op) {
@@ -134,9 +123,10 @@ export async function executeNodeUpdate(basis: NodeState | null, update: NodeUpd
             if (offset > text.start && offset < text.end) throw new Error("Move into selection");
             if (offset >= text.end) offset -= text.selected.length;
           }
-          splice(from, text.start, text.end, new Uint8Array());
+          results.edit({ path: from, move: { start: text.start, end: text.end, to, offset } });
+          splice(from, text.start, text.end, new Uint8Array(), false);
         }
-        results.set(index, splice(to, offset, offset, text.selected));
+        results.set(index, splice(to, offset, offset, text.selected, op.kind !== "move"));
       } else {
         const entry = get(from);
         if (!entry || "tree" in entry || !from.length || source.range || destination.range ||
@@ -157,6 +147,7 @@ export async function executeNodeUpdate(basis: NodeState | null, update: NodeUpd
         put(path, await editRow(node(current), op, op.authoredAt ? Date.parse(op.authoredAt) : time, read, store));
       } else if ("field" in op.at) {
         const entry = node(current);
+        if (op.at.field === "") results.edit({ path, body: true });
         writePage(path, entry, editNodeField(page(entry), op), op.authoredAt ? Date.parse(op.authoredAt) : time);
       } else if (location.range) {
         if (op.kind !== "replace" || typeof op.value !== "string") throw new Error("Expected text replacement");

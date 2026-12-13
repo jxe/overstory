@@ -298,6 +298,34 @@ test("reset a stopped host copy including a typed collection, preserving the sou
             kind: "field", child: { table: "Game", field: "name" },
             alternatives: [{ value: { value: "First" } }, { value: { value: "Second" } }],
           }]);
+          // The inserted occurrence is identical to its neighbour. Replay
+          // must address that occurrence even after renaming and reopening.
+          const insert = prepareNodeUpdates(community, competing.head.commitId, [{ authoredAt, operations: [
+            { kind: "replace", at: { path: ["roadmap"], range: [0, 0] }, value: "Roadmap" },
+          ] }]);
+          const from = { changeId: insert.updates[0]!.changeId, operation: 0 };
+          const chain = prepareNodeUpdates(community, competing.head.commitId, [
+            insert.updates[0]!,
+            { authoredAt, operations: [
+              { kind: "move", from: { path: ["roadmap"] }, to: { path: ["renamed"] } },
+              { kind: "replace", at: { ...from, range: [0, 0] }, value: "é" },
+            ] },
+          ]);
+          await writer.submitNodeUpdates(community, insert);
+          converted.server.stop(true);
+          await converted.overstoryd[Symbol.asyncDispose]();
+          converted = await serveHost({ dataRoot, hostname: "127.0.0.1", port: 0,
+            publicOrigin: "http://127.0.0.1:0", nodeRoots: true });
+          token = await deviceSession(converted.url, "migration-test");
+          const resumed = await deviceClient(converted.url, "migration-test");
+          const moved = await resumed.submitNodeUpdates(community, chain);
+          const edit = prepareNodeUpdates(community, moved.head.commitId, [{ authoredAt, operations: [
+            { kind: "replace", at: { ...from, range: [0, 7] }, value: "first" },
+          ] }]);
+          const replaced = await resumed.submitNodeUpdates(community, edit);
+          expect(await (await markdown("/@x7")).text()).toEndWith("éfirstRoadmap");
+          expect((await post(prepareNodeUpdates(community, replaced.head.commitId, edit.updates))).status).toBe(409);
+          expect(await (await markdown("/@x7")).text()).toEndWith("éfirstRoadmap");
         } finally {
           converted.server.stop(true);
           await converted.overstoryd[Symbol.asyncDispose]();

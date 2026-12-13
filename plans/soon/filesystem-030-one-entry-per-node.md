@@ -140,8 +140,8 @@ flag day, so nothing converts old roots.
    whole-list replacement for ambiguous duplicate members or null anchors.
    Replace operation keys with zero-based integer indices in result references,
    conflict contributions, digest inputs and retained bindings. Count every
-   operation. Encode same-update references as `{ operation }` and cross-update
-   references as `{ changeId, operation }`, including after coalescing. Keep
+   operation. Map earlier operation results through concurrent merges.
+   Exercise `{ changeId, operation }` after client coalescing. Keep
    stored conflict contributions fully qualified. Validate bounds, reject
    forward result references, and retain
    the distinction between index zero and a null contribution. Persist the

@@ -86,3 +86,30 @@ test("lineage must match bytes, and transfer ranges follow moved entry results",
   expect(file(result, "a")).toBe("écafé");
   expect(file(result, "b")).toBe("caf");
 });
+
+test("an earlier result travels with a text move, but a copy has its own identity", async () => {
+  const { NodeBindings } = await import("@ovst/protocol");
+  const bindings = new NodeBindings();
+  const first = hashObject(new Uint8Array([1])) as import("@ovst/protocol").Hash;
+  const second = hashObject(new Uint8Array([2]));
+  const basis = await executeNodeUpdate(await activate(), update(create("a", "draft "), create("b", "é")));
+  const insert = await executeNodeUpdate(basis, update({
+    kind: "replace", at: { ...path("a"), range: [6, 6] }, value: "draft",
+  }), undefined, bindings);
+  const origin = bindings.finish(first);
+  const from = { changeId: first, operation: 0 };
+  const moved = await executeNodeUpdate(insert, update(
+    { kind: "copy", from, to: { ...path("b"), edge: "after" } },
+    { kind: "move", from, to: { ...path("b"), edge: "after" } },
+  ), undefined, bindings);
+  const transfer = bindings.finish(second);
+  const resumed = new NodeBindings();
+  resumed.replay(first, origin);
+  resumed.replay(second, transfer);
+  const edited = await executeNodeUpdate(moved, update({
+    kind: "replace", at: { ...from, range: [0, 1] }, value: "D",
+  }), undefined, resumed);
+  expect(file(edited, "a")).toBe("draft ");
+  expect(file(edited, "b")).toBe("édraftDraft");
+  expect(origin.results).toEqual([[0, { path: ["a"], range: [6, 11] }]]);
+});
