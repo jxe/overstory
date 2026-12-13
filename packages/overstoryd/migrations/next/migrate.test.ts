@@ -121,12 +121,27 @@ test("reset a stopped host copy including a typed collection, preserving the sou
           const latest = (await client.descriptor(community)).tree;
           const active = latest.update;
           const basis = await client.snapshot(community, latest.root);
+          const stored = () => {
+            const copy = new Database(join(dataRoot, "overstoryd.sqlite3"), { readonly: true });
+            try {
+              return copy.query("SELECT index_hash, facts FROM profile_facts WHERE tree_id = ?").get(community);
+            } finally { copy.close(); }
+          };
+          const initialProfile = stored();
+          expect(initialProfile).toMatchObject({ index_hash: latest.root });
+          const invalidType = prepareNodeUpdates(community, active, [{ authoredAt, operations: [
+            { kind: "replace", at: { field: "type" }, value: "person" },
+          ] }]);
+          expect((await post(invalidType)).status).toBe(409);
+          expect(stored()).toEqual(initialProfile);
+          expect((await client.descriptor(community)).tree.update).toBe(active);
           const request = prepareNodeUpdates(community, active, [
             { authoredAt, onlyIfHeadIs: active, operations: [{ kind: "create", at: { field: "test" }, value: null }] },
             { authoredAt, operations: [{ kind: "replace", at: { field: "test" }, value: null }] },
             { authoredAt, operations: [{ kind: "replace", at: { field: "test" }, value: "final" }] },
           ]);
           const submitted = await client.submitNodeUpdates(community, request);
+          expect(stored()).toMatchObject({ index_hash: submitted.head.root });
           expect(await (await markdown(pinned)).text()).toBe(originalPage);
           expect(await (await markdown("")).text()).toContain("final");
           let graph = basis.objects;
@@ -148,6 +163,7 @@ test("reset a stopped host copy including a typed collection, preserving the sou
           converted = await serveHost({ dataRoot, hostname: "127.0.0.1", port: 0,
             publicOrigin: "http://127.0.0.1:0", nodeRoots: true });
           token = await deviceSession(converted.url, "migration-test");
+          expect(stored()).toMatchObject({ index_hash: submitted.head.root });
           expect(await (await post(request)).json()).toEqual(answer);
           expect((await post(request, false)).ok).toBe(false);
           const shorter = { ...request, updates: request.updates.slice(0, 1) };

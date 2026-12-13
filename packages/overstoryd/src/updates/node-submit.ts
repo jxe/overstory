@@ -4,7 +4,7 @@ import { childEditor, validateChildren } from "./node-rows.ts";
 import type { Database } from "bun:sqlite";
 import type { ObjectStore } from "@ovst/object-store";
 import { encodeNodeEntry, nodeDecision, decisionValue, readNodeEntry } from "./node-history.ts";
-import { canonicalCBORHash, encodeBase64, executeNodeUpdate, nodeAuthoredOperation, hashObject, walkNodeObjects, encodeCanonicalCBOR, type AcceptedUpdate, type NodeUpdateRequest } from "@ovst/protocol";
+import { canonicalCBORHash, encodeBase64, executeNodeUpdate, nodeAuthoredOperation, hashObject, walkNodeObjects, encodeCanonicalCBOR, type TreeSnapshot, type AcceptedUpdate, type NodeUpdateRequest } from "@ovst/protocol";
 import type { AcceptedUpdateStore } from "./store.ts";
 
 function commit({ id, previous, subject, ...rest }: AcceptedUpdate) {
@@ -17,7 +17,8 @@ type Result = { changeId: string; outcome: "accepted" | "unchanged"; commit: Ret
 /** Called under the tree mailbox on a disposable converted host. Keep the
  * authored chain distinct from the commits returned to the client. */
 export async function submitNodes(db: Database, store: AcceptedUpdateStore, vault: ObjectStore, worker: MergeTool,
-  tree: string, request: NodeUpdateRequest, subject: string, authorized: () => boolean, omitObjects: boolean, notify: (update: AcceptedUpdate) => void) {
+  tree: string, request: NodeUpdateRequest, subject: string, authorized: () => boolean, omitObjects: boolean,
+  prepare: (snapshot: TreeSnapshot) => Promise<() => void>, notify: (update: AcceptedUpdate) => void) {
   const results: Result[] = [];
   const start = request.base === null ? null : store.get(request.base);
   if (request.base !== null && start?.tree !== tree) return null;
@@ -74,9 +75,11 @@ export async function submitNodes(db: Database, store: AcceptedUpdateStore, vaul
     const decisions = [...open.values()];
     const objects = await walkNodeObjects(basis, hash => vault.read(hash));
     let candidate;
+    let applyProfile: () => void;
     try {
       candidate = await executeNodeUpdate({ root: basis, objects }, { ...update, resolves: [] }, childEditor());
       await validateChildren(candidate);
+      applyProfile = await prepare(candidate);
     } catch {
       return reject("Invalid or unsupported operation");
     }
@@ -100,7 +103,10 @@ export async function submitNodes(db: Database, store: AcceptedUpdateStore, vaul
         if (error instanceof MergeRefusal) return reject("Requires retained alternatives");
         throw error;
       }
-      try { await validateChildren(candidate); }
+      try {
+        await validateChildren(candidate);
+        applyProfile = await prepare(candidate);
+      }
       catch { return reject("Concurrent schema conflict"); }
     }
     for (const decision of decisions) {
@@ -125,6 +131,7 @@ export async function submitNodes(db: Database, store: AcceptedUpdateStore, vaul
         change: changeId, entry: { hash, conflicted: decisions.length > 0 }, entryChanges: { set: [], removed: [], collections: [] },
       }) : head;
       if (!next) throw new Error("Inconsistent converted head");
+      if (changed) applyProfile();
       db.run("INSERT INTO node_changes (tree_id, change_id, ordinal, outcome, authored_root, evidence) VALUES (?, ?, ?, ?, ?, ?)",
         [tree, changeId, Number(next.id), outcome, authored.root, encodeCanonicalCBOR({ ...update, operations: update.operations.map(nodeAuthoredOperation) })]);
       return next;

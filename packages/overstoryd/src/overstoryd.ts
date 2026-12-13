@@ -21,7 +21,7 @@ import { Recent } from "./recent.ts";
 import { LOG_ENTRY_FORMAT, MergeRefusal, type Asked, type Candidate, type LogDecision, type MergeAnswer, type MergeQuestion } from "@ovst/merge-protocol";
 import { MergeTool, type MergeToolOptions } from "./merge-tool.ts";
 import { retainedObjects } from "./retention.ts";
-import { type ProtocolNode, type Hash, treeConfigFilesOf, walkNodeObjects, pathReadComponents, pathReadObjects, checkPlainTrace, deriveTrace, encodeProtocolPage, isPageName, isRowOperation, loadProtocolContent, parsePage, protocolContentObject, isStatedUpdate, TreeReader, UnsupportedDerivation, type DecisionPage, type PathReadRow, type ProtocolDirectory, type DerivableUpdateRequest } from "@ovst/protocol";
+import { readNodeProfile, decodeNodeRoot, decodeNodeDirectory, type ProtocolNode, type Hash, treeConfigFilesOf, walkNodeObjects, pathReadComponents, pathReadObjects, checkPlainTrace, deriveTrace, encodeProtocolPage, isPageName, isRowOperation, loadProtocolContent, parsePage, protocolContentObject, isStatedUpdate, TreeReader, UnsupportedDerivation, type DecisionPage, type PathReadRow, type ProtocolDirectory, type DerivableUpdateRequest } from "@ovst/protocol";
 import { mkdir } from "node:fs/promises";
 import { join } from "node:path";
 import { createPublicKey, verify } from "node:crypto";
@@ -741,9 +741,49 @@ export class HostDaemon implements AsyncDisposable {
     return this.observations.latestCursor(treeID) ?? "0";
   }
 
+  /** Validate the authored and merged graphs separately. The returned write
+   * runs in the same transaction as the head it describes. */
+  private async prepareNodeHead(tree: string, snapshot: TreeSnapshot): Promise<() => void> {
+    const parent = this.get(tree)!;
+    const read = (hash: string) => snapshot.objects.get(hash)!;
+    const mounts = new Map<string, string>();
+    function visit(node: ProtocolNode, prefix: string) {
+      if (!node.children || node.schema) return;
+      for (const [name, entry] of Object.entries(decodeNodeDirectory(read(node.children)))) {
+        if ("tree" in entry) mounts.set(prefix + name, entry.tree);
+        else if (!("file" in entry)) visit(entry, prefix + name + "/");
+      }
+    }
+    visit(decodeNodeRoot(read(snapshot.root)), "");
+    const reserved = this.db.query("SELECT path, tree_id FROM mounts WHERE parent_tree = ?").all(tree) as
+      { path: string; tree_id: string }[];
+    if (reserved.length !== mounts.size || reserved.some(m => mounts.get(m.path) !== m.tree_id)) {
+      throw new Error("Only configuration changes may alter mounts");
+    }
+    const profile = await readNodeProfile(snapshot.root, async hash => read(hash));
+    const required = this.requiredProfileType(tree, parent.canonicalPath);
+    if (required) checkProfileType(profile.facts, required);
+    const community = parent.canonicalPath === "/";
+    if (community) this.validateCommunityReservations(profile.facts);
+    if (this.administeringGroup(tree)) checkAdministeringGroup(profile.facts);
+    const update = storedProfileOf(profile);
+    const before = this.treeProfile(tree).stored;
+    let placements: PreparedProfile["placements"];
+    if (stableJSONString(before?.facts.members ?? []) !== stableJSONString(update?.facts.members ?? [])) {
+      // A restored host must never contact other hosts to enroll an account.
+      const members = update?.facts.members ?? [];
+      if (members.some(member => member.profile && isProfileLocator(member.profile))) {
+        throw new Error("Remote placement enrollment is unavailable offline");
+      }
+      placements = await this.preparePlacements(tree, members, community);
+    }
+    return () => this.applyProfileUpdate(tree, community, { update, placements });
+  }
+
   submitNodeUpdate(tree: string, request: import("@ovst/protocol").NodeUpdateRequest, subject: string, authorized: () => boolean, omitObjects: boolean) {
     if (!this.nodeRoots) throw new Error("Requires a converted host");
     return this.withTreeLock(tree, () => submitNodes(this.db, this.acceptedStore, this.objects, this.mergeTool, tree, request, subject, authorized, omitObjects,
+      snapshot => this.prepareNodeHead(tree, snapshot),
       update => this.notifyObservation({ tree, id: update.id, ordinal: Number(update.id) })));
   }
 

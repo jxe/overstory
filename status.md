@@ -14,6 +14,11 @@ in Joe's Mac and iPhone builds), **deployed** (running on the public host),
 
 ## Filesystem 030 branch — 2026-12-13
 
+Converted writes check mounted children, required profile types and
+community reservations on both the authored and merged roots. Profile
+facts are committed with the accepted head. Offline membership changes
+that require remote profile enrollment are refused.
+
 The converted loopback listener serves Markdown from mounted paths and
 live and pinned TreeID paths. It derives the pinned Link and body from
 the same graph, including for page IDs and parent-scoped row keys.
