@@ -35,6 +35,14 @@ configuration edits by a local administrator device. Moving or removing
 a mount updates the parent graph and canonical boundary in the same
 transaction. A move onto existing content is refused.
 
+Story Sync can run selected pre-staged placements against the loopback
+rehearsal host. It scans on local events, watches remote commits, records
+an install before changing disk and retains displaced files outside the
+placement. The daemon test covers restart, an offline index page creation
+merged with a peer edit to a sibling page, and stopping on a shadowed body.
+The mode refuses retained legacy changes. It is opt-in and does not switch
+existing placements.
+
 The rehearsal host records operation results and the edits that shift,
 move or invalidate them. A restarted publisher can replay a completed
 prefix and address text from an earlier change, including after a rename

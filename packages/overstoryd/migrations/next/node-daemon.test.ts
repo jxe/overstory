@@ -1,0 +1,102 @@
+import { expect, test } from "bun:test";
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { serveHost } from "@ovst/overstoryd";
+import { writeNodePlacement } from "@ovst/fs";
+import { prepareNodeUpdates, treeConfigurationID } from "@ovst/protocol";
+import { StorySyncDaemon } from "@ovst/story-sync";
+import { savePlacementSyncMetadata } from "@ovst/story-sync/state";
+import { deviceClient, testAccount, testDevice } from "../../../../tests/helpers/devices.ts";
+import { installAccountHome } from "../../../../tests/helpers/account-home.ts";
+import { rehearseHost } from "./run.ts";
+
+test("converted daemon publishes a staged folder and installs peer edits across restart", async () => {
+  const sandbox = await mkdtemp(join(tmpdir(), "node-daemon-"));
+  const home = join(sandbox, "home"), folder = join(sandbox, "folder"), source = join(sandbox, "source");
+  const previous = { STORY_HOME: process.env.STORY_HOME, STORY_CREDENTIAL_STORE: process.env.STORY_CREDENTIAL_STORE };
+  const local = { hostname: "127.0.0.1", port: 0, publicOrigin: "http://127.0.0.1:0" };
+  const label = "sync-converted";
+  try {
+    await mkdir(home);
+    const owner = testAccount("owner", label, { communityWriter: true });
+    const tree = owner.profileTree!;
+    const initial = await serveHost({ ...local, dataRoot: source, accounts: [owner] });
+    try {
+      const device = testDevice(label);
+      await installAccountHome(home, await deviceClient(initial.url, label), device.device, device.seed, { [folder]: tree });
+    } finally {
+      initial.server.stop(true);
+      await initial.overstoryd[Symbol.asyncDispose]();
+    }
+    await rehearseHost(source, async dataRoot => {
+      const host = await serveHost({ ...local, dataRoot, nodeRoots: true });
+      const client = await deviceClient(host.url, label);
+      const open = (autoSync = false) => StorySyncDaemon.openControl({
+        convertedTrees: new Set([tree]), autoSync, syncIntervalMs: 60_000,
+        connections: {
+          accountClientFor: async () => ({ client, origin: host.url, authenticated: true }),
+          tokenFor: async () => undefined, forgetSession: async () => false,
+        },
+      });
+      let daemon: StorySyncDaemon | undefined;
+      try {
+        const head = (await client.descriptor(tree)).tree;
+        await writeNodePlacement(folder, await client.snapshot(tree, head.root));
+        await savePlacementSyncMetadata(tree, { ref: head.root, update: head.update, access: "write" }, treeConfigurationID(tree));
+        daemon = await open();
+        expect(daemon.trees.placementFor(tree)?.ref).toBe(head.root);
+        await writeFile(join(folder, "local.md"), "First");
+        await daemon.synchronizeNow();
+        const published = (await client.descriptor(tree)).tree;
+        expect(published.root).not.toBe(head.root);
+        expect(daemon.trees.placementFor(tree)?.update).toBe(published.update);
+        await daemon[Symbol.asyncDispose]();
+        daemon = await open(true);
+        await daemon.synchronizeNow();
+        const peer = await client.submitNodeUpdates(tree, prepareNodeUpdates(tree, published.update, [{
+          authoredAt: new Date().toISOString(), operations: [
+            { kind: "replace", at: { path: ["local"], range: [0, 5] }, value: "Peer" },
+          ],
+        }]));
+        for (let i = 0; i < 100 && daemon.trees.placementFor(tree)?.update !== peer.head.commitId; i++) await Bun.sleep(50);
+        expect(await readFile(join(folder, "local.md"), "utf8")).toBe("Peer");
+        expect(daemon.trees.placementFor(tree)?.update).toBe(peer.head.commitId);
+        await writeFile(join(folder, "local.md"), "Another");
+        for (let i = 0; i < 100 && daemon.trees.placementFor(tree)?.update === peer.head.commitId; i++) await Bun.sleep(50);
+        const current = (await client.descriptor(tree)).tree;
+        expect(current.update).not.toBe(peer.head.commitId);
+        await daemon[Symbol.asyncDispose]();
+        daemon = undefined;
+        await mkdir(join(folder, "note"));
+        await writeFile(join(folder, "note", "_index.md"), "Offline");
+        await client.submitNodeUpdates(tree, prepareNodeUpdates(tree, current.update, [{
+          authoredAt: new Date().toISOString(), operations: [
+            { kind: "replace", at: { path: ["local"], range: [0, 7] }, value: "Remote" },
+          ],
+        }]));
+        daemon = await open();
+        await daemon.synchronizeNow();
+        const merged = (await client.descriptor(tree)).tree;
+        expect(merged.conflicted).toBe(false);
+        expect(await readFile(join(folder, "local.md"), "utf8")).toBe("Remote");
+        expect(await readFile(join(folder, "note", "_index.md"), "utf8")).toBe("Offline");
+        expect(daemon.trees.placementFor(tree)?.update).toBe(merged.update);
+        await daemon.synchronizeNow();
+        expect((await client.descriptor(tree)).tree.update).toBe(merged.update);
+        await writeFile(join(folder, "note.md"), "Collision");
+        await expect(daemon.synchronizeNow()).rejects.toThrow("shadowed-body");
+        expect((await client.descriptor(tree)).tree.update).toBe(merged.update);
+      } finally {
+        await daemon?.[Symbol.asyncDispose]();
+        host.server.stop(true);
+        await host.overstoryd[Symbol.asyncDispose]();
+      }
+    });
+  } finally {
+    for (const [key, value] of Object.entries(previous)) {
+      if (value === undefined) delete process.env[key]; else process.env[key] = value;
+    }
+    await rm(sandbox, { recursive: true, force: true });
+  }
+}, 30000);

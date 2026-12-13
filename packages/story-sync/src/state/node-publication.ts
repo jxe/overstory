@@ -1,9 +1,11 @@
+import { installNodeChanges } from "./node-install.ts";
 import { realpath } from "node:fs/promises";
-import { relative, isAbsolute } from "node:path";
+import { dirname, relative, isAbsolute } from "node:path";
 import { Database } from "bun:sqlite";
 import { scanNodePlacement } from "@ovst/fs";
 import { decodeCanonicalCBOR, decodeNodeResponse, decodeNodeUpdateRequest, encodeCanonicalCBOR,
   hashObject, prepareNodeUpdates, resolveNodeSupply, type NodeCommit, type ProtocolClient, type TreeSnapshot } from "@ovst/protocol";
+import type { SharedTreePlacement, RemoteTreeDescriptor, Hash } from "@ovst/protocol";
 import type { CollectionProjections } from "./providers/collection-projection.ts";
 
 type Base = Pick<NodeCommit, "commitId" | "tree" | "root"> & { objects: TreeSnapshot["objects"] };
@@ -18,6 +20,10 @@ export class NodePublication {
   constructor(private readonly path: string) {
     this.db = new Database(path, { create: true });
     this.db.exec(`PRAGMA synchronous=FULL;
+      CREATE TABLE IF NOT EXISTS pending_install (
+        id INTEGER PRIMARY KEY CHECK (id = 1), tree TEXT NOT NULL, origin TEXT NOT NULL, directory TEXT NOT NULL,
+        old_commit TEXT NOT NULL, next_commit TEXT NOT NULL, next_root TEXT NOT NULL, conflicted INTEGER NOT NULL
+      );
       CREATE TABLE IF NOT EXISTS pending_node (
         id INTEGER PRIMARY KEY CHECK (id = 1), directory TEXT NOT NULL, origin TEXT NOT NULL, tree TEXT NOT NULL,
         root TEXT NOT NULL, request BLOB NOT NULL, digest TEXT NOT NULL, response BLOB
@@ -26,6 +32,44 @@ export class NodePublication {
   close() { this.db.close(); }
   private pending() {
     return this.db.query("SELECT * FROM pending_node WHERE id = 1").get() as Frozen | null;
+  }
+
+  /** The metadata write and the journal live in different stores. Complete
+   * an interrupted install before treating any bytes on disk as new work. */
+  async synchronize(client: ProtocolClient, placement: SharedTreePlacement, remote: RemoteTreeDescriptor,
+    directory: string, projections: CollectionProjections, save: (next: SharedTreePlacement) => Promise<void>) {
+    const { tree, ref, update } = placement;
+    if (tree !== remote.id || !ref || !update) throw new Error("A converted placement needs a verified starting commit");
+    directory = await realpath(directory);
+    const installing = this.db.query("SELECT * FROM pending_install").get() as {
+      tree: string; origin: string; directory: string; old_commit: string; next_commit: string; next_root: string; conflicted: number;
+    } | null;
+    const finish = () => this.db.transaction(() => {
+      this.db.run("DELETE FROM pending_install");
+      this.db.run("DELETE FROM pending_node");
+    })();
+    if (installing) {
+      if (installing.tree !== tree || installing.origin !== client.origin || installing.directory !== directory)
+        throw new Error("Installation belongs to another placement");
+      if (installing.next_commit === update && installing.next_root === ref) { finish(); return; }
+      if (installing.old_commit !== update) throw new Error("Placement changed during installation");
+    }
+    const basis = { ...await client.snapshot(tree, ref), tree, root: ref as Hash, commitId: update };
+    const writable = !placement.readOnly && remote.access === "write";
+    if (this.pending() && !writable) throw new Error("Write access lost with an outstanding publication");
+    const accepted = writable && (!installing || this.pending()) ? await this.publish(client, basis, directory, projections) : null;
+    const commitId = accepted?.commitId ?? installing?.next_commit ?? remote.update;
+    const root = accepted?.root ?? installing?.next_root ?? remote.root;
+    const conflicted = accepted?.conflicted ?? (installing ? !!installing.conflicted : remote.conflicted);
+    if (!accepted && !installing && commitId === update && root === ref) return;
+    const snapshot = accepted ?? await client.snapshot(tree, root);
+    if (!installing) this.db.run("INSERT INTO pending_install VALUES (1, ?, ?, ?, ?, ?, ?, ?)",
+      [tree, client.origin, directory, update, commitId, root, Number(conflicted)]);
+    else if (installing.next_commit !== commitId || installing.next_root !== root) throw new Error("Inconsistent pending install");
+    await installNodeChanges(directory, dirname(this.path), accepted?.authored ?? basis, snapshot, projections);
+    await save({ ...placement, ref: root, update: commitId, cursor: commitId, conflicted, access: writable ? "write" : "read",
+      canonicalPath: remote.canonical?.path, canonicalURL: remote.canonical?.url });
+    finish();
   }
 
   async publish(client: Transport, basis: Base, directory: string, projections?: CollectionProjections) {
@@ -59,7 +103,11 @@ export class NodePublication {
       const saved = this.db.run("UPDATE pending_node SET response = ? WHERE digest = ? AND response IS NULL", [raw, frozen.digest]);
       if (!saved.changes) throw new Error("Publication changed during delivery");
     }
-    return { ...result.commit, objects, changeId: result.changeId };
+    const op = request.updates[0]!.operations[0]!;
+    if (op.kind !== "replace") throw new Error("Expected a placement snapshot");
+    const value = op.value as { node: string; supply: import("@ovst/protocol").SuppliedObject[] };
+    const authored = { root: value.node, objects: await resolveNodeSupply(value, basis.objects) };
+    return { ...result.commit, objects, changeId: result.changeId, authored };
   }
 
   installed(commit: Pick<NodeCommit, "tree" | "commitId" | "root">) {

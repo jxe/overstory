@@ -4,7 +4,7 @@ import type { TrackedRoot } from "./filesystem-object-source.ts";
 import { ChangeLog } from "@ovst/working-tree/node";
 import { NodeIndex } from "@ovst/working-tree";
 import { LocalFileService } from "./local-files.ts";
-import { lstat, realpath, stat } from "node:fs/promises";
+import { mkdir, lstat, realpath, stat } from "node:fs/promises";
 import { basename, dirname, isAbsolute, join, normalize } from "node:path";
 import type {
   LocalTreeDescriptor,
@@ -15,7 +15,7 @@ import type {
 import { canonicalHTTPURL, canonicalNodePath, canonicalOverstoryLocator, canonicalURL, storyDataRoot, resolveLogicalURL, treeConfigurationID, ProtocolClient, ProtocolTransportError, protocolObjectReferences, verifyTreeSnapshotGraph, type CurrentTree, type ObjectHash, type TreeSnapshot, type ProtocolObjectKind, type RemoteTreeDescriptor } from "@ovst/protocol";
 import { basisDirectories, loadIgnorePolicy, membershipSkip, resolveSnapshot, snapshotDirectory, trackedEntries, type SkipPath } from "@ovst/fs";
 import { loadLocalPlacements, replaceLocalPlacement, type LocalPlacement } from "@ovst/client";
-import { type SharedTreePlacement } from "./state/index.ts";
+import { NodePublication, CollectionProjections, type SharedTreePlacement } from "./state/index.ts";
 import { resolveUserPath } from "@ovst/client";
 import { EventBus } from "./events.ts";
 import { decodeRequestPath } from "./http.ts";
@@ -40,6 +40,8 @@ export interface PendingUpdate {
 
 export interface StorySyncDaemonOptions {
   connections?: SyncConnections;
+  /** Only these already staged trees participate in a converted-host rehearsal. */
+  convertedTrees?: ReadonlySet<string>;
   autoSync?: boolean;
   /**
    * The update machine's poll interval: a freshness check for a clean tree
@@ -74,6 +76,9 @@ class UnsynchronizedTreeError extends ProtocolError {
 export class StorySyncDaemon implements AsyncDisposable {
   readonly events: EventBus;
   readonly trees: TreeManager;
+  private readonly convertedTrees?: ReadonlySet<string>;
+  private readonly nodeWatches = new Map<string, AbortController>();
+  private nodePoll?: ReturnType<typeof setInterval>;
   private readonly connections: SyncConnections;
   private syncStartupTimer?: ReturnType<typeof setTimeout>;
   private syncIntervalMs = DEFAULT_SYNC_INTERVAL_MS;
@@ -101,6 +106,7 @@ export class StorySyncDaemon implements AsyncDisposable {
   readonly runner: TaskRunner;
 
   private constructor(events: EventBus, trees: TreeManager, options: StorySyncDaemonOptions = {}) {
+    this.convertedTrees = options.convertedTrees;
     this.connections = options.connections ?? localSyncConnections();
     this.files = new LocalFileService(trees);
     this.events = events;
@@ -114,7 +120,8 @@ export class StorySyncDaemon implements AsyncDisposable {
         if (this.autoSync && trees.sharedPlacements().some((placement) => !this.folders.has(placement.tree))) void this.syncAll();
         return;
       }
-      this.folders.get(event.tree)?.sync.scheduleScan();
+      if (this.autoSync && this.convertedTrees?.has(event.tree)) void this.syncAll();
+      else this.folders.get(event.tree)?.sync.scheduleScan();
     });
     this.objectCache = new TreeObjectCache({
       pendingBytes: (tree, hash) => pendingBytes(this.folders.get(tree)?.sync.log ?? new ChangeLog(tree, folderStateRoot(tree)), hash),
@@ -257,6 +264,7 @@ export class StorySyncDaemon implements AsyncDisposable {
     if (this.autoSync) return;
     this.autoSync = true;
     this.syncIntervalMs = syncIntervalMs ?? DEFAULT_SYNC_INTERVAL_MS;
+    if (this.convertedTrees) this.nodePoll = setInterval(() => { if (!this.syncing) void this.syncAll(); }, this.syncIntervalMs);
     this.syncStartupTimer = setTimeout(() => {
       this.syncStartupTimer = undefined;
       void this.syncAll();
@@ -665,6 +673,37 @@ export class StorySyncDaemon implements AsyncDisposable {
     );
   }
 
+  private async syncNodeFolder(placement: SharedTreePlacement, workspace: Workspace, client: ProtocolClient, remote: RemoteTreeDescriptor) {
+    const tree = placement.tree;
+    const state = folderStateRoot(tree);
+    if ((await new ChangeLog(tree, state).retained()).length) throw new Error("Recover the previous publication journal before conversion");
+    await mkdir(state, { recursive: true });
+    const journal = new NodePublication(join(state, "converted.sqlite3"));
+    try {
+      await this.withWorkspaceIO(workspace, () => journal.synchronize(client, placement, remote, workspace.root,
+        new CollectionProjections(), async next => {
+          await this.trees.updateSyncMetadata(next);
+          this.events.emit({ tree, kind: "updated", ref: { tree, path: "/", stableKey: null }, origin: "sync" });
+        }));
+    } finally { journal.close(); }
+    this.trees.setSyncState(tree, "idle");
+    if (!this.autoSync || this.nodeWatches.has(tree)) return;
+    const controller = new AbortController();
+    this.nodeWatches.set(tree, controller);
+    void (async () => {
+      try {
+        for await (const event of client.watchNodes(tree, this.trees.placementFor(tree)?.update ?? null,
+            { signal: controller.signal, objects: "none" })) {
+          if (!this.autoSync || controller.signal.aborted) return;
+          await this.syncAll();
+          if (event.kind === "resync-required") return;
+        }
+      } catch {
+        if (!controller.signal.aborted) this.trees.setSyncState(tree, "offline");
+      } finally { this.nodeWatches.delete(tree); }
+    })();
+  }
+
   private async syncAll(throwErrors = false, configurationTree?: string): Promise<void> {
     if (this.placementMoving) {
       this.syncRequested = true;
@@ -686,13 +725,16 @@ export class StorySyncDaemon implements AsyncDisposable {
         this.syncRequested = false;
         const remoteTreesByAccount = new Map<string, Promise<RemoteTreeDescriptor[]>>();
         const placements = this.trees.sharedPlacements()
+          .filter(placement => !this.convertedTrees || this.convertedTrees.has(placement.tree))
           .filter((placement) => !configurationTree || placement.configurationTree === configurationTree)
           .sort((left, right) =>
             Number(right.kind === "tree-configuration") - Number(left.kind === "tree-configuration")
           );
         for (const placement of placements) {
           try {
+            if (this.convertedTrees && new URL(placement.endpoint).hostname !== "127.0.0.1") throw new Error("Expected a rehearsal placement");
             const client = await this.accountClient(placement);
+            if (this.convertedTrees && new URL(client.origin).hostname !== "127.0.0.1") throw new Error("Expected a rehearsal host");
             const workspace = await this.trees.workspaceByTree(placement.tree);
             if (!workspace) continue;
             const accountKey = accountKeyOf(placement);
@@ -703,8 +745,13 @@ export class StorySyncDaemon implements AsyncDisposable {
             }
             const remoteTrees = await listed;
             this.listings.set(accountKey, remoteTrees);
-            const folder = await this.folderFor(placement, workspace);
             let remote = remoteTrees.find((tree) => tree.id === placement.tree);
+            if (this.convertedTrees) {
+              remote ??= (await client.descriptor(placement.tree)).tree;
+              await this.syncNodeFolder(placement, workspace, client, remote);
+              continue;
+            }
+            const folder = await this.folderFor(placement, workspace);
             if (!remote && placement.readOnly) {
               // A tree mounted nowhere is not listed to a reader; read it by ID.
               // A read-only placement never activates a tree.
@@ -773,6 +820,9 @@ export class StorySyncDaemon implements AsyncDisposable {
   }
 
   async [Symbol.asyncDispose](): Promise<void> {
+    this.autoSync = false;
+    if (this.nodePoll) clearInterval(this.nodePoll);
+    for (const watch of this.nodeWatches.values()) watch.abort();
     if (this.syncStartupTimer) clearTimeout(this.syncStartupTimer);
     await this.runner[Symbol.asyncDispose]();
     await this.runs[Symbol.asyncDispose]();

@@ -174,10 +174,11 @@ flag day, so nothing converts old roots.
    the parent, then the node's properties, children and schema), the merge tool (a node's properties,
    children, schema and each `meta` member merge independently; rename and move carry them all), and the provenance index, which
    is keyed by path. Views are served at their `.beetle` file's path with its extension.
-3. **Story Sync:** connect the converted publisher to the daemon's tracked
-   placements, install and watch loop. Exercise filesystem events, nested
-   placement startup, recovery and local edits during a concurrent merge.
-   Exercise both page spellings and collision reports through the running publisher.
+3. **Story Sync:** extend the opt-in staged daemon to initial placement,
+   activation, per-account recovery, nested startup, sparse reads and SQLite
+   installs. Exercise process interruption during materialization and a
+   concurrent edit to the same file. Switch the production daemon after
+   settling pending legacy journals.
    **Typed nodes** (spec 2026-11-18, same flag day): a node's `schema` names its
    schema file and its `children` then names the head log entry; the directory's `collection`
    reference, `modelFingerprint` and `version` go (the fingerprint is computed from the schema),
