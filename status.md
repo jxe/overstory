@@ -19,6 +19,16 @@ the older routes. TypeScript and Swift clients request resolution records and
 distinct snapshot and path media types. Story Sync serves these reads for local
 placements. These routes still carry the schema-34 object and update formats.
 
+The TypeScript and Swift protocol packages encode and decode root nodes,
+directories and ordered property objects against the same 18 byte vectors.
+The two readers also check 13 shared bundle cases for complete snapshots
+and path reads, including typed log and mount boundaries. The rehearsal uses
+the TypeScript walker. Production reads and writes still use the earlier graph
+format. With caching enabled, URLSession fetched a full snapshot and a
+shallow root from the same pinned URL in both orders. The app-hosted daemon
+tests ran alongside a debug Story instance with a temporary build-only
+bundle identifier override.
+
 The [schema-35 rehearsal](packages/overstoryd/migrations/next/README.md)
 converts ordinary and typed heads on disposable copies. A 19-file placement
 retained every path and file hash. SQLite and JSONL scans of the same collection

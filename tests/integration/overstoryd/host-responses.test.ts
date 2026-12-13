@@ -106,6 +106,12 @@ describe("the shared header policy", () => {
     expect(markdown.headers.get("cache-control")).toBe("no-cache");
     expect(markdown.headers.has("content-security-policy")).toBe(false);
 
+    const live = await fetch(`${running.url}/@@${community}`, { headers: { accept: "text/event-stream" } });
+    expect(live.status).toBe(200);
+    expectHardened(live, "sse");
+    expect(live.headers.get("cache-control")).toBe("no-store");
+    await live.body?.cancel();
+
     const abort = new AbortController();
     const stream = await fetch(`${running.url}/.overstory/trees/${community}/watch`, { signal: abort.signal });
     expect(stream.status).toBe(200);

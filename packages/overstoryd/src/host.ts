@@ -968,7 +968,7 @@ export async function serveHost(options: {
               }
             },
             cancel() { end(); },
-          }), { headers: { "content-type": "text/event-stream; charset=utf-8", "cache-control": "no-store", vary: "Accept, Authorization, Overstory-Access-Link" } });
+          }), { headers: { "content-type": "text/event-stream; charset=utf-8", "cache-control": "no-cache" } });
         }
         if (presenceRoute && presenceRoute[2] && presenceRoute[3] && request.method === "POST") {
           // A message to another of the caller's own streams (spec 12 §6).
@@ -1117,7 +1117,7 @@ export async function serveHost(options: {
               }
             },
             cancel() { closed = true; stop(); },
-          }), { headers: { "content-type": "text/event-stream; charset=utf-8", "cache-control": "no-store", vary: "Accept, Authorization, Overstory-Access-Link" } });
+          }), { headers: { "content-type": "text/event-stream; charset=utf-8", "cache-control": liveRoot ? "no-store" : "no-cache", vary: "Accept, Authorization, Overstory-Access-Link" } });
         }
 
         const object = /^\/\.overstory\/trees\/([^/]+)\/objects\/(sha256:[a-f0-9]{64})$/.exec(url.pathname);

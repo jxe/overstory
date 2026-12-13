@@ -143,7 +143,7 @@ function checkValue(value: unknown, depth: number): asserts value is PageValue {
   throw new Error("Invalid page value");
 }
 
-function checkPage(page: ProtocolPage): void {
+export function checkPage(page: ProtocolPage): void {
   if (page.type !== "page" || !Array.isArray(page.properties) || !(page.body instanceof Uint8Array)) throw new Error("Invalid page object");
   if (page.id !== undefined && (typeof page.id !== "string" || !page.id.length)) throw new Error("A page's id is a nonempty string");
   const names = new Set<string>();

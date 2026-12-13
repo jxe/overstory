@@ -149,6 +149,7 @@ authority for the implemented subset; the request grammar itself is in
 | `protocol-accepted-state.json`, `protocol-accepted-transport.json` | Accepted states, receipts, inspection, and catch-up transport |
 | `protocol-authored-updates.json`, `protocol-authored-transport.json` | The authored request grammar, digests, and transport encodings |
 | `protocol-endpoints.json` | Route shapes |
+| `node-objects.json`, `node-bundles.json` | Node roots, directory entries, ordered properties, whole snapshots, path proofs and malformed encodings. Regenerate with `bun docs/overstory-spec/conformance/node-object-vectors.ts`. |
 | `protocol-graphs.json`, `protocol-objects.json`, `protocol-object-deltas.json`, `protocol-snapshot-bundles.json`, `protocol-values.json` | Objects, directory graphs, deltas, snapshot bundles, and canonical values |
 | `protocol-operations.json`, `protocol-update-intent.json` | Source operations and the update digest |
 | `protocol-path-reads.json` | Path reads: which objects a read of a path holds, the bundle's bytes, and bundles a reader must reject ([reading §5](../1.3-reading.md#5-reading-a-path)) |

@@ -24,6 +24,8 @@ export * from "./model/protocol-error.ts";
 export * from "./model/resource-policy.ts";
 
 export * from "./objects.ts";
+export * from "./node-objects.ts";
+export * from "./node-graph.ts";
 export * from "./pages.ts";
 export * from "./snapshots.ts";
 export * from "./path-read.ts";

@@ -394,14 +394,22 @@ public enum ProtocolObjectCodec {
     /// previous, rows, rowsHash and one of changes or snapshot; changes in
     /// model then stable-key order, each row once, each set row's key its own.
     public static func decodeLog(_ bytes: Data) throws -> ProtocolLog {
+        try decodeLog(bytes, childLog: false)
+    }
+
+    static func decodeLog(_ bytes: Data, childLog: Bool) throws -> ProtocolLog {
         guard case let .map(fields) = try CanonicalCBOR.decode(bytes, tags: [0, 1004]) else {
             throw ProtocolValidationError.invalidCBOR("Log object is not a map")
         }
         let item = Dictionary(uniqueKeysWithValues: fields)
         let body = item["changes"] != nil ? "changes" : "snapshot"
-        guard Set(item.keys) == ["type", "previous", "rows", "rowsHash", body], case .text("log")? = item["type"],
-              case let .unsigned(rows)? = item["rows"], isEntryTime(rows),
-              case let .text(rowsHash)? = item["rowsHash"] else {
+        let countKey = childLog ? "children" : "rows"
+        let hashKey = childLog ? "childrenHash" : "rowsHash"
+        var expected: Set<String> = ["previous", countKey, hashKey, body]
+        if !childLog { expected.insert("type") }
+        guard Set(item.keys) == expected, childLog || item["type"] == .text("log"),
+              case let .unsigned(rows)? = item[countKey], isEntryTime(rows),
+              case let .text(rowsHash)? = item[hashKey] else {
             throw ProtocolValidationError.invalidCBOR("Log object fields are invalid")
         }
         try validateObjectHash(rowsHash)
@@ -417,12 +425,12 @@ public enum ProtocolObjectCodec {
             try validateObjectHash(file)
             log = ProtocolLog(previous: previous, rows: rows, rowsHash: rowsHash, body: .snapshot(file))
         } else {
-            guard case let .array(values)? = item["changes"] else { throw ProtocolValidationError.invalidCBOR("A log's changes must be an array") }
+            guard case let .array(values)? = item["changes"], !childLog || !values.isEmpty else { throw ProtocolValidationError.invalidCBOR("A log's changes must be an array") }
             var order: [(model: Data, key: Data)] = []
             let changes = try values.map { value -> ProtocolRowChange in
                 guard case let .map(fields) = value, fields.count == 3 else { throw ProtocolValidationError.invalidCBOR("A log change must be a map") }
                 let change = Dictionary(uniqueKeysWithValues: fields)
-                guard case let .text(model)? = change["model"], isModelName(model), let keyCBOR = change["key"], let rowCBOR = change["row"] else {
+                guard case let .text(model)? = change[childLog ? "table" : "model"], isModelName(model), let keyCBOR = change["key"], let rowCBOR = change[childLog ? "child" : "row"] else {
                     throw ProtocolValidationError.invalidCBOR("A log change's fields are invalid")
                 }
                 let key = try decodeKey(keyCBOR)
@@ -540,7 +548,7 @@ public enum ProtocolObjectCodec {
     public static func isEntryTime(_ value: Int) -> Bool { abs(value) <= 9_007_199_254_740_991 }
 
     /// An entry time from CBOR: an integer `isEntryTime` accepts, or nil.
-    private static func entryTime(_ value: CanonicalCBORValue?) -> Int? {
+    static func entryTime(_ value: CanonicalCBORValue?) -> Int? {
         switch value {
         case let .unsigned(number)?: return isEntryTime(number) ? number : nil
         case let .negative(number)?: return isEntryTime(-1 - number) ? -1 - number : nil
@@ -637,6 +645,12 @@ public enum ProtocolSnapshotBundleCodec {
         root: String,
         mode: ProtocolObjectGraph.ValidationMode = .complete
     ) throws -> ProtocolSnapshot {
+        let snapshot = try decodeEnvelope(data, root: root)
+        _ = try ProtocolObjectGraph.validate(snapshot, mode: mode)
+        return snapshot
+    }
+
+    static func decodeEnvelope(_ data: Data, root: String) throws -> ProtocolSnapshot {
         try validateObjectHash(root)
         guard case let .map(fields) = try CanonicalCBOR.decode(data) else {
             throw ProtocolValidationError.invalidCBOR("Snapshot bundle is not a map")
@@ -663,9 +677,7 @@ public enum ProtocolSnapshotBundleCodec {
             }
             return ProtocolObjectEnvelope(hash: hash, bytes: bytes)
         }
-        let snapshot = ProtocolSnapshot(root: root, objects: objects)
-        _ = try ProtocolObjectGraph.validate(snapshot, mode: mode)
-        return snapshot
+        return ProtocolSnapshot(root: root, objects: objects)
     }
 }
 

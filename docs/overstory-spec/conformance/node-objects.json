@@ -1,0 +1,128 @@
+[
+  {
+    "name": "ordered fields and body",
+    "kind": "properties",
+    "valid": true,
+    "bytes": "g4JldGl0bGVlQ2hlc3OCaXB1Ymxpc2hlZNkD7GoyMDI2LTEyLTEygmBHQ2Fmw6kNCg==",
+    "hash": "sha256:8043f226ac9fe3e052559ed48b32652a631a6eb36da8369b95f903bc47588f63"
+  },
+  {
+    "name": "canonical directory order",
+    "kind": "directory",
+    "valid": true,
+    "bytes": "pGF6omRmaWxleEdzaGEyNTY6NzhhODliZGEyZjMwYjI5MDI4MjE1YzZmNTNlMTdlMTkwMGY2YTMwYWJmM2JmMDlmNzUxOTc0OWVlOTE0ZGYwMGRtZXRhomdjcmVhdGVkIGhtb2RpZmllZBgqZWdhbWVzomRtZXRhomdjcmVhdGVkIGhtb2RpZmllZBgqZnNjaGVtYXhHc2hhMjU2OmE2ZDM5OTE4N2I0ZDY4OTJlNmJkZDRhOTAxZjdhYjBjYjA0ZTE3MWUwM2IwNzI1ZjA1ZDg1MzlkNGU3ZDk1NGNlZ3VpZGWjYmlkYnAxZG1ldGGjZXN0eWxlomRmaWxlZl9pbmRleGZmdXR1cmX1Z2NyZWF0ZWQgaG1vZGlmaWVkGCpqcHJvcGVydGllc3hHc2hhMjU2OjgwNDNmMjI2YWM5ZmUzZTA1MjU1OWVkNDhiMzI2NTJhNjMxYTZlYjM2ZGE4MzY5Yjk1ZjkwM2JjNDc1ODhmNjNmcmVtb3RloWR0cmVlanRyX2V4YW1wbGU=",
+    "hash": "sha256:578ddc8d3aa2945a8d6fa6aebe768bb2a7b9f2f646d54a5ab4a11b680ccc924f"
+  },
+  {
+    "name": "root with a page",
+    "kind": "root",
+    "valid": true,
+    "bytes": "o2RtZXRhomdjcmVhdGVkIGhtb2RpZmllZBgqaGNoaWxkcmVueEdzaGEyNTY6NTc4ZGRjOGQzYWEyOTQ1YThkNmZhNmFlYmU3NjhiYjJhN2I5ZjJmNjQ2ZDU0YTVhYjRhMTFiNjgwY2NjOTI0Zmpwcm9wZXJ0aWVzeEdzaGEyNTY6ODA0M2YyMjZhYzlmZTNlMDUyNTU5ZWQ0OGIzMjY1MmE2MzFhNmViMzZkYTgzNjliOTVmOTAzYmM0NzU4OGY2Mw==",
+    "hash": "sha256:77e4c5991a80a4b59eaf04fb30613fb572695eae2b331bb5cee2cf6073f9adcf"
+  },
+  {
+    "name": "empty tree",
+    "kind": "root",
+    "valid": true,
+    "bytes": "oWRtZXRhomdjcmVhdGVkIGhtb2RpZmllZBgq",
+    "hash": "sha256:9df369587c03357b1ed6407d021fa80e8ba813b741dd19abdc23e42fd3d0e5cb"
+  },
+  {
+    "name": "root with file style",
+    "kind": "root",
+    "valid": false,
+    "bytes": "oWRtZXRho2VzdHlsZaFkZmlsZWZfaW5kZXhnY3JlYXRlZCBobW9kaWZpZWQYKg==",
+    "hash": "sha256:e42273293f85679c8419d043a88c1d949ebbba4bba3e97426fec9e195f0e433c"
+  },
+  {
+    "name": "invalid hash",
+    "kind": "root",
+    "valid": false,
+    "bytes": "omRtZXRhomdjcmVhdGVkIGhtb2RpZmllZBgqaGNoaWxkcmVuY2JhZA==",
+    "hash": "sha256:ee2fe9f562f8a9d1ab56ba61abf1f316df2ba42de052cde0da9f185d9ffbbf92"
+  },
+  {
+    "name": "legacy tag",
+    "kind": "root",
+    "valid": false,
+    "bytes": "omRtZXRhomdjcmVhdGVkIGhtb2RpZmllZBgqZHR5cGVkbm9kZQ==",
+    "hash": "sha256:41e8a734154b3293f093641a22bb593a0573d6f1f6905e9a9147e35d50373b9a"
+  },
+  {
+    "name": "backwards times",
+    "kind": "root",
+    "valid": false,
+    "bytes": "oWRtZXRhomdjcmVhdGVkAWhtb2RpZmllZAA=",
+    "hash": "sha256:d4cff7c7dbf9845725062a3b6b3b3cfa8d3fca0b5966c00b8fc070576d9f01d0"
+  },
+  {
+    "name": "empty map",
+    "kind": "directory",
+    "valid": false,
+    "bytes": "oA==",
+    "hash": "sha256:c19a797fa1fd590cd2e5b42d1cf5f246e29b91684e2f87404b81dc345c7a56a0"
+  },
+  {
+    "name": "ambiguous entry",
+    "kind": "directory",
+    "valid": false,
+    "bytes": "oWFho2RmaWxleEdzaGEyNTY6ODA0M2YyMjZhYzlmZTNlMDUyNTU5ZWQ0OGIzMjY1MmE2MzFhNmViMzZkYTgzNjliOTVmOTAzYmM0NzU4OGY2M2RtZXRhomdjcmVhdGVkIGhtb2RpZmllZBgqaGNoaWxkcmVueEdzaGEyNTY6NTc4ZGRjOGQzYWEyOTQ1YThkNmZhNmFlYmU3NjhiYjJhN2I5ZjJmNjQ2ZDU0YTVhYjRhMTFiNjgwY2NjOTI0Zg==",
+    "hash": "sha256:c4b333e8d5ecf643d42cc00d215b08d27898e402de2822f5c830f2b800defebc"
+  },
+  {
+    "name": "mount with times",
+    "kind": "directory",
+    "valid": false,
+    "bytes": "oWFhomRtZXRhomdjcmVhdGVkIGhtb2RpZmllZBgqZHRyZWVqdHJfZXhhbXBsZQ==",
+    "hash": "sha256:8643f17beedf7e8c235407c746badd8a4a946cd3dd7c5cd233583de4495f713c"
+  },
+  {
+    "name": "path in name",
+    "kind": "directory",
+    "valid": false,
+    "bytes": "oWNhL2KhZG1ldGGiZ2NyZWF0ZWQgaG1vZGlmaWVkGCo=",
+    "hash": "sha256:ddf344b37dd2a075873e37d049e971b8c4c4f84e07a7b3c102d014a41a55448d"
+  },
+  {
+    "name": "decomposed name",
+    "kind": "directory",
+    "valid": false,
+    "bytes": "oWNlzIGhZG1ldGGiZ2NyZWF0ZWQgaG1vZGlmaWVkGCo=",
+    "hash": "sha256:91c1c8624df3811660766684c57e29858e9a171e6cf6abddfef9822f038774d1"
+  },
+  {
+    "name": "empty properties",
+    "kind": "properties",
+    "valid": false,
+    "bytes": "gA==",
+    "hash": "sha256:76be8b528d0075f7aae98d6fa57a6d3c83ae480a8469e668d7b0af968995ac71"
+  },
+  {
+    "name": "body before field",
+    "kind": "properties",
+    "valid": false,
+    "bytes": "goJgR0NhZsOpDQqCZXRpdGxlYkhp",
+    "hash": "sha256:6960d635ede7bf0e6a9d8f874a7df5e32fa756d474e1724f87adf1dc9d63d625"
+  },
+  {
+    "name": "duplicate property",
+    "kind": "properties",
+    "valid": false,
+    "bytes": "goJhYQGCYWEC",
+    "hash": "sha256:a699c7910a34fff0a06da34786a93735db531232d555cf51a6cb915e7e78f208"
+  },
+  {
+    "name": "ID in fields",
+    "kind": "properties",
+    "valid": false,
+    "bytes": "gYJiaWRicDE=",
+    "hash": "sha256:c6ece47adc9aa1af064cd474f1412d06c9546e09e0d2ff67ecc6c21950375da1"
+  },
+  {
+    "name": "invalid body",
+    "kind": "properties",
+    "valid": false,
+    "bytes": "gYJgQf8=",
+    "hash": "sha256:ae71ce66586a13e20c9b648212dcf12e5a114a5e91a64d21abee9ec7afa50561"
+  }
+]

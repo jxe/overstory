@@ -128,7 +128,7 @@ export function readHandler(service: ReadHTTPService) {
           }
         },
         cancel() { abort.abort(); },
-      }), { headers: { "content-type": "text/event-stream; charset=utf-8", "cache-control": "no-cache" } });
+      }), { headers: { "content-type": "text/event-stream; charset=utf-8", "cache-control": addressed ? "no-store" : "no-cache", vary: "Accept, Authorization" } });
     }
     throw new ProtocolError("not-found", "Not a read route Story Sync serves", 404);
   };

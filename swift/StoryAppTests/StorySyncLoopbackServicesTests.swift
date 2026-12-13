@@ -76,15 +76,15 @@ struct LoopbackServicesTests {
     private func installPlacedTree(root: ProtocolObjectEnvelope, objects: [ProtocolObjectEnvelope], current: Int = 200) async {
         let listing = Data(#"{"snapshot":[{"id":"tr_notes7f3q2ab7c","configurationTree":"tr_cfg","kind":"ordinary","access":"write","canonical":{"path":"/~joe/notes","endpoint":"https://notes.example","parentTree":null},"name":"notes","osPath":"/Users/joe/notes","placement":"placed"}],"observedThrough":"c:1"}"#.utf8)
         let descriptor = Data("""
-        {"tree":{"id":"tr_notes7f3q2ab7c","kind":"ordinary","access":"write","root":"\(root.hash)","update":"up_1","conflicted":false,"canonical":{"path":"/~joe/notes","endpoint":"https://notes.example","parentTree":null}}}
+        {"ref":{"tree":"tr_notes7f3q2ab7c","path":"/","stableKey":null},"revision":null,"enclosingTree":{"id":"tr_notes7f3q2ab7c","kind":"ordinary","access":"write","root":"\(root.hash)","update":"up_1","conflicted":false,"canonical":{"path":"/~joe/notes","endpoint":"https://notes.example","parentTree":null}}}
         """.utf8)
         let unsynchronized = Data(#"{"error":"conflict","message":"unsynchronized","retryable":false,"details":{"kind":"unsynchronized"}}"#.utf8)
         let byHash = Dictionary(uniqueKeysWithValues: objects.map { ($0.hash, $0.bytes) })
         await LoopbackStub.state.install { request, _ in
             let path = request.url?.path ?? ""
             if path == "/v1/trees" { return (200, listing, "application/json") }
-            if path == "/.overstory/trees/tr_notes7f3q2ab7c" {
-                return current == 200 ? (200, descriptor, "application/json") : (current, unsynchronized, "application/json")
+            if path == "/@@tr_notes7f3q2ab7c" {
+                return current == 200 ? (200, descriptor, "application/vnd.overstory.resolution+json") : (current, unsynchronized, "application/json")
             }
             if let hash = path.split(separator: "/").last.map(String.init), let bytes = byHash[hash] {
                 return (200, bytes, "application/octet-stream")
@@ -109,7 +109,7 @@ struct LoopbackServicesTests {
         #expect(opening.current.tree.update == "up_1")
         // Directories load when the session opens them, not here.
         let paths = await LoopbackStub.state.requests().map(\.path)
-        #expect(paths.contains("/.overstory/trees/tr_notes7f3q2ab7c"))
+        #expect(paths.contains("/@@tr_notes7f3q2ab7c"))
         #expect(!paths.contains("/.overstory/trees/tr_notes7f3q2ab7c/objects/\(root.hash)"))
         #expect(!paths.contains("/.overstory/trees/tr_notes7f3q2ab7c/objects/\(photo.hash)"))
         #expect(!paths.contains("/v1/bootstrap"))

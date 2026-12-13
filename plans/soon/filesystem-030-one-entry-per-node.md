@@ -14,10 +14,10 @@ flag day, so nothing converts old roots.
 
 ## Steps
 
-1. **Protocol packages, TypeScript and Swift:** the node, directory and root objects, entry
-   operations' `EntryValue`, addresses resolved against the authored state, and the
-   canonical rules (no empty properties or empty directory named). Object
-   hashes and roots change. Regenerate the conformance vectors that encode objects or entries:
+1. **Protocol packages, TypeScript and Swift:** wire the new graph walkers into
+   runtime reads and writes, including typed child answers and sparse updates. Resolve addresses against
+   the authored state and validate object supply. Regenerate the remaining
+   conformance vectors that encode objects or entries:
    node bodies, directory documents, protocol objects, pages, path reads, snapshot bundles,
    protocol graphs and accepted state.
 
@@ -49,11 +49,9 @@ flag day, so nothing converts old roots.
    Complete selector resolution, host-to-host pins, browser rendering and
    redirects. Audit callers outside the shared clients before removing the
    legacy routes. Verify served-domain and configuration access boundaries.
-   Test with URLSession caching enabled: fetch the full bundle, then the shallow
-   root at the exact same URL, and reverse the order. Treat an unexpected
-   success media type as a protocol error before decoding or opening a stream.
-   Exercise both variants at one pinned root, missing-child proofs, denied and
-   expired roots, negotiated errors, Vary and distinct validators through a cache.
+   Exercise negotiated errors, denied and expired roots, and Vary and distinct
+   validators through a shared cache. Check unexpected media types for every
+   negotiated operation.
    Verify SSE through a proxy with cursor, cancellation, idle timeout,
    coalescing, payload suppression and resync. Check POST for null-base and
    configuration activation.

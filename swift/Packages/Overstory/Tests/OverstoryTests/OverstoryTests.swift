@@ -15,6 +15,55 @@ private var fixtures: URL {
 
 @Suite("Canonical wire objects")
 struct ProtocolObjectTests {
+    @Test("Shared node bundles require exactly the requested objects")
+    func nodeBundles() throws {
+        struct Vector: Decodable {
+            let bytes: Data, path: String?, valid: Bool
+        }
+        struct Graph: Decodable {
+            let root: String, bundles: [Vector]
+        }
+        let data = try Data(contentsOf: fixtures.appending(path: "node-bundles.json"))
+        let graph = try JSONDecoder().decode(Graph.self, from: data)
+        for v in graph.bundles {
+            if v.valid {
+                _ = try NodeObjectCodec.decodeBundle(v.bytes, root: graph.root, path: v.path)
+            } else {
+                #expect(throws: (any Error).self) {
+                    try NodeObjectCodec.decodeBundle(v.bytes, root: graph.root, path: v.path)
+                }
+            }
+        }
+    }
+
+
+    @Test("Node roots, directories and properties match the shared bytes")
+    func nodeObjects() throws {
+        struct Vector: Decodable {
+            let name: String, kind: String, bytes: Data, hash: String
+            let valid: Bool
+        }
+        let data = try Data(contentsOf: fixtures.appending(path: "node-objects.json"))
+        for v in try JSONDecoder().decode([Vector].self, from: data) {
+            let hash = "sha256:" + SHA256.hash(data: v.bytes).map { String(format: "%02x", $0) }.joined()
+            #expect(hash == v.hash)
+            func roundTrip() throws -> Data? {
+                switch v.kind {
+                case "root": return try NodeObjectCodec.encodeRoot(NodeObjectCodec.decodeRoot(v.bytes))
+                case "directory": return try NodeObjectCodec.encodeDirectory(NodeObjectCodec.decodeDirectory(v.bytes))
+                case "properties": return try ProtocolPage.decodeNodeProperties(v.bytes, id: "external-id").encodedNodeProperties()
+                default: throw ProtocolValidationError.invalidValue("Unknown object kind")
+                }
+            }
+            if v.valid {
+                #expect(try roundTrip() == v.bytes, "Failed \(v.name)")
+            } else {
+                #expect(throws: (any Error).self, "Accepted \(v.name)") { try roundTrip() }
+            }
+        }
+        #expect(try ProtocolPage(id: "id", body: Data()).encodedNodeProperties() == nil)
+    }
+
     @Test("Swift executes the shared complete and sparse graph cases")
     func sharedGraphCases() throws {
         let data = try Data(contentsOf: fixtures.appending(path: "protocol-graphs.json"))
@@ -937,6 +986,35 @@ struct UpdateProtocolTests {
 
 @Suite("Live temporary server", .serialized)
 struct LiveProtocolTests {
+    @Test("URLSession distinguishes a path read and a complete snapshot at the same pinned URL")
+    func cachedRootRepresentations() async throws {
+        guard let address = ProcessInfo.processInfo.environment["STORY_PROTOCOL_TEST_URL"],
+              let origin = URL(string: address),
+              let token = ProcessInfo.processInfo.environment["STORY_PROTOCOL_TEST_TOKEN"],
+              let tree = ProcessInfo.processInfo.environment["STORY_PROTOCOL_TEST_TREE"] else { return }
+        let root = try await ProtocolClient(origin: origin, credential: token).descriptor(tree: tree).tree.root
+        for firstIsPath in [true, false] {
+            let configuration = URLSessionConfiguration.ephemeral
+            configuration.urlCache = URLCache(memoryCapacity: 8 * 1024 * 1024, diskCapacity: 0)
+            configuration.requestCachePolicy = .useProtocolCachePolicy
+            let session = URLSession(configuration: configuration)
+            defer { session.invalidateAndCancel() }
+            let client = ProtocolClient(origin: origin, credential: token, session: session)
+            var pathObjects = Set<String>()
+            var snapshotObjects = Set<String>()
+            for isPath in [firstIsPath, !firstIsPath, firstIsPath] {
+                if isPath {
+                    pathObjects = try await Set(client.pathRead(tree: tree, root: root, path: "/").keys)
+                } else {
+                    snapshotObjects = try await Set(client.snapshot(tree: tree, root: root).objects.map(\.hash))
+                }
+            }
+            #expect(pathObjects.contains(root))
+            #expect(pathObjects.isStrictSubset(of: snapshotObjects))
+        }
+    }
+
+
     @Test("Accepted conflict inspection and snapshot acknowledgement use the existing client contract")
     func liveConflicts() async throws {
         guard let address = ProcessInfo.processInfo.environment["STORY_PROTOCOL_TEST_URL"], let origin = URL(string: address),

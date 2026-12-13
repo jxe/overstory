@@ -612,3 +612,36 @@ private extension Node {
     /// The resolved tag's name (Yams keeps `Tag.name` internal).
     var tagName: Tag.Name { Tag.Name(rawValue: tag.rawValue) }
 }
+
+public extension ProtocolPage {
+    /// A node stores the ID separately. Only nonempty properties need an object.
+    func encodedNodeProperties() throws -> Data? {
+        try validate()
+        var pairs: [CanonicalCBORValue] = properties.map { .array([.text($0.name), Self.cborValue($0.value)]) }
+        if !body.isEmpty { pairs.append(.array([.text(""), .bytes(body)])) }
+        return pairs.isEmpty ? nil : CanonicalCBOR.encode(.array(pairs))
+    }
+
+    static func decodeNodeProperties(_ bytes: Data, id: String? = nil) throws -> ProtocolPage {
+        guard case var .array(pairs) = try CanonicalCBOR.decode(bytes, tags: [0, 1004]), !pairs.isEmpty else {
+            throw ProtocolValidationError.invalidCBOR("Expected nonempty properties")
+        }
+        var body = Data()
+        if case let .array(last)? = pairs.last, last.first == .text("") {
+            guard last.count == 2, case let .bytes(data) = last[1], !data.isEmpty else {
+                throw ProtocolValidationError.invalidCBOR("Invalid node body")
+            }
+            body = data
+            pairs.removeLast()
+        }
+        let properties = try pairs.map { item -> Property in
+            guard case let .array(pair) = item, pair.count == 2, case let .text(name) = pair[0] else {
+                throw ProtocolValidationError.invalidCBOR("Expected a property pair")
+            }
+            return Property(name, try pageValue(pair[1], depth: 0))
+        }
+        let page = ProtocolPage(id: id, properties: properties, body: body)
+        try page.validate()
+        return page
+    }
+}

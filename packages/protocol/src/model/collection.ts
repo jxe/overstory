@@ -222,3 +222,42 @@ export function decodeCollectionReference(value: unknown): CollectionReference {
 export function collectionLogicalHash(modelFingerprint: Hash, rowsHash: Hash): Hash {
   return canonicalCBORHash({ modelFingerprint, rowsHash });
 }
+
+export type ChildChange = { table: string; key: LogicalRow["key"]; child: LogicalRow | null };
+export type ChildLog = {
+  previous: Hash | null;
+  children: number;
+  childrenHash: Hash;
+} & ({ changes: ChildChange[] } | { snapshot: Hash });
+
+export function decodeChildLog(bytes: Uint8Array): ChildLog {
+  const value = decodeCanonicalCBOR(bytes, { tags: [0, 1004] });
+  if (!isRecord(value)) throw new TypeError("Expected a child log map");
+  const body = "changes" in value ? "changes" : "snapshot";
+  exactKeys(value, ["previous", "children", "childrenHash", body], "child log");
+  if (value.previous !== null && (typeof value.previous !== "string" || !HASH.test(value.previous))) throw new TypeError("Invalid previous log hash");
+  if (!Number.isSafeInteger(value.children) || (value.children as number) < 0) throw new TypeError("Invalid child count");
+  if (typeof value.childrenHash !== "string" || !HASH.test(value.childrenHash)) throw new TypeError("Invalid children hash");
+  const head = { previous: value.previous as Hash | null, children: value.children as number, childrenHash: value.childrenHash as Hash };
+  if (body === "snapshot") {
+    if (typeof value.snapshot !== "string" || !HASH.test(value.snapshot)) throw new TypeError("Invalid snapshot hash");
+    return { ...head, snapshot: value.snapshot as Hash };
+  }
+  if (!Array.isArray(value.changes) || !value.changes.length) throw new TypeError("Expected nonempty child changes");
+  const changes: ChildChange[] = [];
+  for (const change of value.changes) {
+    if (!isRecord(change)) throw new TypeError("Expected a child change map");
+    exactKeys(change, ["table", "key", "child"], "child change");
+    const table = change.table;
+    if (typeof table !== "string" || !NAME.test(table)) throw new TypeError("Invalid table name");
+    const child = change.child === null ? null : decodeLogicalRow(change.child);
+    const key = child?.key ?? decodeLogicalRow({ key: change.key, fields: {}, created: 0, modified: 0 }).key;
+    if (encodeCanonicalCBOR(key).join() !== encodeCanonicalCBOR(change.key).join()) throw new TypeError("Child key mismatch");
+    const prior = changes.at(-1);
+    if (prior && (compareUTF8(prior.table, table) || compareLogicalRows(prior, { key })) >= 0) {
+      throw new TypeError("Duplicate or unordered child");
+    }
+    changes.push({ table, key, child });
+  }
+  return { ...head, changes };
+}
