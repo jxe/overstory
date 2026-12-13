@@ -37,7 +37,7 @@ export {
   changesSinceSnapshot,
   EMPTY_COLLECTION_STATE,
   encodedLogEntry,
-  loadCollectionState,
+  loadCollectionState, loadChildState,
   readSnapshotRows,
   rowChangesTo,
   snapshotEntry,

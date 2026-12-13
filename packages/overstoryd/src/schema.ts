@@ -175,14 +175,14 @@ export class SchemaMismatchError extends Error {
 }
 
 /** Refuse a data root written by a different schema version before touching it. */
-export function assertHostSchemaVersion(db: Database): void {
+export function assertHostSchemaVersion(db: Database, expected = OVERSTORYD_SCHEMA_VERSION): void {
   const hasMeta = db.query("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'meta'").get();
   const stamp = hasMeta
     ? (db.query("SELECT value FROM meta WHERE key = 'schema_version'").get() as { value: string } | null)?.value ?? null
     : null;
-  if (stamp !== OVERSTORYD_SCHEMA_VERSION) {
+  if (stamp !== expected) {
     throw new SchemaMismatchError(
-      `overstoryd data root was written by schema version ${stamp ?? "(unstamped)"} but this build requires ${OVERSTORYD_SCHEMA_VERSION}: `
+      `overstoryd data root was written by schema version ${stamp ?? "(unstamped)"} but this build requires ${expected}: `
       + "run the offline migration for this version after backing up retained history",
     );
   }
@@ -193,8 +193,8 @@ export function assertHostSchemaVersion(db: Database): void {
  * indexes queries rely on. It reads only the schema, never the rows, so it
  * stays cheap on a large data root; `assertHostData` checks the rows.
  */
-export function assertCurrentHostSchema(db: Database): void {
-  assertHostSchemaVersion(db);
+export function assertCurrentHostSchema(db: Database, expected = OVERSTORYD_SCHEMA_VERSION): void {
+  assertHostSchemaVersion(db, expected);
   const issues: string[] = [];
   for (const [table, expected] of Object.entries(AUTHORITY_SCHEMA)) {
     const actual = (db.query(`PRAGMA table_info(${table})`).all() as Array<{ name: string }>).map(({ name }) => name);
@@ -248,11 +248,12 @@ export function assertHostData(db: Database): void {
 }
 
 /** Open (creating and stamping if new, otherwise asserting) the overstoryd SQLite database at `path`. */
-export function openHostDatabase(path: string): Database {
+export function openHostDatabase(path: string, expected = OVERSTORYD_SCHEMA_VERSION): Database {
   const databaseExists = existsSync(path);
+  if (!databaseExists && expected !== OVERSTORYD_SCHEMA_VERSION) throw new Error("A converted database is required");
   const db = new Database(path, { create: true });
   try {
-    if (databaseExists) assertCurrentHostSchema(db);
+    if (databaseExists) assertCurrentHostSchema(db, expected);
     else db.transaction(() => createHostSchema(db))();
   } catch (error) {
     db.close();

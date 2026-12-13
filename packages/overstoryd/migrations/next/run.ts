@@ -13,7 +13,7 @@ import { heads, nodeRoots, type Plan } from "./steps/035-node-roots.ts";
 
 /** Input is a stopped schema-34 fixture. Only the temporary copy is migrated.
  * The current host cannot open schema 35. Do not expose a cutover mode here. */
-export async function rehearseHost(fixture: string) {
+export async function rehearseHost(fixture: string, exercise?: (root: string, plans: readonly Plan[]) => Promise<void>) {
   const scratch = await mkdtemp(join(tmpdir(), "arbor-schema35-"));
   const database = join(scratch, "overstoryd.sqlite3");
   try {
@@ -68,6 +68,7 @@ export async function rehearseHost(fixture: string) {
       }
       if (expected.size) throw new Error("Unreachable converted objects");
     } finally { reopened.packs.close(); }
+    await exercise?.(scratch, plans);
     return { batch, previousCommits, trees: plans.map(({ id, root }) => ({ id, root })) };
   } finally {
     await rm(scratch, { recursive: true, force: true });

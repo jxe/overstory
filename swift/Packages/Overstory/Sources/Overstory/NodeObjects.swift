@@ -159,7 +159,16 @@ public extension NodeObjectCodec {
     /// A nil path requires the entire snapshot. "/" requires only the root
     /// and its immediate content. A typed lookup brings the head log only.
     static func decodeBundle(_ data: Data, root: String, path: String? = nil) throws -> ProtocolSnapshot {
-        let snapshot = try ProtocolSnapshotBundleCodec.decodeEnvelope(data, root: root)
+        try verifyBundle(ProtocolSnapshotBundleCodec.decodeEnvelope(data, root: root), path: path)
+    }
+
+    static func hasNodeRoot(_ bytes: Data) throws -> Bool {
+        guard case let .map(fields) = try CanonicalCBOR.decode(bytes) else { throw invalid("Invalid root") }
+        return fields.contains { $0.0 == "meta" }
+    }
+
+    static func verifyBundle(_ snapshot: ProtocolSnapshot, path: String?, includesChildAnswer: Bool = false) throws -> ProtocolSnapshot {
+        let root = snapshot.root
         let objects = Dictionary(uniqueKeysWithValues: snapshot.objects.map { ($0.hash, $0.bytes) })
         var reached = Set<String>()
         func read(_ hash: String) throws -> Data {
@@ -169,8 +178,13 @@ public extension NodeObjectCodec {
         }
         var selected: ProtocolNode? = try decodeRoot(read(root))
         let parts = try ProtocolPathRead.components(path ?? "/")
+        var typedLookup = false
         for (i, name) in parts.enumerated() {
-            guard let node = selected, node.schema == nil else { break }
+            guard let node = selected else { break }
+            if node.schema != nil {
+                typedLookup = true
+                break
+            }
             selected = nil
             guard let hash = node.children, let child = try decodeDirectory(read(hash))[name] else { break }
             switch child {
@@ -181,6 +195,7 @@ public extension NodeObjectCodec {
             }
         }
 
+        if includesChildAnswer && !typedLookup { throw invalid("Child answer outside typed node") }
         var pending = selected.map { [$0] } ?? []
         var directories = Set<String>()
         var logs = Set<String>()

@@ -492,7 +492,7 @@ public enum ProtocolObjectCodec {
     /// Values are JSON values, except that a Date field's value is tagged (tag
     /// 1004 around a date, tag 0 around a UTC date-time) and reads as its text;
     /// anything else is refused.
-    private static func decodeRow(_ fields: [(String, CanonicalCBORValue)]) throws -> ProtocolLogicalRow {
+    static func decodeRow(_ fields: [(String, CanonicalCBORValue)]) throws -> ProtocolLogicalRow {
         guard Set(fields.map { $0.0 }) == ["key", "fields", "created", "modified"], fields.count == 4 else {
             throw ProtocolValidationError.invalidCBOR("Row fields are invalid")
         }
@@ -539,7 +539,7 @@ public enum ProtocolObjectCodec {
     }
 
     /// A model name: an ASCII letter or underscore, then letters, digits and underscores.
-    private static func isModelName(_ name: String) -> Bool {
+    static func isModelName(_ name: String) -> Bool {
         guard let first = name.unicodeScalars.first, first.isASCII, CharacterSet.letters.contains(first) || first == "_" else { return false }
         return name.unicodeScalars.allSatisfy { $0.isASCII && (CharacterSet.alphanumerics.contains($0) || $0 == "_") }
     }
@@ -651,8 +651,12 @@ public enum ProtocolSnapshotBundleCodec {
     }
 
     static func decodeEnvelope(_ data: Data, root: String) throws -> ProtocolSnapshot {
+        try decodeEnvelope(CanonicalCBOR.decode(data), root: root)
+    }
+
+    static func decodeEnvelope(_ value: CanonicalCBORValue, root: String) throws -> ProtocolSnapshot {
         try validateObjectHash(root)
-        guard case let .map(fields) = try CanonicalCBOR.decode(data) else {
+        guard case let .map(fields) = value else {
             throw ProtocolValidationError.invalidCBOR("Snapshot bundle is not a map")
         }
         let values = Dictionary(uniqueKeysWithValues: fields)

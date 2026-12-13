@@ -6,7 +6,7 @@
 
 import {
   compareUTF8,
-  decodeProtocolLog,
+  decodeProtocolLog, decodeChildLog,
   deepFreeze,
   encodedRow,
   encodeProtocolLog,
@@ -146,7 +146,17 @@ export function appendRowChanges(schema: LogicalSchema, state: CollectionState, 
  * nearest cached state, a snapshot, or the log's first entry, each later entry applied in
  * order with its row count and rows hash required to match.
  */
-export async function loadCollectionState(schema: LogicalSchema, head: Hash, load: Load): Promise<CollectionState> {
+export async function loadChildState(schema: LogicalSchema, head: Hash | undefined, load: Load): Promise<CollectionState> {
+  if (!head) return EMPTY_COLLECTION_STATE;
+  return loadCollectionState(schema, head, load, bytes => {
+    const entry = decodeChildLog(bytes);
+    const base = { type: "log" as const, previous: entry.previous, rows: entry.children, rowsHash: entry.childrenHash };
+    if ("snapshot" in entry) return { ...base, snapshot: entry.snapshot };
+    return { ...base, changes: entry.changes.map(({ table, key, child }) => ({ model: table, key, row: child })) };
+  });
+}
+
+export async function loadCollectionState(schema: LogicalSchema, head: Hash, load: Load, decode = decodeProtocolLog): Promise<CollectionState> {
   const cached = recall(head);
   if (cached) return cached;
   const pending: Array<{ hash: Hash; entry: ProtocolLog }> = [];
@@ -154,7 +164,7 @@ export async function loadCollectionState(schema: LogicalSchema, head: Hash, loa
   for (let at: Hash | null = head; at;) {
     const known = recall(at);
     if (known) { base = known; break; }
-    const entry = decodeProtocolLog(await load(at));
+    const entry = decode(await load(at));
     if ("snapshot" in entry) {
       const tables = readSnapshot(schema, await load(entry.snapshot));
       const changes = schema.models.flatMap((m) => (tables[m.name] ?? []).map((row) => ({ model: m.name, key: row.key, row })));

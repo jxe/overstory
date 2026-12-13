@@ -1,3 +1,5 @@
+import { hasNodeRoot } from "../node-graph.ts";
+import { decodeNodeRoot, decodeNodeDirectory } from "../node-objects.ts";
 import { isAlias, isMap, isSeq, parseDocument, stringify, type Node } from "yaml";
 import {
   decodeProtocolDirectory,
@@ -237,21 +239,34 @@ function text(bytes: Uint8Array, path: string): string {
   catch { throw new Error(`${path} must be UTF-8`); }
 }
 
+export function treeConfigFilesOf(snapshot: TreeSnapshot): Map<string, string> {
+  if (hasNodeRoot(snapshot.root, snapshot.objects)) {
+    const node = decodeNodeRoot(snapshot.objects.get(snapshot.root)!);
+    if (node.properties || node.schema || node.id || !node.children) throw new Error("Tree configuration requires a plain root");
+    const directory = snapshot.objects.get(node.children);
+    if (!directory) throw new Error("Tree configuration is missing its directory");
+    return new Map(Object.entries(decodeNodeDirectory(directory)).map(([name, entry]) => {
+      if (!("file" in entry)) throw new Error(`Tree configuration ${name} must be a file`);
+      return [name, entry.file];
+    }));
+  }
+  const root = decodeProtocolDirectory(snapshot.objects.get(snapshot.root)!);
+  if (root.collection) throw new Error("Tree configuration root must be a plain directory");
+  return new Map(root.entries.map(entry => {
+    if (!entry.file) throw new Error(`Tree configuration ${entry.name} must be a file`);
+    return [entry.name, entry.file];
+  }));
+}
+
 /** Parse and validate the complete graph of a tree configuration. */
 export function readTreeConfigGraph(snapshot: TreeSnapshot, kind: TreeConfigKind, tree?: string): TreeConfigGraph {
-  const load = (hash: ObjectHash, path: string) => {
-    const bytes = snapshot.objects.get(hash);
-    if (!bytes) throw new Error(`Tree configuration is missing ${path}`);
-    return bytes;
-  };
-  const root = decodeProtocolDirectory(load(snapshot.root, "/"));
-  if (root.type !== "directory" || root.collection) throw new Error("Tree configuration root must be a plain directory");
   const allowed = new Set<string>(["access.yaml", "mounts.yaml", ...(kind !== "tree" ? ["apps.yaml"] : []), ...(kind === "person" ? ["devices.yaml"] : [])]);
   const sources: Record<string, string> = {};
-  for (const entry of root.entries) {
-    if (!allowed.has(entry.name)) throw new Error(`Unsupported tree configuration path: ${entry.name}`);
-    if (!entry.file) throw new Error(`Tree configuration ${entry.name} must be a file`);
-    sources[entry.name] = text(load(entry.file, entry.name), entry.name);
+  for (const [name, hash] of treeConfigFilesOf(snapshot)) {
+    if (!allowed.has(name)) throw new Error(`Unsupported tree configuration path: ${name}`);
+    const bytes = snapshot.objects.get(hash);
+    if (!bytes) throw new Error(`Tree configuration is missing ${name}`);
+    sources[name] = text(bytes, name);
   }
   for (const required of ["access.yaml", "mounts.yaml", ...(kind === "person" ? ["devices.yaml"] : [])]) {
     if (sources[required] === undefined) throw new Error(`Tree configuration requires ${required}`);

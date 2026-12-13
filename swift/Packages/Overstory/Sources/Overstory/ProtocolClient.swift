@@ -195,7 +195,13 @@ public actor ProtocolClient {
     }
 
     public func snapshot(tree: String, root: String) async throws -> ProtocolSnapshot {
-        try ProtocolSnapshotBundleCodec.decode(try await snapshotBundle(tree: tree, root: root), root: root)
+        let snapshot = try await ProtocolSnapshotBundleCodec.decodeEnvelope(snapshotBundle(tree: tree, root: root), root: root)
+        if let bytes = snapshot.objects.first(where: { $0.hash == root })?.bytes,
+           try NodeObjectCodec.hasNodeRoot(bytes) {
+            return try NodeObjectCodec.verifyBundle(snapshot, path: nil)
+        }
+        _ = try ProtocolObjectGraph.validate(snapshot, mode: .complete)
+        return snapshot
     }
 
     /// Entries carry their own times (data model §6); a snapshot read has no other form.
@@ -218,6 +224,10 @@ public actor ProtocolClient {
     /// A path read (tree operations §1.2.4): the directories from `root` down to
     /// `path` and the objects of the entries it names, checked against the walk.
     public func pathRead(tree: String, root: String, path: String) async throws -> [String: Data] {
+        try await pathReadAnswer(tree: tree, root: root, path: path).objects
+    }
+
+    public func pathReadAnswer(tree: String, root: String, path: String) async throws -> ProtocolPathRead.Answer {
         try validateObjectHash(root)
         var request = try await authorizedRequest(
             path: "/@@\(component(tree))~\(root.dropFirst(7))\(try ProtocolPathRead.urlSuffix(path))"
@@ -229,7 +239,7 @@ public actor ProtocolClient {
               http.value(forHTTPHeaderField: "Content-Type")?.components(separatedBy: ";").first?.lowercased() == "application/vnd.overstory.path+cbor" else {
             throw ProtocolValidationError.invalidValue("Unexpected path read content type")
         }
-        return try await ProtocolPathRead.decode(data, root: root, path: path)
+        return try await ProtocolPathRead.decodeAnswer(data, root: root, path: path)
     }
 
     public func prepareUpdate(

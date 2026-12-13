@@ -19,7 +19,7 @@ import { Recent } from "./recent.ts";
 import { LOG_ENTRY_FORMAT, MergeRefusal, type Asked, type Candidate, type LogDecision, type MergeAnswer, type MergeQuestion } from "@ovst/merge-protocol";
 import { MergeTool, type MergeToolOptions } from "./merge-tool.ts";
 import { retainedObjects } from "./retention.ts";
-import { pathReadComponents, pathReadObjects, checkPlainTrace, deriveTrace, encodeProtocolPage, isPageName, isRowOperation, loadProtocolContent, parsePage, protocolContentObject, isStatedUpdate, TreeReader, UnsupportedDerivation, type DecisionPage, type PathReadRow, type ProtocolDirectory, type DerivableUpdateRequest } from "@ovst/protocol";
+import { type ProtocolNode, type Hash, treeConfigFilesOf, walkNodeObjects, pathReadComponents, pathReadObjects, checkPlainTrace, deriveTrace, encodeProtocolPage, isPageName, isRowOperation, loadProtocolContent, parsePage, protocolContentObject, isStatedUpdate, TreeReader, UnsupportedDerivation, type DecisionPage, type PathReadRow, type ProtocolDirectory, type DerivableUpdateRequest } from "@ovst/protocol";
 import { mkdir } from "node:fs/promises";
 import { join } from "node:path";
 import { createPublicKey, verify } from "node:crypto";
@@ -49,7 +49,7 @@ import {
   type DeviceSessionChallenge,
   type PublishedDeviceKeys,
 } from "@ovst/protocol";
-import { CollectionSchemaCache, loadDirectoryCollection, replayCollectionRows, useSnapshotDatabase } from "@ovst/collection-schema";
+import { compileLogicalSchema, loadChildState, nameCollectionRows, plainTables, CollectionSchemaCache, loadDirectoryCollection, replayCollectionRows, useSnapshotDatabase } from "@ovst/collection-schema";
 import {
   validateUpdateRequestIntent,
   decodeProtocolDirectory,
@@ -152,6 +152,7 @@ export interface HostBootstrapAccount {
  * copies of groups other hosts hold (access control §3.3).
  */
 export interface HostDaemonOptions {
+  nodeRoots?: boolean;
   /** Whether this host is itself served over plain HTTP, as only a local host is. */
   servedOverHTTP?: boolean;
   sessionLifetimeMs?: number;
@@ -400,6 +401,7 @@ export class HostDaemon implements AsyncDisposable {
   private readonly validatedGraphs = new Recent<ValidatedGraph>(8, { weight: (graph) => graph.objects.size, maxWeight: 200_000 });
   /** Stored profile rows by TreeID (`treeProfile`), committed state only. */
   private readonly treeProfiles = new Map<string, TreeProfile>();
+  readonly nodeRoots: boolean = false;
   private readonly db: Database;
   private readonly acceptedStore: AcceptedUpdateStore;
   private readonly observations: ObservationLog;
@@ -540,13 +542,17 @@ export class HostDaemon implements AsyncDisposable {
   static async open(dataRoot: string, bootstrap?: HostBootstrap, mergeTool?: MergeToolOptions, options: HostDaemonOptions = {}): Promise<HostDaemon> {
     await mkdir(join(dataRoot, "objects"), { recursive: true });
     const databasePath = join(dataRoot, "overstoryd.sqlite3");
-    const db = openHostDatabase(databasePath);
+    const db = openHostDatabase(databasePath, options.nodeRoots ? "35" : undefined);
     const overstoryd = new HostDaemon(dataRoot, db, mergeTool);
     // Accepted objects a crash left in the journal but not in its index.
     const recovered = overstoryd.objects.recover();
     if (recovered) console.info(`Object journal: ${recovered} objects indexed again`);
     for (const [name, value] of Object.entries(options) as Array<[keyof HostDaemonOptions, number | boolean | undefined]>) {
       if (value !== undefined) (overstoryd as unknown as Record<keyof HostDaemonOptions, number | boolean>)[name] = value;
+    }
+    if (options.nodeRoots) {
+      assertHostData(db);
+      return overstoryd;
     }
     await overstoryd.mergeTool.clearStaleJobs();
     if (!overstoryd.boundary("/")) {
@@ -797,6 +803,7 @@ export class HostDaemon implements AsyncDisposable {
   /** Complete graph for one retained accepted root, without exposing history metadata. */
   async snapshotForRoot(treeID: string, root: ObjectHash): Promise<TreeSnapshot | null> {
     if (!this.acceptedStore.hasRoot(treeID, root)) return null;
+    if (this.nodeRoots) return { root, objects: await walkNodeObjects(root, hash => this.objects.read(hash)) };
     return this.objects.completeSnapshot(root);
   }
 
@@ -812,6 +819,22 @@ export class HostDaemon implements AsyncDisposable {
       if (!bytes) throw new Error(`Retained root ${root} is missing ${hash}`);
       return bytes;
     };
+    if (this.nodeRoots) {
+      let lookup: { node: ProtocolNode; rest: string[] } | undefined;
+      const objects = await walkNodeObjects(root, read, path, (node, rest) => { lookup = { node, rest }; });
+      if (!lookup) return { objects };
+      const { node, rest } = lookup;
+      const schema = compileLogicalSchema(objects.get(node.schema!)!);
+      const state = await loadChildState(schema, node.children as Hash | undefined, read);
+      const collection = nameCollectionRows([], schema, plainTables(schema, state));
+      const tableNamed = rest[0] !== collection.main && collection.rows.has(rest[0]!);
+      if (tableNamed && rest.length === 1) return { objects };
+      const model = tableNamed ? rest[0] : collection.main;
+      const name = rest[tableNamed ? 1 : 0];
+      const found = model && rest.length === (tableNamed ? 2 : 1) ? collection.rows.get(model)?.find(r => r.name === name) : undefined;
+      const row = found ? state.tables.get(found.model)?.get(found.stableKey) : undefined;
+      return { objects, rows: found && row ? [{ model: found.model, row }] : [] };
+    }
     const objects = await pathReadObjects(root, path, read);
     // A path through a collection's folder that names no entry names a table or a row: a
     // row is answered as the root holds it, without proof (reading §5).
@@ -1442,10 +1465,11 @@ export class HostDaemon implements AsyncDisposable {
   /** A configuration graph at a root. An accepted state written while its
    * tree was a group keeps reading as one, so an edit can remove `apps.yaml`. */
   private async configGraphAt(root: ObjectHash, kind: TreeConfigKind, tree: string, objects?: ReadonlyMap<ObjectHash, Uint8Array>, accepted = false) {
-    const snapshot = await this.objects.completeSnapshot(root, objects);
-    if (accepted && kind === "tree") {
-      const names = decodeProtocolDirectory(snapshot.objects.get(root)!).entries.map((entry) => entry.name);
-      if (names.includes("apps.yaml")) return readTreeConfigGraph(snapshot, "group", tree);
+    const snapshot = this.nodeRoots
+      ? { root, objects: await walkNodeObjects(root, hash => this.objects.load(hash, objects)) }
+      : await this.objects.completeSnapshot(root, objects);
+    if (accepted && kind === "tree" && treeConfigFilesOf(snapshot).has("apps.yaml")) {
+      return readTreeConfigGraph(snapshot, "group", tree);
     }
     return readTreeConfigGraph(snapshot, kind, tree);
   }

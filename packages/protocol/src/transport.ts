@@ -46,7 +46,9 @@ import {
 } from "./updates/json.ts";
 import { updateRequestDigests } from "./updates/intent.ts";
 import { CONFIGURATION_PARAMETER, parseTreeReference, treeConfigurationID } from "./config/tree-config.ts";
-import { decodeSnapshotBundle } from "./snapshots.ts";
+import { decodeSparseSnapshotBundle } from "./snapshots.ts";
+import { hasNodeRoot, verifyNodeBundle } from "./node-graph.ts";
+import { verifyTreeSnapshotGraph } from "./updates/json.ts";
 import { decodePathReadAnswer, encodePathReadPath, type PathReadRow } from "./path-read.ts";
 
 
@@ -457,7 +459,8 @@ export class ProtocolClient {
   }
 
   async snapshot(tree: string, root: string): Promise<TreeSnapshot> {
-    return decodeSnapshotBundle(root, await this.snapshotBytes(tree, root));
+    const objects = decodeSparseSnapshotBundle(await this.snapshotBytes(tree, root));
+    return hasNodeRoot(root, objects) ? verifyNodeBundle(root, objects) : verifyTreeSnapshotGraph({ root, objects });
   }
 
   private async snapshotBytes(tree: string, root: string): Promise<Uint8Array> {

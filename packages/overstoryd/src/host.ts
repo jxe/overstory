@@ -2,7 +2,7 @@ import { AlreadyClaimedError, AuthenticationRequiredError, ExpiredChallengeError
 import { MergeWorkerError } from "./merge-tool.ts";
 import { AttemptLimiter } from "./attempt-limiter.ts";
 import { resolve } from "node:path";
-import { HOST_PROTOCOL, decodePresenceAgentLabel, decodePresenceDevice, decodePresenceUpdate, decodePresenceMessagePost, decodePresenceRunnerLabel, PRESENCE_LIMITS, PresenceDecodeError, treeConfigurationID, parseTreeReference, decodeCandidateUpdateJSON, encodeSnapshotBundle, encodeUpdateConflictJSON, encodeUpdateResponseJSON, type UpdateHead, buildNetworkLocator, canonicalOverstoryLocator, encodeSSEFrame, markdownSourceDirectory, resolveLogicalURL, sha256, DOMAIN_PROFILE_PATH, validateAccountChallenge } from "@ovst/protocol";
+import { HOST_PROTOCOL, decodePresenceAgentLabel, decodePresenceDevice, decodePresenceUpdate, decodePresenceMessagePost, decodePresenceRunnerLabel, PRESENCE_LIMITS, PresenceDecodeError, treeConfigurationID, parseTreeReference, decodeCandidateUpdateJSON, encodeSnapshotBundle, encodeSparseSnapshotBundle, encodeUpdateConflictJSON, encodeUpdateResponseJSON, type UpdateHead, buildNetworkLocator, canonicalOverstoryLocator, encodeSSEFrame, markdownSourceDirectory, resolveLogicalURL, sha256, DOMAIN_PROFILE_PATH, validateAccountChallenge } from "@ovst/protocol";
 import { isCollectionSchemaName, decodePathReadPath, encodePathReadPath, encodePathReadBundle, WIRE_CONTENT_TYPE, acceptsCBOR, decodeWireBody, encodeWireBody, wireEncodingOf, type TreeSnapshot, type WireEncoding } from "@ovst/protocol";
 import type { LocatorResolution, MutationCallRuntime, ViewsRuntime, ReadWriteAccess, RemoteTreeDescriptor } from "@ovst/protocol";
 import { treeMutationResponse, treeViewsResponse } from "./view-routes.ts";
@@ -378,6 +378,8 @@ function requireAccount(authentication: HostAuthentication | null): HostAccount 
 }
 
 export async function serveHost(options: {
+  /** Reopen a converted fixture for local protocol checks. */
+  nodeRoots?: boolean;
   mergeTool?: import("./merge-tool.ts").MergeToolOptions;
   dataRoot: string;
   publicOrigin: string;
@@ -394,7 +396,7 @@ export async function serveHost(options: {
   /** Options for the in-process Beetle views and mutations every tree has (Apps 015), unless a runtime above is given. */
   beetle?: BeetleHostOptions;
   /** Session and placement device-key lifetimes; tests shorten them. */
-  lifetimes?: Omit<HostDaemonOptions, "servedOverHTTP" | "provenanceFill">;
+  lifetimes?: Omit<HostDaemonOptions, "nodeRoots" | "servedOverHTTP" | "provenanceFill">;
   /** Compute missing provenance indexes in the background (`HostDaemonOptions`). */
   provenanceFill?: boolean;
   /**
@@ -412,6 +414,9 @@ export async function serveHost(options: {
   /** Download pages the reserved-address page offers a person opening an invitation; each link is omitted when unset. */
   storyDownloads?: StoryDownloads;
 }) {
+  if (options.nodeRoots && (options.hostname !== "127.0.0.1" || options.port !== 0 || options.publicOrigin !== "http://127.0.0.1:0")) {
+    throw new Error("Converted fixtures require an ephemeral loopback listener");
+  }
   const trustedProxyHops = options.trustedProxyHops ?? 0;
   if (!Number.isInteger(trustedProxyHops) || trustedProxyHops < 0) throw new Error("trustedProxyHops must be a whole number of proxies, zero or more");
   const bootstrapAccounts = options.accounts ?? [];
@@ -422,7 +427,7 @@ export async function serveHost(options: {
     name: options.community?.name ?? "Overstory Community",
     accounts: bootstrapAccounts,
     ...(options.community?.firstWriter ? { firstWriter: options.community.firstWriter } : {}),
-  }, options.mergeTool, { ...options.lifetimes, servedOverHTTP: new URL(publicOrigin).protocol === "http:", provenanceFill: options.provenanceFill ?? false });
+  }, options.mergeTool, { ...options.lifetimes, nodeRoots: options.nodeRoots, servedOverHTTP: new URL(publicOrigin).protocol === "http:", provenanceFill: options.provenanceFill ?? false });
   if (!dynamicLoopbackOrigin) overstoryd.setCommunityHost(new URL(publicOrigin).host);
   // Beetle views and mutations, over the accepted rows.
   const beetle = overstoryd.disposeWith(new BeetleHost(overstoryd, resolve(options.dataRoot), options.beetle));
@@ -446,6 +451,16 @@ export async function serveHost(options: {
   const callerAddress = (request: Request, server: HostServer): string =>
     clientAddress(request.headers.get("x-forwarded-for"), server.requestIP(request)?.address, trustedProxyHops);
   async function answer(request: Request, server: HostServer): Promise<Response> {
+      if (options.nodeRoots) {
+        const path = new URL(request.url).pathname;
+        const session = request.method === "POST" && ["/.overstory/challenges", "/.overstory/device-sessions"].includes(path);
+        const accept = request.headers.get("accept")?.split(";")[0]?.trim().toLowerCase();
+        const read = request.method === "GET" && path.startsWith("/@@") && [
+          "application/vnd.overstory.snapshot+cbor", "application/vnd.overstory.path+cbor",
+          "application/vnd.overstory.resolution+json",
+        ].includes(accept ?? "");
+        if (!session && !read) return protocolError("unsupported-operation", "Unsupported converted tree operation", 405);
+      }
       const token = bearer(request);
       const execution = token?.startsWith("execution_") ? overstoryd.execution.resolve(token) : undefined;
       if (token?.startsWith("execution_") && !execution) return protocolError("unauthenticated", "Execution authorization is unavailable", 401);
@@ -816,7 +831,7 @@ export async function serveHost(options: {
           if (!snapshot) return notFound("Snapshot not found");
           // The bundle is a deterministic encoding of the root's graph, so the
           // root names it; hashing the body again would add nothing.
-          return new Response(encodeSnapshotBundle(snapshot) as Uint8Array<ArrayBuffer>, { headers: pinned ? { ...immutableHeaders(request, root), "content-type": accept!, vary: "Accept, Authorization, Overstory-Access-Link" } : immutableHeaders(request, root) });
+          return new Response((overstoryd.nodeRoots ? encodeSparseSnapshotBundle(snapshot.objects) : encodeSnapshotBundle(snapshot)) as Uint8Array<ArrayBuffer>, { headers: pinned ? { ...immutableHeaders(request, root), "content-type": accept!, vary: "Accept, Authorization, Overstory-Access-Link" } : immutableHeaders(request, root) });
         }
         const pathRead = pinned && accept === "application/vnd.overstory.path+cbor" ? pinned : /^\/\.overstory\/trees\/([^/]+)\/snapshots\/(sha256:[a-f0-9]{64})\/path(\/.*)?$/.exec(url.pathname);
         if (pathRead && request.method === "GET") {
@@ -829,7 +844,7 @@ export async function serveHost(options: {
           if (!read) return notFound("Snapshot not found");
           // The root and the path name the body: it is as immutable as the snapshot.
           // The path is percent-encoded as in the URL, since a header holds only ASCII.
-          return new Response(encodePathReadBundle(read.objects, read.rows) as Uint8Array<ArrayBuffer>, { headers: pinned ? { ...immutableHeaders(request, "path-" + root + encodePathReadPath(path)), "content-type": accept!, vary: "Accept, Authorization, Overstory-Access-Link" } : immutableHeaders(request, `${root}${encodePathReadPath(path)}`) });
+          return new Response(encodePathReadBundle(read.objects, read.rows, overstoryd.nodeRoots) as Uint8Array<ArrayBuffer>, { headers: pinned ? { ...immutableHeaders(request, "path-" + root + encodePathReadPath(path)), "content-type": accept!, vary: "Accept, Authorization, Overstory-Access-Link" } : immutableHeaders(request, `${root}${encodePathReadPath(path)}`) });
         }
         const updates = (request.method === "POST" && !url.search ? liveRoot : null) ?? /^\/\.overstory\/trees\/([^/]+)\/updates$/.exec(url.pathname);
         if (updates) {
@@ -1357,6 +1372,6 @@ export async function serveHost(options: {
   }
   if (dynamicLoopbackOrigin) overstoryd.setCommunityHost(new URL(publicOrigin).host, true);
   // Served domains are checked once the listener answers, then on the pin schedule.
-  void overstoryd.customDomains.refresh().catch((error) => console.error("overstoryd custom domain check failed", error));
+  if (!options.nodeRoots) void overstoryd.customDomains.refresh().catch((error) => console.error("overstoryd custom domain check failed", error));
   return { overstoryd, server, url: publicOrigin, beetle };
 }

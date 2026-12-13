@@ -32,7 +32,7 @@ From the repository root, run the migration tests and check a disposable
 ordinary folder fixture with the current filesystem scanner.
 
 ```sh
-bun run test:migration packages/overstoryd/migrations/next
+STORY_REHEARSE_SWIFT=1 bun run test:migration packages/overstoryd/migrations/next
 bun packages/overstoryd/migrations/next/rehearse-folder.ts <fixture-directory>
 ```
 
@@ -51,7 +51,10 @@ The suite created a local host, submitted a typed collection and stopped
 the host. Two independent copies produced identical roots. A repeated batch
 left the converted database alone. An injected verification failure rolled
 back the history reset and schema stamp. SQLite and JSONL placements of the
-same ordered collection produced the same converted root. No production
+same ordered collection produced the same converted root. The suite reopened the
+converted database on an ephemeral loopback listener and used the TypeScript
+and Swift clients to fetch full and shallow roots and look up typed children.
+The Swift check runs when `STORY_REHEARSE_SWIFT=1`. No production
 backup or installed client was involved.
 
 ## Adding a step

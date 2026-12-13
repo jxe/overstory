@@ -14,8 +14,8 @@ flag day, so nothing converts old roots.
 
 ## Steps
 
-1. **Protocol packages, TypeScript and Swift:** wire the new graph walkers into
-   runtime reads and writes, including typed child answers and sparse updates. Resolve addresses against
+1. **Protocol packages, TypeScript and Swift:** switch remaining filesystem,
+   editor, rendering and write paths to the node graph, including sparse updates. Resolve addresses against
    the authored state and validate object supply. Regenerate the remaining
    conformance vectors that encode objects or entries:
    node bodies, directory documents, protocol objects, pages, path reads, snapshot bundles,

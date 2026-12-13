@@ -1,3 +1,4 @@
+import { hasNodeRoot, verifyNodeBundle } from "./node-graph.ts";
 import { canonicalNodePath, normalizeTreePath } from "./model/logical-path.ts";
 import { decodeProtocolDirectory, hashObject, type ObjectHash, type ProtocolDirectory, type ProtocolDirectoryEntry } from "./objects.ts";
 import { decodeSparseSnapshotBundle, encodeSparseSnapshotBundle } from "./snapshots.ts";
@@ -144,24 +145,29 @@ export class PathReadMissingRoot extends Error {
  * when the path names a collection's row, `rows`: that row, or none when the root has no
  * such row.
  */
-export function encodePathReadBundle(objects: Map<ObjectHash, Uint8Array>, rows?: readonly PathReadRow[]): Uint8Array {
+export function encodePathReadBundle(objects: Map<ObjectHash, Uint8Array>, rows?: readonly PathReadRow[], nodeRoot = false): Uint8Array {
   const bundle = encodeSparseSnapshotBundle(objects);
   if (!rows) return bundle;
   const value = decodeCanonicalCBOR(bundle) as Record<string, unknown>;
+  if (nodeRoot) return encodeCanonicalCBOR({ ...value, children: rows.map(({ model, row }) => ({ table: model, child: row })) });
   return encodeCanonicalCBOR({ ...value, rows: rows.map(({ model, row }) => ({ model, row })) });
 }
 
 /** A path read's bundle split into its objects' bundle and its rows, checked to be canonical and well formed. */
-function splitPathReadBundle(bytes: Uint8Array): { objects: Uint8Array; rows: PathReadRow[] | null } {
+function splitPathReadBundle(bytes: Uint8Array): { objects: Uint8Array; children?: boolean; rows: PathReadRow[] | null } {
   const value = decodeCanonicalCBOR(bytes, { tags: [0, 1004] });
-  if (!value || typeof value !== "object" || Array.isArray(value) || value instanceof Uint8Array || !("rows" in value)) return { objects: bytes, rows: null };
-  const { rows, ...rest } = value as Record<string, unknown>;
+  if (!value || typeof value !== "object" || Array.isArray(value) || value instanceof Uint8Array ||
+      !("rows" in value || "children" in value)) return { objects: bytes, rows: null };
+  const children = "children" in value;
+  const { [children ? "children" : "rows"]: rows, ...rest } = value as Record<string, unknown>;
   if (!Array.isArray(rows) || rows.length > 1) throw new Error("Path read rows must be an array of at most one row");
   return {
-    objects: encodeCanonicalCBOR(rest),
+    objects: encodeCanonicalCBOR(rest), children,
     rows: rows.map((item, i) => {
-      if (!item || typeof item !== "object" || Array.isArray(item) || Object.keys(item).length !== 2 || typeof (item as { model?: unknown }).model !== "string") throw new Error(`Path read rows[${i}] must be { model, row }`);
-      return { model: (item as { model: string }).model, row: decodeLogicalRow((item as { row: unknown }).row, `rows[${i}].row`) };
+      if (!item || typeof item !== "object" || Object.keys(item).length !== 2) throw new Error("Invalid path read row");
+      const model = item[children ? "table" : "model"];
+      if (typeof model !== "string" || !model) throw new Error("Invalid path read table");
+      return { model, row: decodeLogicalRow(item[children ? "child" : "row"], `rows[${i}].row`) };
     }),
   };
 }
@@ -178,7 +184,16 @@ export async function decodePathReadBundle(root: ObjectHash, path: string, bytes
 /** A path read's checked objects, and its row when the path names one (null when it doesn't). */
 export async function decodePathReadAnswer(root: ObjectHash, path: string, bytes: Uint8Array): Promise<{ objects: Map<ObjectHash, Uint8Array>; rows: PathReadRow[] | null }> {
   const split = splitPathReadBundle(bytes);
-  return { objects: await checkPathReadObjects(root, path, decodeSparseSnapshotBundle(split.objects)), rows: split.rows };
+  const objects = decodeSparseSnapshotBundle(split.objects);
+  if (hasNodeRoot(root, objects)) {
+    if (split.rows && !split.children) throw new Error("Unexpected rows in node bundle");
+    let typed = false;
+    await verifyNodeBundle(root, objects, path, () => { typed = true; });
+    if (split.children && !typed) throw new Error("Child answer outside typed node");
+    return { objects, rows: split.rows };
+  }
+  if (split.children) throw new Error("Unexpected children in directory bundle");
+  return { objects: await checkPathReadObjects(root, path, objects), rows: split.rows };
 }
 
 async function checkPathReadObjects(root: ObjectHash, path: string, supplied: Map<ObjectHash, Uint8Array>): Promise<Map<ObjectHash, Uint8Array>> {

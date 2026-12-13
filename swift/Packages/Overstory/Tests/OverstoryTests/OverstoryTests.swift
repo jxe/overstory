@@ -986,6 +986,26 @@ struct UpdateProtocolTests {
 
 @Suite("Live temporary server", .serialized)
 struct LiveProtocolTests {
+    @Test("A converted host answers snapshots and typed child lookups")
+    func convertedHost() async throws {
+        let env = ProcessInfo.processInfo.environment
+        guard let address = env["STORY_CONVERTED_URL"] else { return }
+        let tree = try #require(env["STORY_CONVERTED_TREE"])
+        let token = try #require(env["STORY_CONVERTED_TOKEN"])
+        let client = ProtocolClient(origin: try #require(URL(string: address)), credential: token)
+        let root = try await client.descriptor(tree: tree).tree.root
+        let full = try await client.snapshot(tree: tree, root: root)
+        let shallow = try await client.pathRead(tree: tree, root: root, path: "/")
+        #expect(shallow.count < full.objects.count)
+        let game = try await client.pathReadAnswer(tree: tree, root: root, path: "/games/g")
+        #expect(game.children?.first?.table == "Game")
+        #expect(game.children?.first?.child.fields["name"] == .string("Go"))
+        let missing = try await client.pathReadAnswer(tree: tree, root: root, path: "/games/missing")
+        #expect(missing.children == [])
+        #expect(game.objects == missing.objects)
+    }
+
+
     @Test("URLSession distinguishes a path read and a complete snapshot at the same pinned URL")
     func cachedRootRepresentations() async throws {
         guard let address = ProcessInfo.processInfo.environment["STORY_PROTOCOL_TEST_URL"],

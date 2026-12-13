@@ -90,24 +90,47 @@ public enum ProtocolPathRead {
     /// Decode and check a path read's bundle: hash-ordered canonical CBOR,
     /// holding exactly the objects the walk of `path` from `root` reaches.
     public static func decode(_ data: Data, root: String, path: String) async throws -> [String: Data] {
-        try validateObjectHash(root)
-        guard case let .map(fields) = try CanonicalCBOR.decode(data) else {
-            throw ProtocolValidationError.invalidCBOR("Path read bundle is not a map")
+        try await decodeAnswer(data, root: root, path: path).objects
+    }
+
+    public struct Child: Equatable, Sendable {
+        public let table: String
+        public let child: ProtocolLogicalRow
+    }
+
+    public struct Answer: Sendable {
+        public let objects: [String: Data]
+        /// A host lookup, separate from the verified objects. An empty array means absent.
+        public let children: [Child]?
+    }
+
+    public static func decodeAnswer(_ data: Data, root: String, path: String) async throws -> Answer {
+        guard case var .map(fields) = try CanonicalCBOR.decode(data, tags: [0, 1004]) else {
+            throw ProtocolValidationError.invalidCBOR("Expected a path read map")
         }
-        let values = Dictionary(uniqueKeysWithValues: fields)
-        guard values.count == 2, case .unsigned(1)? = values["version"], case let .array(encoded)? = values["objects"] else {
-            throw ProtocolValidationError.invalidCBOR("Path read bundle fields are invalid")
+        var children: [Child]?
+        if let index = fields.firstIndex(where: { $0.0 == "children" }) {
+            guard case let .array(items) = fields.remove(at: index).1, items.count <= 1 else {
+                throw ProtocolValidationError.invalidCBOR("Expected at most one child")
+            }
+            children = try items.map { item in
+                guard case let .map(pair) = item, pair.count == 2,
+                      case let .text(table)? = pair.first(where: { $0.0 == "table" })?.1,
+                      ProtocolObjectCodec.isModelName(table),
+                      case let .map(row)? = pair.first(where: { $0.0 == "child" })?.1 else {
+                    throw ProtocolValidationError.invalidCBOR("Invalid child answer")
+                }
+                return Child(table: table, child: try ProtocolObjectCodec.decodeRow(row))
+            }
         }
-        var supplied: [String: Data] = [:]
-        var previous: String?
-        for value in encoded {
-            guard case let .bytes(bytes) = value else { throw ProtocolValidationError.invalidCBOR("Path read object is not a byte string") }
-            let hash = ProtocolObjectCodec.hash(bytes)
-            if let previous, hash <= previous { throw ProtocolValidationError.invalidValue("Path read objects are not ordered by hash") }
-            previous = hash
-            supplied[hash] = bytes
+        let snapshot = try ProtocolSnapshotBundleCodec.decodeEnvelope(.map(fields), root: root)
+        let supplied = Dictionary(uniqueKeysWithValues: snapshot.objects.map { ($0.hash, $0.bytes) })
+        guard let bytes = supplied[root] else { throw ProtocolValidationError.invalidValue("Path read bundle does not hold its root") }
+        if try NodeObjectCodec.hasNodeRoot(bytes) {
+            _ = try NodeObjectCodec.verifyBundle(snapshot, path: path, includesChildAnswer: children != nil)
+            return Answer(objects: supplied, children: children)
         }
-        guard supplied[root] != nil else { throw ProtocolValidationError.invalidValue("Path read bundle does not hold its root") }
+        guard children == nil else { throw ProtocolValidationError.invalidCBOR("Unexpected child answer") }
         var missing: String?
         let walked = try await objects(root: root, path: path) { hash in
             if supplied[hash] == nil, missing == nil { missing = hash }
@@ -117,6 +140,6 @@ public enum ProtocolPathRead {
         if let extra = supplied.keys.first(where: { walked[$0] == nil }) {
             throw ProtocolValidationError.invalidValue("Path read bundle holds an object off the path: \(extra)")
         }
-        return supplied
+        return Answer(objects: supplied, children: nil)
     }
 }

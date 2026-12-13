@@ -22,9 +22,10 @@ placements. These routes still carry the schema-34 object and update formats.
 The TypeScript and Swift protocol packages encode and decode root nodes,
 directories and ordered property objects against the same 18 byte vectors.
 The two readers also check 13 shared bundle cases for complete snapshots
-and path reads, including typed log and mount boundaries. The rehearsal uses
-the TypeScript walker. Production reads and writes still use the earlier graph
-format. With caching enabled, URLSession fetched a full snapshot and a
+and path reads, including typed log and mount boundaries. The TypeScript and Swift clients select the graph format from the verified
+root bytes. A converted test host supports authenticated snapshot, path and
+typed child reads on loopback. Device sessions use the converted configuration
+tree. Production hosts still require schema 34. With caching enabled, URLSession fetched a full snapshot and a
 shallow root from the same pinned URL in both orders. The app-hosted daemon
 tests ran alongside a debug Story instance with a temporary build-only
 bundle identifier override.
@@ -34,8 +35,9 @@ converts ordinary and typed heads on disposable copies. A 19-file placement
 retained every path and file hash. SQLite and JSONL scans of the same collection
 produced identical converted roots. The rehearsal verified a reset, reopening
 the new object store, rejecting stale plans and rolling back a failed check.
-The current host still requires schema 34. The reset uses its internal merge
-record and cannot yet serve clients from the converted store.
+The reset still uses the current internal merge record. Both clients read
+the converted fixture over HTTP, including present and absent typed children.
+Converted-tree writes are pending.
 
 The complete host and client migration remains in the [plan](plans/soon/filesystem-030-one-entry-per-node.md).
 
