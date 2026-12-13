@@ -286,8 +286,51 @@ public actor ProtocolClient {
         )
     }
 
+    /// The source handle determines the URL even when a view is embedded on another page.
+    public func invokeMutation(tree: String, source: String, name: String, version: String,
+                               mutationID: String, input: ProtocolReadValue) async throws -> NodeMutationAnswer {
+        guard validResourceTree(tree), validResourcePath(source), !name.isEmpty, !mutationID.isEmpty else {
+            throw ProtocolValidationError.invalidValue("Invalid mutation handle")
+        }
+        try validateObjectHash(version)
+        var parts = source.split(separator: "/")
+        if parts.last == "schema.beetle" { parts.removeLast() }
+        let suffix = parts.map { "/" + component(String($0)) }.joined()
+        let query = name.addingPercentEncoding(withAllowedCharacters: .alphanumerics)!
+        var request = try await authorizedRequest(path: "/@@\(tree)\(suffix)?mutation=\(query)")
+        request.httpMethod = "POST"
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.httpBody = try JSONEncoder().encode(ProtocolReadValue.object([
+            "version": .string(version), "mutationID": .string(mutationID), "input": input
+        ]))
+        let (data, response) = try await logged(request, kind: .update, name: "mutation", tree: tree)
+        try validate(data: data, status: statusCode(response))
+        let answer = try JSONDecoder().decode(NodeMutationAnswer.self, from: data)
+        try validateObjectHash(answer.requestDigest)
+        guard answer.mutationID == mutationID,
+              answer.affected.map({ $0.tree == tree && !$0.commitId.isEmpty }) ?? true else {
+            throw ProtocolValidationError.invalidValue("Unexpected mutation result")
+        }
+        return answer
+    }
+
+    /// Retain the timestamp with the snapshot so an ambiguous retry keeps its change ID.
+    public func initializeNodeTree(tree: String, snapshot: ProtocolSnapshot, authoredAt: String) async throws -> NodeUpdateAnswer {
+        let verified = try NodeObjectCodec.verifyBundle(snapshot, path: nil)
+        let supplied = verified.objects.map { ProtocolReadValue.object(["bytes": .string($0.bytes.base64EncodedString())]) }
+        return try await submitNodeUpdates(tree: tree, base: nil, updates: [[
+            "authoredAt": .string(authoredAt),
+            "operations": .array([.object([
+                "kind": .string("create"), "at": .object([:]),
+                "value": .object(["node": .string(verified.root), "supply": .array(supplied)])
+            ])])
+        ]])
+    }
+
     public func submitNodeUpdates(tree: String, base: String?, updates: [[String: ProtocolReadValue]]) async throws -> NodeUpdateAnswer {
-        let ids = try NodeChange.ids(tree: tree, base: base, updates: updates)
+        guard let reference = parseTreeReference(tree) else { throw ProtocolValidationError.invalidValue("Invalid tree reference") }
+        let identity = reference.configuration ? treeConfigurationID(reference.tree) : tree
+        let ids = try NodeChange.ids(tree: identity, base: base, updates: updates)
         let elements = try zip(updates, ids).map { update, id -> ProtocolReadValue in
             var element = update
             if let supplied = element["changeId"], supplied != .string(id) {
@@ -306,8 +349,8 @@ public actor ProtocolClient {
         let (data, response) = try await logged(request, kind: .update, name: "updates", tree: tree)
         try validate(data: data, status: statusCode(response))
         let answer = try JSONDecoder().decode(NodeUpdateAnswer.self, from: data)
-        guard answer.head.tree == tree, answer.results.map({ $0.changeId }) == ids,
-              answer.results.allSatisfy({ $0.commit.tree == tree }) else {
+        guard answer.head.tree == identity, answer.results.map({ $0.changeId }) == ids,
+              answer.results.allSatisfy({ $0.commit.tree == identity }) else {
             throw ProtocolValidationError.invalidValue("Unexpected update result")
         }
         return answer

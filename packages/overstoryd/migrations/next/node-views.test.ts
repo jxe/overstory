@@ -1,3 +1,4 @@
+import { runSwiftClient } from "./swift-rehearsal.ts";
 import { Database } from "bun:sqlite";
 import { expect, test } from "bun:test";
 import { mkdtemp, rm } from "node:fs/promises";
@@ -156,6 +157,10 @@ test("converted schema subscriptions follow accepted child changes", async () =>
         expect(await (await rename(base + "/games")).json()).toEqual(receipt);
         expect(await (await rename("/games")).json()).toEqual(receipt);
         expect((await rename("/games", "Checkers")).status).toBe(409);
+        if (process.env.STORY_REHEARSE_SWIFT === "1") {
+          await runSwiftClient("convertedMutation", { STORY_MUTATION_URL: converted.url, STORY_MUTATION_TREE: community,
+              STORY_MUTATION_TOKEN: token, STORY_MUTATION_VERSION: version, STORY_MUTATION_COMMIT: latest });
+        }
         const restarted = await deviceClient(converted.url, "migration-test");
         expect(await restarted.invokeMutation({ handle: { ...handle, name: "rename" }, mutationID: "rename-1",
           input: { g: "g", name: "Shogi" } })).toEqual(receipt);
@@ -168,4 +173,4 @@ test("converted schema subscriptions follow accepted child changes", async () =>
       }
     });
   } finally { await rm(fixture, { recursive: true, force: true }); }
-}, 30000);
+}, 180_000);

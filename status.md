@@ -20,7 +20,7 @@ embedded views and follows accepted row edits. Repeated mounts keep separate
 inputs and reconnects suppress results matching the supplied output hash. Named data views work at
 the collection and standalone file URLs, including retained roots.
 The schema file URL serves source. The converted host invokes schema
-mutations at live mount and TreeID URLs. The TypeScript client derives
+mutations at live mount and TreeID URLs. TypeScript and Swift derive
 the collection URL from a schema handle. A guarded row update is retained
 before submission so a restart between acceptance and recording the reply
 can recover the same commit. Pinned writes and changed retry inputs fail.
@@ -28,7 +28,8 @@ can recover the same commit. Pinned writes and changed retry inputs fail.
 Local administrators can declare a tree and activate it with
 a null-base create on the converted host. An identical retry returns its
 original result after later edits. A fresh activation of the current root
-returns unchanged. A different root conflicts. A pending mount becomes
+returns unchanged. A different root conflicts. Swift JSON retries of
+TypeScript CBOR declarations and activations recover the same commits. A pending mount becomes
 visible at activation. The converted host handles single current-head
 configuration edits by a local administrator device. Moving or removing
 a mount updates the parent graph and canonical boundary in the same

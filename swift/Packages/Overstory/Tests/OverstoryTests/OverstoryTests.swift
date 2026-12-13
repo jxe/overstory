@@ -1055,6 +1055,36 @@ struct UpdateProtocolTests {
 
 @Suite("Live temporary server", .serialized)
 struct LiveProtocolTests {
+    @Test("Swift retries the same schema mutation after a converted host restarts")
+    func convertedMutation() async throws {
+        let env = ProcessInfo.processInfo.environment
+        guard let address = env["STORY_MUTATION_URL"] else { return }
+        let tree = try #require(env["STORY_MUTATION_TREE"])
+        let client = ProtocolClient(origin: try #require(URL(string: address)), credential: try #require(env["STORY_MUTATION_TOKEN"]))
+        let answer = try await client.invokeMutation(tree: tree, source: "/games/schema.beetle", name: "rename",
+            version: try #require(env["STORY_MUTATION_VERSION"]), mutationID: "rename-1",
+            input: .object(["name": .string("Shogi"), "g": .string("g")]))
+        #expect(answer.affected?.commitId == env["STORY_MUTATION_COMMIT"])
+        #expect(answer.rows.first?.table == "Game")
+    }
+
+    @Test("Swift JSON and TypeScript CBOR activation retries share their identity")
+    func convertedActivation() async throws {
+        let env = ProcessInfo.processInfo.environment
+        guard let address = env["STORY_ACTIVATION_URL"] else { return }
+        let tree = try #require(env["STORY_ACTIVATION_TREE"])
+        let client = ProtocolClient(origin: try #require(URL(string: address)), credential: try #require(env["STORY_ACTIVATION_TOKEN"]))
+        for key in ["CONFIG", "CONTENT"] {
+            let value = try #require(env["STORY_ACTIVATION_" + key])
+            let snapshot = try JSONDecoder().decode(ProtocolSnapshot.self, from: Data(value.utf8))
+            let reference = key == "CONFIG" ? tree + ";" + treeConfigurationParameter : tree
+            let answer = try await client.initializeNodeTree(tree: reference, snapshot: snapshot, authoredAt: "1970-01-01T00:00:00.001Z")
+            #expect(answer.results.first?.outcome == .accepted)
+            #expect(answer.results.first?.commit.root == snapshot.root)
+            #expect(answer.head.commitId == env["STORY_ACTIVATION_" + key + "_HEAD"])
+        }
+    }
+
     @Test("A converted host answers snapshots and typed child lookups")
     func convertedHost() async throws {
         let env = ProcessInfo.processInfo.environment

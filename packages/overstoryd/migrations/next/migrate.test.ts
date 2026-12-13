@@ -1,3 +1,4 @@
+import { runSwiftClient } from "./swift-rehearsal.ts";
 import { expect, test } from "bun:test";
 import { Database } from "bun:sqlite";
 import { mkdtemp, rm, writeFile, mkdir } from "node:fs/promises";
@@ -83,15 +84,8 @@ test("reset a stopped host copy including a typed collection, preserving the sou
           expect((await client.pathReadAnswer(community, plan.root, "/games/missing")).rows).toEqual([]);
           await expect(client.snapshot(community, plan.ref)).rejects.toThrow();
           if (process.env.STORY_REHEARSE_SWIFT === "1") {
-            const swift = Bun.spawn(["swift", "test", "--package-path", "swift/Packages/Overstory",
-              "--filter", "LiveProtocolTests/convertedHost"], {
-              env: { ...process.env, STORY_CONVERTED_URL: converted.url, STORY_CONVERTED_TREE: community,
-                STORY_CONVERTED_TOKEN: await deviceSession(converted.url, "migration-test") },
-              stdout: "pipe", stderr: "inherit",
-            });
-            const output = await new Response(swift.stdout).text();
-            expect(await swift.exited, output).toBe(0);
-            expect(output).toContain("1 test");
+            await runSwiftClient("convertedHost", { STORY_CONVERTED_URL: converted.url, STORY_CONVERTED_TREE: community,
+                STORY_CONVERTED_TOKEN: await deviceSession(converted.url, "migration-test") });
           }
           let token = await deviceSession(converted.url, "migration-test");
           const markdown = (suffix: string) => fetch(converted.url + "/@@" + community + suffix, {

@@ -149,3 +149,19 @@ private func reconstructNodeGraph(root: String, supply: [ProtocolReadValue]?, fr
     return try NodeObjectCodec.verifiedGraph(snapshot, path: nil, includesChildAnswer: false,
         basis: Set(base.keys).subtracting(supplied))
 }
+
+public struct NodeMutationAnswer: Decodable, Sendable, Equatable {
+    public struct Affected: Decodable, Sendable, Equatable {
+        public let tree: String
+        public let commitId: String
+    }
+    public struct Row: Decodable, Sendable, Equatable {
+        public let table: String
+        public let key: String
+        public let deleted: Bool?
+    }
+    public let mutationID: String
+    public let requestDigest: String
+    public let affected: Affected?
+    public let rows: [Row]
+}

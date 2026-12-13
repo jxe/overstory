@@ -105,10 +105,8 @@ flag day, so nothing converts old roots.
    replace the whole entry with identical bytes and verify that result
    addresses the entry. Reject lineage on whole-value replacements.
    Translate whole observations to root create (activation) or replace (scan).
-   Preserve reservation, admin checks, complete initial bytes, mount visibility,
-   digest replay, same-content no-op prefixes, and different-content conflicts.
-   Change the account-claim validator and both clients' declaration and activation
-   codecs together. Test an absent root and an active empty root separately.
+   Switch the account-claim validator and remaining callers to the converted
+   declaration and activation codecs. Test batched activation successors.
    Translate scalar writes using presence in the sequential authored basis;
    validate old before-values before translating queued work. Test creation,
    replacement and removal, absent versus null, tagged dates, ordered and

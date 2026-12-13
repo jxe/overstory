@@ -1,10 +1,11 @@
+import { runSwiftClient } from "./swift-rehearsal.ts";
 import { expect, test } from "bun:test";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { serveHost } from "@ovst/overstoryd";
 import { decodeNodeDirectory, decodeNodeRoot, generateOverstoryID, directoryStamper, snapshotTreeConfig, treeConfigurationID, encodeNodeRoot, hashObject, prepareNodeUpdates } from "@ovst/protocol";
-import { deviceClient, testAccount } from "../../../../tests/helpers/devices.ts";
+import { deviceClient, deviceSession, testAccount } from "../../../../tests/helpers/devices.ts";
 import { convertRoot } from "./convert-root.ts";
 import { rehearseHost } from "./run.ts";
 
@@ -85,6 +86,15 @@ test("reserve, activate and move a mounted tree on a converted host", async () =
         await mount("");
         expect((await children()).other).toBeUndefined();
         expect((await client.descriptor(tree)).tree.canonical).toBeNull();
+        if (process.env.STORY_REHEARSE_SWIFT === "1") {
+          const snapshot = (root: string, objects: Map<string, Uint8Array>) => JSON.stringify({
+            root, objects: Array.from(objects, ([hash, bytes]) => ({ hash, bytes: Buffer.from(bytes).toString("base64") })),
+          });
+          await runSwiftClient("convertedActivation", { STORY_ACTIVATION_URL: host.url, STORY_ACTIVATION_TREE: tree,
+              STORY_ACTIVATION_TOKEN: await deviceSession(host.url, "activation"),
+              STORY_ACTIVATION_CONFIG: snapshot(graph.root, graph.objects), STORY_ACTIVATION_CONTENT: snapshot(root, objects),
+              STORY_ACTIVATION_CONFIG_HEAD: declared.head.commitId, STORY_ACTIVATION_CONTENT_HEAD: activated.head.commitId });
+        }
         expect(String(activated.head.root)).toBe(root);
         expect(await client.submitNodeUpdates(tree, activation)).toEqual(activated);
         const second = create(tree, root, objects, 2);
@@ -108,4 +118,4 @@ test("reserve, activate and move a mounted tree on a converted host", async () =
       }
     });
   } finally { await rm(fixture, { recursive: true, force: true }); }
-});
+}, 180_000);
