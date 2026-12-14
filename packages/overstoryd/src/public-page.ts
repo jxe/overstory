@@ -1,6 +1,6 @@
 import { buildNetworkLocator, resolveLogicalURL } from "@ovst/protocol/logical-url";
 import type { OverstoryBlock, JSONValue } from "@ovst/protocol";
-import { PRESENTED_CHILDREN_HEADING, beginsWithTitle, isPageID, markdownDisplayTitle, markdownStableKey, parseMarkdown } from "@ovst/protocol";
+import { encodeStableKey, PRESENTED_CHILDREN_HEADING, beginsWithTitle, isPageID, markdownDisplayTitle, markdownStableKey, parseMarkdown } from "@ovst/protocol";
 
 export interface PublicPageChild {
   name: string;
@@ -13,6 +13,7 @@ export interface PublicMarkdownPageOptions {
   fallbackTitle: string;
   origin: string;
   treeCanonicalPath: string;
+  nodePrefix?: string;
   /** The tree directory holding the page's Markdown file; its relative links resolve against it. */
   sourceDirectory: string;
   children?: PublicPageChild[];
@@ -47,9 +48,11 @@ interface RenderContext {
   origin: string;
   host: string;
   treeCanonicalPath: string;
+  nodePrefix?: string;
   /** The tree directory holding the page's Markdown file; its relative links resolve against it. */
   sourceDirectory: string;
   footnotes: Map<string, number>;
+  anchors?: Set<string>;
   /** What each `view` block draws, and how many blocks are drawn so far. */
   views?: Array<ViewTree | undefined>;
   viewIndex?: number;
@@ -95,6 +98,15 @@ function linkHref(raw: string, context: RenderContext): string | null {
   const resolved = resolveLogicalURL(context.sourceDirectory, raw);
   if (!resolved) return null;
   if (resolved.kind === "local") {
+    if (context.nodePrefix) {
+      const key = resolved.stableKey && encodeStableKey(resolved.stableKey);
+      const path = key?.startsWith("id:") && !key.includes(",")
+        ? "/@" + key.slice(3)
+        : resolved.path === "/" ? "" : encodedPath(resolved.path);
+      return buildNetworkLocator(context.nodePrefix + path, {
+        applicationQuery: resolved.applicationQuery, contentFragment: resolved.contentFragment,
+      });
+    }
     return buildNetworkLocator(publicTreePath(context.treeCanonicalPath, resolved.path), resolved);
   }
   if (resolved.kind === "overstory" && "dns" in resolved.authority && resolved.authority.dns === context.host) {
@@ -271,7 +283,16 @@ function renderBlocks(blocks: OverstoryBlock[], context: RenderContext): string 
     switch (block.type) {
       case "heading": {
         const level = Math.min(6, Math.max(1, Number(block.props?.level ?? 1)));
-        html += `<h${level}>${renderInline(block.content ?? "", context)}</h${level}>${renderBlocks(block.children, context)}`;
+        let anchor = "";
+        if (context.nodePrefix) {
+          const base = (block.content ?? "").toLowerCase().trim().replace(/[^\p{L}\p{N}_ -]/gu, "").replaceAll(" ", "-");
+          const anchors = context.anchors ??= new Set();
+          let id = base;
+          for (let i = 1; anchors.has(id); i++) id = base + "-" + i;
+          anchors.add(id);
+          if (id) anchor = ` id="${escapeHTML(id)}"`;
+        }
+        html += `<h${level}${anchor}>${renderInline(block.content ?? "", context)}</h${level}>${renderBlocks(block.children, context)}`;
         break;
       }
       case "pageTitle" as OverstoryBlock["type"]:
@@ -383,6 +404,7 @@ export function renderPublicMarkdownPage(options: PublicMarkdownPageOptions): st
     origin: options.origin,
     host: new URL(options.origin).host,
     treeCanonicalPath: options.treeCanonicalPath,
+    nodePrefix: options.nodePrefix,
     sourceDirectory: options.sourceDirectory,
     footnotes: collectFootnotes(document.blocks),
     ...(options.views ? { views: options.views } : {}),

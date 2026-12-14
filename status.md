@@ -14,6 +14,16 @@ in Joe's Mac and iPhone builds), **deployed** (running on the public host),
 
 ## Filesystem 030 branch — 2026-12-13
 
+Converted HTML reads use the public Markdown renderer. The migration fixture
+checks a renamed page reached through both Markdown ID spellings after
+restart, a plain heading anchor, and different bodies at live and pinned URLs.
+These are HTTP assertions. Browser interaction and embedded views remain
+outside this check.
+
+Converted hosts serve stored file bytes at mounted paths and live or pinned
+TreeID URLs. They use the existing file response policy, including downloads
+for HTML and SVG. The loopback migration test exercises all three routes.
+
 Offline rehearsal checks placement boundaries against active mounts. Pending
 reservations have no entry until activation, as covered by the stopped-host test.
 

@@ -27,8 +27,8 @@ flag day, so nothing converts old roots.
    Recognize raw `@(` before decoding, including at the tree root; test literal `%40(` parents
    followed by keyed children. Test `/@@T` routing before served-domain prefixing, and escape a
    literal origin-level `@@` as `%40@`. Round-trip hyphens in mount names and ordinary paths,
-   including an immediate `-` directory at the origin root. Exercise both
-   Markdown ID forms in the renderer and verify heading navigation after moves.
+   including an immediate `-` directory at the origin root. Verify heading navigation in a browser after moves, including title headings
+   and formatted heading text.
    Use HTTPS for canonical tree URLs and apply the same selector rules
    beneath live and pinned TreeID authorities. Test that relative and
    tree-rooted paths preserve a pinned authority, `/@id` selects a page, and `/%40name` opens

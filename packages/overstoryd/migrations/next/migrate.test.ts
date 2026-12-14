@@ -30,13 +30,16 @@ test("reset a stopped host copy including a typed collection, preserving the sou
       const { objects } = await client.snapshot(tree, head.root);
       const top = decodeProtocolDirectory(objects.get(head.root)!);
       const games = collectionDirectory("main table Game:\n  name: unique Text\n", { Game: [idRow("g", { name: "Go" })] }, objects);
-      const pages = [["roadmap.md", "x7", "Roadmap"], ["@x7.md", "literal", "Literal"]].map(parts => {
+      const pages = [["guide.md", "guide", "## Milestones\n\n[Plan](roadmap.md?@x7) and [Plan again](roadmap.md#@x7) and [Here](guide.md?@guide#milestones)"],
+        ["roadmap.md", "x7", "Roadmap"], ["@x7.md", "literal", "Literal"]].map(parts => {
         const bytes = encodeProtocolPage({ type: "page", id: parts[1]!, properties: [], body: new TextEncoder().encode(parts[2]!) });
         const page = hashObject(bytes);
         objects.set(page, bytes);
         return { name: parts[0]!, page, created: 1, modified: 1 };
       });
-      const entries = [...top.entries, ...pages, { name: "games", directory: games }].sort((a,b) => Buffer.compare(Buffer.from(a.name), Buffer.from(b.name)));
+      const attachment = new TextEncoder().encode("<svg/>");
+      objects.set(hashObject(attachment), attachment);
+      const entries = [...top.entries, ...pages, { name: "art.svg", file: hashObject(attachment), created: 1, modified: 1 }, { name: "games", directory: games }].sort((a,b) => Buffer.compare(Buffer.from(a.name), Buffer.from(b.name)));
       const bytes = encodeProtocolDirectory({ ...top, entries });
       const root = hashObject(bytes);
       objects.set(root, bytes);
@@ -101,6 +104,15 @@ test("reset a stopped host copy including a typed collection, preserving the sou
           });
           expect(await mounted.text()).toContain("Go");
           const pinned = "~" + (await client.descriptor(community)).tree.root.slice(7);
+          for (const base of ["", "/@@" + community, "/@@" + community + pinned]) {
+            const file = await fetch(converted.url + base + "/art.svg", { headers: { authorization: "Bearer " + token } });
+            expect(file.status).toBe(200);
+            expect(file.headers.get("content-disposition")).toBe("attachment");
+            expect(file.headers.get("content-type")).toBe("application/octet-stream");
+            expect(file.headers.get("x-content-type-options")).toBe("nosniff");
+            expect(await file.text()).toBe("<svg/>");
+          }
+          expect((await markdown("/art.svg/extra")).status).toBe(404);
           const page = await markdown("/games/@(id:g)");
           expect(page.status).toBe(200);
           expect(mounted.headers.get("link")).toBe(page.headers.get("link"));
@@ -320,6 +332,21 @@ test("reset a stopped host copy including a typed collection, preserving the sou
           token = await deviceSession(converted.url, "migration-test");
           const resumed = await deviceClient(converted.url, "migration-test");
           const moved = await resumed.submitNodeUpdates(community, chain);
+          for (const revision of ["", pinned]) {
+            const prefix = "/@@" + community + revision;
+            const open = (path: string) => fetch(converted.url + prefix + path, {
+              headers: { accept: "text/html", authorization: "Bearer " + token },
+            });
+            const guide = await open("/guide");
+            expect(guide.headers.get("content-type")).toContain("text/html");
+            const body = await guide.text();
+            expect(body.split('href="' + prefix + '/@x7"')).toHaveLength(3);
+            expect(body).toContain('href="' + prefix + '/@guide#milestones"');
+            expect(body).toContain('id="milestones"');
+            const target = await (await open("/@x7")).text();
+            expect(target).toContain("Roadmap");
+            expect(target.includes("é")).toBe(!revision);
+          }
           const edit = prepareNodeUpdates(community, moved.head.commitId, [{ authoredAt, operations: [
             { kind: "replace", at: { ...from, range: [0, 7] }, value: "first" },
           ] }]);

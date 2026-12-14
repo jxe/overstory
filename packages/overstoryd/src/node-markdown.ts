@@ -1,6 +1,7 @@
 import { collectionRowProperties, compileLogicalSchema, loadChildState, nameCollectionRows, plainTables } from "@ovst/collection-schema";
 import { canonicalPageFile, decodeNodeRoot, decodeNodeDirectory, decodeNodeProperties, decodeStableKey,
   encodeStableKey, hashObject, type Hash, type NodeDirectory, type ProtocolNode } from "@ovst/protocol";
+import { storedFileHeaders } from "./response-policy.ts";
 import { protocolCollectionRowMarkdown } from "./projection.ts";
 
 type Link = { name: string; href: string };
@@ -9,7 +10,9 @@ type List = (title: string, children: Link[]) => string;
 /** The graph and Link come from one retained read. Never look up a mutable
  * head again to build a child link, resolve a selector or read a row. */
 export async function nodeMarkdown(tree: string, root: string, load: (hash: string) => Promise<Uint8Array>,
-  rawPath: string, list: List): Promise<Response | null> {
+  rawPath: string, list: List,
+  render?: (source: string, path: string, index: boolean, children: Link[]) => Response,
+  readable: (tree: string) => boolean = () => false): Promise<Response | null> {
   const prefix = "/@@" + tree + "~" + root.slice(7);
   async function bytes(hash: string) {
     const value = await load(hash);
@@ -25,8 +28,11 @@ export async function nodeMarkdown(tree: string, root: string, load: (hash: stri
     headers: { "content-type": "text/markdown; charset=utf-8", "cache-control": "private, no-cache",
       vary: "Accept, Authorization, Overstory-Access-Link", link: '<' + url() + '>; rel="urn:overstory:pinned"' },
   });
-  const listing = (links: Link[]) => response(list(path.at(-1) ?? tree,
-    links.sort((a, b) => Buffer.compare(Buffer.from(a.name), Buffer.from(b.name)))));
+  const logical = () => "/" + path.join("/");
+  const listing = (links: Link[]) => {
+    links.sort((a, b) => Buffer.compare(Buffer.from(a.name), Buffer.from(b.name)));
+    return render ? render("", logical(), true, links) : response(list(path.at(-1) ?? tree, links));
+  };
   const parts = rawPath === "/" ? [] : rawPath.slice(1).split("/");
   let node = top;
   if (parts[0]?.startsWith("@") && !parts[0].startsWith("@(")) {
@@ -54,22 +60,31 @@ export async function nodeMarkdown(tree: string, root: string, load: (hash: stri
     const directory = await entries(node);
     if (!Object.hasOwn(directory, name)) return null;
     const child = directory[name];
-    if (!child || "file" in child || "tree" in child) return null;
+    if (!child || "tree" in child) return null;
+    if ("file" in child) {
+      if (parts.length) return null;
+      return new Response(new Uint8Array(await bytes(child.file)), { headers: {
+        ...storedFileHeaders(name), "cache-control": "private, no-cache",
+        vary: "Accept, Authorization, Overstory-Access-Link",
+      } });
+    }
     node = child;
     path.push(name);
   }
-  if (!parts.length && (node.properties || node.id)) {
-    const page = node.properties ? decodeNodeProperties(await bytes(node.properties), node.id)
-      : { type: "page" as const, id: node.id!, properties: [], body: new Uint8Array() };
-    return response(canonicalPageFile(page));
-  }
-  if (!node.schema) {
-    return listing(Object.entries(await entries(node)).map(([name, child]) => ({
+  const childrenOf = async () => Object.entries(await entries(node))
+    .filter(([, child]) => !("tree" in child) || readable(child.tree))
+    .map(([name, child]) => ({
       name, href: "tree" in child ? "/@@" + child.tree :
         "id" in child && child.id ? prefix + "/@" + encodeStableKey(JSON.stringify([["id", child.id]])).slice(3)
         : url() + "/" + encodeURIComponent(name),
-    })));
+    }));
+  if (!parts.length && (node.properties || node.id)) {
+    const page = node.properties ? decodeNodeProperties(await bytes(node.properties), node.id)
+      : { type: "page" as const, id: node.id!, properties: [], body: new Uint8Array() };
+    const source = canonicalPageFile(page);
+    return render ? render(new TextDecoder().decode(source), logical(), node.meta.style?.file === "_index", await childrenOf()) : response(source);
   }
+  if (!node.schema) return listing(await childrenOf());
   const schema = compileLogicalSchema(await bytes(node.schema));
   const state = await loadChildState(schema, node.children as Hash | undefined, bytes);
   const { main, rows } = nameCollectionRows([], schema, plainTables(schema, state));
@@ -91,8 +106,9 @@ export async function nodeMarkdown(tree: string, root: string, load: (hash: stri
   const found = raw.startsWith("@(") ? children.find(row => row.stableKey === key) : children.find(row => row.name === name);
   if (!found) return null;
   path.push(found.name);
-  return response(protocolCollectionRowMarkdown({ model: found.model, path: found.name, stableKey: found.stableKey,
-    properties: collectionRowProperties(found.row) }));
+  const source = protocolCollectionRowMarkdown({ model: found.model, path: found.name, stableKey: found.stableKey,
+    properties: collectionRowProperties(found.row) });
+  return render ? render(source, logical(), false, []) : response(source);
 }
 
 function literal(raw: string) {
