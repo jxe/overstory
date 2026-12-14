@@ -22,7 +22,7 @@ export async function rehearseOffline(fixture: string) {
           throw new Error("Cold start did not recover the converted head");
         }
         const directory = join(root, "placement");
-        const rows = db.query("SELECT path, tree_id FROM mounts WHERE parent_tree = ?").all(plan.id) as
+        const rows = db.query("SELECT path, tree_id FROM mounts WHERE parent_tree = ? AND tree_id IN (SELECT id FROM trees)").all(plan.id) as
           Array<{ path: string; tree_id: string }>;
         const expected = new Map(rows.map(row => ["/" + row.path, row.tree_id]));
         for (const form of [{ kind: "files", format: "jsonl" }, { kind: "sqlite" }] as const) {

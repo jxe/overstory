@@ -13,7 +13,7 @@ import { collectionDirectory, idRow } from "../../../../tests/support/collection
 import { runBatch } from "../tools/batch.ts";
 import { heads, nodeRoots } from "./steps/035-node-roots.ts";
 import { rehearseOffline } from "./rehearse.ts";
-import { canonicalCBORHash } from "@ovst/protocol";
+import { canonicalCBORHash, generateOverstoryID } from "@ovst/protocol";
 import { rehearseHost } from "./run.ts";
 
 test("reset a stopped host copy including a typed collection, preserving the source and rolling back failed verification", async () => {
@@ -45,6 +45,11 @@ test("reset a stopped host copy including a typed collection, preserving the sou
       host.server.stop(true);
       await host.overstoryd[Symbol.asyncDispose]();
     }
+    // A reserved name has no child entry until the child is activated.
+    const setup = new Database(join(fixture, "overstoryd.sqlite3"));
+    try {
+      setup.run("INSERT INTO mounts (parent_tree, path, tree_id) VALUES (?, 'pending', ?)", [community, generateOverstoryID("tr")]);
+    } finally { setup.close(); }
     const db = new Database(join(fixture, "overstoryd.sqlite3"), { readonly: true });
     try {
       const original = heads(db);

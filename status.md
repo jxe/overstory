@@ -14,6 +14,9 @@ in Joe's Mac and iPhone builds), **deployed** (running on the public host),
 
 ## Filesystem 030 branch — 2026-12-13
 
+Offline rehearsal checks placement boundaries against active mounts. Pending
+reservations have no entry until activation, as covered by the stopped-host test.
+
 Beetle accepts join table, key column and ordered position names in a
 declaring end’s `re` block. Both relationship directions use the physical
 columns. SQLite tests restore the list in order from reversed rows and check
