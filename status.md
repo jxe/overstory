@@ -14,6 +14,12 @@ in Joe's Mac and iPhone builds), **deployed** (running on the public host),
 
 ## Filesystem 030 branch — 2026-12-13
 
+Story Sync installs accepted rows into an existing SQLite placement with the
+same schema under an immediate transaction. It compares the old and new rows
+while holding the lock and reads back the result before committing. Rehearsal
+covers WAL, concurrent local edits, trigger rollback, repeat installation
+and a previously open reader reconstructing the new root.
+
 Converted HTML reads use the public Markdown renderer. The migration fixture
 checks a renamed page reached through both Markdown ID spellings after
 restart, a plain heading anchor, and different bodies at live and pinned URLs.

@@ -1,3 +1,4 @@
+import { installNodeChanges } from "../../../story-sync/src/state/node-install.ts";
 import { expect, test } from "bun:test";
 import { Database } from "bun:sqlite";
 import { decodeChildLog, decodeNodeDirectory, decodeNodeRoot } from "@ovst/protocol";
@@ -76,6 +77,25 @@ table List:
       expect(log.changes).toHaveLength(1);
       expect(log.changes[0]).toMatchObject({ table: "Game", child: { fields: { name: "Go II" } } });
       expect((await scan(changed)).root).toBe(changed.root);
+      if (form.kind === "sqlite") {
+        const install = () => installNodeChanges(destination, folder, converted, changed, new CollectionProjections());
+        const db = new Database(join(items, "_store.sqlite3"), { readwrite: true, create: false });
+        try {
+          db.exec("pragma journal_mode = wal");
+          db.run("UPDATE Game SET name = 'Go' WHERE name = 'Go II'");
+          db.exec("CREATE TRIGGER rewrite AFTER UPDATE ON Game BEGIN UPDATE Game SET name = 'trigger' WHERE id = 'b'; END");
+          await expect(install()).rejects.toThrow("differs from accepted rows");
+          expect(db.query("SELECT name FROM Game WHERE id = 'b'").get()).toEqual({ name: "Go" });
+          db.exec("DROP TRIGGER rewrite");
+          await install();
+          await install(); // restart before the placement metadata was saved
+          expect(db.query("SELECT name FROM Game WHERE id = 'b'").get()).toEqual({ name: "Go II" });
+          expect((await scan(changed)).root).toBe(changed.root);
+          db.run("UPDATE Game SET name = 'Local' WHERE id = 'b'");
+          await expect(install()).rejects.toThrow("Concurrent local SQLite edit");
+          expect(db.query("SELECT name FROM Game WHERE id = 'b'").get()).toEqual({ name: "Local" });
+        } finally { db.close(); }
+      }
     }
   } finally { await rm(folder, { recursive: true, force: true }); }
 });

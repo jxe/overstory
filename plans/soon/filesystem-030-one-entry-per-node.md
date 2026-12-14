@@ -175,8 +175,7 @@ flag day, so nothing converts old roots.
    children, schema and each `meta` member merge independently; rename and move carry them all), and the provenance index, which
    is keyed by path.
 3. **Story Sync:** extend the opt-in daemon to per-account recovery,
-   nested startup, sparse reads and SQLite
-   installs. Exercise process interruption during materialization and a
+   nested startup, sparse reads and SQLite schema changes, creation and removal. Exercise process interruption during materialization and a
    concurrent edit to the same file. Switch the production daemon after
    settling pending legacy journals.
    **Typed nodes** (spec 2026-11-18, same flag day): a node's `schema` names its

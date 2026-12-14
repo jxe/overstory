@@ -1,7 +1,7 @@
 import { lstat, mkdir, mkdtemp, readFile, readdir, rename, rm, writeFile } from "node:fs/promises";
 import { dirname, join, relative } from "node:path";
 import { writeNodePlacement } from "@ovst/fs";
-import { canonicalCBORHash, hashObject, type TreeSnapshot } from "@ovst/protocol";
+import { canonicalCBORHash, hashObject, type NodeState, type ProtocolNode } from "@ovst/protocol";
 import type { CollectionProjections } from "./providers/collection-projection.ts";
 
 async function files(root: string, directory = root, result = new Map<string, string>()) {
@@ -14,7 +14,7 @@ async function files(root: string, directory = root, result = new Map<string, st
   return result;
 }
 
-async function inspect(root: string, path: string) {
+async function inspect(root: string, path: string, existsOnly = false) {
   const parts = path.split("/");
   let file = root;
   for (const [index, name] of parts.entries()) {
@@ -26,24 +26,42 @@ async function inspect(root: string, path: string) {
     if (!info) return;
     if (index < parts.length - 1 ? !info.isDirectory() : !info.isFile()) throw new Error("Occupied destination " + file);
   }
-  return hashObject(await readFile(file));
+  return existsOnly ? file : hashObject(await readFile(file));
 }
 
 /** Install only files changed by the host. Untracked content never belongs
  * to either projection. Preserve displaced originals outside the placement
  * in case an editor still has an old file open. */
-export async function installNodeChanges(directory: string, state: string, before: TreeSnapshot, after: TreeSnapshot,
+export async function installNodeChanges(directory: string, state: string, before: NodeState, after: NodeState,
   projections: CollectionProjections) {
   if (before.root === after.root) return;
   const stage = await mkdtemp(join(state, "install-"));
-  const project = projections.writeNode.bind(projections);
+  type Projection = { node: ProtocolNode; load: (hash: string) => Promise<Uint8Array> };
+  const collect = (root: string, found: Map<string, Projection>) =>
+    async (folder: string, node: ProtocolNode, load: Projection["load"]) => {
+      found.set(relative(root, folder), { node, load });
+    };
   try {
     const left = join(stage, "before"), right = join(stage, "after");
-    const oldMounts = await writeNodePlacement(left, before, project);
-    const newMounts = await writeNodePlacement(right, after, project);
+    const older = new Map<string, Projection>(), newer = new Map<string, Projection>();
+    const oldMounts = await writeNodePlacement(left, before, collect(left, older));
+    const newMounts = await writeNodePlacement(right, after, collect(right, newer));
+    const mounts = new Set([...oldMounts.keys(), ...newMounts.keys()]);
+    const databases: Array<() => Promise<void>> = [];
+    for (const path of new Set([...older.keys(), ...newer.keys()])) {
+      if ([...mounts].some(m => "/" + path === m || ("/" + path).startsWith(m + "/"))) throw new Error("Nested placement changed at " + path);
+      const a = older.get(path), b = newer.get(path);
+      if (await inspect(directory, join(path, "_store.sqlite3"), true)) {
+        if (!a || !b || a.node.schema !== b.node.schema || await inspect(directory, join(path, "schema.beetle")) !== a.node.schema)
+          throw new Error("SQLite installation requires an unchanged local schema");
+        if (a.node.children !== b.node.children) databases.push(() => projections.installNodeDatabase(join(directory, path), a, b));
+        continue;
+      }
+      if (a) await projections.writeNode(join(left, path), a.node, a.load);
+      if (b) await projections.writeNode(join(right, path), b.node, b.load);
+    }
     const prior = await files(left), next = await files(right);
     const changed = [...new Set([...prior.keys(), ...next.keys()])].filter(path => prior.get(path) !== next.get(path));
-    const mounts = new Set([...oldMounts.keys(), ...newMounts.keys()]);
     const writes: string[] = [];
     // A kill between moving the old file and creating its replacement
     // leaves an identifiable backup. Resume only if those bytes still match.
@@ -63,6 +81,7 @@ export async function installNodeChanges(directory: string, state: string, befor
       }
       writes.push(path);
     }
+    for (const install of databases) await install();
     for (const path of writes) {
       if (await inspect(directory, path) !== (displaced.has(path) ? undefined : prior.get(path))) throw new Error("File changed during installation: " + path);
       const dest = join(directory, path);

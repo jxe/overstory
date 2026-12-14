@@ -663,6 +663,9 @@ export class CollectionProjections {
     const form = detectForm(names, files);
     if (form === "mixed") throw new Error("Mixed collection projections");
     const layout = form?.kind === "sqlite" ? database : files;
+    // A different installer may have advanced the on-disk base since
+    // this reader last compared it with the working database.
+    if (form?.kind === "sqlite") this.bases.delete(directory);
     const rows = form ? await this.readRows(directory, form, layout, schemaBytes) : {};
     const time = this.options.now?.();
     const tables = logicalFromRows(logical.result, layout, rows, { now: time ? Date.parse(time) : Date.now() });
@@ -678,6 +681,38 @@ export class CollectionProjections {
       previous: previous ?? null, children: applied.rows, childrenHash: applied.rowsHash,
       changes: changes.map(({ model, key, row }) => ({ table: model, key, child: row })),
     }) };
+  }
+
+  /** A restart may find either complete row set. Compare under the write
+   * lock, including WAL changes, before changing any row in this database. */
+  async installNodeDatabase(directory: string, before: { node: ProtocolNode; load: Load }, after: { node: ProtocolNode; load: Load }) {
+    const hash = before.node.schema;
+    if (!hash || hash !== after.node.schema) throw new Error("SQLite installation requires the same schema");
+    const schemaBytes = await before.load(hash);
+    const { logical, database } = this.compile(schemaBytes);
+    const schemas = this.schemas.compileTables(schemaBytes, "database").tables;
+    const project = async ({ node, load }: typeof before) => {
+      const state = await loadChildState(logical, node.children as Hash | undefined, load);
+      const tables = plainTables(logical, state);
+      if (checkLogicalTables(logical, tables).length) throw new Error("Invalid typed node");
+      return rowsFromLogical(logical.result, database, tables);
+    };
+    const prior = await project(before), wanted = await project(after);
+    const path = join(directory, DATABASE_FILE);
+    const db = new Database(path, { readwrite: true, create: false, strict: true });
+    try {
+      db.exec("pragma busy_timeout = 5000");
+      db.transaction(() => {
+        const rows = readAll(db, schemas);
+        const changes = changesTo(schemas, database, rows, wanted);
+        if (!changes.length) return;
+        if (changesTo(schemas, database, rows, prior).length) throw new Error("Concurrent local SQLite edit at " + path);
+        applyChanges(db, schemas, database, changes, rows);
+        if (changesTo(schemas, database, readAll(db, schemas), wanted).length) throw new Error("SQLite installation differs from accepted rows");
+      }).immediate();
+    } finally { db.close(); }
+    this.databases.delete(directory);
+    this.writeBase(directory, schemas, database, hashBytes(schemaBytes), wanted);
   }
 
   /** The node placement writer has already written schema.beetle. Do not
