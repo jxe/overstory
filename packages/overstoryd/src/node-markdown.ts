@@ -11,7 +11,7 @@ type List = (title: string, children: Link[]) => string;
  * head again to build a child link, resolve a selector or read a row. */
 export async function nodeMarkdown(tree: string, root: string, load: (hash: string) => Promise<Uint8Array>,
   rawPath: string, list: List,
-  render?: (source: string, path: string, index: boolean, children: Link[]) => Response,
+  render?: (source: string, path: string, index: boolean, children: Link[]) => Promise<Response>,
   readable: (tree: string) => boolean = () => false): Promise<Response | null> {
   const prefix = "/@@" + tree + "~" + root.slice(7);
   async function bytes(hash: string) {

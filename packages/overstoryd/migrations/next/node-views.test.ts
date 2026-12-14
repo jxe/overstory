@@ -53,7 +53,7 @@ test("converted schema subscriptions follow accepted child changes", async () =>
       const { objects } = await client.snapshot(tree, head.root);
       const top = decodeProtocolDirectory(objects.get(head.root)!);
       const games = collectionDirectory("main table Game:\n  name: unique Text\n\nview Games() {\n  games: { name } for={g in Game} orderBy={g.name}\n}\n\nmutation rename(g: Game, name: Text):\n  g.name = name\n", { Game: [idRow("g", { name: "Go" })] }, objects);
-      const feed = new TextEncoder().encode("import games/schema.beetle\n\nview List(wanted: Text) {\n  names: { name } for={g in Game} where={g.name == wanted}\n}\n");
+      const feed = new TextEncoder().encode("import games/schema.beetle\n\nview():\n  <Text>Standalone</Text>\n\nview List(wanted: Text) {\n  names: { name } for={g in Game} where={g.name == wanted}\n}\n");
       const today = encodeProtocolPage({ type: "page", id: "today", properties: [],
         body: new TextEncoder().encode("# Today\n\n```view\n<Text>Today: {count(page.children)}</Text>\n```\n") });
       objects.set(hashObject(feed), feed);
@@ -88,6 +88,16 @@ test("converted schema subscriptions follow accepted child changes", async () =>
         const today = await mount("/Today", "#1");
         const get = (path: string) => fetch(converted.url + path, { headers: { authorization: "Bearer " + token } });
         const base = "/@@" + community;
+        const standalone = await fetch(converted.url + base + "/Feeds.beetle", {
+          headers: { accept: "text/html", authorization: "Bearer " + token },
+        });
+        expect(await standalone.text()).toContain(">Standalone</");
+        for (const path of ["/Today", base + "/@today", base + "~" + head.root.slice(7) + "/Today"]) {
+          const response = await fetch(converted.url + path, { headers: { accept: "text/html", authorization: "Bearer " + token } });
+          const html = await response.text();
+          expect(html).toContain("Today: 0");
+          expect(html).not.toContain("count(page.children)");
+        }
         expect(await (await get("/games/schema.beetle")).text()).toContain("view Games");
         expect((await get("/games/schema.beetle?view=Games")).status).toBe(404);
         expect(await (await get("/games?view=Games")).json()).toEqual({ games: [{ name: "Go" }] });

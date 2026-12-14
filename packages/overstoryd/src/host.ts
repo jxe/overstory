@@ -8,7 +8,7 @@ import { decodeCanonicalCBOR, decodeNodeUpdateRequest, isCollectionSchemaName, d
 import type { LocatorResolution, MutationCallRuntime, ViewsRuntime, ReadWriteAccess, RemoteTreeDescriptor } from "@ovst/protocol";
 import { treeMutationResponse, treeViewsResponse } from "./view-routes.ts";
 import { BeetleHost, BeetleRefusal, type BeetleHostOptions } from "./beetle-host.ts";
-import { BeetleError } from "@ovst/beetle";
+import { BeetleError, viewBlocks } from "@ovst/beetle";
 import {
   HostDaemon,
   type HostAccount,
@@ -593,7 +593,11 @@ export async function serveHost(options: {
           if (tree.kind !== "ordinary") return notFound();
           const root = treeURL?.[2] ? "sha256:" + treeURL[2] : tree.ref;
           if (!overstoryd.hasRetainedRoot(tree.id, root)) return notFound();
-          if (mutation || (accept !== "text/markdown" && (url.searchParams.has("view") || path.endsWith("/schema.beetle")))) {
+          const nodePrefix = "/@@" + tree.id + (treeURL?.[2] ? "~" + treeURL[2] : "");
+          const draw = (logical: string) => beetle.draw(tree.id, root as ObjectHash, logical, url.searchParams,
+            { caller: { account, ...(link ? { linkDigest: link } : {}), ...(authentication ? { authentication } : {}) }, me: account?.id ?? null });
+          const standalone = accept?.startsWith("text/html") && path.endsWith(".beetle");
+          if (mutation || standalone || (accept !== "text/markdown" && (url.searchParams.has("view") || path.endsWith("/schema.beetle")))) {
             let parts: string[];
             try { parts = path === "/" ? [] : path.slice(1).split("/").map(decodeURIComponent); }
             catch { return notFound(); }
@@ -623,13 +627,12 @@ export async function serveHost(options: {
                 const { affected, mutationID, requestDigest, rows } = receipt;
                 return Response.json({ mutationID, requestDigest, rows, ...(affected ? { affected: { tree: tree.id, commitId: affected.update } } : {}) });
               }
-              const drawn = await beetle.draw(tree.id, root as ObjectHash, logical, url.searchParams,
-                { caller: { account, ...(link ? { linkDigest: link } : {}), ...(authentication ? { authentication } : {}) }, me: account?.id ?? null });
+              const drawn = await draw(logical);
               if (drawn?.kind === "data") return Response.json(drawn.value, { headers: { "cache-control": "no-store" } });
               if (drawn?.kind !== "view") return notFound();
               return html(renderPublicMarkdownPage({
                 source: "```view\n```\n", views: [drawn.tree as ViewTree], fallbackTitle: url.searchParams.get("view") ?? logical,
-                origin: shownOrigin, treeCanonicalPath: treeURL ? "/@@" + treeURL[1] + (treeURL[2] ? "~" + treeURL[2] : "") : shown(tree.canonicalPath!),
+                origin: shownOrigin, treeCanonicalPath: "/", nodePrefix,
                 sourceDirectory: markdownSourceDirectory(logical, "sibling"), publicPath: url.pathname, storyDownloads: options.storyDownloads,
               }));
             } catch (error) {
@@ -642,10 +645,20 @@ export async function serveHost(options: {
             const bytes = await overstoryd.retainedObject(hash);
             if (!bytes) throw new Error("Missing object in retained page");
             return bytes;
-          }, path, childListMarkdown, accept?.startsWith("text/html") ? (source, logical, index, children) => {
-            const nodePrefix = "/@@" + tree.id + (treeURL?.[2] ? "~" + treeURL[2] : "");
+          }, path, childListMarkdown, accept?.startsWith("text/html") ? async (source, logical, index, children) => {
+            let views: Array<ViewTree | undefined> | undefined;
+            if (viewBlocks(source).length) {
+              try {
+                const drawn = await draw(logical);
+                if (drawn?.kind === "blocks") views = drawn.views as Array<ViewTree | undefined>;
+              } catch (error) {
+                if (error instanceof BeetleRefusal) return protocolError(error.code, error.message, error.status);
+                if (error instanceof BeetleError) return protocolError("invalid-request", error.message, 422);
+                throw error;
+              }
+            }
             return html(renderPublicMarkdownPage({
-              source, origin: url.origin, treeCanonicalPath: "/", nodePrefix,
+              source, views, origin: shownOrigin, treeCanonicalPath: "/", nodePrefix,
               fallbackTitle: logical.split("/").at(-1) || tree.id,
               sourceDirectory: markdownSourceDirectory(logical, index ? "index" : "sibling"),
               children: children.map(child => ({ ...child, kind: "document" })),

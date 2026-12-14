@@ -17,8 +17,9 @@ in Joe's Mac and iPhone builds), **deployed** (running on the public host),
 Converted HTML reads use the public Markdown renderer. The migration fixture
 checks a renamed page reached through both Markdown ID spellings after
 restart, a plain heading anchor, and different bodies at live and pinned URLs.
-These are HTTP assertions. Browser interaction and embedded views remain
-outside this check.
+HTML requests also exercise an unnamed standalone Beetle view and a Markdown
+block reading its containing page through mounted, live ID and pinned URLs.
+These are HTTP assertions. Browser interaction remains outside this check.
 
 Converted hosts serve stored file bytes at mounted paths and live or pinned
 TreeID URLs. They use the existing file response policy, including downloads
