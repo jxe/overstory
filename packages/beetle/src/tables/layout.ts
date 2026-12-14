@@ -241,7 +241,7 @@ export function layoutOf(result: CheckResult, options: LayoutOptions = {}): Tabl
       table.columns.splice(table.columns.length - 2, 0, column);
       table.fields.push({ name: holder.field, columns: [name], target: other.model });
     } else if (storage.kind === "array") {
-      tables.set(`${a.model}.${a.field}`, joinTable(a, b));
+      tables.set(`${a.model}.${a.field}`, joinTable(a, b, options.store === "files" ? undefined : connection.join));
     }
   }
 
@@ -285,16 +285,17 @@ export function layoutOf(result: CheckResult, options: LayoutOptions = {}): Tabl
     }
   }
 
-  function joinTable(a: ResolvedEnd, b: ResolvedEnd): Table {
-    const nameA = lowerFirst(a.model);
-    const nameB = a.model === b.model ? a.field : lowerFirst(b.model);
+  function joinTable(a: ResolvedEnd, b: ResolvedEnd, join: CheckResult["connections"][number]["join"]): Table {
+    const position = (end: ResolvedEnd) => (end === a ? join?.position : undefined) ?? `${end.field}_position`;
+    const nameA = join?.first ?? lowerFirst(a.model);
+    const nameB = join?.second ?? (a.model === b.model ? a.field : lowerFirst(b.model));
     const colsA = referenceColumns(a.model, nameA, false);
     const colsB = referenceColumns(b.model, nameB, false);
     const positions: Column[] = [a, b]
       .filter((e) => e.ordered)
-      .map((e) => ({ name: `${e.field}_position`, type: "position", array: false, nullable: false }));
+      .map((e) => ({ name: position(e), type: "position", array: false, nullable: false }));
     return {
-      name: `${tableName(a.model)}_${a.field}`,
+      name: join?.table ?? `${tableName(a.model)}_${a.field}`,
       stores: `${a.model}.${a.field}`,
       columns: [
         ...colsA,
@@ -309,7 +310,7 @@ export function layoutOf(result: CheckResult, options: LayoutOptions = {}): Tabl
       indexes: [],
       fields: [],
       ends: [
-        { model: a.model, field: a.field, columns: colsA.map((c) => c.name), fold: a.fold, ...(a.ordered ? { position: `${a.field}_position` } : {}) },
+        { model: a.model, field: a.field, columns: colsA.map((c) => c.name), fold: a.fold, ...(a.ordered ? { position: position(a) } : {}) },
         { model: b.model, field: b.field, columns: colsB.map((c) => c.name), fold: b.fold, ...(b.ordered ? { position: `${b.field}_position` } : {}) },
       ],
       seed: [],

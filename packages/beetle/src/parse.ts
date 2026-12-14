@@ -1369,6 +1369,19 @@ function tableMembers(src: Source, first: number, last: number, diagnostics: Dia
       c.ws();
       const name = c.peek() === '"' ? plainString(c) : c.ident("a field or value name");
       const storage = storageName(c, "column");
+      const table = storage?.args?.[0];
+      if (table?.kind === "literal" && typeof table.value === "string" && c.accept("(")) {
+        const columns = [];
+        do {
+          c.ws();
+          const field = c.ident("a connection end or position");
+          if (!c.keyword("as")) c.fail("Expected as and a column name");
+          c.ws();
+          columns.push({ field, column: plainString(c) });
+        } while (c.accept(","));
+        c.expect(")");
+        return finishMember({ kind: "mention", name, attrs: [], join: { table: table.value, columns }, span: c.span(start), blankBefore: false, comments: [] });
+      }
       const attrs = schemaAttributes(c);
       if (storage) attrs.unshift(storage);
       return finishMember({ kind: "mention", name, attrs, span: c.span(start), blankBefore: false, comments: [] });

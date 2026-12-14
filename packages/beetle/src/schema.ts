@@ -154,7 +154,7 @@ function members(list: TableMember[], context: "table" | "enum" | "re", owner?: 
         result.push({ kind: "rows", mode: "seed", rows: m.rows.flatMap((r) => (r.kind === "value" ? [row(r)] : [])), at: at(m.span) });
         break;
       case "mention":
-        result.push({ kind: "mention", name: m.name, attrs: attributes(m.attrs), at: at(m.span) });
+        result.push({ kind: "mention", join: m.join, name: m.name, attrs: attributes(m.attrs), at: at(m.span) });
         break;
       case "comment":
         break;

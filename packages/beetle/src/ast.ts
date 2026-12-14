@@ -268,7 +268,7 @@ export type TableMember = MemberBase & (
   | { kind: "value"; name: string; quoted: boolean; values?: Extract<Expr, { kind: "record" }>; attrs: SchemaAttribute[] }
   | { kind: "seed"; rows: TableMember[] }
   /** In a `re` block: a field or value named again, with attributes. */
-  | { kind: "mention"; name: string; attrs: SchemaAttribute[] }
+  | { kind: "mention"; join?: { table: string; columns: { field: string; column: string }[] }; name: string; attrs: SchemaAttribute[] }
   | { kind: "comment"; text: string }
 );
 

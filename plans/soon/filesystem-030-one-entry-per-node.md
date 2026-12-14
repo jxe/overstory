@@ -200,8 +200,8 @@ flag day, so nothing converts old roots.
    storage and page-role spellings. Cover enum storage names and placement overrides.
    Implement [memberships](../../docs/overstory-spec/2.1-beetle.md#connections)
    in the checker, evaluators and editable views: `for (g, m) in l.games`, the
-   `l.games(g, …)` fact, join-table columns, and `re` connection storage
-   (`as "t" (…)`, `as array`). Fingerprints list the declaring end first. Test
+   `l.games(g, …)` fact, membership field columns and their `re` names,
+   and `as array` storage. Fingerprints list the declaring end first. Test
    both ends, ordered and unordered, required membership fields, and a store
    whose names come from a `re` block.
    Exercise required-field validation through the new membership syntax

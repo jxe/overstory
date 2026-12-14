@@ -77,6 +77,7 @@ export interface Row {
 /** In a `re` block: a field or enum value named again, with attributes. */
 export interface Mention {
   kind: "mention";
+  join?: { table: string; columns: { field: string; column: string }[] };
   name: string;
   attrs: Attribute[];
   at: Position;

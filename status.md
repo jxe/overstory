@@ -14,6 +14,11 @@ in Joe's Mac and iPhone builds), **deployed** (running on the public host),
 
 ## Filesystem 030 branch — 2026-12-13
 
+Beetle accepts join table, key column and ordered position names in a
+declaring end’s `re` block. Both relationship directions use the physical
+columns. SQLite tests restore the list in order from reversed rows and check
+that the file layout stays unchanged.
+
 On the isolated schema-35 host, Beetle evaluates converted child logs at
 the requested root. A mixed subscription reads schema, standalone and
 embedded views and follows accepted row edits. Repeated mounts keep separate

@@ -314,6 +314,11 @@ function memberLines(members: TableMember[], indent: string): string[] {
         return;
       }
       case "mention":
+        if (m.join) {
+          const columns = m.join.columns.map(({ field, column }) => `${field} as ${quote(column)}`);
+          lines.push(...withComments([`${indent}${m.name} as ${quote(m.join.table)} (${columns.join(", ")})`], m.comments, indent));
+          return;
+        }
         lines.push(...withComments([`${indent}${/^[A-Za-z_][A-Za-z0-9_]*$/.test(m.name) ? m.name : quote(m.name)}${attrsText(m.attrs)}`], m.comments, indent));
         return;
     }

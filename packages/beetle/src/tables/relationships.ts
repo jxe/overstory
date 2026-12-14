@@ -51,7 +51,7 @@ export interface Relationship {
   };
 }
 
-const lowerFirst = (s: string) => s.charAt(0).toLowerCase() + s.slice(1);
+
 const zip = <A extends string, B extends string>(left: string[], right: string[], a: A, b: B) =>
   left.map((value, i) => ({ [a]: value, [b]: right[i]! }) as Record<A | B, string>);
 
@@ -93,8 +93,8 @@ export function relationshipsOf(result: CheckResult, tables: Table[]): Relations
       });
     } else if (storage.kind === "array") {
       const join = byModel.get(`${a.model}.${a.field}`)!;
-      const colsA = refColumns(a.model, lowerFirst(a.model));
-      const colsB = refColumns(b.model, a.model === b.model ? a.field : lowerFirst(b.model));
+      const colsA = join.ends![0]!.columns;
+      const colsB = join.ends![1]!.columns;
       for (const [end, other, mine, theirs] of [[a, b, colsA, colsB], [b, a, colsB, colsA]] as const) {
         out.push({
           source: tableOf(end.model)!,

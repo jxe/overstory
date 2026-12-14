@@ -141,6 +141,7 @@ export interface ResolvedConnection {
   a: ResolvedEnd;
   b: ResolvedEnd;
   storage: Storage;
+  join?: { table: string; first?: string; second?: string; position?: string };
 }
 
 export interface CheckResult {
@@ -673,6 +674,8 @@ export function checkTables(parsed: SchemaFile): CheckResult {
     connections.push({ ends: label, a: resolvedEnd(a), b: resolvedEnd(b), storage });
   }
 
+  applyJoinNames(file, connections, report);
+
   // 7. Top-level views can only be checked for their options.
   for (const decl of file.declarations) {
     if (decl.kind !== "view") continue;
@@ -988,4 +991,28 @@ function mergeRe(file: SchemaFile, models: Map<string, ModelDecl>, report: Repor
     }
   }
   return person;
+}
+
+function applyJoinNames(file: SchemaFile, connections: ResolvedConnection[], report: Report) {
+  for (const decl of file.declarations) {
+    if (decl.kind !== "re") continue;
+    for (const member of decl.members) {
+      if (member.kind !== "mention" || !member.join) continue;
+      const connection: ResolvedConnection | undefined = connections.find((c): boolean => c.a.model === decl.name && c.a.field === member.name);
+      if (!connection || connection.storage.kind !== "array" || connection.join || !member.join.table) {
+        report("invalid-join", member.at, "Name a join table once on the declaring end of a many-to-many connection");
+        continue;
+      }
+      const join: NonNullable<ResolvedConnection["join"]> = { table: member.join.table };
+      for (const { field, column } of member.join.columns) {
+        // List.games names the Game key, while the inverse names the List key.
+        const key = field === connection.a.field ? "second" : field === connection.b.field ? "first" :
+          field === "position" && connection.a.ordered ? "position" : undefined;
+        if (!key || join[key] !== undefined || !column) {
+          report("invalid-join-column", member.at, `Invalid or repeated join mapping for ${field}`);
+        } else join[key] = column;
+      }
+      connection.join = join;
+    }
+  }
 }

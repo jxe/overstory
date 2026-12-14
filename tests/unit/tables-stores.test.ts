@@ -3,8 +3,8 @@ import { Database } from "bun:sqlite";
 import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { SQL } from "bun";
-import { compileSchema } from "@ovst/beetle";
-import { columnType, layoutOf, recordsFromRows, rowsFromRecords, setupSql, typeDeclarations, validateRow, type Table } from "@ovst/beetle/tables";
+import { compileSchema, formatView } from "@ovst/beetle";
+import { columnType, layoutOf, modelLayer, relationshipsOf, recordsFromRows, rowsFromRecords, setupSql, typeDeclarations, validateRow, type Table } from "@ovst/beetle/tables";
 import { compareShapes, inspectSqlite, sqliteAffinity, verifyFiles, verifyStore } from "@ovst/beetle/tables/verify";
 
 const fixtures = join(import.meta.dir, "../fixtures/tables");
@@ -227,7 +227,28 @@ enum Status:
     expect(qualified).not.toMatch(/(?<!"remake"\.)"Game" \(/);
   });
 
-  test("records round-trip through SQLite tables", () => {
+  const mapping = 're List:\n  games as "list_games" (games as "game_id", lists as "list_id", position as "pos")\n';
+  test("join names are storage only and belong to the declaring end", () => {
+    const mapped = compileSchema(formatView(source + mapping));
+    expect(mapped.diagnostics).toEqual([]);
+    expect(modelLayer(mapped)).toEqual(modelLayer(result));
+    const relationships = relationshipsOf(mapped, layoutOf(mapped));
+    for (const [model, field, mine, theirs] of [["Game", "lists", "game_id", "list_id"], ["List", "games", "list_id", "game_id"]] as const) {
+      expect(relationships.find(r => r.source === model && r.name === field)?.through).toEqual({
+        relation: "list_games", source: [{ source: "id", through: mine }], target: [{ through: theirs, target: "id" }],
+      });
+    }
+    expect(layoutOf(mapped, { store: "files" })).toEqual(layoutOf(result, { store: "files" }));
+    for (const bad of [mapping + mapping, mapping.replace("games as", "owner as"),
+      mapping.replace("position as", "games as"), mapping.replace("position as", "missing as"),
+      mapping.replace("game_id", "list_id")]) {
+      expect(compileSchema(source + bad).diagnostics.length).toBeGreaterThan(0);
+    }
+    expect(compileSchema(source.replace("ordered Game", "unordered Game") + mapping).diagnostics.length).toBeGreaterThan(0);
+  });
+
+  test.each(["", mapping])("records round-trip through SQLite tables %s", (storage) => {
+    const tables = layoutOf(compileSchema(source + storage));
     const records = {
       Game: [
         { id: "g1", name: "Chess", status: "Done", tags: ["old"], done: true, due: "2026-10-14", authors: ["tr_pa", "tr_pb"] },
@@ -237,7 +258,11 @@ enum Status:
       Note: [{ game: "g1", id: "n1", body: "Opening" }],
     };
     const rows = rowsFromRecords(tables, records);
-    expect(rows.List_games).toEqual([
+    if (storage) expect(rows.list_games).toEqual([
+      { list_id: "l1", game_id: "g2", pos: 0 },
+      { list_id: "l1", game_id: "g1", pos: 1 },
+    ]);
+    else expect(rows.List_games).toEqual([
       { list: "l1", game: "g2", games_position: 0 },
       { list: "l1", game: "g1", games_position: 1 },
     ]);
