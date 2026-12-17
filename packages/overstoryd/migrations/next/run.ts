@@ -13,9 +13,11 @@ import { verifyRoot } from "./verify-root.ts";
 import { convertRoot } from "./convert-root.ts";
 import { heads, nodeRoots, type Plan } from "./steps/035-node-roots.ts";
 
+type ResetHead = { previousRoot: string; previousCommit: string; root: string; commitId: string };
+
 /** Input is a stopped schema-34 fixture. Only the temporary copy is migrated.
  * The current host cannot open schema 35. Do not expose a cutover mode here. */
-export async function rehearseHost(fixture: string, exercise?: (root: string, plans: readonly Plan[]) => Promise<void>) {
+export async function rehearseHost(fixture: string, exercise?: (root: string, plans: readonly Plan[], resets: ReadonlyMap<string, ResetHead>) => Promise<void>) {
   const scratch = await mkdtemp(join(tmpdir(), "arbor-schema35-"));
   const database = join(scratch, "overstoryd.sqlite3");
   try {
@@ -65,9 +67,17 @@ export async function rehearseHost(fixture: string, exercise?: (root: string, pl
     const batch = runBatch(scratch, steps);
     if (runBatch(scratch, steps).migrated) throw new Error("Repeated migration rewrote history");
     const reopened = new ObjectStore(join(scratch, "objects"));
+    const resets = new Map<string, ResetHead>();
     const converted = new Database(database, { readonly: true });
     try {
       reopened.recover();
+      const first = new Map(heads(converted).map(row => [row.id, row]));
+      for (const plan of plans) {
+        const current = first.get(plan.id);
+        if (!current || current.ref !== plan.root) throw new Error("Converted commit does not match planned root");
+        resets.set(plan.id, { previousRoot: plan.ref, previousCommit: String(plan.ordinal),
+          root: plan.root, commitId: String(current.ordinal) });
+      }
       for (const plan of plans) {
         const entry = await readNodeEntry(reopened, plan.entry, plan.id);
         if (entry.tree !== plan.id || entry.root !== plan.root || entry.previous !== null ||
@@ -80,7 +90,7 @@ export async function rehearseHost(fixture: string, exercise?: (root: string, pl
       }
       if (expected.size) throw new Error("Unreachable converted objects");
     } finally { converted.close(); reopened.packs.close(); }
-    await exercise?.(scratch, plans);
+    await exercise?.(scratch, plans, resets);
     return { batch, previousCommits, trees: plans.map(({ id, root }) => ({ id, root })) };
   } finally {
     await rm(scratch, { recursive: true, force: true });

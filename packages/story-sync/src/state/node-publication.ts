@@ -8,6 +8,7 @@ import { decodeCanonicalCBOR, decodeNodeResponse, decodeNodeUpdateRequest, encod
 import type { SharedTreePlacement, RemoteTreeDescriptor, Hash } from "@ovst/protocol";
 import type { CollectionProjections } from "./providers/collection-projection.ts";
 
+export type PlacementReset = { previousRoot: string; previousCommit: string; root: string; commitId: string };
 type Base = Pick<NodeCommit, "commitId" | "tree" | "root"> & { objects: TreeSnapshot["objects"] };
 type Initial = { tree: string; commitId: null; root: ""; objects: TreeSnapshot["objects"] };
 type Transport = Pick<ProtocolClient, "origin" | "submitNodeUpdates">;
@@ -75,7 +76,7 @@ export class NodePublication {
    * an interrupted install before treating any bytes on disk as new work. */
   async synchronize(client: ProtocolClient, placement: SharedTreePlacement, remote: RemoteTreeDescriptor | undefined,
     directory: string, projections: CollectionProjections, save: (next: SharedTreePlacement) => Promise<void>,
-    nested: ReadonlyMap<string, string> = new Map()) {
+    nested: ReadonlyMap<string, string> = new Map(), reset?: PlacementReset) {
     const { tree, ref, update } = placement;
     if ((remote && tree !== remote.id) || Boolean(ref) !== Boolean(update)) throw new Error("Invalid placement identity");
     if (!remote && (ref || placement.readOnly || placement.kind === "tree-configuration")) throw new Error("Tree is unavailable");
@@ -85,6 +86,23 @@ export class NodePublication {
     const installing = this.db.query("SELECT * FROM pending_install").get() as {
       tree: string; origin: string; directory: string; old_commit: string; next_commit: string; next_root: string; conflicted: number;
     } | null;
+    // A reset changes the identity of the basis. Only adopt it after a
+    // complete scan reproduces the converted snapshot without publishing.
+    if (reset && update && (update === reset.previousCommit || ref === reset.previousRoot)) {
+      if (installing || this.pending() || placement.conflicted || !remote ||
+          update !== reset.previousCommit || ref !== reset.previousRoot ||
+          remote.root !== reset.root || remote.update !== reset.commitId || remote.conflicted) {
+        throw new Error("Placement does not match the history reset");
+      }
+      const basis = await client.snapshot(tree, reset.root);
+      checkNested(basis, nested);
+      const scan = await scanNodePlacement(directory, Date.now(), projections.readNode.bind(projections), basis);
+      if (scan.issues.length || scan.root !== reset.root) throw new Error("Local changes require recovery before history reset");
+      await save({ ...placement, ref: reset.root, update: reset.commitId, cursor: reset.commitId,
+        access: placement.readOnly ? "read" : remote.access, canonicalPath: remote.canonical?.path,
+        canonicalURL: remote.canonical?.url, conflicted: false });
+      return;
+    }
     const finish = () => this.db.transaction(() => {
       this.db.run("DELETE FROM pending_install");
       this.db.run("DELETE FROM pending_node");

@@ -724,6 +724,12 @@ export class TreeManager implements AsyncDisposable {
     const canonicalPath = placement.canonicalPath;
     // A read-only placement reads, whatever the host would allow.
     if (root.placement.readOnly) placement = { ...placement, access: "read" };
+    await savePlacementSyncMetadata(
+      placement.tree,
+      { ref: placement.ref, update: placement.update, cursor: placement.cursor, conflicted: placement.conflicted, access: placement.access, ...(canonicalPath ? { canonicalPath } : {}),
+        ...(canonicalPath && placement.canonicalURL ? { canonicalURL: placement.canonicalURL } : {}) },
+      placement.configurationTree,
+    );
     root.placement = {
       ...root.placement, ref: placement.ref, update: placement.update, cursor: placement.cursor, conflicted: placement.conflicted, access: placement.access,
       canonicalPath, canonical: canonicalPath ? `overstory://${new URL(root.placement.endpoint).host}${canonicalPath}` : undefined,
@@ -733,12 +739,6 @@ export class TreeManager implements AsyncDisposable {
       access: placement.access,
       ...acceptedBase(placement),
     });
-    await savePlacementSyncMetadata(
-      placement.tree,
-      { ref: placement.ref, update: placement.update, cursor: placement.cursor, conflicted: placement.conflicted, access: placement.access, ...(canonicalPath ? { canonicalPath } : {}),
-        ...(canonicalPath && placement.canonicalURL ? { canonicalURL: placement.canonicalURL } : {}) },
-      placement.configurationTree,
-    );
     this.invalidateDescriptors();
     return (await this.descriptorFor(placement.tree))!;
   }

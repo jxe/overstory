@@ -174,7 +174,7 @@ flag day, so nothing converts old roots.
    the parent, then the node's properties, children and schema), the merge tool (a node's properties,
    children, schema and each `meta` member merge independently; rename and move carry them all), and the provenance index, which
    is keyed by path.
-3. **Story Sync:** extend the opt-in daemon to per-account recovery,
+3. **Story Sync:** recover stale accounts and hosts advanced since reset,
    mount relocation recovery, sparse reads and SQLite schema changes, creation and removal. Exercise process interruption during materialization and a
    concurrent edit to the same file. Switch the production daemon after
    settling pending legacy journals.

@@ -14,6 +14,13 @@ in Joe's Mac and iPhone builds), **deployed** (running on the public host),
 
 ## Filesystem 030 branch — 2026-12-17
 
+The migration runner pairs each old head with the first converted commit.
+The converted daemon can adopt this mapping for an existing account checkout
+after checking both heads and reproducing the new root from disk. The test
+leaves an offline edit untouched, recovers it, adopts the clean configuration
+and restarts. Placement metadata reaches disk before the in-memory cursor
+advances. Hosts that have advanced past the reset still require recovery.
+
 The converted daemon starts nested placements when local paths and child
 TreeIDs agree with the parent snapshot. It checks both the publication
 basis and the incoming root. A renamed mount or different TreeID stops

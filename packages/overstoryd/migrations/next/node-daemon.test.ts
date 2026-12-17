@@ -3,7 +3,7 @@ import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { serveHost } from "@ovst/overstoryd";
-import { prepareNodeUpdates } from "@ovst/protocol";
+import { prepareNodeUpdates, treeConfigurationID } from "@ovst/protocol";
 import { StorySyncDaemon } from "@ovst/story-sync";
 import { deviceClient, testAccount, testDevice } from "../../../../tests/helpers/devices.ts";
 import { installAccountHome } from "../../../../tests/helpers/account-home.ts";
@@ -19,6 +19,7 @@ test("converted daemon publishes a staged folder and installs peer edits across 
     await mkdir(home);
     const owner = testAccount("owner", label, { communityWriter: true });
     const tree = owner.profileTree!;
+    const configuration = treeConfigurationID(tree);
     let community: string;
     const parent = join(sandbox, "community");
     const initial = await serveHost({ ...local, dataRoot: source, accounts: [owner] });
@@ -31,11 +32,13 @@ test("converted daemon publishes a staged folder and installs peer edits across 
       initial.server.stop(true);
       await initial.overstoryd[Symbol.asyncDispose]();
     }
-    await rehearseHost(source, async dataRoot => {
+    await rehearseHost(source, async (dataRoot, _, resets) => {
       const host = await serveHost({ ...local, dataRoot, nodeRoots: true });
       const client = await deviceClient(host.url, label);
       const open = (autoSync = false) => StorySyncDaemon.openControl({
-        convertedTrees: new Set([tree, community]), autoSync, syncIntervalMs: 60_000,
+        convertedTrees: new Set([tree, community, configuration]),
+        resetFor: placement => placement.configurationTree === configuration && placement.endpoint === initial.url
+          ? resets.get(placement.tree) : undefined, autoSync, syncIntervalMs: 60_000,
         connections: {
           accountClientFor: async () => ({ client, origin: host.url, authenticated: true }),
           tokenFor: async () => undefined, forgetSession: async () => false,
@@ -46,8 +49,17 @@ test("converted daemon publishes a staged folder and installs peer edits across 
         const head = (await client.descriptor(tree)).tree;
         const parentHead = (await client.descriptor(community)).tree;
         await mkdir(folder, { recursive: true });
+        const configHead = resets.get(configuration)!;
+        const localEdit = join(home, "configurations", configuration, "offline.md");
+        await writeFile(localEdit, "recover this");
         daemon = await open();
+        await expect(daemon.synchronizeNow()).rejects.toThrow("Local changes require recovery");
+        expect(daemon.trees.placementFor(configuration)?.update).toBe(configHead.previousCommit);
+        expect(await readFile(localEdit, "utf8")).toBe("recover this");
+        expect((await client.descriptor(configuration)).tree.update).toBe(configHead.commitId);
+        await rm(localEdit);
         await daemon.synchronizeNow();
+        expect(daemon.trees.placementFor(configuration)?.update).toBe(resets.get(configuration)!.commitId);
         expect((await readFile(join(folder, "_index.md"), "utf8")).length).toBeGreaterThan(0);
         expect(daemon.trees.placementFor(tree)?.ref).toBe(head.root);
         await writeFile(join(folder, "local.md"), "First");
@@ -57,6 +69,7 @@ test("converted daemon publishes a staged folder and installs peer edits across 
         expect(daemon.trees.placementFor(tree)?.update).toBe(published.update);
         await daemon[Symbol.asyncDispose]();
         daemon = await open(true);
+        expect(daemon.trees.placementFor(configuration)?.update).toBe(configHead.commitId);
         await daemon.synchronizeNow();
         const peer = await client.submitNodeUpdates(tree, prepareNodeUpdates(tree, published.update, [{
           authoredAt: new Date().toISOString(), operations: [

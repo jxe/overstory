@@ -15,7 +15,7 @@ import type {
 import { canonicalHTTPURL, canonicalNodePath, canonicalOverstoryLocator, canonicalURL, storyDataRoot, resolveLogicalURL, treeConfigurationID, ProtocolClient, ProtocolHTTPError, ProtocolTransportError, protocolObjectReferences, verifyTreeSnapshotGraph, type CurrentTree, type ObjectHash, type TreeSnapshot, type ProtocolObjectKind, type RemoteTreeDescriptor } from "@ovst/protocol";
 import { basisDirectories, loadIgnorePolicy, membershipSkip, resolveSnapshot, snapshotDirectory, trackedEntries, type SkipPath } from "@ovst/fs";
 import { loadLocalPlacements, replaceLocalPlacement, type LocalPlacement } from "@ovst/client";
-import { NodePublication, CollectionProjections, type SharedTreePlacement } from "./state/index.ts";
+import { NodePublication, CollectionProjections, type PlacementReset, type SharedTreePlacement } from "./state/index.ts";
 import { resolveUserPath } from "@ovst/client";
 import { EventBus } from "./events.ts";
 import { decodeRequestPath } from "./http.ts";
@@ -42,6 +42,8 @@ export interface StorySyncDaemonOptions {
   connections?: SyncConnections;
   /** Only these local trees participate in a converted-host rehearsal. */
   convertedTrees?: ReadonlySet<string>;
+  /** Private conversion inventory selected for this account and endpoint. */
+  resetFor?: (placement: SharedTreePlacement) => PlacementReset | undefined;
   autoSync?: boolean;
   /**
    * The update machine's poll interval: a freshness check for a clean tree
@@ -76,6 +78,7 @@ class UnsynchronizedTreeError extends ProtocolError {
 export class StorySyncDaemon implements AsyncDisposable {
   readonly events: EventBus;
   readonly trees: TreeManager;
+  private readonly resetFor?: StorySyncDaemonOptions["resetFor"];
   private readonly convertedTrees?: ReadonlySet<string>;
   private readonly nodeWatches = new Map<string, AbortController>();
   private nodePoll?: ReturnType<typeof setInterval>;
@@ -107,6 +110,7 @@ export class StorySyncDaemon implements AsyncDisposable {
 
   private constructor(events: EventBus, trees: TreeManager, options: StorySyncDaemonOptions = {}) {
     this.convertedTrees = options.convertedTrees;
+    this.resetFor = options.resetFor;
     this.connections = options.connections ?? localSyncConnections();
     this.files = new LocalFileService(trees);
     this.events = events;
@@ -684,7 +688,7 @@ export class StorySyncDaemon implements AsyncDisposable {
         new CollectionProjections(), async next => {
           await this.trees.updateSyncMetadata(next);
           this.events.emit({ tree, kind: "updated", ref: { tree, path: "/", stableKey: null }, origin: "sync" });
-        }, this.trees.nestedPlacements(tree)));
+        }, this.trees.nestedPlacements(tree), this.resetFor?.(placement)));
     } finally { journal.close(); }
     this.trees.setSyncState(tree, "idle");
     if (!this.autoSync || this.nodeWatches.has(tree)) return;
