@@ -89,8 +89,11 @@ reply, edits the page again and advances the host from another client.
 It replays the original change ID, publishes the successor and installs
 the merged graph from the response and retained basis. The TypeScript
 client checks both edits and the neighboring typed view. Story’s production
-coordinator still needs to select this path. A merged result with an
-additional local edit already pending stops for reconciliation.
+coordinator still needs to select this path. When the peer wins before acceptance, the working tree retains the first
+authored graph and replays that prefix with the already pending successor.
+The host interprets it against its original basis. Each submission omits
+objects already reachable from its basis. The test verifies both local
+edits and the peer property survive.
 
 Story Sync can run selected placements against the loopback rehearsal
 host. It can populate an empty directory, resume from a staged commit,

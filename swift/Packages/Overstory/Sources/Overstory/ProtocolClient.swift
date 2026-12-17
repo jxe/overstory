@@ -320,15 +320,28 @@ public actor ProtocolClient {
     }
 
     public func submitNodeSnapshot(tree: String, snapshot: ProtocolSnapshot, base: String?, authoredAt: String) async throws -> NodeUpdateAnswer {
-        let verified = try NodeObjectCodec.verifyBundle(snapshot, path: nil)
-        let supplied = verified.objects.sorted { $0.hash < $1.hash }.map { ProtocolReadValue.object(["bytes": .string($0.bytes.base64EncodedString())]) }
-        return try await submitNodeUpdates(tree: tree, base: base, updates: [[
-            "authoredAt": .string(authoredAt),
-            "operations": .array([.object([
-                "kind": .string(base == nil ? "create" : "replace"), "at": .object([:]),
-                "value": .object(["node": .string(verified.root), "supply": .array(supplied)])
-            ])])
-        ]])
+        try await submitNodeSnapshots(tree: tree, base: base, snapshots: [(snapshot, authoredAt)])
+    }
+
+    public func submitNodeSnapshots(tree: String, base: String?, snapshots: [(ProtocolSnapshot, String)],
+                                    basis: ProtocolSnapshot? = nil) async throws -> NodeUpdateAnswer {
+        let initial = try basis.map { try NodeObjectCodec.verifyBundle($0, path: nil) }
+        var held = Set(initial?.objects.map(\.hash) ?? [])
+        let updates: [[String: ProtocolReadValue]] = try snapshots.enumerated().map { index, item in
+            let (snapshot, authoredAt) = item
+            let verified = try NodeObjectCodec.verifyBundle(snapshot, path: nil)
+            let supplied = verified.objects.filter { !held.contains($0.hash) }.sorted { $0.hash < $1.hash }
+                .map { ProtocolReadValue.object(["bytes": .string($0.bytes.base64EncodedString())]) }
+            held = Set(verified.objects.map(\.hash))
+            return [
+                "authoredAt": .string(authoredAt),
+                "operations": .array([.object([
+                    "kind": .string(index == 0 && base == nil ? "create" : "replace"), "at": .object([:]),
+                    "value": .object(["node": .string(verified.root), "supply": .array(supplied)])
+                ])])
+            ]
+        }
+        return try await submitNodeUpdates(tree: tree, base: base, updates: updates)
     }
 
     public func submitNodeUpdates(tree: String, base: String?, updates: [[String: ProtocolReadValue]]) async throws -> NodeUpdateAnswer {

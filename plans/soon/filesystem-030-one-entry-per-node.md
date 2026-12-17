@@ -212,7 +212,6 @@ flag day, so nothing converts old roots.
    no object carries a `type` tag.
 4. **Story and StoryKit:** connect the complete snapshot bridge to sparse
    loading, the production publication coordinator, typed editing, the sidebar and `presentPage`.
-   Rebase a pending successor when its predecessor merges with a remote change.
    Remove legacy pairing after migration. Folders show their own times. Links to a `.beetle` file keep its extension.
 5. **Rehearsal:** check for additional schema dialects and resolve any mixed typed
    and ordinary children reported by preflight. Exercise remote membership enrollment, profile pin changes and cache

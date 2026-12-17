@@ -295,7 +295,10 @@ public actor WorkingTree {
     private func retainOverlay(_ control: WorkingTreeControl, state: WorkingTreeState) {
         var roots: Set<String> = [control.materializedRoot]
         if let accepted = control.acceptedRoot { roots.insert(accepted) }
-        if let attempt = control.nodeAttempt { roots.insert(attempt.root) }
+        if let attempt = control.nodeAttempt {
+            roots.insert(attempt.root)
+            for previous in attempt.prefix ?? [] { roots.insert(previous.root) }
+        }
         var files = Set<String>()
         for node in state.nodes where node.kind == .file {
             if case let .hash(hash, _, _)? = node.ref { files.insert(hash) }
@@ -332,26 +335,56 @@ public actor WorkingTree {
         return frozen
     }
 
-    /// One publication per call. A retry can return a newer host head,
+    /// A retry can return a newer host head,
     /// but only this element's commit acknowledges these particular edits.
     public func publishNodeSnapshot(using client: ProtocolClient) async throws -> NodeUpdateAnswer.Element? {
         guard !sendingNode else { throw WorkingTreeError.pendingLocalChanges }
         guard let frozen = try prepareNodePublication(origin: client.origin) else { return nil }
         sendingNode = true
         defer { sendingNode = false }
-        let graph = try await acceptedGraph(root: frozen.root)
-        try requireOpen()
-        let answer = try await client.submitNodeSnapshot(tree: state.tree, snapshot: graph,
-            base: frozen.base, authoredAt: frozen.authoredAt)
-        guard let result = answer.results.first else { throw WorkingTreeError.corruptState("Missing publication result") }
-        let commit = result.commit
+        var attempt = frozen
+        while true {
+            if let result = try await sendNodeAttempt(attempt, client: client) { return result }
+            guard let next = control.nodeAttempt else { throw WorkingTreeError.pendingLocalChanges }
+            attempt = next
+            try Task.checkCancellation()
+        }
+    }
+
+    private func sendNodeAttempt(_ frozen: NodePublicationAttempt, client: ProtocolClient) async throws -> NodeUpdateAnswer.Element? {
         guard let basisRoot = control.acceptedRoot else { throw WorkingTreeError.corruptState("Missing publication basis") }
-        let basis = try await acceptedGraph(root: basisRoot)
-        let accepted = try result.snapshot(from: basis)
+        var accepted = try await acceptedGraph(root: basisRoot)
+        var snapshots: [(ProtocolSnapshot, String)] = []
+        for previous in frozen.prefix ?? [] {
+            snapshots.append((try await acceptedGraph(root: previous.root), previous.authoredAt))
+        }
+        let graph = try await acceptedGraph(root: frozen.root)
+        snapshots.append((graph, frozen.authoredAt))
+        try requireOpen()
+        let answer = try await client.submitNodeSnapshots(tree: state.tree, base: frozen.base, snapshots: snapshots, basis: accepted)
+        guard let result = answer.results.last else {
+            throw WorkingTreeError.corruptState("Missing publication result or basis")
+        }
+        let commit = result.commit
+        for element in answer.results { accepted = try element.snapshot(from: accepted) }
         try requireOpen()
         guard control.nodeAttempt == frozen else { throw WorkingTreeError.pendingLocalChanges }
         if commit.root != graph.root {
-            guard control.materializedRoot == frozen.root else { throw WorkingTreeError.pendingLocalChanges }
+            if control.materializedRoot != frozen.root {
+                // The successor was authored against the submitted tree. Replaying
+                // the accepted prefix preserves that basis across a merge.
+                let local = try NodeObjectCodec.verifyBundle(localSnapshot(), path: nil)
+                try overlay.store(Dictionary(uniqueKeysWithValues: local.objects.map { ($0.hash, $0.bytes) }))
+                var prefix = frozen.prefix ?? []
+                prefix.append(.init(root: frozen.root, authoredAt: frozen.authoredAt))
+                let successor = NodePublicationAttempt(prefix: prefix, origin: frozen.origin, base: frozen.base,
+                    root: local.root, authoredAt: clock().ISO8601Format(.init(includingFractionalSeconds: true)))
+                var next = control
+                next.nodeAttempt = successor
+                try store.writeControl(try Self.encode(next))
+                control = next
+                return nil
+            }
             let replacement = try SnapshotBridge.replacement(snapshot: accepted, tree: treeID(), update: commit.commitId,
                 cursor: commit.commitId, acceptedAt: Date(timeIntervalSince1970: Double(commit.acceptedAt) / 1000))
             try replaceWithAccepted(replacement, mutation: "accepted-node-publication")

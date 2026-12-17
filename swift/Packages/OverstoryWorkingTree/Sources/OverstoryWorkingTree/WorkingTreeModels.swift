@@ -448,6 +448,11 @@ struct WorkingTreeState: Codable, Equatable, Sendable {
 }
 
 struct NodePublicationAttempt: Codable, Equatable, Sendable {
+    struct Predecessor: Codable, Equatable, Sendable {
+        let root: String
+        let authoredAt: String
+    }
+    var prefix: [Predecessor]?
     let origin: URL
     let base: String
     let root: String

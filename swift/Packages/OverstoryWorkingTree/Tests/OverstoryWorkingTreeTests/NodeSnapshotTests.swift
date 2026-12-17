@@ -127,5 +127,28 @@ func convertedReplicaEdit() async throws {
     #expect(try await recovered.currentSnapshot().root == result.commit.root)
     #expect(try await recovered.heads().acceptedUpdate == result.commit.commitId)
     #expect(try await recovered.publishNodeSnapshot(using: client) == nil)
+    // This time the peer wins the race before the first operation reaches
+    // the host. The next local edit still sees the first authored graph.
+    let providerAgain = WorkingTreeProvider(workingTree: recovered)
+    let third = try await providerAgain.openDocument(.init(tree: tree, path: "/Today"))
+    let old = try await third.snapshot()
+    _ = try await third.admit(source: old.source + "Earlier\n", baseContentRevision: old.contentRevision)
+    let attempt = try #require(try await recovered.prepareNodePublication(origin: client.origin))
+    let later = try await third.snapshot()
+    _ = try await third.admit(source: later.source + "Later\n", baseContentRevision: later.contentRevision)
+    await third.close()
     await recovered.close()
+    let other = try await client.submitNodeUpdates(tree: id, base: attempt.base, updates: [[
+        "authoredAt": .string(Date().ISO8601Format(.init(includingFractionalSeconds: true))),
+        "operations": .array([.object([
+            "kind": .string("create"), "at": .object(["field": .string("peerAgain")]), "value": .string("still here")
+        ])])
+    ]])
+    let final = try await WorkingTree.open(at: home, tree: tree)
+    let last = try #require(try await final.publishNodeSnapshot(using: client))
+    #expect(last.commit.previous?.commitId != other.head.commitId)
+    #expect(!last.commit.conflicted)
+    #expect(try await final.heads().pendingRoot == nil)
+    #expect(try await final.currentSnapshot().root == last.commit.root)
+    await final.close()
 }
