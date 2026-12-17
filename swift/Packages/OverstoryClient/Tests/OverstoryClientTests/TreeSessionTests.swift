@@ -189,3 +189,39 @@ struct TreeSessionTests {
         guard case .memory = settings.index else { Issue.record("Alongside Story Sync keeps its index in memory"); return }
     }
 }
+
+@Test("Browse a converted tree and follow a peer edit through the session")
+func convertedBrowseSession() async throws {
+    let env = ProcessInfo.processInfo.environment
+    guard let address = env["STORY_REPLICA_URL"] else { return }
+    let id = try #require(env["STORY_REPLICA_TREE"])
+    let client = ProtocolClient(origin: try #require(URL(string: address)), credential: try #require(env["STORY_REPLICA_TOKEN"]))
+    let tree = try await client.descriptor(tree: id).tree
+    #expect(tree.usesNodeRoots)
+    let saved = try JSONEncoder().encode(tree)
+    #expect(try JSONDecoder().decode(ProtocolTreeDescriptor.self, from: saved) == tree)
+    let session = try await TreeSession.open(tree, client: client, settings: .browse())
+    let reference = WorkspaceReference(tree: TreeID(rawValue: id), path: "/Today")
+    let document = try await session.provider.openDocument(reference)
+    #expect(try await document.snapshot().source.contains("Native successor"))
+    let follow = session.follow(after: nil)
+    defer { follow.cancel() }
+    let response = try await client.submitNodeUpdates(tree: id, base: tree.update, updates: [[
+        "authoredAt": .string(Date().ISO8601Format(.init(includingFractionalSeconds: true))),
+        "operations": .array([.object([
+            "kind": .string("replace"),
+            "at": .object(["path": .array([.string("Today")]), "range": .array([.number(0), .number(0)])]),
+            "value": .string("Followed in Browse\n")
+        ])])
+    ]])
+    for _ in 0..<100 {
+        if try await session.workingTree.heads().acceptedUpdate == response.head.commitId { break }
+        try await Task.sleep(for: .milliseconds(50))
+    }
+    #expect(try await session.workingTree.heads().acceptedUpdate == response.head.commitId)
+    #expect(try await document.snapshot().source.contains("Followed in Browse"))
+    await document.close()
+    follow.cancel()
+    await follow.value
+    await session.workingTree.close()
+}

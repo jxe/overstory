@@ -178,7 +178,9 @@ test("converted schema subscriptions follow accepted child changes", async () =>
         expect(await (await get("/games?view=Games")).json()).toEqual({ games: [{ name: "Shogi" }] });
         if (process.env.STORY_REHEARSE_SWIFT === "1") {
           await runSwiftClient("convertedReplicaEdit", { STORY_REPLICA_URL: converted.url,
-            STORY_REPLICA_TREE: community, STORY_REPLICA_TOKEN: token }, true);
+            STORY_REPLICA_TREE: community, STORY_REPLICA_TOKEN: token }, "OverstoryWorkingTree");
+          await runSwiftClient("convertedBrowseSession", { STORY_REPLICA_URL: converted.url,
+            STORY_REPLICA_TREE: community, STORY_REPLICA_TOKEN: token }, "OverstoryClient");
           const page = await fetch(converted.url + base + "/Today", { headers: { authorization: "Bearer " + token, accept: "text/markdown" } });
           expect(await page.text()).toContain("Native edit\nNative successor\nEarlier\nLater");
           const rootPage = await fetch(converted.url + base, { headers: { authorization: "Bearer " + token, accept: "text/markdown" } });

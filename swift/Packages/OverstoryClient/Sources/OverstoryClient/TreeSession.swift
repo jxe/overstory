@@ -165,13 +165,15 @@ public struct TreeSession: Sendable {
         let transport = ProtocolReplicaTransport(client: client)
         let workingTree: WorkingTree
         var observedThrough = opening?.current.tree.update
+        var descriptor = tree
         switch settings.index {
         case .memory:
             let current: ProtocolCurrentTree
             if let given = opening?.current { current = given } else { current = try await client.descriptor(tree: tree.id) }
             observedThrough = current.tree.update
+            descriptor = current.tree
             workingTree = try await WorkingTree.inMemory(tree: treeID, platform: objects)
-            if settings.prefetch == .openedPages { await workingTree.loadDirectoriesLazily() }
+            if settings.prefetch == .openedPages && !descriptor.usesNodeRoots { await workingTree.loadDirectoriesLazily() }
             await workingTree.readPages(from: settings.folder)
             let hostIsSource = settings.sources.contains { if case .host = $0 { true } else { false } }
             if let reads = settings.pathReads ?? (hostIsSource ? client : nil) {
@@ -180,7 +182,13 @@ public struct TreeSession: Sendable {
             }
             // Lazily, the root directory and its bodies; otherwise every directory.
             let graph: ProtocolSnapshot
-            if let given = opening?.spine { graph = given } else { graph = try await workingTree.acceptedGraph(root: current.tree.root) }
+            if descriptor.usesNodeRoots && hostIsSource {
+                graph = try await client.snapshot(tree: tree.id, root: descriptor.root)
+            } else if let given = opening?.spine {
+                graph = given
+            } else {
+                graph = try await workingTree.acceptedGraph(root: current.tree.root)
+            }
             try await workingTree.initializeFromSystem(SnapshotBridge.replacement(
                 snapshot: graph,
                 tree: treeID,
@@ -212,7 +220,7 @@ public struct TreeSession: Sendable {
             coordinator: coordinator
         )
         return TreeSession(
-            tree: tree,
+            tree: descriptor,
             client: client,
             settings: settings,
             workingTree: workingTree,
@@ -282,6 +290,27 @@ public struct TreeSession: Sendable {
         var after = cursor
         await runObservationLoop(maximumDelay: maximumReconnectDelay) { connected in
             do {
+                if tree.usesNodeRoots {
+                    let events = try await client.watchNodes(tree: tree.id, after: after)
+                    for try await event in events {
+                        connected()
+                        try Task.checkCancellation()
+                        let heads = try await workingTree.heads()
+                        let commit = event.commit
+                        if heads.acceptedUpdate != (event.from ?? commit.previous)?.commitId {
+                            after = try await pullCurrent()
+                            await onChange()
+                            return .reconnect
+                        }
+                        let prior = try await workingTree.acceptedGraph(root: heads.materializedRoot)
+                        let next = try event.snapshot(from: prior)
+                        try await workingTree.replaceFromSystem(SnapshotBridge.replacement(snapshot: next,
+                            tree: TreeID(rawValue: tree.id), update: commit.commitId, cursor: commit.commitId))
+                        after = commit.commitId
+                        await onChange()
+                    }
+                    return .reconnect
+                }
                 // A lazy session asks for frames without objects and reads
                 // again only the directories it holds (§1.1.3).
                 let lazy = settings.prefetch == .openedPages
@@ -318,7 +347,11 @@ public struct TreeSession: Sendable {
     public func pullCurrent() async throws -> String {
         let current = try await client.descriptor(tree: tree.id)
         let heads = try await workingTree.heads()
-        if current.tree.root != heads.materializedRoot {
+        if tree.usesNodeRoots && current.tree.update != heads.acceptedUpdate {
+            let snapshot = try await client.snapshot(tree: tree.id, root: current.tree.root)
+            try await workingTree.replaceFromSystem(SnapshotBridge.replacement(snapshot: snapshot,
+                tree: TreeID(rawValue: tree.id), update: current.tree.update, cursor: current.tree.update))
+        } else if current.tree.root != heads.materializedRoot {
             try await pull(root: current.tree.root, update: current.tree.update, cursor: current.tree.update)
         }
         return current.tree.update

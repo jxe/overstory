@@ -14,6 +14,11 @@ in Joe's Mac and iPhone builds), **deployed** (running on the public host),
 
 ## Filesystem 030 branch — 2026-12-17
 
+Swift Browse recognizes converted descriptors through serialization,
+opens a full verified snapshot, and applies node watch frames to a running
+TreeSession. The live loopback test reads the updated source from a document
+opened before a peer edit. Sparse Browse remains to be connected.
+
 Offline rehearsal can retain a private staged host and a separate reset
 inventory. Two independent staging runs on the November 16 archive agreed
 on all 28 roots and the reset digest. The daemon test reopens a staged host

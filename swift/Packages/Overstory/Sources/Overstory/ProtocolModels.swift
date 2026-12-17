@@ -82,6 +82,7 @@ private func canonicalOverstoryLocator(endpoint: String, path: String) -> String
 }
 
 public struct ProtocolTreeDescriptor: Codable, Sendable, Equatable {
+    public private(set) var usesNodeRoots = false
     public var conflicted: Bool
     public var id: String
     public var kind: String
@@ -130,6 +131,7 @@ public struct ProtocolTreeDescriptor: Codable, Sendable, Equatable {
         root = try container.decode(String.self, forKey: .root)
         let node = try decoder.container(keyedBy: NodeKeys.self)
         if node.contains(.flags) {
+            usesNodeRoots = true
             let flags = try node.decode([String].self, forKey: .flags)
             guard (flags.isEmpty || flags == ["configuration"]), !container.contains(.kind),
                   !container.contains(.update), container.contains(.conflicted), container.contains(.canonical) else {
@@ -151,6 +153,33 @@ public struct ProtocolTreeDescriptor: Codable, Sendable, Equatable {
             kind = try container.decode(String.self, forKey: .kind)
             canonical = try container.decodeIfPresent(ProtocolCanonicalDescriptor.self, forKey: .canonical)
             update = try container.decode(String.self, forKey: .update)
+        }
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var fields = encoder.container(keyedBy: CodingKeys.self)
+        try fields.encode(conflicted, forKey: .conflicted)
+        try fields.encode(id, forKey: .id)
+        try fields.encode(access, forKey: .access)
+        try fields.encode(root, forKey: .root)
+        if usesNodeRoots {
+            var node = encoder.container(keyedBy: NodeKeys.self)
+            try node.encode(kind == "tree-configuration" ? ["configuration"] : [], forKey: .flags)
+            try node.encode(update, forKey: .commitId)
+            if let canonical {
+                guard let origin = endpointOrigin(canonical.endpoint) else {
+                    throw ProtocolValidationError.invalidValue("Invalid canonical origin")
+                }
+                let location = NodeWatchEvent.Location(path: canonical.path, origin: "\(origin.scheme)://\(origin.authority)",
+                    parentTree: canonical.parentTree, url: canonical.url)
+                try fields.encode(location, forKey: .canonical)
+            } else {
+                try fields.encodeNil(forKey: .canonical)
+            }
+        } else {
+            try fields.encode(kind, forKey: .kind)
+            try fields.encode(update, forKey: .update)
+            try fields.encodeIfPresent(canonical, forKey: .canonical)
         }
     }
 

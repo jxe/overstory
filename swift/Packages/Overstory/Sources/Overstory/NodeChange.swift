@@ -76,7 +76,7 @@ public struct NodeUpdateAnswer: Decodable, Sendable, Equatable {
 }
 
 public struct NodeWatchEvent: Decodable, Sendable, Equatable {
-    public struct Location: Decodable, Sendable, Equatable {
+    public struct Location: Codable, Sendable, Equatable {
         public let path: String
         public let origin: String
         public let parentTree: String?
