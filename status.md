@@ -83,10 +83,14 @@ transaction. A move onto existing content is refused.
 Swift's working tree can install a complete converted snapshot and
 retain node metadata, typed log objects, mounts and page IDs through
 restart. Retention follows both accepted and pending graphs, including
-shared directories and the log back to its SQLite snapshot. The loopback
-test edits a page through the document provider,
-reopens the replica, submits its whole snapshot and checks the neighboring
-typed view from TypeScript. This does not switch Story's publication queue.
+shared directories and the log back to its SQLite snapshot. For complete snapshots the working tree retains a publication root, origin,
+basis and timestamp across restart. The loopback test loses an accepted
+reply, edits the page again and advances the host from another client.
+It replays the original change ID, publishes the successor and installs
+the merged graph from the response and retained basis. The TypeScript
+client checks both edits and the neighboring typed view. Story’s production
+coordinator still needs to select this path. A merged result with an
+additional local edit already pending stops for reconciliation.
 
 Story Sync can run selected placements against the loopback rehearsal
 host. It can populate an empty directory, resume from a staged commit,

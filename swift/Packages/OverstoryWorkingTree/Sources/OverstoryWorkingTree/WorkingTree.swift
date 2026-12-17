@@ -28,6 +28,7 @@ public actor WorkingTree {
     private var childPositions: [String: [Int]]?
     private var control: WorkingTreeControl
     private var index: WorkingTreeSearchIndex
+    private var sendingNode = false
     private var terminal = false
     private var changeObservers: [UUID: AsyncStream<Int>.Continuation] = [:]
     /// Hashes the platform store could not serve on the last attempt. A file
@@ -294,6 +295,7 @@ public actor WorkingTree {
     private func retainOverlay(_ control: WorkingTreeControl, state: WorkingTreeState) {
         var roots: Set<String> = [control.materializedRoot]
         if let accepted = control.acceptedRoot { roots.insert(accepted) }
+        if let attempt = control.nodeAttempt { roots.insert(attempt.root) }
         var files = Set<String>()
         for node in state.nodes where node.kind == .file {
             if case let .hash(hash, _, _)? = node.ref { files.insert(hash) }
@@ -304,8 +306,72 @@ public actor WorkingTree {
         }
     }
 
+    /// Freeze the graph and timestamp before transport. A subsequent edit
+    /// can advance the materialized root while this graph awaits its result.
+    func prepareNodePublication(origin: URL) throws -> NodePublicationAttempt? {
+        try requireOpen()
+        if let frozen = control.nodeAttempt {
+            guard frozen.origin == origin, frozen.base == control.acceptedUpdate else {
+                throw WorkingTreeError.corruptState("Pending publication has a different host or basis")
+            }
+            return frozen
+        }
+        guard let root = control.pendingRoot else { return nil }
+        guard store.keepsWrites, root == control.materializedRoot, let base = control.acceptedUpdate else {
+            throw WorkingTreeError.corruptState("Node publication needs a retained basis")
+        }
+        let graph = try NodeObjectCodec.verifyBundle(localSnapshot(), path: nil)
+        guard graph.root == root else { throw WorkingTreeError.corruptState("Wrong publication root") }
+        try overlay.store(Dictionary(uniqueKeysWithValues: graph.objects.map { ($0.hash, $0.bytes) }))
+        let frozen = NodePublicationAttempt(origin: origin, base: base, root: root,
+            authoredAt: clock().ISO8601Format(.init(includingFractionalSeconds: true)))
+        var next = control
+        next.nodeAttempt = frozen
+        try store.writeControl(try Self.encode(next))
+        control = next
+        return frozen
+    }
+
+    /// One publication per call. A retry can return a newer host head,
+    /// but only this element's commit acknowledges these particular edits.
+    public func publishNodeSnapshot(using client: ProtocolClient) async throws -> NodeUpdateAnswer.Element? {
+        guard !sendingNode else { throw WorkingTreeError.pendingLocalChanges }
+        guard let frozen = try prepareNodePublication(origin: client.origin) else { return nil }
+        sendingNode = true
+        defer { sendingNode = false }
+        let graph = try await acceptedGraph(root: frozen.root)
+        try requireOpen()
+        let answer = try await client.submitNodeSnapshot(tree: state.tree, snapshot: graph,
+            base: frozen.base, authoredAt: frozen.authoredAt)
+        guard let result = answer.results.first else { throw WorkingTreeError.corruptState("Missing publication result") }
+        let commit = result.commit
+        guard let basisRoot = control.acceptedRoot else { throw WorkingTreeError.corruptState("Missing publication basis") }
+        let basis = try await acceptedGraph(root: basisRoot)
+        let accepted = try result.snapshot(from: basis)
+        try requireOpen()
+        guard control.nodeAttempt == frozen else { throw WorkingTreeError.pendingLocalChanges }
+        if commit.root != graph.root {
+            guard control.materializedRoot == frozen.root else { throw WorkingTreeError.pendingLocalChanges }
+            let replacement = try SnapshotBridge.replacement(snapshot: accepted, tree: treeID(), update: commit.commitId,
+                cursor: commit.commitId, acceptedAt: Date(timeIntervalSince1970: Double(commit.acceptedAt) / 1000))
+            try replaceWithAccepted(replacement, mutation: "accepted-node-publication")
+        } else {
+            var next = control
+            next.acceptedRoot = commit.root
+            next.acceptedUpdate = commit.commitId
+            next.acceptedCursor = commit.commitId
+            next.pendingRoot = next.materializedRoot == commit.root ? nil : next.materializedRoot
+            next.nodeAttempt = nil
+            try store.writeControl(try Self.encode(next))
+            control = next
+            retainOverlay(next, state: state)
+        }
+        return result
+    }
+
     public func recordAccepted(root: String, update: String, cursor: String? = nil) throws {
         try requireOpen()
+        guard control.nodeAttempt == nil else { throw WorkingTreeError.pendingLocalChanges }
         guard !update.isEmpty else { throw WorkingTreeError.corruptState("Accepted update ID is empty") }
         guard root == control.materializedRoot else {
             throw WorkingTreeError.corruptState("Accepted root does not match the materialized replica")
@@ -1443,6 +1509,9 @@ public actor WorkingTree {
         change: (inout WorkingTreeState) throws -> Void
     ) throws {
         try requireOpen()
+        if accepted != nil && control.nodeAttempt != nil && mutation != "accepted-node-publication" {
+            throw WorkingTreeError.pendingLocalChanges
+        }
         var next = state
         try change(&next)
         let changedAt = changedAt ?? clock()
@@ -1556,7 +1625,7 @@ public actor WorkingTree {
         }
         if store.keepsWrites { try store.writeState(try Self.encode(nextState)) }
         if injectFaults { try faultInjector.reached(.afterMaterialization) }
-        let nextControl: WorkingTreeControl
+        var nextControl: WorkingTreeControl
         if intent.retainsPendingAgainstAcceptedBase == true {
             guard let acceptedRoot = intent.acceptedRoot, let acceptedUpdate = intent.acceptedUpdate else {
                 throw WorkingTreeError.corruptState("Pending system replacement has no accepted base")
@@ -1594,6 +1663,7 @@ public actor WorkingTree {
                 generation: intent.generation
             )
         }
+        if intent.acceptedRoot == nil { nextControl.nodeAttempt = control.nodeAttempt }
         // A tree whose store keeps nothing builds its index when first searched.
         let nextIndex: WorkingTreeSearchIndex
         if store.keepsWrites {

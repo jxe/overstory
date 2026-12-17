@@ -27,7 +27,7 @@ public actor ProtocolClient {
     /// Submissions are idempotent by request digest, so a lost exchange is retried this many times in all.
     private static let updateAttempts = 3
 
-    private let origin: URL
+    public nonisolated let origin: URL
     private let credentialProvider: any ProtocolCredentialProvider
     private let sessionSource: @Sendable () -> URLSession
     private var session: URLSession { sessionSource() }
@@ -321,7 +321,7 @@ public actor ProtocolClient {
 
     public func submitNodeSnapshot(tree: String, snapshot: ProtocolSnapshot, base: String?, authoredAt: String) async throws -> NodeUpdateAnswer {
         let verified = try NodeObjectCodec.verifyBundle(snapshot, path: nil)
-        let supplied = verified.objects.map { ProtocolReadValue.object(["bytes": .string($0.bytes.base64EncodedString())]) }
+        let supplied = verified.objects.sorted { $0.hash < $1.hash }.map { ProtocolReadValue.object(["bytes": .string($0.bytes.base64EncodedString())]) }
         return try await submitNodeUpdates(tree: tree, base: base, updates: [[
             "authoredAt": .string(authoredAt),
             "operations": .array([.object([

@@ -447,8 +447,16 @@ struct WorkingTreeState: Codable, Equatable, Sendable {
     var nodes: [WorkingTreeNode]
 }
 
+struct NodePublicationAttempt: Codable, Equatable, Sendable {
+    let origin: URL
+    let base: String
+    let root: String
+    let authoredAt: String
+}
+
 struct WorkingTreeControl: Codable, Equatable, Sendable {
     var schema = 1
+    var nodeAttempt: NodePublicationAttempt?
     var tree: String
     var materializedRoot: String
     var pendingRoot: String?
