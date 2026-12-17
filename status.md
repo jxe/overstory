@@ -16,7 +16,10 @@ in Joe's Mac and iPhone builds), **deployed** (running on the public host),
 
 Swift Browse recognizes converted descriptors through serialization,
 opens a full verified snapshot, and applies node watch frames to a running
-TreeSession. The live loopback test reads the updated source from a document
+TreeSession. The shared watch decoder maps commit identity, caller,
+canonical location and change ID into the existing coordinator event.
+The working tree verifies node supply during replay. Browse advances
+its cursor after installation succeeds. The live loopback test reads the updated source from a document
 opened before a peer edit. Sparse Browse remains to be connected.
 
 Offline rehearsal can retain a private staged host and a separate reset

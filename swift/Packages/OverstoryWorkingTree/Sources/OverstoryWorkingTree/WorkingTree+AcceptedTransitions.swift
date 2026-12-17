@@ -14,6 +14,17 @@ extension WorkingTree {
               transition.transportBasis?.root == heads.acceptedRoot else {
             throw ProtocolValidationError.invalidValue("Watch predecessor differs from confirmed accepted state")
         }
+        if let frame = event.nodeFrame {
+            let prior = try await acceptedGraph(root: heads.materializedRoot)
+            let next = try frame.snapshot(from: prior)
+            guard try self.heads().acceptedUpdate == heads.acceptedUpdate,
+                  try self.heads().materializedRoot == heads.materializedRoot else {
+                throw ProtocolValidationError.invalidValue("Tree changed during watch replay")
+            }
+            try replaceFromSystem(SnapshotBridge.replacement(snapshot: next, tree: treeID(),
+                update: final.update.id, cursor: event.id))
+            return final.update
+        }
         let basis = try await sparseBasis(deltaBases: Set(transition.deltas.map(\.base)))
         let accepted = try ProtocolTransitionReplay.applying([transition], to: basis, mode: .lazyDirectories)
         if accepted.root == heads.materializedRoot {

@@ -290,39 +290,18 @@ public struct TreeSession: Sendable {
         var after = cursor
         await runObservationLoop(maximumDelay: maximumReconnectDelay) { connected in
             do {
-                if tree.usesNodeRoots {
-                    let events = try await client.watchNodes(tree: tree.id, after: after)
-                    for try await event in events {
-                        connected()
-                        try Task.checkCancellation()
-                        let heads = try await workingTree.heads()
-                        let commit = event.commit
-                        if heads.acceptedUpdate != (event.from ?? commit.previous)?.commitId {
-                            after = try await pullCurrent()
-                            await onChange()
-                            return .reconnect
-                        }
-                        let prior = try await workingTree.acceptedGraph(root: heads.materializedRoot)
-                        let next = try event.snapshot(from: prior)
-                        try await workingTree.replaceFromSystem(SnapshotBridge.replacement(snapshot: next,
-                            tree: TreeID(rawValue: tree.id), update: commit.commitId, cursor: commit.commitId))
-                        after = commit.commitId
-                        await onChange()
-                    }
-                    return .reconnect
-                }
                 // A lazy session asks for frames without objects and reads
                 // again only the directories it holds (§1.1.3).
-                let lazy = settings.prefetch == .openedPages
+                let lazy = settings.prefetch == .openedPages && !tree.usesNodeRoots
                 let events = try await client.watch(tree: tree.id, after: after, withoutObjects: lazy)
                 for try await event in events {
                     connected()
                     try Task.checkCancellation()
-                    after = event.id
                     guard event.treeID == tree.id else { continue }
                     let heads = try await workingTree.heads()
                     if event.update.root == heads.materializedRoot {
                         try await workingTree.recordAccepted(root: event.update.root, update: event.update.id, cursor: event.id)
+                        after = event.id
                         continue
                     }
                     var replayed = false
@@ -330,6 +309,7 @@ public struct TreeSession: Sendable {
                     if !replayed {
                         try await pull(root: event.update.root, update: event.update.id, cursor: event.id)
                     }
+                    after = event.id
                     await onChange()
                 }
             } catch let error as ProtocolHTTPError where error.code == "resync-required" {

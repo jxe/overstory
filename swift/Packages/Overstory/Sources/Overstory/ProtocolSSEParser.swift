@@ -140,6 +140,7 @@ public func runObservationLoop(
 /// descriptor is the client's own with the frame's `access` and `canonical`
 /// and the transition's update.
 public struct ProtocolWatchEvent: Equatable, Sendable {
+    public internal(set) var nodeFrame: NodeWatchEvent?
     public var cursor: String
     public var treeID: String
     public var access: String
@@ -214,4 +215,35 @@ public struct ProtocolTreeUpdateFrame: Codable, Sendable, Equatable {
 /// A `resync-required` frame's data. The frame has no `id`.
 public struct ProtocolResyncChange: Codable, Sendable, Equatable {
     public var reason: String
+}
+
+/// Decode the wire profile once, before dispatch to Browse or the replica coordinator.
+struct WatchFrame: Decodable {
+    let frame: ProtocolTreeUpdateFrame
+    let node: NodeWatchEvent?
+    private enum Keys: CodingKey { case commit, update, canonical }
+
+    init(from decoder: Decoder) throws {
+        let keys = try decoder.container(keyedBy: Keys.self)
+        guard keys.contains(.commit) else {
+            node = nil
+            frame = try ProtocolTreeUpdateFrame(from: decoder)
+            return
+        }
+        guard !keys.contains(.update), keys.contains(.canonical) else {
+            throw ProtocolValidationError.malformedSSE("Invalid node watch frame")
+        }
+        let event = try NodeWatchEvent(from: decoder)
+        node = event
+        let commit = event.commit
+        func link(_ reference: NodeUpdateAnswer.Commit.Reference) -> ProtocolAcceptedLink {
+            .init(id: reference.commitId, root: reference.root)
+        }
+        let update = ProtocolAcceptedUpdate(id: commit.commitId, tree: commit.tree, root: commit.root,
+            previous: commit.previous.map(link), acceptedAt: Double(commit.acceptedAt),
+            subject: commit.submittedBy, conflicted: commit.conflicted)
+        frame = ProtocolTreeUpdateFrame(transition: .init(update: update, objects: [],
+            requestDigest: event.changeId, from: event.from.map(link)), access: event.access.rawValue,
+            canonical: event.canonical.map { .init(path: $0.path, endpoint: $0.origin, parentTree: $0.parentTree, url: $0.url) })
+    }
 }

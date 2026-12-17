@@ -542,33 +542,27 @@ public actor ProtocolClient {
         onOpen: (@Sendable () async -> Void)? = nil
     ) async throws -> AsyncThrowingStream<ProtocolWatchEvent, Error> {
         try await watchStream(tree: tree, after: after, idleTimeout: idleTimeout,
-            withoutObjects: withoutObjects, onOpen: onOpen) { data, cursor, _ in
-            let change = try JSONDecoder().decode(ProtocolTreeUpdateFrame.self, from: data).validated(tree: tree)
+            withoutObjects: withoutObjects, onOpen: onOpen) { data, cursor, expected in
+            let decoded = try JSONDecoder().decode(WatchFrame.self, from: data)
+            let change = try decoded.frame.validated(tree: tree)
+            if decoded.node != nil {
+                guard change.transition.update.id.utf8.elementsEqual(cursor.utf8),
+                      expected.map({ change.transition.transportBasis?.id.utf8.elementsEqual($0.utf8) == true }) ?? true else {
+                    throw ProtocolValidationError.malformedSSE("Incorrect commit or transport basis")
+                }
+            }
             let transition = change.transition
-            let event = ProtocolWatchEvent(cursor: cursor, treeID: tree, access: change.access,
+            var event = ProtocolWatchEvent(cursor: cursor, treeID: tree, access: change.access,
                 canonical: change.canonical, transition: transition)
+            event.nodeFrame = decoded.node
             return (event, transition.update.root, transition.update.id, transition.requestDigest)
         }
     }
 
-    public func watchNodes(tree: String, after: String? = nil, idleTimeout: Duration = ProtocolClient.watchIdleTimeout,
-        withoutObjects: Bool = false, onOpen: (@Sendable () async -> Void)? = nil
-    ) async throws -> AsyncThrowingStream<NodeWatchEvent, Error> {
-        try await watchStream(tree: tree, after: after, idleTimeout: idleTimeout,
-            withoutObjects: withoutObjects, onOpen: onOpen) { data, cursor, expected in
-            let event = try JSONDecoder().decode(NodeWatchEvent.self, from: data)
-            guard event.commit.tree == tree, event.commit.commitId == cursor,
-                  expected == nil || (event.from ?? event.commit.previous)?.commitId == expected else {
-                throw ProtocolValidationError.malformedSSE("Incorrect commit or transport basis")
-            }
-            return (event, event.commit.root, event.commit.commitId, event.changeId)
-        }
-    }
-
-    private func watchStream<Event: Sendable>(tree: String, after: String?, idleTimeout: Duration,
+    private func watchStream(tree: String, after: String?, idleTimeout: Duration,
         withoutObjects: Bool, onOpen: (@Sendable () async -> Void)?,
-        decode: @escaping @Sendable (Data, String, String?) throws -> (Event, String, String, String?)
-    ) async throws -> AsyncThrowingStream<Event, Error> {
+        decode: @escaping @Sendable (Data, String, String?) throws -> (ProtocolWatchEvent, String, String, String?)
+    ) async throws -> AsyncThrowingStream<ProtocolWatchEvent, Error> {
         // `objects=none` (§1.1.3): frames without objects, for a client that refetches what it holds.
         var parameters: [String] = []
         if let after { parameters.append("after=\(after.addingPercentEncoding(withAllowedCharacters: .alphanumerics.union(CharacterSet(charactersIn: "-._~")))!)") }
