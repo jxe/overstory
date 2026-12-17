@@ -19,7 +19,10 @@ The converted daemon can adopt this mapping for an existing account checkout
 after checking both heads and reproducing the new root from disk. The test
 leaves an offline edit untouched, recovers it, adopts the clean configuration
 and restarts. Placement metadata reaches disk before the in-memory cursor
-advances. Hosts that have advanced past the reset still require recovery.
+advances. When the host advances before the device connects, the daemon checks the
+reset cursor and root through the watch stream. The test places a legacy
+profile, accepts a peer file on the converted host, then adopts the reset
+and installs that file without publishing an extra update.
 
 The converted daemon starts nested placements when local paths and child
 TreeIDs agree with the parent snapshot. It checks both the publication

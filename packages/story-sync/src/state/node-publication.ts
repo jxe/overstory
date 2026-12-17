@@ -91,16 +91,32 @@ export class NodePublication {
     if (reset && update && (update === reset.previousCommit || ref === reset.previousRoot)) {
       if (installing || this.pending() || placement.conflicted || !remote ||
           update !== reset.previousCommit || ref !== reset.previousRoot ||
-          remote.root !== reset.root || remote.update !== reset.commitId || remote.conflicted) {
+          (remote.update === reset.commitId && (remote.root !== reset.root || remote.conflicted))) {
         throw new Error("Placement does not match the history reset");
+      }
+      if (remote.update !== reset.commitId) {
+        // Verify the old cursor and root together. A retained root alone
+        // cannot show that it belongs to this particular commit.
+        const events = client.watchNodes(tree, reset.commitId, { objects: "none", signal: AbortSignal.timeout(15_000) });
+        try {
+          const frame = await events.next();
+          if (frame.done || frame.value.kind !== "tree.update" ||
+              (frame.value.from ?? frame.value.commit.previous)?.root !== reset.root) {
+            throw new Error("History reset is no longer available on this host");
+          }
+        } finally { await events.return(undefined); }
       }
       const basis = await client.snapshot(tree, reset.root);
       checkNested(basis, nested);
       const scan = await scanNodePlacement(directory, Date.now(), projections.readNode.bind(projections), basis);
       if (scan.issues.length || scan.root !== reset.root) throw new Error("Local changes require recovery before history reset");
-      await save({ ...placement, ref: reset.root, update: reset.commitId, cursor: reset.commitId,
+      const adopted: SharedTreePlacement = { ...placement, ref: reset.root, update: reset.commitId, cursor: reset.commitId,
         access: placement.readOnly ? "read" : remote.access, canonicalPath: remote.canonical?.path,
-        canonicalURL: remote.canonical?.url, conflicted: false });
+        canonicalURL: remote.canonical?.url, conflicted: false };
+      await save(adopted);
+      if (remote.update !== reset.commitId) {
+        await this.synchronize(client, adopted, remote, directory, projections, save, nested);
+      }
       return;
     }
     const finish = () => this.db.transaction(() => {

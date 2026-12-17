@@ -3,7 +3,9 @@ import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { serveHost } from "@ovst/overstoryd";
-import { prepareNodeUpdates, treeConfigurationID } from "@ovst/protocol";
+import { materializeTree } from "@ovst/fs";
+import { savePlacementSyncMetadata } from "@ovst/story-sync/state";
+import { hashObject, prepareNodeUpdates, treeConfigurationID } from "@ovst/protocol";
 import { StorySyncDaemon } from "@ovst/story-sync";
 import { deviceClient, testAccount, testDevice } from "../../../../tests/helpers/devices.ts";
 import { installAccountHome } from "../../../../tests/helpers/account-home.ts";
@@ -28,6 +30,10 @@ test("converted daemon publishes a staged folder and installs peer edits across 
       const localClient = await deviceClient(initial.url, label);
       community = (await localClient.account()).account.community.id;
       await installAccountHome(home, localClient, device.device, device.seed, { [folder]: tree, [parent]: community });
+      const profile = (await localClient.descriptor(tree)).tree;
+      const snapshot = await localClient.snapshot(tree, profile.root);
+      await materializeTree(folder, profile.root, async hash => snapshot.objects.get(hash)!);
+      await savePlacementSyncMetadata(tree, { ref: profile.root, update: profile.update }, configuration);
     } finally {
       initial.server.stop(true);
       await initial.overstoryd[Symbol.asyncDispose]();
@@ -46,6 +52,11 @@ test("converted daemon publishes a staged folder and installs peer edits across 
       });
       let daemon: StorySyncDaemon | undefined;
       try {
+        const bytes = new TextEncoder().encode("accepted during cutover");
+        await client.submitNodeUpdates(tree, prepareNodeUpdates(tree, resets.get(tree)!.commitId, [{
+          authoredAt: new Date().toISOString(), operations: [{ kind: "create", at: { path: ["incoming.txt"] },
+            value: { file: hashObject(bytes), supply: [{ bytes }] } }],
+        }]));
         const head = (await client.descriptor(tree)).tree;
         const parentHead = (await client.descriptor(community)).tree;
         await mkdir(folder, { recursive: true });
@@ -62,6 +73,8 @@ test("converted daemon publishes a staged folder and installs peer edits across 
         expect(daemon.trees.placementFor(configuration)?.update).toBe(resets.get(configuration)!.commitId);
         expect((await readFile(join(folder, "_index.md"), "utf8")).length).toBeGreaterThan(0);
         expect(daemon.trees.placementFor(tree)?.ref).toBe(head.root);
+        expect(await readFile(join(folder, "incoming.txt"), "utf8")).toBe("accepted during cutover");
+        expect((await client.descriptor(tree)).tree.update).toBe(head.update);
         await writeFile(join(folder, "local.md"), "First");
         await daemon.synchronizeNow();
         const published = (await client.descriptor(tree)).tree;
