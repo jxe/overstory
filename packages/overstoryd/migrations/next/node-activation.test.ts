@@ -1,7 +1,7 @@
 import { runSwiftClient } from "./swift-rehearsal.ts";
 import { expect, test } from "bun:test";
 import { CollectionProjections, NodePublication } from "@ovst/story-sync/state";
-import { mkdtemp, rm, mkdir, writeFile } from "node:fs/promises";
+import { mkdtemp, rm, mkdir, writeFile, readFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { serveHost } from "@ovst/overstoryd";
@@ -69,7 +69,25 @@ test("reserve, activate and move a mounted tree on a converted host", async () =
         };
         const shelf = (await children()).shelf;
         expect(shelf && "children" in shelf && !!shelf.children).toBe(true);
-        await mount("other");
+        const outer = join(dataRoot, "outer");
+        const inner = join(outer, "shelf/games");
+        await mkdir(inner, { recursive: true });
+        await writeFile(join(inner, "private.md"), "child only");
+        const parentJournal = new NodePublication(join(dataRoot, "parent.sqlite3"));
+        try {
+          let localParent: import("@ovst/protocol").SharedTreePlacement = {
+            tree: parent, path: outer, configurationTree: parentConfig, endpoint: host.url, access: "write",
+          };
+          const syncParent = async (id: string) => parentJournal.synchronize(client, localParent,
+            (await client.descriptor(parent)).tree, outer, new CollectionProjections(),
+            async next => { localParent = next; }, new Map([["/shelf/games", id]]));
+          await expect(syncParent(parent)).rejects.toThrow("Nested placement differs");
+          await syncParent(tree);
+          expect(localParent.ref).toBe((await client.descriptor(parent)).tree.root);
+          await mount("other");
+          await expect(syncParent(tree)).rejects.toThrow("Nested placement differs");
+          expect(await readFile(join(inner, "private.md"), "utf8")).toBe("child only");
+        } finally { parentJournal.close(); }
         expect((await children()).shelf).toBeUndefined();
         expect((await children()).other).toEqual({ tree });
         expect((await client.descriptor(tree)).tree.canonical?.path).toBe("/~owner/other");

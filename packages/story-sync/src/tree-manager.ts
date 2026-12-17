@@ -601,6 +601,21 @@ export class TreeManager implements AsyncDisposable {
     return { boundaries, excludedRoots: excludedRoots.sort((a, b) => a.length - b.length) };
   }
 
+  /** The actual local placement paths, even before canonical metadata arrives.
+   * Each tree protects its own immediate descendants during installation. */
+  nestedPlacements(tree: string): Map<string, string> {
+    const parent = this.known.get(tree);
+    const result = new Map<string, string>();
+    if (!parent) return result;
+    const prefix = parent.osPath.endsWith("/") ? parent.osPath : parent.osPath + "/";
+    for (const [id, child] of [...this.known].sort((a, b) => a[1].osPath.length - b[1].osPath.length)) {
+      if (!child.placement || id === tree || !child.osPath.startsWith(prefix)) continue;
+      const path = "/" + child.osPath.slice(prefix.length);
+      if (![...result.keys()].some(root => path.startsWith(root + "/"))) result.set(path, id);
+    }
+    return result;
+  }
+
   sharedBoundariesWithin(osPath: string): Map<string, string> {
     const parent = [...this.known.entries()].find(([, root]) => root.osPath === osPath);
     return parent ? this.compositionFor(parent[0]).boundaries : new Map();

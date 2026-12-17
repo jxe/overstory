@@ -1,10 +1,10 @@
 import { installNodeChanges } from "./node-install.ts";
 import { realpath, readdir } from "node:fs/promises";
-import { dirname, relative, isAbsolute } from "node:path";
+import { dirname, join, relative, isAbsolute } from "node:path";
 import { Database } from "bun:sqlite";
 import { scanNodePlacement } from "@ovst/fs";
 import { decodeCanonicalCBOR, decodeNodeResponse, decodeNodeUpdateRequest, encodeCanonicalCBOR,
-  encodeNodeRoot, hashObject, prepareNodeUpdates, resolveNodeSupply, type NodeCommit, type ProtocolClient, type TreeSnapshot } from "@ovst/protocol";
+  decodeNodeDirectory, decodeNodeRoot, encodeNodeRoot, hashObject, prepareNodeUpdates, resolveNodeSupply, type NodeCommit, type ProtocolClient, type TreeSnapshot } from "@ovst/protocol";
 import type { SharedTreePlacement, RemoteTreeDescriptor, Hash } from "@ovst/protocol";
 import type { CollectionProjections } from "./providers/collection-projection.ts";
 
@@ -12,6 +12,42 @@ type Base = Pick<NodeCommit, "commitId" | "tree" | "root"> & { objects: TreeSnap
 type Initial = { tree: string; commitId: null; root: ""; objects: TreeSnapshot["objects"] };
 type Transport = Pick<ProtocolClient, "origin" | "submitNodeUpdates">;
 type Frozen = { directory: string; origin: string; tree: string; root: string; request: Uint8Array; digest: string; response: Uint8Array | null };
+
+/** A child can already be populated when its parent first starts. Only
+ * descend through actual directories leading to a declared placement. */
+async function initialFolder(directory: string, nested: ReadonlyMap<string, string>, prefix = ""): Promise<void> {
+  for (const entry of await readdir(directory, { withFileTypes: true })) {
+    const path = prefix + "/" + entry.name;
+    if (entry.isDirectory()) {
+      if (nested.has(path)) continue;
+      if ([...nested.keys()].some(child => child.startsWith(path + "/"))) {
+        await initialFolder(join(directory, entry.name), nested, path);
+        continue;
+      }
+    }
+    throw new Error("Initial placement requires an empty directory or a verified staging commit");
+  }
+}
+
+function checkNested(snapshot: TreeSnapshot, nested: ReadonlyMap<string, string>) {
+  for (const [path, tree] of nested) {
+    let node = decodeNodeRoot(snapshot.objects.get(snapshot.root)!);
+    const parts = path.slice(1).split("/");
+    let matched = false;
+    for (const [index, name] of parts.entries()) {
+      if (!node.children || node.schema) break;
+      const entries = decodeNodeDirectory(snapshot.objects.get(node.children)!);
+      const child = Object.hasOwn(entries, name) ? entries[name] : undefined;
+      if (!child || "file" in child) break;
+      if ("tree" in child) {
+        matched = index === parts.length - 1 && child.tree === tree;
+        break;
+      }
+      node = child;
+    }
+    if (!matched) throw new Error("Nested placement differs from mounted tree at " + path);
+  }
+}
 
 /** One database per converted placement, outside the folder. Keep the
  * request through acceptance, until the caller durably installs its commit.
@@ -38,7 +74,8 @@ export class NodePublication {
   /** The metadata write and the journal live in different stores. Complete
    * an interrupted install before treating any bytes on disk as new work. */
   async synchronize(client: ProtocolClient, placement: SharedTreePlacement, remote: RemoteTreeDescriptor | undefined,
-    directory: string, projections: CollectionProjections, save: (next: SharedTreePlacement) => Promise<void>) {
+    directory: string, projections: CollectionProjections, save: (next: SharedTreePlacement) => Promise<void>,
+    nested: ReadonlyMap<string, string> = new Map()) {
     const { tree, ref, update } = placement;
     if ((remote && tree !== remote.id) || Boolean(ref) !== Boolean(update)) throw new Error("Invalid placement identity");
     if (!remote && (ref || placement.readOnly || placement.kind === "tree-configuration")) throw new Error("Tree is unavailable");
@@ -65,10 +102,10 @@ export class NodePublication {
     let basis: Base | Initial;
     if (ref && update) {
       basis = { ...await client.snapshot(tree, ref), tree, root: ref as Hash, commitId: update };
+      checkNested(basis, nested);
     } else {
-      if (!activating && !installing && (await readdir(directory)).length) {
-        throw new Error("Initial placement requires an empty directory or a verified staging commit");
-      }
+      if (activating && nested.size) throw new Error("Activate the parent before placing nested trees");
+      if (!activating && !installing) await initialFolder(directory, nested);
       basis = { tree, root: "", commitId: null, objects: new Map() };
     }
     const accepted = writable && (update || activating) && (!installing || pending)
@@ -79,6 +116,7 @@ export class NodePublication {
     const conflicted = accepted?.conflicted ?? (installing ? !!installing.conflicted : remote.conflicted);
     if (!accepted && !installing && commitId === update && root === ref) return;
     const snapshot = accepted ?? await client.snapshot(tree, root);
+    checkNested(snapshot, nested);
     if (!installing) this.db.run("INSERT INTO pending_install VALUES (1, ?, ?, ?, ?, ?, ?, ?)",
       [tree, client.origin, directory, update ?? "", commitId, root, Number(conflicted)]);
     else if (installing.next_commit !== commitId || installing.next_root !== root) throw new Error("Inconsistent pending install");

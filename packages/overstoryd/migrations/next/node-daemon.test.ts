@@ -11,7 +11,7 @@ import { rehearseHost } from "./run.ts";
 
 test("converted daemon publishes a staged folder and installs peer edits across restart", async () => {
   const sandbox = await mkdtemp(join(tmpdir(), "node-daemon-"));
-  const home = join(sandbox, "home"), folder = join(sandbox, "folder"), source = join(sandbox, "source");
+  const home = join(sandbox, "home"), folder = join(sandbox, "community", "~owner"), source = join(sandbox, "source");
   const previous = { STORY_HOME: process.env.STORY_HOME, STORY_CREDENTIAL_STORE: process.env.STORY_CREDENTIAL_STORE };
   const local = { hostname: "127.0.0.1", port: 0, publicOrigin: "http://127.0.0.1:0" };
   const label = "sync-converted";
@@ -19,10 +19,14 @@ test("converted daemon publishes a staged folder and installs peer edits across 
     await mkdir(home);
     const owner = testAccount("owner", label, { communityWriter: true });
     const tree = owner.profileTree!;
+    let community: string;
+    const parent = join(sandbox, "community");
     const initial = await serveHost({ ...local, dataRoot: source, accounts: [owner] });
     try {
       const device = testDevice(label);
-      await installAccountHome(home, await deviceClient(initial.url, label), device.device, device.seed, { [folder]: tree });
+      const localClient = await deviceClient(initial.url, label);
+      community = (await localClient.account()).account.community.id;
+      await installAccountHome(home, localClient, device.device, device.seed, { [folder]: tree, [parent]: community });
     } finally {
       initial.server.stop(true);
       await initial.overstoryd[Symbol.asyncDispose]();
@@ -31,7 +35,7 @@ test("converted daemon publishes a staged folder and installs peer edits across 
       const host = await serveHost({ ...local, dataRoot, nodeRoots: true });
       const client = await deviceClient(host.url, label);
       const open = (autoSync = false) => StorySyncDaemon.openControl({
-        convertedTrees: new Set([tree]), autoSync, syncIntervalMs: 60_000,
+        convertedTrees: new Set([tree, community]), autoSync, syncIntervalMs: 60_000,
         connections: {
           accountClientFor: async () => ({ client, origin: host.url, authenticated: true }),
           tokenFor: async () => undefined, forgetSession: async () => false,
@@ -40,7 +44,8 @@ test("converted daemon publishes a staged folder and installs peer edits across 
       let daemon: StorySyncDaemon | undefined;
       try {
         const head = (await client.descriptor(tree)).tree;
-        await mkdir(folder);
+        const parentHead = (await client.descriptor(community)).tree;
+        await mkdir(folder, { recursive: true });
         daemon = await open();
         await daemon.synchronizeNow();
         expect((await readFile(join(folder, "_index.md"), "utf8")).length).toBeGreaterThan(0);
@@ -83,6 +88,8 @@ test("converted daemon publishes a staged folder and installs peer edits across 
         expect(daemon.trees.placementFor(tree)?.update).toBe(merged.update);
         await daemon.synchronizeNow();
         expect((await client.descriptor(tree)).tree.update).toBe(merged.update);
+        expect(daemon.trees.placementFor(community)?.ref).toBe(parentHead.root);
+        expect((await client.descriptor(community)).tree.update).toBe(parentHead.update);
         await writeFile(join(folder, "note.md"), "Collision");
         await expect(daemon.synchronizeNow()).rejects.toThrow("shadowed-body");
         expect((await client.descriptor(tree)).tree.update).toBe(merged.update);

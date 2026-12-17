@@ -684,7 +684,7 @@ export class StorySyncDaemon implements AsyncDisposable {
         new CollectionProjections(), async next => {
           await this.trees.updateSyncMetadata(next);
           this.events.emit({ tree, kind: "updated", ref: { tree, path: "/", stableKey: null }, origin: "sync" });
-        }));
+        }, this.trees.nestedPlacements(tree)));
     } finally { journal.close(); }
     this.trees.setSyncState(tree, "idle");
     if (!this.autoSync || this.nodeWatches.has(tree)) return;

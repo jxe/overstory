@@ -12,7 +12,12 @@ States used below: **implemented** (built and tested), **installed** (running
 in Joe's Mac and iPhone builds), **deployed** (running on the public host),
 **verified** (exercised by hand against live data).
 
-## Filesystem 030 branch — 2026-12-13
+## Filesystem 030 branch — 2026-12-17
+
+The converted daemon starts nested placements when local paths and child
+TreeIDs agree with the parent snapshot. It checks both the publication
+basis and the incoming root. A renamed mount or different TreeID stops
+parent sync before installation and leaves the child folder intact.
 
 Story Sync installs accepted rows into an existing SQLite placement with the
 same schema under an immediate transaction. It compares the old and new rows
