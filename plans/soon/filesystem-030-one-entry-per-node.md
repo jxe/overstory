@@ -215,8 +215,7 @@ flag day, so nothing converts old roots.
    Remove legacy pairing after migration. Folders show their own times. Links to a `.beetle` file keep its extension.
 5. **Rehearsal:** check for additional schema dialects and resolve any mixed typed
    and ordinary children reported by preflight. Exercise remote membership enrollment, profile pin changes and cache
-   rebuilding. Exercise the new host and all clients on a restored disposable
-   copy and compare manifests with those of the running clients.
+   rebuilding. Exercise all clients together against a current staged backup and compare manifests with those of the running clients.
 6. **Flag day:** host, Story, Story Sync and npm `@ovst/cli` ship together. Trees restart from
    their current state with no history, as on 2026-11-16, and each tree's `_index.md` pages keep
    their spelling through `style`. Joe's go, the release and the deploy go in

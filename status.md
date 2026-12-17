@@ -14,6 +14,11 @@ in Joe's Mac and iPhone builds), **deployed** (running on the public host),
 
 ## Filesystem 030 branch — 2026-12-17
 
+Offline rehearsal can retain a private staged host and a separate reset
+inventory. Two independent staging runs on the November 16 archive agreed
+on all 28 roots and the reset digest. The daemon test reopens a staged host
+and selects the account's trees from a digest-checked inventory.
+
 The migration runner pairs each old head with the first converted commit.
 The converted daemon can adopt this mapping for an existing account checkout
 after checking both heads and reproducing the new root from disk. The test

@@ -31,6 +31,30 @@ are handled. A rewrite requires the original model fingerprint and every
 converted profile must match the persisted facts, including any avatar.
 This archive predates subsequent edits on the host.
 
+## Staging a disposable host
+
+To retain the output, give the command an existing private directory outside
+the restored source. It creates a unique directory there. Keep the printed
+report separate from the staged files.
+
+```sh
+bun packages/overstoryd/migrations/next/rehearse.ts /path/to/restored-copy --stage-in /path/to/private-staging
+```
+
+The reported `bundle` contains `host/` and `reset.json`. The runner opens the
+staged host and checks the converted commit IDs and placement round trips
+before writing the inventory. It copies only the converted database and
+object store. Protect this directory like a host backup. The reset inventory
+covers all trees. Use `readResets` with the report's `resetDigest` and the
+specific account's TreeIDs on the operator's machine. Never publish the full
+inventory to clients. Discard incomplete directories left by interruption.
+
+On December 17 two independent staging runs from the November 16 archive
+reproduced the 28-tree inventory above and the same reset digest
+`sha256:c14138e76e94d50f94003b43e8c5605012020ace41c204dd693e1b50b4b468e0`.
+The daemon test starts a separate synthetic staged host with a legacy
+profile checkout and a peer edit made after conversion.
+
 ## Steps
 
 The live schema is 34. Step 035 is available for rehearsal only.

@@ -9,7 +9,7 @@ import { hashObject, prepareNodeUpdates, treeConfigurationID } from "@ovst/proto
 import { StorySyncDaemon } from "@ovst/story-sync";
 import { deviceClient, testAccount, testDevice } from "../../../../tests/helpers/devices.ts";
 import { installAccountHome } from "../../../../tests/helpers/account-home.ts";
-import { rehearseHost } from "./run.ts";
+import { rehearseOffline, readResets } from "./rehearse.ts";
 
 test("converted daemon publishes a staged folder and installs peer edits across restart", async () => {
   const sandbox = await mkdtemp(join(tmpdir(), "node-daemon-"));
@@ -38,11 +38,19 @@ test("converted daemon publishes a staged folder and installs peer edits across 
       initial.server.stop(true);
       await initial.overstoryd[Symbol.asyncDispose]();
     }
-    await rehearseHost(source, async (dataRoot, _, resets) => {
+    await expect(rehearseOffline(source, source)).rejects.toThrow("outside the source");
+    const report = await rehearseOffline(source, sandbox);
+    if (!report.bundle || !report.resetDigest) throw new Error("Staging did not produce a reset inventory");
+    const selected = new Set([tree, community, configuration]);
+    await expect(readResets(report.bundle, report.inventory, selected)).rejects.toThrow("Invalid reset inventory");
+    const resets = await readResets(report.bundle, report.resetDigest, selected);
+    expect(resets.size).toBe(selected.size);
+    const dataRoot = join(report.bundle, "host");
+    {
       const host = await serveHost({ ...local, dataRoot, nodeRoots: true });
       const client = await deviceClient(host.url, label);
       const open = (autoSync = false) => StorySyncDaemon.openControl({
-        convertedTrees: new Set([tree, community, configuration]),
+        convertedTrees: selected,
         resetFor: placement => placement.configurationTree === configuration && placement.endpoint === initial.url
           ? resets.get(placement.tree) : undefined, autoSync, syncIntervalMs: 60_000,
         connections: {
@@ -124,7 +132,7 @@ test("converted daemon publishes a staged folder and installs peer edits across 
         host.server.stop(true);
         await host.overstoryd[Symbol.asyncDispose]();
       }
-    });
+    }
   } finally {
     for (const [key, value] of Object.entries(previous)) {
       if (value === undefined) delete process.env[key]; else process.env[key] = value;
