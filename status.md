@@ -14,8 +14,12 @@ in Joe's Mac and iPhone builds), **deployed** (running on the public host),
 
 ## Filesystem 030 branch — 2026-12-17
 
-The TypeScript change log and UpdateCoordinator can retain and submit
-converted folder scans. A loopback test loses the first accepted response,
+Story Sync uses the TypeScript change log and UpdateCoordinator to
+retain and submit scans of placed converted folders. A placement record
+ties the scan to the directory, host and tree through installation. The
+activation test interrupts a later install before metadata is recorded,
+restarts, and publishes a newer local edit without overwriting it. Initial
+activation still has a separate null-basis request. A loopback test loses the first accepted response,
 reopens the file control store with a successor queued, compares the retry
 bytes, and checks the resulting root and pending count.
 

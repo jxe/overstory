@@ -2,8 +2,10 @@ import { installNodeChanges } from "./node-install.ts";
 import { realpath, readdir } from "node:fs/promises";
 import { dirname, join, relative, isAbsolute } from "node:path";
 import { Database } from "bun:sqlite";
+import { UpdateCoordinator, prepareNodeScan, verifyAttempt } from "@ovst/working-tree";
+import { ChangeLog, FileControlStore } from "@ovst/working-tree/node";
 import { scanNodePlacement } from "@ovst/fs";
-import { decodeCanonicalCBOR, decodeNodeResponse, decodeNodeUpdateRequest, encodeCanonicalCBOR,
+import { decodeTreeSnapshotJSON, decodeCanonicalCBOR, decodeNodeResponse, decodeNodeUpdateRequest, encodeCanonicalCBOR,
   decodeNodeDirectory, decodeNodeRoot, encodeNodeRoot, hashObject, prepareNodeUpdates, resolveNodeSupply, type NodeCommit, type ProtocolClient, type TreeSnapshot } from "@ovst/protocol";
 import type { SharedTreePlacement, RemoteTreeDescriptor, Hash } from "@ovst/protocol";
 import type { CollectionProjections } from "./providers/collection-projection.ts";
@@ -58,6 +60,10 @@ export class NodePublication {
   constructor(private readonly path: string) {
     this.db = new Database(path, { create: true });
     this.db.exec(`PRAGMA synchronous=FULL;
+      CREATE TABLE IF NOT EXISTS runner_scan (
+        id INTEGER PRIMARY KEY CHECK (id = 1), tree TEXT NOT NULL, origin TEXT NOT NULL, directory TEXT NOT NULL,
+        change_id TEXT NOT NULL, next_commit TEXT, next_root TEXT, conflicted INTEGER
+      );
       CREATE TABLE IF NOT EXISTS pending_install (
         id INTEGER PRIMARY KEY CHECK (id = 1), tree TEXT NOT NULL, origin TEXT NOT NULL, directory TEXT NOT NULL,
         old_commit TEXT NOT NULL, next_commit TEXT NOT NULL, next_root TEXT NOT NULL, conflicted INTEGER NOT NULL
@@ -83,6 +89,8 @@ export class NodePublication {
     directory = await realpath(directory);
     const location = relative(directory, await realpath(this.path));
     if (location !== ".." && !location.startsWith("../") && !isAbsolute(location)) throw new Error("Publication database inside placement");
+    if ((!ref || !update) && this.db.query("SELECT 1 FROM runner_scan").get())
+      throw new Error("Placement lost the basis of a retained scan");
     const installing = this.db.query("SELECT * FROM pending_install").get() as {
       tree: string; origin: string; directory: string; old_commit: string; next_commit: string; next_root: string; conflicted: number;
     } | null;
@@ -142,7 +150,11 @@ export class NodePublication {
       if (!activating && !installing) await initialFolder(directory, nested);
       basis = { tree, root: "", commitId: null, objects: new Map() };
     }
-    const accepted = writable && (update || activating) && (!installing || pending)
+    if (basis.commitId && remote && !pending && !installing) {
+      const coordinated = await this.coordinate(client, placement, remote, directory, projections, save, nested, basis, writable);
+      if (coordinated) return coordinated;
+    }
+    const accepted = writable && (pending || (activating && !installing))
       ? await this.publish(client, basis, directory, projections) : null;
     if (!remote) remote = (await client.descriptor(tree)).tree;
     const commitId = accepted?.commitId ?? installing?.next_commit ?? remote.update;
@@ -161,6 +173,87 @@ export class NodePublication {
       canonicalPath: remote.canonical?.path, canonicalURL: remote.canonical?.url });
     finish();
     return snapshot;
+  }
+
+  /** A placed folder authors one scan at a time. Only the runner schedules a POST
+   * or settles the record. The placement journal protects the filesystem side
+   * of the install until both metadata and control are durable. */
+  private async coordinate(client: ProtocolClient, placement: SharedTreePlacement, remote: RemoteTreeDescriptor,
+    directory: string, projections: CollectionProjections, save: (next: SharedTreePlacement) => Promise<void>,
+    nested: ReadonlyMap<string, string>, basis: Base, writable: boolean): Promise<TreeSnapshot | undefined> {
+    const state = dirname(this.path);
+    const home = this.path + ".runner";
+    const tree = placement.tree;
+    const log = new ChangeLog(tree, home);
+    const store = new FileControlStore(home);
+    const binding = this.db.query("SELECT * FROM runner_scan WHERE id = 1").get() as {
+      tree: string; origin: string; directory: string; change_id: string; next_commit: string | null;
+      next_root: string | null; conflicted: number | null;
+    } | null;
+    const control = await store.load();
+    verifyAttempt(control);
+    const pending = (await log.retained()).filter(record => !control.settled.includes(record.change));
+    if (binding && (binding.tree !== tree || binding.origin !== client.origin || binding.directory !== directory))
+      throw new Error("Retained scan belongs to another placement");
+    if (pending.length > 1 || (pending.length && pending[0]!.change !== binding?.change_id) ||
+        (control.attempt && control.attemptTip !== pending[0]?.change)) throw new Error("Inconsistent retained scan");
+    let record = pending[0];
+    if (!record) {
+      // An interruption before admission leaves only the binding. After settlement
+      // the durable control already records incorporation of the local change.
+      if (binding) this.db.run("DELETE FROM runner_scan");
+      if (!writable) return;
+      const now = Date.now();
+      const scan = await scanNodePlacement(directory, now, projections.readNode.bind(projections), basis);
+      if (scan.issues.length) throw new Error("Conflicting placement representations: " + scan.issues[0]!.kind);
+      if (scan.root === basis.root) return;
+      checkNested(scan, nested);
+      record = prepareNodeScan(tree, { kind: "accepted", root: basis.root, update: basis.commitId },
+        basis, scan, new Date(now).toISOString());
+      this.db.run("INSERT INTO runner_scan (id, tree, origin, directory, change_id) VALUES (1, ?, ?, ?, ?)",
+        [tree, client.origin, directory, record.change]);
+      await log.retain(record, new Set(control.settled));
+    }
+    if (!writable) throw new Error("Write access lost with an outstanding publication");
+    if (!record.nodeSnapshot || record.basis.kind !== "accepted" ||
+        ((record.basis.update !== basis.commitId || record.basis.root !== basis.root) &&
+         (binding?.next_commit !== basis.commitId || binding.next_root !== basis.root)))
+      throw new Error("Scan basis differs from installed history");
+    let installed: TreeSnapshot = basis;
+    let current = { update: basis.commitId, root: String(basis.root), cursor: basis.commitId, conflicted: !!placement.conflicted };
+    let before = decodeTreeSnapshotJSON(record.candidate);
+    const install = async (update: string, root: string, conflicted: boolean) => {
+      if (current.update === update && current.root === root && before.root === root) return;
+      const graph = before.root === root ? before : await client.snapshot(tree, root);
+      checkNested(graph, nested);
+      this.db.run("UPDATE runner_scan SET next_commit = ?, next_root = ?, conflicted = ? WHERE id = 1",
+        [update, root, Number(conflicted)]);
+      await installNodeChanges(directory, state, before, graph, projections);
+      await save({ ...placement, ref: root, update, cursor: update, conflicted, access: remote.access,
+        canonicalPath: remote.canonical?.path, canonicalURL: remote.canonical?.url });
+      current = { root, update, cursor: update, conflicted };
+      installed = before = graph;
+    };
+    if (binding?.next_commit && binding.next_root) {
+      // Finish the recorded install before a repeated POST can report a newer head.
+      if (current.update !== binding.next_commit) await install(binding.next_commit, binding.next_root, !!binding.conflicted);
+      else before = basis;
+    }
+    const runner = new UpdateCoordinator(tree, log, store, client, {
+      accepted: async () => current,
+      object: async hash => installed.objects.get(hash),
+      install: async (next, _source, local) => {
+        if (local.pending) throw new Error("Cannot install over pending work");
+        await install(next.update, next.root, !!next.conflicted);
+      },
+      recordAccepted: async next => install(next.update, next.root, !!next.conflicted),
+    });
+    try {
+      const result = await runner.syncOnce();
+      if (result.state !== "current" || result.pending) throw new Error(result.detail ?? result.state);
+      this.db.run("DELETE FROM runner_scan");
+      return installed;
+    } finally { runner.close(); }
   }
 
   async publish(client: Transport, basis: Base | Initial, directory: string, projections?: CollectionProjections) {

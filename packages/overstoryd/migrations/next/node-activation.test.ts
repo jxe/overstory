@@ -154,6 +154,22 @@ test("reserve, activate and move a mounted tree on a converted host", async () =
           await journal.synchronize(client, installed, activated, folder, new CollectionProjections(), save);
           expect(installed.update).not.toBe(activated.update);
           expect(installed.ref).toBe((await client.descriptor(fresh)).tree.root);
+          const prior = (await client.descriptor(fresh)).tree;
+          await writeFile(join(folder, "start.md"), "Accepted before interruption");
+          await expect(journal.synchronize(client, installed, prior, folder, new CollectionProjections(),
+            async () => { throw new Error("Stopped during coordinator install"); })).rejects.toThrow();
+          journal.close();
+          const advanced = (await client.descriptor(fresh)).tree;
+          expect(advanced.update).not.toBe(prior.update);
+          expect(installed.update).toBe(prior.update);
+          await writeFile(join(folder, "start.md"), "Written after interruption");
+          journal = new NodePublication(path);
+          await journal.synchronize(client, installed, advanced, folder, new CollectionProjections(), save);
+          expect(installed.update).toBe(advanced.update);
+          expect(await readFile(join(folder, "start.md"), "utf8")).toBe("Written after interruption");
+          await journal.synchronize(client, installed, advanced, folder, new CollectionProjections(), save);
+          expect(installed.update).not.toBe(advanced.update);
+          expect(installed.ref).toBe((await client.descriptor(fresh)).tree.root);
         } finally { journal.close(); }
       } finally {
         host.server.stop(true);
