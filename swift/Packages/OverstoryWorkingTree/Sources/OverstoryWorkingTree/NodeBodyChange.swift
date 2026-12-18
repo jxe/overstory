@@ -199,6 +199,30 @@ struct NodeBodyChange: Codable, Equatable, Sendable {
         }
     }
 
+    init(transfer: WorkspaceDocumentTransfer, originPath: String) throws {
+        let invalid = ProtocolValidationError.invalidValue("Expected a single move between page bodies")
+        guard transfer.moves.count == 1, transfer.edits.isEmpty, let move = transfer.moves.first,
+              move.anchor.document == .destination else { throw invalid }
+        let origin = try Origin(.init(path: originPath, source: transfer.origin.source))
+        path = transfer.destination.reference.path.split(separator: "/").map(String.init)
+        guard origin.path != path, origin.path == transfer.origin.reference.path.split(separator: "/").map(String.init) else { throw invalid }
+        func bodyRange(_ range: Range<Int>, _ source: String, _ result: String) throws -> Range<Int> {
+            guard let page = ProtocolPage.parse(Data(source.utf8)), let after = ProtocolPage.parse(Data(result.utf8)),
+                  page.id == after.id, page.properties == after.properties,
+                  source.utf8.dropLast(page.body.count).elementsEqual(result.utf8.dropLast(after.body.count)) else { throw invalid }
+            let prefix = source.utf8.count - page.body.count
+            guard range.lowerBound >= prefix else { throw invalid }
+            return (range.lowerBound - prefix)..<(range.upperBound - prefix)
+        }
+        let source = try bodyRange(move.source, transfer.origin.source, transfer.originSource)
+        let anchor = try bodyRange(move.anchor.range, transfer.destination.source, transfer.destinationSource)
+        edits = [Edit(range: source, text: "", destination: anchor, edge: move.side, copy: false, origin: origin)]
+    }
+
+    var transferOrigin: [String]? {
+        edits.first(where: { $0.copy == false })?.origin?.path
+    }
+
     init(intent: WorkspaceDocumentIntent, generations: [WorkspaceDocumentGeneration]) throws {
         path = intent.basis.reference.path.split(separator: "/").map(String.init)
         edits = []
@@ -261,6 +285,19 @@ struct NodeBodyChange: Codable, Equatable, Sendable {
     }
 
     func applying(to graph: ProtocolSnapshot, at time: Int, expected: ProtocolPage? = nil) throws -> ProtocolSnapshot {
+        // Project both halves locally. Only the original move goes on the wire.
+        if let from = transferOrigin {
+            guard edits.count == 1, fields.isEmpty, from != path else {
+                throw ProtocolValidationError.invalidValue("Invalid document transfer")
+            }
+            var insertion = self
+            insertion.edits[0].copy = true
+            let inserted = try insertion.applying(to: graph, at: time, expected: expected)
+            var deletion = self
+            deletion.path = from
+            deletion.edits = [Edit(range: edits[0].range, text: "")]
+            return try deletion.applying(to: inserted, at: time)
+        }
         _ = try NodeObjectCodec.verifyLazyDirectories(graph)
         var objects = Dictionary(uniqueKeysWithValues: graph.objects.map { ($0.hash, $0.bytes) })
         let invalid = ProtocolValidationError.invalidValue("Invalid node edit basis")

@@ -305,10 +305,24 @@ func convertedBrowseSession() async throws {
         Issue.record("Stale source was accepted")
     } catch is ProtocolValidationError { }
     #expect(try await persisted.snapshot().source == seventh.source)
-    let final = try await persisted.admit(patch: paste(copy))
+    let eighth = try await persisted.admit(patch: paste(copy))
+    #expect(eighth.source.hasSuffix("restart againNested note"))
+    let origin = try await other.snapshot()
+    let move = try WorkspaceDocumentTransfer(origin: origin, destination: eighth,
+        moves: [.init(source: begin..<begin + 7, anchor: .init(document: .destination, range: insertion..<insertion + 6), side: .before)],
+        edits: [], originSource: origin.source.replacingOccurrences(of: "Nested note", with: "note"),
+        destinationSource: seventh.source + "Nested Nested note")
+    let moved = try #require(try await other.admit(transfer: move))
+    #expect(moved.origin.source == move.originSource)
+    let final = moved.destination
     await other.close()
-    #expect(final.source.hasSuffix("restart againNested note"))
+    #expect(final.source.hasSuffix("restart againNested Nested note"))
     await persisted.close()
+    let journal = try await #require(reopened.coordinator).changeLog().retained()
+    #expect(journal.count == 9)
+    let last = try #require(journal.last)
+    #expect(last.nodeBody?.operations.count == 1)
+    #expect(last.nodeBody?.transferOrigin == ["Archive", "Note"])
     await reopened.coordinator?.close()
     let interrupted = try UpdateCoordinator(workingTree: reopened.workingTree,
         transport: ProtocolReplicaTransport(client: client), stateRoot: home.appending(path: "log"),
@@ -316,6 +330,7 @@ func convertedBrowseSession() async throws {
     _ = try await interrupted.syncOnce()
     let accepted = try await client.descriptor(tree: id).tree
     #expect(accepted.update != response.head.commitId)
+    #expect(accepted.root == last.candidate.root)
     #expect(try await reopened.workingTree.heads().acceptedUpdate == response.head.commitId)
     await interrupted.close()
     await reopened.workingTree.close()

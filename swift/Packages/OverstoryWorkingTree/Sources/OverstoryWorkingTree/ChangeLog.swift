@@ -550,7 +550,8 @@ public struct LocalChange: Codable, Equatable, Sendable {
               Set(candidate.objects.map(\.hash)).count == candidate.objects.count else { throw Self.invalid("Duplicate snapshot object") }
         if let nodeBody {
             let replay = try nodeBody.applying(to: graph, at: Self.entryTime(update.at))
-            guard let document, document.reference.path.split(separator: "/").map(String.init) == nodeBody.path,
+            guard let document, (transfer?.reference ?? document.reference).path.split(separator: "/").map(String.init) == nodeBody.path,
+                  (transfer == nil ? nil : document.reference.path.split(separator: "/").map(String.init)) == nodeBody.transferOrigin,
                   update.trace == nil, update.resolves.isEmpty, update.deltas.isEmpty, update.ifCurrent == nil,
                   replay.root == candidate.root,
                   Set(replay.objects.map(\.hash)) == Set(candidate.objects.map(\.hash)) else {

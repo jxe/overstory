@@ -20,6 +20,23 @@ extension LocalChange {
         guard transfer.origin.reference.tree.rawValue == tree else { throw ProtocolValidationError.invalidValue("Wrong tree") }
         guard originPath != destinationPath else { throw ProtocolValidationError.invalidValue("A transfer names two documents") }
         guard Set(graph.objects.map(\.hash)).count == graph.objects.count else { throw ProtocolValidationError.invalidValue("Duplicate basis object") }
+        if let root = graph.objects.first(where: { $0.hash == graph.root }), try NodeObjectCodec.hasNodeRoot(root.bytes) {
+            let body = try NodeBodyChange(transfer: transfer, originPath: originPath)
+            guard let expected = ProtocolPage.parse(Data(transfer.destination.source.utf8)) else {
+                throw ProtocolValidationError.invalidValue("Invalid destination page")
+            }
+            let candidate = try body.applying(to: graph, at: stamp, expected: expected)
+            let known = Set(graph.objects.map(\.hash))
+            let update = ProtocolCandidateUpdate(candidate: candidate.root, change: change, at: at, trace: nil,
+                objects: candidate.objects.filter { !known.contains($0.hash) })
+            try self.init(change: change, tree: tree, basis: basis, graph: graph, candidate: candidate, update: update,
+                sourcePath: originPath, document: SourceDocumentCapture(reference: transfer.origin.reference,
+                    basisRevision: transfer.origin.contentRevision, intentDigest: Self.transferDigest(transfer)),
+                entryTransfer: nil, entryActions: nil, creation: nil, localTrash: nil,
+                transfer: SourceTransferCapture(reference: transfer.destination.reference, path: destinationPath,
+                    basisRevision: transfer.destination.contentRevision), nodeBody: body)
+            return
+        }
         var decoded = try ProtocolObjectGraph.validate(graph, mode: .lazyDirectories)
         var bytes = Dictionary(uniqueKeysWithValues: graph.objects.map { ($0.hash, $0.bytes) })
         func store(_ object: ProtocolObject) throws -> String {
