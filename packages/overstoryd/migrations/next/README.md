@@ -59,6 +59,20 @@ covers all trees. Use `readResets` with the report's `resetDigest` and the
 specific account's TreeIDs on the operator's machine. Never publish the full
 inventory to clients. Discard incomplete directories left by interruption.
 
+With the old daemon stopped, take an isolated copy of its home with file
+credentials. Run the following against that copy for each origin.
+
+```sh
+STORY_REQUIRE_HOME=1 STORY_HOME=/private/copy STORY_CREDENTIAL_STORE=file \
+  bun packages/story-sync/src/cli.ts --reset-bases https://garden.example /private/placements.json
+```
+
+An uncertain attempt blocks export. Resume the original client against
+the original history so its existing coordinator retries the frozen request.
+Recheck a fresh copy after sync. Preserve the old home and host history if
+any outcome remains unknown. Export checks the journal and recorded refs.
+The later placement scan checks the actual files.
+
 For a device behind the final pre-reset commit, append `--bases /private/placements.json`
 to the staging command. Supply a JSON array of the device's recorded
 `{ "tree": "...", "ref": "sha256:...", "update": "..." }` values, one per tree.

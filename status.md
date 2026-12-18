@@ -14,6 +14,12 @@ in Joe's Mac and iPhone builds), **deployed** (running on the public host),
 
 ## Filesystem 030 branch — 2026-12-17
 
+The Story Sync `--reset-bases` command exports private per-origin refs
+from an isolated home. A schema-34 daemon test loses an acceptance reply,
+verifies that export stops, restarts the original coordinator, retries the
+same request, then resets the host and opens the placement on schema 35
+without creating another commit.
+
 Story Sync checks the previous control record before adopting a reset.
 Settled journal tails stay intact. Pending records, ambiguous attempts,
 held work, conflicts and declined paths block adoption.

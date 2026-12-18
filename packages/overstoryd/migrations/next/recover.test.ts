@@ -1,0 +1,100 @@
+import { expect, test } from "bun:test";
+import { mkdtemp, rm, writeFile, readFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { serveHost } from "@ovst/overstoryd";
+import { ProtocolTransportError, treeConfigurationID } from "@ovst/protocol";
+import { StorySyncDaemon } from "@ovst/story-sync";
+import { FileControlStore } from "@ovst/working-tree/node";
+import { checkPreviousPublications, folderStateRoot } from "../../../story-sync/src/folder-sync.ts";
+import { deviceClient, testAccount, testDevice } from "../../../../tests/helpers/devices.ts";
+import { installAccountHome } from "../../../../tests/helpers/account-home.ts";
+import { rehearseOffline, readResets } from "./rehearse.ts";
+
+test("an uncertain legacy publication settles under its original identity before resetting history", async () => {
+  const sandbox = await mkdtemp(join(tmpdir(), "recover-"));
+  const home = join(sandbox, "home"), folder = join(sandbox, "folder"), dataRoot = join(sandbox, "source");
+  const previous = { STORY_HOME: process.env.STORY_HOME, STORY_CREDENTIAL_STORE: process.env.STORY_CREDENTIAL_STORE };
+  const local = { hostname: "127.0.0.1", port: 0, publicOrigin: "http://127.0.0.1:0" };
+  const label = "recover-device", owner = testAccount("owner", label, { communityWriter: true });
+  const tree = owner.profileTree!, configuration = treeConfigurationID(tree);
+  try {
+    const host = await serveHost({ ...local, dataRoot, accounts: [owner] });
+    try {
+      const client = await deviceClient(host.url, label), device = testDevice(label);
+      await installAccountHome(home, client, device.device, device.seed, { [folder]: tree });
+      const state = folderStateRoot(tree);
+      const manifest = join(sandbox, "placements.json");
+      const exportBases = async () => {
+        const command = Bun.spawn([process.execPath, join(import.meta.dir, "../../../story-sync/src/cli.ts"),
+          "--reset-bases", host.url, manifest], {
+          env: { ...process.env, STORY_REQUIRE_HOME: "1" }, stdout: "ignore", stderr: "pipe",
+        });
+        return { code: await command.exited, error: await new Response(command.stderr).text() };
+      };
+      const submit = client.submitUpdates.bind(client);
+      let lost = false;
+      const attempts: string[] = [];
+      client.submitUpdates = async (id, request, options) => {
+        if (id === tree) attempts.push(JSON.stringify(request));
+        const reply = await submit(id, request, options);
+        if (id === tree && !lost) throw new ProtocolTransportError("lost reply", undefined);
+        return reply;
+      };
+      const open = () => StorySyncDaemon.openControl({ autoSync: false, connections: {
+        accountClientFor: async () => ({ client, authenticated: true, origin: host.url }),
+        tokenFor: async () => undefined, forgetSession: async () => false,
+      } });
+      const first = await open();
+      try {
+        await first.synchronizeNow();
+        await writeFile(join(folder, "work.md"), "first");
+        await expect(first.synchronizeNow()).rejects.toThrow();
+        await expect(checkPreviousPublications(tree, state)).rejects.toThrow("previous publication outcome");
+      } finally { await first[Symbol.asyncDispose](); }
+      const blocked = await exportBases();
+      expect(blocked.code).not.toBe(0);
+      expect(blocked.error).toContain("previous publication outcome");
+      expect(await Bun.file(manifest).exists()).toBe(false);
+      const frozen = (await new FileControlStore(state).load()).attempt;
+      expect(frozen?.tree).toBe(tree);
+      const accepted = (await client.descriptor(tree)).tree;
+      lost = true;
+      const resumed = await open();
+      try {
+        await resumed.synchronizeNow();
+        expect(attempts.at(-1)).toBe(attempts[0]);
+        expect(attempts.length).toBeGreaterThan(1);
+        expect((await client.descriptor(tree)).tree.update).toBe(accepted.update);
+        expect(resumed.trees.placementFor(tree)?.update).toBe(accepted.update);
+        await checkPreviousPublications(tree, state);
+      } finally { await resumed[Symbol.asyncDispose](); }
+      const exported = await exportBases();
+      expect(exported.code, exported.error).toBe(0);
+      const rows = await Bun.file(manifest).json();
+      expect(rows).toHaveLength(2);
+      expect(rows).toContainEqual({ tree, ref: accepted.root, update: accepted.update });
+    } finally { host.server.stop(true); await host.overstoryd[Symbol.asyncDispose](); }
+    const report = await rehearseOffline(dataRoot, sandbox);
+    const selected = new Set([tree, configuration]);
+    const resets = await readResets(report.bundle!, report.resetDigest!, selected);
+    const converted = await serveHost({ ...local, dataRoot: join(report.bundle!, "host"), nodeRoots: true });
+    try {
+      const client = await deviceClient(converted.url, label);
+      await using daemon = await StorySyncDaemon.openControl({ autoSync: false, convertedTrees: selected,
+        resetFor: placement => resets.get(placement.tree), connections: {
+          accountClientFor: async () => ({ client, authenticated: true, origin: converted.url }),
+          tokenFor: async () => undefined, forgetSession: async () => false,
+        } });
+      await daemon.synchronizeNow();
+      expect(daemon.trees.placementFor(tree)?.update).toBe(resets.get(tree)!.commitId);
+      expect((await client.descriptor(tree)).tree.update).toBe(resets.get(tree)!.commitId);
+      expect(await readFile(join(folder, "work.md"), "utf8")).toBe("first");
+    } finally { converted.server.stop(true); await converted.overstoryd[Symbol.asyncDispose](); }
+  } finally {
+    for (const [key, value] of Object.entries(previous)) {
+      if (value === undefined) delete process.env[key]; else process.env[key] = value;
+    }
+    await rm(sandbox, { recursive: true, force: true });
+  }
+}, 60000);
