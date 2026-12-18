@@ -72,6 +72,17 @@ copy on an ephemeral loopback port. The command prints the URL. Check
 `GET /.overstory/health` there before connecting local clients. This mode
 requires an existing converted database and refuses Railway deployments.
 
+For a disposable account, the supervisor starts `story-sync --control
+--staged --port 0` with a private `STORY_HOME`, `STORY_REQUIRE_HOME=1`
+and `STORY_CREDENTIAL_STORE=file`. All placements in that account must
+point to disposable folders. Use the synthetic setup in
+[node-daemon.test.ts](node-daemon.test.ts). Pipe a single JSON object on
+standard input containing `bundle`, `digest` (the independent reset digest),
+`trees`, `configurationTree`, `endpoint` (the original loopback host),
+`origin` (the converted loopback host) and its short-lived device `token`.
+Keep the token out of command arguments and logs. The control service
+skips the task runner and uses its own local credential for `POST /v1/sync`.
+
 The live schema is 34. Step 035 is available for rehearsal only.
 
 | Step | Effect on the copy |

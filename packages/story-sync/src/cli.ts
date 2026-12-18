@@ -2,14 +2,43 @@
 import { resolve } from "node:path";
 import { serveStorySync, serveStorySyncControl } from "./index.ts";
 import { allowCloudPlaceholderDownloads } from "./cloud-placeholders.ts";
-import { setProtocolClientName } from "@ovst/protocol";
+import { readResets } from "./state/reset-inventory.ts";
+import { ProtocolClient, setProtocolClientName } from "@ovst/protocol";
 import { STORY_VERSION } from "./version.ts";
 
 function usage(): never {
   console.error(`Usage:
   story-sync [workspace] [--port <number>] [--runtime-kind <persistent|foreground|cloud>] [--instance-id <id>]
-  story-sync --control [--port <number>] [--runtime-kind <persistent|foreground|cloud>] [--instance-id <id>] [--parent-pid <pid>]`);
+  story-sync --control [--staged] [--port <number>] [--runtime-kind <persistent|foreground|cloud>] [--instance-id <id>] [--parent-pid <pid>]`);
   process.exit(2);
+}
+
+// The supervisor pipes the private session and the independently recorded
+// inventory digest on stdin. Neither belongs in argv or the placement files.
+async function stagedControl(): Promise<NonNullable<Parameters<typeof serveStorySyncControl>[1]>> {
+  if (!process.env.STORY_REQUIRE_HOME || !process.env.STORY_HOME || process.env.STORY_CREDENTIAL_STORE !== "file") {
+    throw new Error("Staging requires an isolated STORY_HOME and file credentials");
+  }
+  const { bundle, digest, trees, configurationTree, endpoint, origin, token } = await Bun.stdin.json();
+  const local = (url: unknown) => typeof url === "string" && /^http:\/\/127\.0\.0\.1:\d+$/.test(url) && new URL(url).origin === url;
+  if (!local(origin) || !local(endpoint) || typeof token !== "string" || !token ||
+      !Array.isArray(trees) || !trees.includes(configurationTree)) throw new Error("Invalid staged account");
+  const convertedTrees = new Set<string>(trees);
+  const resets = await readResets(bundle, digest, convertedTrees);
+  const client = new ProtocolClient(origin, token, { redirect: "error" });
+  return {
+    convertedTrees,
+    resetFor: placement => placement.configurationTree === configurationTree && placement.endpoint === endpoint
+      ? resets.get(placement.tree) : undefined,
+    connections: {
+      async accountClientFor(selector) {
+        if (selector.origin !== endpoint || selector.configurationTree !== configurationTree) throw new Error("Unexpected staged account");
+        return { client, origin, authenticated: true, configurationTree };
+      },
+      tokenFor: async () => undefined,
+      forgetSession: async () => false,
+    },
+  };
 }
 
 export async function runStorySyncDaemon(args = process.argv.slice(2)): Promise<void> {
@@ -38,14 +67,18 @@ export async function runStorySyncDaemon(args = process.argv.slice(2)): Promise<
   if (parentIndex >= 0 && (!Number.isInteger(parentPID) || parentPID! <= 1)) throw new Error("--parent-pid requires a process ID");
   const valueIndexes = new Set([portIndex + 1, kindIndex + 1, instanceIndex + 1, parentIndex + 1].filter((index) => index > 0));
   const positionals = args.filter((arg, index) => !arg.startsWith("--") && !valueIndexes.has(index));
-  const known = new Set(["--control", "--port", "--runtime-kind", "--instance-id", "--parent-pid"]);
+  const known = new Set(["--control", "--staged", "--port", "--runtime-kind", "--instance-id", "--parent-pid"]);
   const unknown = args.filter((arg) => arg.startsWith("--") && !known.has(arg));
   if (unknown.length || positionals.length > 1 || (control && positionals.length)) usage();
 
+  const staged = args.includes("--staged");
+  if (staged && (!control || runtimeKind || port !== 0)) throw new Error("Use --control --staged --port 0");
+  const rehearsal = staged ? await stagedControl() : undefined;
+
   // Placed folders may live in iCloud Drive; a launchd agent cannot otherwise
   // download evicted files and would fail their reads with EDEADLK.
-  const placeholders = await allowCloudPlaceholderDownloads();
-  if (placeholders.kind === "failed") {
+  const placeholders = staged ? undefined : await allowCloudPlaceholderDownloads();
+  if (placeholders?.kind === "failed") {
     console.warn(`[story-sync:cloud-placeholders] cannot enable on-demand downloads: ${placeholders.reason}`);
   }
   const serverOptions = {
@@ -54,10 +87,10 @@ export async function runStorySyncDaemon(args = process.argv.slice(2)): Promise<
     ...(instanceID ? { instanceID } : {}),
   };
   const running = control
-    ? await serveStorySyncControl(serverOptions)
+    ? await serveStorySyncControl(serverOptions, rehearsal)
     : await serveStorySync(resolve(positionals[0] ?? "."), serverOptions);
   // The device's own Story Sync runs the person's tasks from their other devices; a cloud session's does not.
-  if (control && runtimeKind !== "cloud" && process.env.STORY_SYNC_RUNNER !== "0") running.service.startRunner();
+  if (!staged && control && runtimeKind !== "cloud" && process.env.STORY_SYNC_RUNNER !== "0") running.service.startRunner();
   if (running.mode === "workspace") console.log(`Story Sync is serving ${running.start} at ${running.url}`);
   else console.log(`Story Sync control service is listening at ${running.url}`);
   let shuttingDown = false;

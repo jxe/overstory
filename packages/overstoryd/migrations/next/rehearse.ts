@@ -1,10 +1,10 @@
 import { Database } from "bun:sqlite";
 import { isDeepStrictEqual } from "node:util";
 import { join, relative, isAbsolute } from "node:path";
-import { cp, mkdir, mkdtemp, readFile, realpath, rm, writeFile } from "node:fs/promises";
+import { cp, mkdir, mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
 import { scanNodePlacement, writeNodePlacement } from "@ovst/fs";
-import { CollectionProjections, type PlacementReset } from "@ovst/story-sync/state";
-import { canonicalCBORHash, isTreeID } from "@ovst/protocol";
+import { CollectionProjections } from "@ovst/story-sync/state";
+import { canonicalCBORHash } from "@ovst/protocol";
 import { HostDaemon } from "../../src/overstoryd.ts";
 import { rehearseHost } from "./run.ts";
 
@@ -75,28 +75,7 @@ async function verifyCopy(fixture: string, bundle?: string) {
     ...(bundle ? { bundle, resetDigest } : {}) };
 }
 
-/** The digest comes from the independent staging report. Keep the full
- * inventory with the operator, and select only the local account's trees. */
-export async function readResets(bundle: string, expected: string, allowed: ReadonlySet<string>) {
-  const inventory = JSON.parse(await readFile(join(bundle, "reset.json"), "utf8"));
-  if (inventory?.from !== 34 || inventory.to !== 35 || !Array.isArray(inventory.heads) ||
-      canonicalCBORHash(inventory) !== expected) throw new Error("Invalid reset inventory");
-  const known = new Set<string>();
-  const selected = new Map<string, PlacementReset>();
-  const hash = /^sha256:[0-9a-f]{64}$/;
-  const ordinal = /^[1-9][0-9]*$/;
-  for (const { tree, previousRoot, previousCommit, root, commitId } of inventory.heads) {
-    if (!isTreeID(tree) || known.has(tree) ||
-        ![previousRoot, root].every(value => typeof value === "string" && hash.test(value)) ||
-        ![previousCommit, commitId].every(value => typeof value === "string" && ordinal.test(value))) {
-      throw new Error("Invalid reset head");
-    }
-    known.add(tree);
-    if (allowed.has(tree)) selected.set(tree, { previousRoot, previousCommit, root, commitId });
-  }
-  if (selected.size !== allowed.size) throw new Error("Missing placement in reset inventory");
-  return selected;
-}
+export { readResets } from "@ovst/story-sync/state";
 
 if (import.meta.main) {
   const args = process.argv.slice(2);

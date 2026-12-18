@@ -14,6 +14,10 @@ in Joe's Mac and iPhone builds), **deployed** (running on the public host),
 
 ## Filesystem 030 branch — 2026-12-17
 
+The Story Sync executable now reopens a staged account with both local and
+remote edits pending. The process test triggers synchronization over HTTP,
+reopens the account and checks that both edits survived.
+
 The staged Story Sync control server authenticates Swift and TypeScript clients
 for offline placement reads. The rehearsal exercises the real HTTP handlers
 and checks refusal without the local credential.

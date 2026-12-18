@@ -9,9 +9,9 @@ import { UpdateCoordinator, prepareNodeScan, type AcceptedTree, TreeSession, bro
 import { memorySource } from "@ovst/object-store/sources";
 import { materializeTree, scanNodePlacement } from "@ovst/fs";
 import { savePlacementSyncMetadata } from "@ovst/story-sync/state";
-import { encodeCanonicalCBOR, ProtocolTransportError, ProtocolClient, hashObject, prepareNodeUpdates, treeConfigurationID } from "@ovst/protocol";
+import { storySyncHeaders, encodeCanonicalCBOR, ProtocolTransportError, ProtocolClient, hashObject, prepareNodeUpdates, treeConfigurationID } from "@ovst/protocol";
 import { StorySyncDaemon, serveStorySyncControl } from "@ovst/story-sync";
-import { deviceClient, testAccount, testDevice } from "../../../../tests/helpers/devices.ts";
+import { deviceSession, deviceClient, testAccount, testDevice } from "../../../../tests/helpers/devices.ts";
 import { installAccountHome } from "../../../../tests/helpers/account-home.ts";
 import { rehearseOffline, readResets } from "./rehearse.ts";
 
@@ -176,8 +176,34 @@ test("converted daemon publishes a staged folder and installs peer edits across 
             { kind: "replace", at: { path: ["local"], range: [0, 7] }, value: "Remote" },
           ],
         }]));
+        // Restart through the actual helper, with the remote and local
+        // changes both pending. Its authenticated control API drives sync.
+        const helper = Bun.spawn([process.execPath, join(import.meta.dir, "../../../story-sync/src/cli.ts"),
+          "--control", "--staged", "--port", "0"], {
+          env: { ...process.env, STORY_HOME: home, STORY_CREDENTIAL_STORE: "file", STORY_REQUIRE_HOME: "1" },
+          stdin: new Blob([JSON.stringify({ bundle: report.bundle, digest: report.resetDigest, trees: [...selected],
+            configurationTree: configuration, endpoint: initial.url, origin: host.url, token: await deviceSession(host.url, label) })]),
+          stdout: "pipe", stderr: "inherit",
+        });
+        const timeout = setTimeout(() => helper.kill("SIGKILL"), 20000);
+        try {
+          let output = "", synchronized = false;
+          for await (const chunk of helper.stdout) {
+            output += new TextDecoder().decode(chunk);
+            const url = output.match(/listening at (http:\/\/127\.0\.0\.1:\d+)(?=\s)/)?.[1];
+            if (!url) continue;
+            const response = await fetch(url + "/v1/sync", { method: "POST", headers: await storySyncHeaders(home) });
+            expect(await response.json()).toEqual({ synchronized: true });
+            synchronized = true;
+            break;
+          }
+          expect(synchronized).toBe(true);
+        } finally {
+          helper.kill();
+          await helper.exited;
+          clearTimeout(timeout);
+        }
         daemon = await open();
-        await daemon.synchronizeNow();
         const merged = (await client.descriptor(tree)).tree;
         expect(merged.conflicted).toBe(false);
         expect(await readFile(join(folder, "local.md"), "utf8")).toBe("Remote");

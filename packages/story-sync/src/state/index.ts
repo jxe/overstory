@@ -8,3 +8,4 @@ export * from "./providers/discovery.ts";
 export * from "./object-index.ts";
 
 export * from "./node-publication.ts";
+export * from "./reset-inventory.ts";
