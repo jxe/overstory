@@ -248,13 +248,17 @@ export function assertHostData(db: Database): void {
 }
 
 /** Open (creating and stamping if new, otherwise asserting) the overstoryd SQLite database at `path`. */
-export function openHostDatabase(path: string, expected = OVERSTORYD_SCHEMA_VERSION): Database {
+export function openHostDatabase(path: string, expected = OVERSTORYD_SCHEMA_VERSION, resetDigest?: string): Database {
   const databaseExists = existsSync(path);
   if (!databaseExists && expected !== OVERSTORYD_SCHEMA_VERSION) throw new Error("A converted database is required");
   const db = new Database(path, { create: true });
   try {
     if (databaseExists) assertCurrentHostSchema(db, expected);
     else db.transaction(() => createHostSchema(db))();
+    if (resetDigest !== undefined && (!/^sha256:[0-9a-f]{64}$/.test(resetDigest) ||
+        !db.query("SELECT 1 FROM meta WHERE key='reset_035' AND value=?").get(resetDigest))) {
+      throw new Error("Host does not match the approved reset digest");
+    }
   } catch (error) {
     db.close();
     throw error;

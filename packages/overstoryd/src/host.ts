@@ -407,6 +407,7 @@ function acceptsNodeContent(accept: string | undefined) {
 export async function serveHost(options: {
   /** Reopen a converted fixture for local protocol checks. */
   nodeRoots?: boolean;
+  resetDigest?: string;
   mergeTool?: import("./merge-tool.ts").MergeToolOptions;
   dataRoot: string;
   publicOrigin: string;
@@ -423,7 +424,7 @@ export async function serveHost(options: {
   /** Options for the in-process Beetle views and mutations every tree has (Apps 015), unless a runtime above is given. */
   beetle?: BeetleHostOptions;
   /** Session and placement device-key lifetimes; tests shorten them. */
-  lifetimes?: Omit<HostDaemonOptions, "nodeRoots" | "servedOverHTTP" | "provenanceFill">;
+  lifetimes?: Omit<HostDaemonOptions, "nodeRoots" | "resetDigest" | "servedOverHTTP" | "provenanceFill">;
   /** Compute missing provenance indexes in the background (`HostDaemonOptions`). */
   provenanceFill?: boolean;
   /**
@@ -441,7 +442,8 @@ export async function serveHost(options: {
   /** Download pages the reserved-address page offers a person opening an invitation; each link is omitted when unset. */
   storyDownloads?: StoryDownloads;
 }) {
-  if (options.nodeRoots && (options.hostname !== "127.0.0.1" || options.port !== 0 || options.publicOrigin !== "http://127.0.0.1:0")) {
+  if (options.resetDigest !== undefined && !options.nodeRoots) throw new Error("Reset requires node roots");
+  if (options.nodeRoots && options.resetDigest === undefined && (options.hostname !== "127.0.0.1" || options.port !== 0 || options.publicOrigin !== "http://127.0.0.1:0")) {
     throw new Error("Converted fixtures require an ephemeral loopback listener");
   }
   const trustedProxyHops = options.trustedProxyHops ?? 0;
@@ -454,7 +456,7 @@ export async function serveHost(options: {
     name: options.community?.name ?? "Overstory Community",
     accounts: bootstrapAccounts,
     ...(options.community?.firstWriter ? { firstWriter: options.community.firstWriter } : {}),
-  }, options.mergeTool, { ...options.lifetimes, nodeRoots: options.nodeRoots, servedOverHTTP: new URL(publicOrigin).protocol === "http:", provenanceFill: options.provenanceFill ?? false });
+  }, options.mergeTool, { ...options.lifetimes, nodeRoots: options.nodeRoots, resetDigest: options.resetDigest, servedOverHTTP: new URL(publicOrigin).protocol === "http:", provenanceFill: options.provenanceFill ?? false });
   if (!dynamicLoopbackOrigin) overstoryd.setCommunityHost(new URL(publicOrigin).host);
   // Beetle views and mutations, over the accepted rows.
   const beetle = overstoryd.disposeWith(new BeetleHost(overstoryd, resolve(options.dataRoot), options.beetle));

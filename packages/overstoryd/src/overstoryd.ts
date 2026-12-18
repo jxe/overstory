@@ -157,6 +157,7 @@ export interface HostBootstrapAccount {
  */
 export interface HostDaemonOptions {
   nodeRoots?: boolean;
+  resetDigest?: string;
   /** Whether this host is itself served over plain HTTP, as only a local host is. */
   servedOverHTTP?: boolean;
   sessionLifetimeMs?: number;
@@ -546,13 +547,13 @@ export class HostDaemon implements AsyncDisposable {
   static async open(dataRoot: string, bootstrap?: HostBootstrap, mergeTool?: MergeToolOptions, options: HostDaemonOptions = {}): Promise<HostDaemon> {
     await mkdir(join(dataRoot, "objects"), { recursive: true });
     const databasePath = join(dataRoot, "overstoryd.sqlite3");
-    const db = openHostDatabase(databasePath, options.nodeRoots ? "35" : undefined);
+    const db = openHostDatabase(databasePath, options.nodeRoots ? "35" : undefined, options.resetDigest);
     const overstoryd = new HostDaemon(dataRoot, db, mergeTool);
     // Accepted objects a crash left in the journal but not in its index.
     const recovered = overstoryd.objects.recover();
     if (recovered) console.info(`Object journal: ${recovered} objects indexed again`);
-    for (const [name, value] of Object.entries(options) as Array<[keyof HostDaemonOptions, number | boolean | undefined]>) {
-      if (value !== undefined) (overstoryd as unknown as Record<keyof HostDaemonOptions, number | boolean>)[name] = value;
+    for (const [name, value] of Object.entries(options)) {
+      if (typeof value === "boolean" || typeof value === "number") (overstoryd as unknown as Record<string, number | boolean>)[name] = value;
     }
     if (options.nodeRoots) {
       assertHostData(db);

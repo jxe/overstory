@@ -32,8 +32,10 @@ async function manifest(root: string, schemas = new Map<string, string>()) {
  * conversion checks their multiset hash and count against the old log. */
 export async function compareReset(before: string, after: string) {
   function inventory(directory: string) {
-    const db = new Database(join(directory, "overstoryd.sqlite3"), { readonly: true });
-    try { return heads(db); } finally { db.close(); }
+    // A freshly restored WAL database can lack sidecars. Let SQLite
+    // initialize them on the disposable copy and prohibit SQL writes.
+    const db = new Database(join(directory, "overstoryd.sqlite3"), { readwrite: true, create: false });
+    try { db.run("PRAGMA query_only = ON"); return heads(db); } finally { db.close(); }
   }
   const old = inventory(before), current = new Map(inventory(after).map(row => [row.id, row]));
   if (current.size !== old.length) throw new Error("Tree count changed");

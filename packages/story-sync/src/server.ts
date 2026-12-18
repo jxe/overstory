@@ -157,11 +157,12 @@ export async function serveStorySync(
 
 /** Serve the control surface (placements, accounts, bootstrap) without inventing a local workspace. */
 export async function serveStorySyncControl(options: StorySyncServerOptions = {},
-  staged?: Required<Pick<StorySyncDaemonOptions, "convertedTrees" | "connections" | "resetFor">>) {
-  if (staged && (options.hostname ?? "127.0.0.1") !== "127.0.0.1") throw new Error("Staged control requires loopback");
+  reset?: Required<Pick<StorySyncDaemonOptions, "convertedTrees" | "resetFor">> &
+    (Required<Pick<StorySyncDaemonOptions, "connections">> | { resetOrigin: string })) {
+  if (reset && (options.hostname ?? "127.0.0.1") !== "127.0.0.1") throw new Error("Reset control requires loopback");
   // Remote browsing must not invent a filesystem session, but it still owns
   // background reconciliation for the user's explicitly tracked placements.
-  const service = await StorySyncDaemon.openControl({ ...staged, autoSync: true, syncIntervalMs: options.syncIntervalMs });
+  const service = await StorySyncDaemon.openControl({ ...reset, autoSync: true, syncIntervalMs: options.syncIntervalMs });
   try {
     return { mode: "control" as const, service, ...await startStorySyncServer(service, undefined, options) };
   } catch (error) {

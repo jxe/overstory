@@ -2,6 +2,7 @@
 import { resolve } from "node:path";
 import { serveStorySync, serveStorySyncControl } from "./index.ts";
 import { allowCloudPlaceholderDownloads } from "./cloud-placeholders.ts";
+import { loadTreeRegistry } from "./state/index.ts";
 import { readResets } from "./state/reset-inventory.ts";
 import { ProtocolClient, setProtocolClientName } from "@ovst/protocol";
 import { STORY_VERSION } from "./version.ts";
@@ -41,6 +42,21 @@ async function stagedControl(): Promise<NonNullable<Parameters<typeof serveStory
   };
 }
 
+export async function resetControl(origin: string, bundle: string, digest: string) {
+  const url = new URL(origin);
+  if (url.origin !== origin || !(url.protocol === "https:" || (url.protocol === "http:" && url.hostname === "127.0.0.1"))) {
+    throw new Error("Expected an HTTPS host origin or local rehearsal");
+  }
+  const registry = await loadTreeRegistry();
+  if (registry.diagnostics.length) throw new Error("Resolve placement diagnostics before reset");
+  const placements = registry.placements.filter(p => p.endpoint === origin);
+  const convertedTrees = new Set(placements.map(p => p.tree));
+  if (!placements.length || convertedTrees.size !== placements.length) throw new Error("Missing or duplicate reset placements");
+  const resets = await readResets(bundle, digest, convertedTrees);
+  if ([...resets.values()].some(reset => reset.behind)) throw new Error("Recovery inventory requires separate review");
+  return { convertedTrees, resetOrigin: origin, resetFor: (placement: { tree: string }) => resets.get(placement.tree) };
+}
+
 export async function runStorySyncDaemon(args = process.argv.slice(2)): Promise<void> {
   setProtocolClientName(`story-sync/${STORY_VERSION}`);
   const control = args.includes("--control");
@@ -73,7 +89,10 @@ export async function runStorySyncDaemon(args = process.argv.slice(2)): Promise<
 
   const staged = args.includes("--staged");
   if (staged && (!control || runtimeKind || port !== 0)) throw new Error("Use --control --staged --port 0");
-  const rehearsal = staged ? await stagedControl() : undefined;
+  const { STORY_RESET_ORIGIN: origin, STORY_RESET_BUNDLE: bundle, STORY_RESET_DIGEST: digest } = process.env;
+  const configured = [origin, bundle, digest].some(value => value !== undefined);
+  if (configured && (staged || !control || !origin || !bundle || !digest)) throw new Error("Reset requires --control, origin, bundle and digest");
+  const options = staged ? await stagedControl() : configured ? await resetControl(origin!, bundle!, digest!) : undefined;
 
   // Placed folders may live in iCloud Drive; a launchd agent cannot otherwise
   // download evicted files and would fail their reads with EDEADLK.
@@ -87,7 +106,7 @@ export async function runStorySyncDaemon(args = process.argv.slice(2)): Promise<
     ...(instanceID ? { instanceID } : {}),
   };
   const running = control
-    ? await serveStorySyncControl(serverOptions, rehearsal)
+    ? await serveStorySyncControl(serverOptions, options)
     : await serveStorySync(resolve(positionals[0] ?? "."), serverOptions);
   // The device's own Story Sync runs the person's tasks from their other devices; a cloud session's does not.
   if (!staged && control && runtimeKind !== "cloud" && process.env.STORY_SYNC_RUNNER !== "0") running.service.startRunner();

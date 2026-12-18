@@ -14,6 +14,13 @@ in Joe's Mac and iPhone builds), **deployed** (running on the public host),
 
 ## Filesystem 030 branch — 2026-12-17
 
+The opt-in server startup checks the schema-35 reset receipt before serving.
+Story Sync can adopt the corresponding inventory with the registered device.
+A disposable account reconnected at its original address after losing a
+publication reply. A restored snapshot started through the normal CLI and
+passed all seven anonymous public reads. The other 21 trees were unavailable
+anonymously. These checks used local copies.
+
 Two disposable copies of a Railway snapshot with 8,821 commits produced
 identical schema-35 migration reports. The offline comparison checked
 28 trees, 231 files and five schemas. The local restore reproduced the

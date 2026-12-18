@@ -42,7 +42,9 @@ export interface PendingUpdate {
 
 export interface StorySyncDaemonOptions {
   connections?: SyncConnections;
-  /** Only these local trees participate in a converted-host rehearsal. */
+  /** Bind converted placements and authenticated clients to the same origin.
+   * Without an origin, converted fixtures remain loopback-only. */
+  resetOrigin?: string;
   convertedTrees?: ReadonlySet<string>;
   /** Private conversion inventory selected for this account and endpoint. */
   resetFor?: (placement: SharedTreePlacement) => PlacementReset | undefined;
@@ -81,6 +83,7 @@ export class StorySyncDaemon implements AsyncDisposable {
   readonly events: EventBus;
   readonly trees: TreeManager;
   private readonly resetFor?: StorySyncDaemonOptions["resetFor"];
+  private readonly resetOrigin?: string;
   private readonly convertedTrees?: ReadonlySet<string>;
   private readonly nodeWatches = new Map<string, AbortController>();
   private nodePoll?: ReturnType<typeof setInterval>;
@@ -112,6 +115,7 @@ export class StorySyncDaemon implements AsyncDisposable {
   readonly runner: TaskRunner;
 
   private constructor(events: EventBus, trees: TreeManager, options: StorySyncDaemonOptions = {}) {
+    this.resetOrigin = options.resetOrigin;
     this.convertedTrees = options.convertedTrees;
     this.resetFor = options.resetFor;
     this.connections = options.connections ?? localSyncConnections();
@@ -806,9 +810,9 @@ export class StorySyncDaemon implements AsyncDisposable {
           );
         for (const placement of placements) {
           try {
-            if (this.convertedTrees && new URL(placement.endpoint).hostname !== "127.0.0.1") throw new Error("Expected a rehearsal placement");
+            if (this.convertedTrees && (this.resetOrigin ? placement.endpoint !== this.resetOrigin : new URL(placement.endpoint).hostname !== "127.0.0.1")) throw new Error("Unexpected reset placement");
             const client = await this.accountClient(placement);
-            if (this.convertedTrees && new URL(client.origin).hostname !== "127.0.0.1") throw new Error("Expected a rehearsal host");
+            if (this.convertedTrees && (this.resetOrigin ? client.origin !== this.resetOrigin : new URL(client.origin).hostname !== "127.0.0.1")) throw new Error("Unexpected reset host");
             const workspace = await this.trees.workspaceByTree(placement.tree);
             if (!workspace) continue;
             const accountKey = accountKeyOf(placement);

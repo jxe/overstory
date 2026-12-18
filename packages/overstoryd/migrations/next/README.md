@@ -135,6 +135,23 @@ Repeat with writers stopped before deployment.
 - Inventory `sha256:46379936a92f8c734ac8b48eddab6ed20a930bf33f91a406ab10272f4fd58cfd`
 - Reset `sha256:ba8276e6d91e6c951dd9d19ffc65fb5116588adc10f7830f147c9e1501549a4a`
 
+## Rehearsing release startup
+
+On a disposable copy after applying the batch, set
+`OVERSTORYD_RESET_DIGEST` to the independently reviewed digest and run
+`bun run overstoryd serve <copy> --hostname 127.0.0.1 --port 0`. This uses
+normal server startup and checks the schema and reset receipt before opening
+the listener. A pre-reset database stays in maintenance mode. A different
+receipt stops startup.
+
+For the normal Mac control process set `STORY_RESET_ORIGIN` to the registered
+host origin, `STORY_RESET_BUNDLE` to the private directory containing
+`reset.json`, and `STORY_RESET_DIGEST` to the same approved digest. Keep
+these settings across restarts. The daemon selects the registered placements
+for that origin and authenticates with the existing device. Other hosts
+are excluded from this daemon's sync pass. Only use disposable credentials
+and placements pointing to a local copy during rehearsal.
+
 ## Steps
 
 Run `bun run overstoryd serve --staged <bundle>/host` to open the converted

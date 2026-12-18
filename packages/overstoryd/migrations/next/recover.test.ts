@@ -1,3 +1,4 @@
+import { resetControl } from "../../../story-sync/src/cli.ts";
 import { compareReset } from "./compare.ts";
 import { applyReset } from "./apply.ts";
 import { expect, test } from "bun:test";
@@ -23,6 +24,7 @@ test("an uncertain legacy publication settles under its original identity before
   try {
     const bases = new Map<string, { commitId: string; root: string }>();
     const host = await serveHost({ ...local, dataRoot, accounts: [owner] });
+    const origin = host.url;
     try {
       const client = await deviceClient(host.url, label), device = testDevice(label);
       await installAccountHome(home, client, device.device, device.seed, { [folder]: tree });
@@ -90,7 +92,8 @@ test("an uncertain legacy publication settles under its original identity before
     expect((await applyReset(dataRoot, report.resetDigest!)).migrated).toBe(false);
     await expect(applyReset(dataRoot, wrong)).rejects.toThrow("another reset");
     expect((await compareReset(rollback, dataRoot)).trees).toBe(report.trees);
-    const converted = await serveHost({ ...local, dataRoot, nodeRoots: true });
+    await expect(serveHost({ ...local, dataRoot, nodeRoots: true, resetDigest: wrong })).rejects.toThrow("approved reset");
+    const converted = await serveHost({ ...local, port: Number(new URL(origin).port), publicOrigin: origin, dataRoot, nodeRoots: true, resetDigest: report.resetDigest! });
     try {
       const reportFile = join(sandbox, "report.json");
       await writeFile(reportFile, JSON.stringify(result));
@@ -100,11 +103,8 @@ test("an uncertain legacy publication settles under its original identity before
       expect(await verify.exited, verification).toBe(0);
       expect(JSON.parse(verification).publicReads).toBeGreaterThan(0);
       const client = await deviceClient(converted.url, label);
-      await using daemon = await StorySyncDaemon.openControl({ autoSync: false, convertedTrees: selected,
-        resetFor: placement => resets.get(placement.tree), connections: {
-          accountClientFor: async () => ({ client, authenticated: true, origin: converted.url }),
-          tokenFor: async () => undefined, forgetSession: async () => false,
-        } });
+      const options = await resetControl(origin, report.bundle!, report.resetDigest!);
+      await using daemon = await StorySyncDaemon.openControl({ autoSync: false, ...options });
       await writeFile(join(folder, "work.md"), "edited during freeze");
       await expect(daemon.synchronizeNow()).rejects.toThrow("Local changes require recovery");
       expect(await readFile(join(folder, "work.md"), "utf8")).toBe("edited during freeze");

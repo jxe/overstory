@@ -226,6 +226,8 @@ export async function serveCommunity(args: string[]): Promise<void> {
   }
   const communityHandle = envCommunity ?? "community";
 
+  const resetDigest = staged ? undefined : process.env.OVERSTORYD_RESET_DIGEST;
+  if (resetDigest !== undefined && !existingHost) throw new Error("Reset requires an existing host");
   let running: Awaited<ReturnType<typeof serveHost>>;
   try {
     running = await serveHost({
@@ -235,7 +237,8 @@ export async function serveCommunity(args: string[]): Promise<void> {
       accounts,
       port: requestedPort,
       hostname,
-      nodeRoots: staged,
+      nodeRoots: staged || resetDigest !== undefined,
+      resetDigest,
       rateLimits: process.env.OVERSTORYD_RATE_LIMITS === "1",
       // `OVERSTORYD_PROVENANCE_FILL=0` leaves missing provenance indexes uncomputed.
       provenanceFill: process.env.OVERSTORYD_PROVENANCE_FILL?.trim() !== "0",
@@ -254,7 +257,7 @@ export async function serveCommunity(args: string[]): Promise<void> {
   }
   console.log(`${existingHost ? "Serving" : "Created and serving"} ${running.overstoryd.communityHandle()} at ${running.url}`);
   console.log(`Data: ${dataRoot}`);
-  const unclaimed = staged ? undefined : running.overstoryd.unclaimedFounderHandle();
+  const unclaimed = staged || resetDigest !== undefined ? undefined : running.overstoryd.unclaimedFounderHandle();
   if (unclaimed) {
     if (new URL(publicOrigin).port === "0") {
       throw new Error("A community whose founder account is still unclaimed needs a stable nonzero --port or an explicit --url");
