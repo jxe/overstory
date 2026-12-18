@@ -2,7 +2,6 @@ import { decodeChildrenPage } from "@ovst/protocol";
 import { FilesystemNodeSurface } from "../../packages/story-sync/src/filesystem-node-surface.ts";
 import { WorkspaceFS } from "@ovst/fs";
 import { tmpdir } from "node:os";
-import { presentationBody } from "../../packages/story-web/src/node-presentation.ts";
 import { describe, expect, test } from "bun:test";
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
@@ -99,7 +98,7 @@ test("child summaries preserve the body file across the local API", async () => 
       writable: () => true, writableNode: () => true, notFound: path => Error(path), invalidChildren: path => Error(path),
     });
     const page = decodeChildrenPage(await surface.children({ tree: "local", path: "/Shelf", stableKey: null }, null, "one"));
-    const children = page.items.map(child => ({ name: child.name, path: child.ref.path, body: presentationBody(child) }));
+    const children = page.items.map(child => ({ name: child.name, path: child.ref.path, body: child.bodyOrigin ?? null }));
     const result = presentPage({ path: "/Shelf", body: "sibling" }, parseMarkdown(""), children);
     expect(outline(result.document.blocks).flatMap(row => "link" in row ? [row.link] : [])).toEqual([
       "Shelf/Page0.md", "Shelf/Page1/_index.md", "Shelf/Page2", "Shelf/Views.beetle",
