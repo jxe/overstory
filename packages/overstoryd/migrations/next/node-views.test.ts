@@ -65,7 +65,10 @@ test("converted schema subscriptions follow accepted child changes", async () =>
         { name: "Note.md", page: hashObject(note), created: 1, modified: 1 },
       ] });
       objects.set(hashObject(archive), archive);
+      const sample = new Uint8Array([0, 1, 255]);
+      objects.set(hashObject(sample), sample);
       const entries = [...top.entries,
+        { name: "sample.bin", file: hashObject(sample), created: 1, modified: 1 },
         { name: "Archive", directory: hashObject(archive) },
         { name: "Feeds.beetle", file: hashObject(feed), created: 1, modified: 1 },
         { name: "Today.md", page: hashObject(today), created: 1, modified: 1 }, { name: "games", directory: games }].sort((a,b) => Buffer.compare(Buffer.from(a.name), Buffer.from(b.name)));
@@ -191,7 +194,7 @@ test("converted schema subscriptions follow accepted child changes", async () =>
             STORY_REPLICA_TREE: community, STORY_REPLICA_TOKEN: token }, "OverstoryClient");
           const page = await fetch(converted.url + base + "/Today", { headers: { authorization: "Bearer " + token, accept: "text/markdown" } });
           const source = await page.text();
-          expect(source).toContain("score: 2");
+          expect(source).toContain("score: 4");
           expect(source).not.toContain("temporary");
           expect(source).toContain("Café in Berlin");
           expect(source).toContain("restart after\nrestart againNested noteNested note (noterestart!tart — res)");

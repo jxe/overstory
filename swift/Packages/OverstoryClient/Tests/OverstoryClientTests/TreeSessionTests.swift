@@ -536,6 +536,7 @@ func convertedBrowseSession() async throws {
     #expect(try await rows.previewReviewDraft(repair).changes.count == 2)
     try await rows.applyReviewDraft(repair)
     #expect(try await rows.inspectChoices().decisions.isEmpty)
+    try await resolvePageAndFile(client: client, id: id, rows: rows, tree: queued.workingTree)
     watchRows.cancel()
     await watchRows.value
     await rows.close()
@@ -544,6 +545,44 @@ func convertedBrowseSession() async throws {
     follow.cancel()
     await follow.value
     await session.workingTree.close()
+}
+
+private func resolvePageAndFile(client: ProtocolClient, id: String, rows: UpdateCoordinator, tree: WorkingTree) async throws {
+    for kind in ["property", "file"] {
+        let base = try await client.descriptor(tree: id).tree.update
+        for version in [3, 4] {
+            var operation: [String: ProtocolReadValue] = ["kind": .string("replace")]
+            if kind == "property" {
+                operation["at"] = .object(["path": .array([.string("Today")]), "field": .string("score")])
+                operation["value"] = .number(Double(version))
+            } else {
+                let bytes = Data([0, UInt8(version), 255])
+                operation["at"] = .object(["path": .array([.string("sample.bin")])])
+                operation["value"] = .object(["file": .string(ProtocolObjectCodec.hash(bytes)),
+                    "supply": .array([.object(["bytes": .string(bytes.base64EncodedString())])])])
+            }
+            _ = try await client.submitNodeUpdates(tree: id, base: base, updates: [[
+                "authoredAt": .string(ProtocolEntryTime.now()), "operations": .array([.object(operation)])
+            ]])
+        }
+        let head = try await client.descriptor(tree: id).tree
+        try #require(head.conflicted)
+        for _ in 0..<100 {
+            if try await tree.heads().acceptedUpdate == head.update { break }
+            try await Task.sleep(for: .milliseconds(50))
+        }
+        let snapshot = try await rows.inspectChoices()
+        let choice = try #require(snapshot.decisions.first)
+        #expect(choice.kind == kind)
+        let version = try #require(choice.alternatives.first { $0.id != choice.selected })
+        try await rows.applyReviewDraft(.init(snapshot: snapshot, decision: choice, alternative: version.id))
+        #expect(try await rows.inspectChoices().decisions.isEmpty)
+        let current = try await client.descriptor(tree: id).tree
+        #expect(!current.conflicted)
+        if kind == "file" {
+            #expect(try await rows.reviewCurrentText(at: "/sample.bin", root: current.root) == Data([0, 4, 255]))
+        }
+    }
 }
 
 @Test("Alongside opens a converted accepted page with only Story Sync available")

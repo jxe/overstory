@@ -43,6 +43,8 @@ Swift review can also restore a row edited concurrently with deletion. The
 client reconstructs its key and fields and leaves timestamps to the host.
 For schema conflicts, review previews the row differences and submits them
 together. A two-row unique-name race verifies the resulting view.
+The same session resolves a page property and a binary file by selecting the
+hidden version and checking the accepted property and exact file bytes.
 
 Swift replicas read typed rows offline from the node schema and child log.
 The existing row queue translates edits to node addresses and retains
