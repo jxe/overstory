@@ -3223,6 +3223,15 @@ export class HostDaemon implements AsyncDisposable {
   private async auditIntegrity(): Promise<IntegrityReport> {
     this.verifyDatabase();
     assertHostData(this.db);
+    if (this.nodeRoots) await this.auditNodeHistory();
+    else await this.auditDirectoryHistory();
+    // Every pack file still hashes to its name, including packs no retained object is read from.
+    const { damaged, ...packs } = await this.objects.packs.verify();
+    if (damaged.length) throw new Error(`Damaged object packs: ${damaged.join(", ")}`);
+    return { packs };
+  }
+
+  private async auditDirectoryHistory(): Promise<void> {
     // The same closure the object collector keeps: every object it names is
     // present and hash-consistent.
     await retainedObjects(this.db, this.objects);
@@ -3246,10 +3255,55 @@ export class HostDaemon implements AsyncDisposable {
         at = value.previous;
       }
     }
-    // Every pack file still hashes to its name, including packs no retained object is read from.
-    const { damaged, ...packs } = await this.objects.packs.verify();
-    if (damaged.length) throw new Error(`Damaged object packs: ${damaged.join(", ")}`);
-    return { packs };
+  }
+
+  /** A merge can retain an authored graph that was never the head. Check
+   * those roots as well as the visible history, including unchanged results. */
+  private async auditNodeHistory(): Promise<void> {
+    const { commits, changes, heads } = this.db.transaction(() => ({
+      heads: this.db.query("SELECT id, ref FROM trees").all() as Array<{ id: string; ref: string }>,
+      commits: this.db.query(`SELECT ordinal, tree_id, root, previous_ordinal, conflicted, entry, change_id
+        FROM accepted_updates ORDER BY ordinal`).all() as Array<{
+          ordinal: number; tree_id: string; root: ObjectHash; previous_ordinal: number | null;
+          conflicted: number; entry: ObjectHash; change_id: string;
+        }>,
+      changes: this.db.query(`SELECT tree_id, change_id, ordinal, outcome, authored_root FROM node_changes`).all() as Array<{
+        tree_id: string; change_id: string; ordinal: number; outcome: string; authored_root: ObjectHash;
+      }>,
+    }))();
+    const byID = new Map(commits.map(row => [row.ordinal, row]));
+    const last = new Map<string, number>();
+    const roots = new Set<string>();
+    const authored = new Map<number, string>();
+    for (const row of commits) {
+      const previous = last.get(row.tree_id) ?? null;
+      const entry = await readNodeEntry(this.objects, row.entry, row.tree_id);
+      if (row.previous_ordinal !== previous || entry.previous !== (previous === null ? null : byID.get(previous)!.entry) ||
+          entry.root !== row.root || entry.update.changeId !== row.change_id ||
+          (entry.decisions.length > 0) !== Boolean(row.conflicted)) {
+        throw new Error(`Commit ${row.ordinal} differs from its retained history`);
+      }
+      last.set(row.tree_id, row.ordinal);
+      authored.set(row.ordinal, entry.authoredRoot);
+      roots.add(entry.root);
+      roots.add(entry.authoredRoot);
+    }
+    for (const head of heads) {
+      const ordinal = last.get(head.id);
+      if (ordinal === undefined || byID.get(ordinal)?.root !== head.ref) throw new Error("Tree differs from its last commit");
+    }
+    for (const change of changes) {
+      const commit = byID.get(change.ordinal);
+      if (!commit || commit.tree_id !== change.tree_id ||
+          (change.outcome === "accepted" && (commit.change_id !== change.change_id || authored.get(change.ordinal) !== change.authored_root))) {
+        throw new Error("Invalid retained node change");
+      }
+      roots.add(change.authored_root);
+    }
+    for (const root of roots) {
+      const objects = await walkNodeObjects(root, hash => this.objects.read(hash));
+      await validateChildren({ root: root as Hash, objects });
+    }
   }
 
   /** The object route is gated on tree read access only. Objects are

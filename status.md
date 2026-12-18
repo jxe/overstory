@@ -14,6 +14,10 @@ in Joe's Mac and iPhone builds), **deployed** (running on the public host),
 
 ## Filesystem 030 branch — 2026-12-17
 
+The staged integrity audit checks retained commit chains, current heads,
+retry records and typed constraints on accepted and authored roots. A
+disposable host test breaks a predecessor link and checks rejection.
+
 Staged browser reads redirect live TreeIDs and selectors to their readable
 paths and keep pinned page IDs under the requested revision. Resolution
 requests use the same page and child lookup directly. Tests cover wildcard

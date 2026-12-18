@@ -488,7 +488,7 @@ export async function serveHost(options: {
           "application/vnd.overstory.resolution+json", "text/event-stream",
         ].includes(accept ?? "");
         const write = (request.method === "POST" || request.method === "QUERY") && /^\/@@[^/~]+$/.test(path);
-        const list = request.method === "GET" && (path === "/.overstory/health" || path === "/.overstory/trees" ||
+        const list = request.method === "GET" && (path === "/.overstory/health" || path === "/.overstory/integrity" || path === "/.overstory/trees" ||
           path === "/.overstory/account" || path === "/.overstory/account/directory" ||
           /^\/\.overstory\/trees\/[^/]+\/objects\/sha256:[a-f0-9]{64}$/.test(path) || /^\/\.overstory\/trees\/[^/]+\/conflicts$/.test(path));
         const page = request.method === "GET" && !path.startsWith("/.");

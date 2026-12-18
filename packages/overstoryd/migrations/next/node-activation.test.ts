@@ -1,3 +1,4 @@
+import { Database } from "bun:sqlite";
 import { runSwiftClient } from "./swift-rehearsal.ts";
 import { expect, test } from "bun:test";
 import { CollectionProjections, NodePublication } from "@ovst/story-sync/state";
@@ -206,6 +207,12 @@ test("reserve, activate and move a mounted tree on a converted host", async () =
           expect(installed.update).not.toBe(advanced.update);
           expect(installed.ref).toBe((await client.descriptor(fresh)).tree.root);
         } finally { journal.close(); }
+        await host.overstoryd.verifyIntegrity();
+        const db = new Database(join(dataRoot, "overstoryd.sqlite3"), { readwrite: true, create: false });
+        try {
+          db.run("UPDATE accepted_updates SET previous_ordinal = NULL WHERE ordinal = (SELECT MAX(ordinal) FROM accepted_updates WHERE tree_id = ?)", [fresh]);
+          await expect(host.overstoryd.verifyIntegrity()).rejects.toThrow("differs from its retained history");
+        } finally { db.close(); }
       } finally {
         host.server.stop(true);
         await host.overstoryd[Symbol.asyncDispose]();

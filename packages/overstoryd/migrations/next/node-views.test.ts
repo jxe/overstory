@@ -236,6 +236,9 @@ test("converted schema subscriptions follow accepted child changes", async () =>
           expect(await rootPage.text()).toContain("still here");
           expect(await (await get("/games?view=Games")).json()).toEqual({ games: [{ name: "Chess" }, { name: "Go" }] });
         }
+        const audit = await get("/.overstory/integrity");
+        expect(audit.status).toBe(200);
+        expect(await audit.json()).toMatchObject({ status: "ok" });
       } finally {
         controller.abort();
         converted.server.stop(true);
