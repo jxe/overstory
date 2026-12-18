@@ -141,9 +141,9 @@ public struct ConflictReviewDecision: Codable, Equatable, Identifiable, Sendable
         return "\(alternatives.count) versions of this file"
     }
     public var sourceRange: Range<Int>? {
-        guard kind == "content", affected.count == 1, let range = affected[0].range,
+        guard (kind == "content" || kind == "text"), affected.count == 1, let range = affected[0].range,
               range.count == 2, range[0] >= 0, range[1] >= range[0],
-              affected[0].material.kind == "basis", affected[0].material.object != nil,
+              affected[0].material.kind == "basis", (kind == "text" || affected[0].material.object != nil),
               affected[0].path != nil else { return nil }
         return range[0]..<range[1]
     }
@@ -289,13 +289,15 @@ public struct ConflictReviewChange: Codable, Equatable, Sendable, Identifiable {
     public let after: ProtocolDirectoryEntry?
     public let beforeMetadata: ProtocolCollectionReference?
     public let afterMetadata: ProtocolCollectionReference?
-    public var summary: String { before == nil ? "Add" : after == nil ? "Remove" : "Change" }
+    var nodeSummary: String? = nil
+    public var summary: String { nodeSummary ?? (before == nil ? "Add" : after == nil ? "Remove" : "Change") }
 }
 public struct ConflictReviewPreview: Sendable {
     public let fingerprint: String
     public let changes: [ConflictReviewChange]
     public let candidate: ProtocolSnapshot
     public var operations: [ProtocolSourceOperation]? = nil
+    var nodeOperations: [ProtocolReadValue]? = nil
 }
 public struct ConflictReviewProposalError: LocalizedError {
     public let message: String

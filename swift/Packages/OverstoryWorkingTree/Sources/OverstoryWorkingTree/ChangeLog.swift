@@ -66,8 +66,9 @@ public struct LocalChange: Codable, Equatable, Sendable {
     var localTrash: WorkingTreeLocalTrash?
     var nodeBody: NodeBodyChange?
     var nodeResolutions: [ProtocolResolutionDeclaration]?
+    var resolutionOperations: [ProtocolReadValue]?
 
-    var keepsNodeContents: Bool { nodeResolutions != nil }
+    var isNodeResolution: Bool { nodeResolutions != nil }
 
     /// Digest of a captured intent, for exact-retry recognition without sources.
     public static func intentDigest(_ intent: WorkspaceDocumentIntent) -> String {
@@ -532,7 +533,8 @@ public struct LocalChange: Codable, Equatable, Sendable {
     /// so nothing is re-derived from document sources on load.
     init(change: String, tree: String, basis: LocalChangeBasis, graph: ProtocolSnapshot, candidate: ProtocolSnapshot, update: ProtocolCandidateUpdate,
          sourcePath: String?, document: SourceDocumentCapture?, entryTransfer: EntryTransfer?, entryActions: EntryActions?, creation: SourcePageCreation?, localTrash: WorkingTreeLocalTrash?,
-         transfer: SourceTransferCapture? = nil, nodeBody: NodeBodyChange? = nil, nodeResolutions: [ProtocolResolutionDeclaration]? = nil) throws {
+         transfer: SourceTransferCapture? = nil, nodeBody: NodeBodyChange? = nil, nodeResolutions: [ProtocolResolutionDeclaration]? = nil, resolutionOperations: [ProtocolReadValue]? = nil) throws {
+        self.resolutionOperations = resolutionOperations
         self.nodeResolutions = nodeResolutions
         self.nodeBody = nodeBody
         self.change = change; self.tree = tree; self.basis = basis
@@ -552,6 +554,7 @@ public struct LocalChange: Codable, Equatable, Sendable {
         guard !change.isEmpty, update.change == change, update.candidate == candidate.root else { throw Self.invalid("Wire element does not name its record") }
         guard Set(graph.objects.map(\.hash)).count == graph.objects.count,
               Set(candidate.objects.map(\.hash)).count == candidate.objects.count else { throw Self.invalid("Duplicate snapshot object") }
+        guard resolutionOperations == nil || nodeResolutions != nil else { throw Self.invalid("Missing resolution") }
         if let nodeBody {
             guard nodeResolutions == nil else { throw Self.invalid("Mixed node intent") }
             let replay = try nodeBody.applying(to: graph, at: Self.entryTime(update.at))
@@ -712,6 +715,7 @@ private struct StoredLocalChange: Codable {
     var transfer: SourceTransferCapture?
     var nodeBody: NodeBodyChange?
     var nodeResolutions: [ProtocolResolutionDeclaration]?
+    var resolutionOperations: [ProtocolReadValue]?
 }
 
 /// Schema 4 stored hashes and the wire element with its frame chain as one
@@ -1095,7 +1099,7 @@ public actor ChangeLog {
             updateObjects: updateObjects,
             localTrash: record.localTrash.map { .init(nodes: $0.nodes, objects: $0.objects.map(\.hash).sorted()) },
             entryTransfer: record.entryTransfer, entryActions: record.entryActions, creation: record.creation,
-            transfer: record.transfer, nodeBody: record.nodeBody, nodeResolutions: record.nodeResolutions
+            transfer: record.transfer, nodeBody: record.nodeBody, nodeResolutions: record.nodeResolutions, resolutionOperations: record.resolutionOperations
         )
     }
 
@@ -1120,7 +1124,7 @@ public actor ChangeLog {
         return try LocalChange(change: record.change, tree: record.tree, basis: record.basis, graph: try snapshot(record.graph),
             candidate: try snapshot(record.candidate), update: update, sourcePath: record.sourcePath, document: record.document,
             entryTransfer: record.entryTransfer, entryActions: record.entryActions, creation: record.creation, localTrash: trash,
-            transfer: record.transfer, nodeBody: record.nodeBody, nodeResolutions: record.nodeResolutions)
+            transfer: record.transfer, nodeBody: record.nodeBody, nodeResolutions: record.nodeResolutions, resolutionOperations: record.resolutionOperations)
     }
 
     private func currentFingerprint() throws -> ChangeLogFingerprint? {

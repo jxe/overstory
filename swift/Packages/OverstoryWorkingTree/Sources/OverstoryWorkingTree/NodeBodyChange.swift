@@ -397,7 +397,7 @@ extension UpdateAttempt {
                     ProtocolReadValue.object(["commitId": .string(item.state), "conflict": .string(item.conflict),
                         "alternatives": .array(item.alternatives.map(ProtocolReadValue.string))])
                 }
-                return ["authoredAt": .string(record.update.at), "operations": .array([]),
+                return ["authoredAt": .string(record.update.at), "operations": .array(record.resolutionOperations ?? []),
                         "resolves": .array(declarations), "onlyIfHeadIs": .string(base.update)]
             }
             guard let body = record.nodeBody else { throw UpdateError.requestEmpty }

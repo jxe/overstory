@@ -313,7 +313,7 @@ public actor UpdateCoordinator {
             let attempt: UpdateAttempt
             let tree = await workingTree.treeID().rawValue
             let records = try await changeLog().retained()
-            if records.contains(where: { $0.change == tip.change && ($0.nodeBody != nil || $0.keepsNodeContents) }) {
+            if records.contains(where: { $0.change == tip.change && ($0.nodeBody != nil || $0.isNodeResolution) }) {
                 let byID = Dictionary(uniqueKeysWithValues: records.map { ($0.change, $0) })
                 let chain = try prepared.request.updates.map { update in
                     guard let record = byID[update.change] else { throw UpdateError.requestEmpty }
@@ -458,7 +458,7 @@ public actor UpdateCoordinator {
             try writeControl()
             submission = nil
             try await compactLog()
-            if let request { try retireSubmittedReviews(Set(request.updates.map(\.change))) }
+            try retireSubmittedReviews(Set(changes))
             await workingTree.invalidateDocumentViews()
             await publishTip()
             dispatch(.applied(installed: installed))

@@ -415,14 +415,16 @@ func convertedBrowseSession() async throws {
     #expect(choice.child?.field == "name")
     #expect(choice.child?.table == "Game")
     #expect(choice.alternatives.count == 2)
-    var draft = ConflictReviewDraft(snapshot: inspection, decision: choice, alternative: choice.selected)
-    draft.keepCurrent = true
+    let otherVersion = try #require(choice.alternatives.first { $0.id != choice.selected })
+    let draft = ConflictReviewDraft(snapshot: inspection, decision: choice, alternative: otherVersion.id)
+    #expect(try await rows.previewReviewDraft(draft).changes.count == 1)
     try await rows.applyReviewDraft(draft)
     let resolved = try await client.descriptor(tree: id).tree
     #expect(!resolved.conflicted)
-    #expect(resolved.root == inspection.root)
+    #expect(resolved.root != inspection.root)
     #expect(resolved.update != inspection.state)
     #expect(try await rows.inspectChoices().decisions.isEmpty)
+    #expect(try await rows.reviewDrafts().isEmpty)
     watchRows.cancel()
     await watchRows.value
     await rows.close()

@@ -228,11 +228,11 @@ extension UpdateCoordinator {
         let update = ProtocolCandidateUpdate(candidate: candidate.root, change: change, at: at,
             trace: chosen.isEmpty ? nil : [ProtocolTraceFrame(before: fresh.root, after: candidate.root, operations: chosen)],
             resolves: nodeRoot ? [] : declarations,
-            ifCurrent: draft.keepCurrent == true ? draft.snapshot.state : nil,
+            ifCurrent: nodeRoot || draft.keepCurrent == true ? draft.snapshot.state : nil,
             objects: candidate.objects.filter { !basis.contains($0.hash) })
         let record = try LocalChange(change: change, tree: fresh.tree, basis: .accepted(accepted.base), graph: accepted.graph,
             candidate: candidate, update: update, sourcePath: nil, document: nil, entryTransfer: nil, entryActions: nil,
-            creation: nil, localTrash: nil, nodeResolutions: nodeRoot ? declarations : nil)
+            creation: nil, localTrash: nil, nodeResolutions: nodeRoot ? declarations : nil, resolutionOperations: preview.nodeOperations)
         var journal = try loadReview()
         journal.submitted[change] = try draft.fingerprint()
         try writeReview(journal)
@@ -260,6 +260,16 @@ extension UpdateCoordinator {
             return (base, try ConflictReviewCompiler.compile(draft, base: base, material: [:], allDecisions: current.decisions, at: at))
         }
         guard draft.obligations.isEmpty else { throw ConflictReviewProposalError(draft.obligations.joined(separator: "\n")) }
+        if let root = base.objects.first(where: { $0.hash == base.root }), try NodeObjectCodec.hasNodeRoot(root.bytes) {
+            var files: [String: Data] = [:]
+            for choice in draft.decisions where choice.kind == "file" {
+                guard let selection = draft.selection(for: choice.id), selection.alternative != choice.selected,
+                      let selected = choice.alternatives.first(where: { $0.id == selection.alternative }),
+                      let hash = selected.value.file else { continue }
+                files[hash] = try await reviewContent(selected)
+            }
+            return (base, try draft.nodePreview(base, files: files))
+        }
         var material: [String: Data] = [:]
         let known = Dictionary(uniqueKeysWithValues: base.objects.map { ($0.hash, $0.bytes) })
         for decision in draft.decisions {
@@ -329,5 +339,61 @@ extension UpdateCoordinator {
         guard journal.submitted.keys.contains(where: discarded.contains) else { return }
         for change in discarded { journal.submitted[change] = nil }
         try writeReview(journal)
+    }
+}
+
+extension ConflictReviewDraft {
+    /// The host derives the new graph, including the typed log. Retain the
+    /// inspected basis until the guarded operations have been accepted.
+    func nodePreview(_ base: ProtocolSnapshot, files: [String: Data]) throws -> ConflictReviewPreview {
+        guard base.root == snapshot.root else { throw ConflictReviewError.changed }
+        _ = try NodeObjectCodec.verifyBundle(base, path: nil)
+        var operations: [ProtocolReadValue] = []
+        var changes: [ConflictReviewChange] = []
+        for choice in decisions {
+            guard let selection = selection(for: choice.id), let path = choice.path,
+                  let selected = choice.alternatives.first(where: { $0.id == selection.alternative }),
+                  let visible = choice.alternatives.first(where: { $0.id == choice.selected }),
+                  selection.destination == nil, selection.remove != true else { throw ConflictReviewError.unsupported }
+            if selected.id == visible.id && selection.source == nil { continue }
+            var address: [String: ProtocolReadValue] = [:]
+            if path != "/" { address["path"] = .array(path.split(separator: "/").map { .string(String($0)) }) }
+            let absent = selected.value.absent == true
+            var kind = absent ? "remove" : visible.value.absent == true ? "create" : "replace"
+            var value: ProtocolReadValue?
+            guard choice.kind == "text" || selection.source == nil else { throw ConflictReviewError.unsupported }
+            switch choice.kind {
+            case "text":
+                let length = visible.value.text?.utf8.count ?? 0
+                address["range"] = .array([.number(0), .number(Double(length))])
+                kind = "replace"
+                value = .string(selection.source ?? selected.value.text ?? "")
+            case "property", "field":
+                if let child = choice.child {
+                    address["row"] = .object(["table": .string(child.table), "key": .string(child.key)])
+                    guard let field = child.field else { throw ConflictReviewError.unsupported }
+                    address["field"] = .string(field)
+                } else if let property = choice.property {
+                    address["field"] = .string(property)
+                } else { throw ConflictReviewError.unsupported }
+                if !absent {
+                    guard let json = selected.value.value else { throw ConflictReviewError.unsupported }
+                    value = try JSONDecoder().decode(ProtocolReadValue.self, from: JSONEncoder().encode(json))
+                }
+            case "file":
+                if !absent {
+                    guard let hash = selected.value.file else { throw ConflictReviewError.unsupported }
+                    guard let bytes = files[hash] else { throw ConflictReviewError.unavailable }
+                    value = .object(["file": .string(hash), "supply": .array([.object(["bytes": .string(bytes.base64EncodedString())])])])
+                }
+            default: throw ConflictReviewError.unsupported
+            }
+            var op: [String: ProtocolReadValue] = ["kind": .string(kind), "at": .object(address)]
+            op["value"] = value
+            operations.append(.object(op))
+            changes.append(.init(path: path, before: nil, after: nil, beforeMetadata: nil, afterMetadata: nil,
+                                 nodeSummary: kind.capitalized + " " + choice.kind))
+        }
+        return .init(fingerprint: try fingerprint(), changes: changes, candidate: base, nodeOperations: operations)
     }
 }
