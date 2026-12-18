@@ -144,10 +144,11 @@ normal server startup and checks the schema and reset receipt before opening
 the listener. A pre-reset database stays in maintenance mode. A different
 receipt stops startup.
 
-For the normal Mac control process set `STORY_RESET_ORIGIN` to the registered
-host origin, `STORY_RESET_BUNDLE` to the private directory containing
-`reset.json`, and `STORY_RESET_DIGEST` to the same approved digest. Keep
-these settings across restarts. The daemon selects the registered placements
+For the normal Mac control process, prepare a private directory (mode 0700)
+with only the verified `reset.json` and a mode-0600 `control.json` containing
+`{"origin":"https://<registered-host>","digest":"sha256:<approved digest>"}`.
+With the daemon stopped, rename that directory to `~/.story/.state/reset-035`
+in the same filesystem. Keep it through restarts. The daemon selects the registered placements
 for that origin and authenticates with the existing device. Other hosts
 are excluded from this daemon's sync pass. Only use disposable credentials
 and placements pointing to a local copy during rehearsal.

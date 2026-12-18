@@ -1,10 +1,11 @@
 #!/usr/bin/env bun
-import { resolve } from "node:path";
+import { readFile } from "node:fs/promises";
+import { join, resolve } from "node:path";
 import { serveStorySync, serveStorySyncControl } from "./index.ts";
 import { allowCloudPlaceholderDownloads } from "./cloud-placeholders.ts";
 import { loadTreeRegistry } from "./state/index.ts";
 import { readResets } from "./state/reset-inventory.ts";
-import { ProtocolClient, setProtocolClientName } from "@ovst/protocol";
+import { overstoryPrivateRoot, ProtocolClient, setProtocolClientName } from "@ovst/protocol";
 import { STORY_VERSION } from "./version.ts";
 
 function usage(): never {
@@ -42,13 +43,24 @@ async function stagedControl(): Promise<NonNullable<Parameters<typeof serveStory
   };
 }
 
-export async function resetControl(origin: string, bundle: string, digest: string) {
+// App-managed launch agents do not inherit the user's shell environment.
+export async function resetControl() {
+  const bundle = join(overstoryPrivateRoot(), "reset-035");
+  let config: string;
+  try {
+    config = await readFile(join(bundle, "control.json"), "utf8");
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return undefined;
+    throw error;
+  }
+  const { origin, digest } = JSON.parse(config);
+  if (typeof origin !== "string" || typeof digest !== "string") throw new Error("Invalid reset configuration");
   const url = new URL(origin);
   if (url.origin !== origin || !(url.protocol === "https:" || (url.protocol === "http:" && url.hostname === "127.0.0.1"))) {
     throw new Error("Expected an HTTPS host origin or local rehearsal");
   }
   const registry = await loadTreeRegistry();
-  if (registry.diagnostics.length) throw new Error("Resolve placement diagnostics before reset");
+  if (registry.diagnostics.length || registry.invalidAccounts.length || !registry.placementsValid) throw new Error("Resolve placement diagnostics before reset");
   const placements = registry.placements.filter(p => p.endpoint === origin);
   const convertedTrees = new Set(placements.map(p => p.tree));
   if (!placements.length || convertedTrees.size !== placements.length) throw new Error("Missing or duplicate reset placements");
@@ -89,10 +101,7 @@ export async function runStorySyncDaemon(args = process.argv.slice(2)): Promise<
 
   const staged = args.includes("--staged");
   if (staged && (!control || runtimeKind || port !== 0)) throw new Error("Use --control --staged --port 0");
-  const { STORY_RESET_ORIGIN: origin, STORY_RESET_BUNDLE: bundle, STORY_RESET_DIGEST: digest } = process.env;
-  const configured = [origin, bundle, digest].some(value => value !== undefined);
-  if (configured && (staged || !control || !origin || !bundle || !digest)) throw new Error("Reset requires --control, origin, bundle and digest");
-  const options = staged ? await stagedControl() : configured ? await resetControl(origin!, bundle!, digest!) : undefined;
+  const options = staged ? await stagedControl() : control ? await resetControl() : undefined;
 
   // Placed folders may live in iCloud Drive; a launchd agent cannot otherwise
   // download evicted files and would fail their reads with EDEADLK.

@@ -7,7 +7,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { serveHost } from "@ovst/overstoryd";
 import { hashObject, ProtocolTransportError, treeConfigurationID } from "@ovst/protocol";
-import { StorySyncDaemon } from "@ovst/story-sync";
+import { StorySyncDaemon, serveStorySyncControl } from "@ovst/story-sync";
 import { FileControlStore } from "@ovst/working-tree/node";
 import { checkPreviousPublications, folderStateRoot } from "../../../story-sync/src/folder-sync.ts";
 import { deviceClient, testAccount, testDevice } from "../../../../tests/helpers/devices.ts";
@@ -53,7 +53,12 @@ test("an uncertain legacy publication settles under its original identity before
       try {
         await first.synchronizeNow();
         await writeFile(join(folder, "work.md"), "first");
-        await expect(first.synchronizeNow()).rejects.toThrow();
+        for (let pass = 0; pass < 5 && !attempts.length; pass++) {
+          try { await first.synchronizeNow(); } catch (error) {
+            if (!attempts.length) throw error;
+          }
+        }
+        expect(attempts).toHaveLength(1);
         await expect(checkPreviousPublications(tree, state)).rejects.toThrow("previous publication outcome");
       } finally { await first[Symbol.asyncDispose](); }
       const blocked = await exportBases();
@@ -80,6 +85,14 @@ test("an uncertain legacy publication settles under its original identity before
       for (const row of rows) bases.set(row.tree, { commitId: row.update, root: row.ref });
       expect(rows).toContainEqual({ tree, ref: accepted.root, update: accepted.update });
     } finally { host.server.stop(true); await host.overstoryd[Symbol.asyncDispose](); }
+    async function manifest(name: string) {
+      const path = join(sandbox, name);
+      const writer = Bun.spawn([process.execPath, join(import.meta.dir, "../tools/authored-manifest.ts"), "write", path, folder],
+        { stdout: "ignore", stderr: "inherit" });
+      expect(await writer.exited).toBe(0);
+      return path;
+    }
+    const before = await manifest("before.json");
     const report = await rehearseOffline(dataRoot, sandbox, bases);
     const selected = new Set([tree, configuration]);
     const resets = await readResets(report.bundle!, report.resetDigest!, selected);
@@ -97,23 +110,52 @@ test("an uncertain legacy publication settles under its original identity before
     try {
       const reportFile = join(sandbox, "report.json");
       await writeFile(reportFile, JSON.stringify(result));
-      const verify = Bun.spawn([process.execPath, join(import.meta.dir, "../tools/verify.ts"), converted.url, reportFile, "--no-sync"],
-        { stdout: "pipe", stderr: "inherit" });
-      const verification = await new Response(verify.stdout).text();
-      expect(await verify.exited, verification).toBe(0);
-      expect(JSON.parse(verification).publicReads).toBeGreaterThan(0);
       const client = await deviceClient(converted.url, label);
-      const options = await resetControl(origin, report.bundle!, report.resetDigest!);
-      await using daemon = await StorySyncDaemon.openControl({ autoSync: false, ...options });
-      await writeFile(join(folder, "work.md"), "edited during freeze");
-      await expect(daemon.synchronizeNow()).rejects.toThrow("Local changes require recovery");
-      expect(await readFile(join(folder, "work.md"), "utf8")).toBe("edited during freeze");
-      expect((await client.descriptor(tree)).tree.update).toBe(resets.get(tree)!.commitId);
-      await writeFile(join(folder, "work.md"), "first");
-      await daemon.synchronizeNow();
-      expect(daemon.trees.placementFor(tree)?.update).toBe(resets.get(tree)!.commitId);
-      expect((await client.descriptor(tree)).tree.update).toBe(resets.get(tree)!.commitId);
-      expect(await readFile(join(folder, "work.md"), "utf8")).toBe("first");
+      const bundle = join(home, ".state", "reset-035");
+      expect(await resetControl()).toBeUndefined();
+      await cp(join(report.bundle!, "reset.json"), join(bundle, "reset.json"));
+      const config = join(bundle, "control.json");
+      await writeFile(config, JSON.stringify({ origin, digest: wrong }));
+      await expect(resetControl()).rejects.toThrow("Invalid reset inventory");
+      await writeFile(config, JSON.stringify({ origin, digest: report.resetDigest }));
+      const options = await resetControl();
+      expect(options?.convertedTrees).toEqual(selected);
+      {
+        await using daemon = await StorySyncDaemon.openControl({ autoSync: false, ...options });
+        await writeFile(join(folder, "work.md"), "edited during freeze");
+        await expect(daemon.synchronizeNow()).rejects.toThrow("Local changes require recovery");
+        expect(await readFile(join(folder, "work.md"), "utf8")).toBe("edited during freeze");
+        expect((await client.descriptor(tree)).tree.update).toBe(resets.get(tree)!.commitId);
+        await writeFile(join(folder, "work.md"), "first");
+        await daemon.synchronizeNow();
+        expect(daemon.trees.placementFor(tree)?.update).toBe(resets.get(tree)!.commitId);
+        expect((await client.descriptor(tree)).tree.update).toBe(resets.get(tree)!.commitId);
+        expect(await readFile(join(folder, "work.md"), "utf8")).toBe("first");
+      }
+      const control = await serveStorySyncControl({ port: 0 }, await resetControl());
+      try {
+        await control.service.synchronizeNow();
+        const verify = Bun.spawn([process.execPath, join(import.meta.dir, "../tools/verify.ts"), converted.url, reportFile, "--sync", control.url,
+          "--manifest", before, await manifest("after.json")],
+          { env: { ...process.env, STORY_HOME: home, STORY_REQUIRE_HOME: "1" }, stdout: "pipe", stderr: "inherit" });
+        const verification = await new Response(verify.stdout).text();
+        expect(await verify.exited, verification).toBe(0);
+        expect(JSON.parse(verification).publicReads).toBeGreaterThan(0);
+        expect(JSON.parse(verification).localReads).toBeGreaterThan(0);
+        const probe = join(folder, "roundtrip.md");
+        const url = origin + "/@@" + tree + "/roundtrip";
+        const read = () => fetch(url, { headers: { accept: "text/markdown" } });
+        await writeFile(probe, "Rehearsal only");
+        await control.service.synchronizeNow();
+        expect((await client.descriptor(tree)).tree.update).not.toBe(resets.get(tree)!.commitId);
+        expect(await (await read()).text()).toContain("Rehearsal only");
+        await rm(probe);
+        await control.service.synchronizeNow();
+        expect((await read()).status).toBe(404);
+      } finally {
+        control.server.stop(true);
+        await control.service[Symbol.asyncDispose]();
+      }
     } finally { converted.server.stop(true); await converted.overstoryd[Symbol.asyncDispose](); }
   } finally {
     for (const [key, value] of Object.entries(previous)) {
