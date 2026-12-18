@@ -14,6 +14,11 @@ in Joe's Mac and iPhone builds), **deployed** (running on the public host),
 
 ## Filesystem 030 branch — 2026-12-17
 
+Story Sync child summaries carry the Markdown file location. A filesystem
+test decodes the listing and generates links to sibling and index pages,
+a folder without a page file and a standalone .beetle file. The web editor
+is still excluded from the product build.
+
 Swift keeps a pending page’s YAML-only header changes in the local journal
 without adding an operation. The restart test carries the revised comment
 through a lost publication reply and retry, then edits it again after settlement.

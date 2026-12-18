@@ -55,6 +55,8 @@ export interface NodeContent {
 }
 
 export interface NodeSummary {
+  /** A child link names its body file, or the logical path for an implicit page. */
+  bodyOrigin?: "sibling" | "index" | null;
   ref: NodeRef;
   name: string;
   revision: string;
@@ -243,12 +245,17 @@ function decodeSummary(value: unknown, label: string): NodeSummary {
   for (const field of LEGACY_NODE_FIELDS) {
     if (field in source) throw new TypeError(`${label}.${field} duplicates or violates the node model`);
   }
+  const bodyOrigin = source.bodyOrigin;
+  if (bodyOrigin !== undefined && bodyOrigin !== null && bodyOrigin !== "index" && bodyOrigin !== "sibling") {
+    throw new TypeError("Invalid Markdown body origin");
+  }
   const properties = object(source.properties, `${label}.properties`);
   const materialization = source.materialization;
   if (materialization !== "available" && materialization !== "placeholder") {
     throw new TypeError(`${label}.materialization is invalid`);
   }
   return {
+    ...(bodyOrigin === undefined ? {} : { bodyOrigin }),
     ref: decodeNodeRef(source.ref),
     name: string(source.name, `${label}.name`),
     revision: string(source.revision, `${label}.revision`),

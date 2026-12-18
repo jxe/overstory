@@ -1,5 +1,10 @@
+import { decodeChildrenPage } from "@ovst/protocol";
+import { FilesystemNodeSurface } from "../../packages/story-sync/src/filesystem-node-surface.ts";
+import { WorkspaceFS } from "@ovst/fs";
+import { tmpdir } from "node:os";
+import { presentationBody } from "../../packages/story-web/src/node-presentation.ts";
 import { describe, expect, test } from "bun:test";
-import { readFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import {
   authorPage, parseMarkdown, presentPage, presentedHeading, serializeMarkdown,
@@ -78,4 +83,26 @@ describe("page presentation", () => {
     const authored = authorPage(node, edited);
     expect(authored.filter((block) => block.props?.storyGenerated === true).map((block) => block.content)).toEqual(["Subpages", "a"]);
   });
+});
+
+test("child summaries preserve the body file across the local API", async () => {
+  const sandbox = await mkdtemp(join(tmpdir(), "page-links-"));
+  try {
+    const root = join(sandbox, "tree");
+    for (const name of ["Page0", "Page1", "Page2"]) await mkdir(join(root, "Shelf", name), { recursive: true });
+    for (const file of ["Shelf.md", "Shelf/Page0.md", "Shelf/Page1/_index.md", "Shelf/Views.beetle"]) {
+      await writeFile(join(root, file), "Hello");
+    }
+    await using fs = await WorkspaceFS.open(root, { stateDirectory: join(sandbox, "state") });
+    const surface = new FilesystemNodeSurface({
+      tree: "local", rootName: "tree", fs: () => fs, resolveRef: ref => ref.path,
+      writable: () => true, writableNode: () => true, notFound: path => Error(path), invalidChildren: path => Error(path),
+    });
+    const page = decodeChildrenPage(await surface.children({ tree: "local", path: "/Shelf", stableKey: null }, null, "one"));
+    const children = page.items.map(child => ({ name: child.name, path: child.ref.path, body: presentationBody(child) }));
+    const result = presentPage({ path: "/Shelf", body: "sibling" }, parseMarkdown(""), children);
+    expect(outline(result.document.blocks).flatMap(row => "link" in row ? [row.link] : [])).toEqual([
+      "Shelf/Page0.md", "Shelf/Page1/_index.md", "Shelf/Page2", "Shelf/Views.beetle",
+    ]);
+  } finally { await rm(sandbox, { recursive: true, force: true }); }
 });

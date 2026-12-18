@@ -1,6 +1,6 @@
 {
-  "version": "node-bodies-v1",
-  "about": "Which entry supplies a node's body (data model §8): `_index` before a sibling, a page (`.md`) before a view (`.beetle`), and a collection's `schema.beetle` is never a body. `tree` lists a root directory's entries: a string value is a file or page body's text (a name ending in .md is a page), an object is a directory (`collection: true` makes it a collection's folder). `nodes` gives, for a logical path, the entry the node reads and its diagnostics, or null when no node is there. `canonical` gives a spelling's node path.",
+  "version": "node-bodies-v2",
+  "about": "Canonical paths for Markdown pages and standalone files. The tree and legacyNodes exercise the old directory reader during conversion.",
   "tree": {
     "Drafts.beetle": "view():\n  <Text>drafts</Text>\n",
     "Today.md": "# Today\n",
@@ -25,7 +25,7 @@
       "schema.beetle": "main table Item:\n  name: Text\n"
     }
   },
-  "nodes": [
+  "legacyNodes": [
     { "path": "/Drafts", "kind": "file", "objectName": "Drafts.beetle", "diagnostics": [] },
     { "path": "/Today", "kind": "file", "objectName": "Today.md", "diagnostics": ["duplicate-node-representation"] },
     { "path": "/Both", "kind": "directory", "bodyName": "_index.md", "bodyOrigin": "index", "diagnostics": ["duplicate-node-representation"] },
@@ -36,9 +36,9 @@
     { "path": "/data/schema", "node": null }
   ],
   "canonical": [
-    { "spelling": "/Drafts.beetle", "node": "/Drafts" },
-    { "spelling": "/Lists/_index.beetle", "node": "/Lists" },
-    { "spelling": "/_index.beetle", "node": "/" },
+    { "spelling": "/Drafts.beetle", "node": "/Drafts.beetle" },
+    { "spelling": "/Lists/_index.beetle", "node": "/Lists/_index.beetle" },
+    { "spelling": "/_index.beetle", "node": "/_index.beetle" },
     { "spelling": "/Today.md", "node": "/Today" },
     { "spelling": "/data/schema.beetle", "node": "/data/schema.beetle" },
     { "spelling": "/photo.bin", "node": "/photo.bin" }

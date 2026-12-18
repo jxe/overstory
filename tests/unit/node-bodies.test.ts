@@ -20,7 +20,7 @@ function directory(value: Record<string, unknown>): ObjectHash {
 }
 const root = directory(vectors.tree);
 
-test.each(vectors.nodes as Array<Record<string, any>>)("node $path", async (c) => {
+test.each(vectors.legacyNodes as Array<Record<string, any>>)("legacy directory node $path", async (c) => {
   const node = await resolveProtocolLogicalNode(root, c.path, async (hash) => objects.get(hash)!);
   if (c.node === null) { expect(node).toBeNull(); return; }
   expect(node?.kind).toBe(c.kind);

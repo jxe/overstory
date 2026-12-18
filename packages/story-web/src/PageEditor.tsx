@@ -361,7 +361,7 @@ interface ChildDocumentRow {
 
 /** The directory a node's relative links resolve from. */
 function sourceDirectory(node: NodeResponse): string {
-  return markdownSourceDirectory(node.ref.path, node.content?.representation?.origin ?? (hasChildren(node) ? "index" : "sibling"));
+  return markdownSourceDirectory(node.ref.path, node.content?.representation?.origin ?? (node.ref.path === "/" ? "index" : "sibling"));
 }
 
 function childDocumentRows(directory: string, blocks: readonly OverstoryBlock[], children: readonly NodeSummary[]): ChildDocumentRow[] {
@@ -420,11 +420,11 @@ export function PageEditor({ node, children, updates, pageActionsHost, onSaved, 
   const authored = markdownDocument?.blocks ?? [];
   const isDirectory = hasChildren(node);
   const physicalChildren = children;
-  const childrenRevision = physicalChildren.map((child) => `${child.ref.path}:${presentationKind(child)}:${child.materialization}`).join("\0");
+  const childrenRevision = physicalChildren.map((child) => `${child.ref.path}:${presentationKind(child)}:${presentationBody(child)}:${child.ref.stableKey}:${child.materialization}`).join("\0");
   const childrenByPath = useMemo(() => new Map(physicalChildren.map((child) => [child.ref.path, child])), [childrenRevision]);
   // Every page is shown through `presentPage`: it adds the presented title
   // and, for a node with children, places them (directory format §4.1).
-  const presentedNode = { path: node.ref.path, body: node.content?.representation?.origin ?? (isDirectory ? "index" as const : "sibling" as const) };
+  const presentedNode = { path: node.ref.path, body: node.content?.representation?.origin ?? (node.ref.path === "/" ? "index" as const : "sibling" as const) };
   const placedDocument = useMemo(() => markdownDocument
     ? presentPage(presentedNode, markdownDocument, isDirectory ? physicalChildren.map((child) => ({
       name: child.name,
@@ -433,7 +433,7 @@ export function PageEditor({ node, children, updates, pageActionsHost, onSaved, 
       stableKey: child.ref.stableKey,
     })) : null).document
     : markdownDocument,
-  [node.capabilities.content?.revision, childrenRevision, isDirectory]);
+  [node.capabilities.content?.revision, presentedNode.path, presentedNode.body, childrenRevision, isDirectory]);
   const initial = placedDocument?.blocks ?? authored;
   const childRows = useMemo(
     () => childDocumentRows(sourceDirectory(node), initial, physicalChildren),

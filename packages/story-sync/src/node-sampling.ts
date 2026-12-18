@@ -113,6 +113,7 @@ export function summarizeExpandedNode(node: ExpandedNode, tree: TreeRef, writabl
     writable,
   });
   if (node.document) {
+    summary.bodyOrigin = node.bodyOrigin ?? null;
     summary.properties = {
       ...summary.properties,
       title: markdownDisplayTitle(node.document, node.name),
