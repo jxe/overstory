@@ -14,6 +14,11 @@ in Joe's Mac and iPhone builds), **deployed** (running on the public host),
 
 ## Filesystem 030 branch — 2026-12-17
 
+Story presents a converted typed node through its collection view and
+reads the count from the child log offline. The Swift rehearsal reconnected
+after a missed row edit, checked updated rows and confirmed that sidebar
+search loaded a previously unopened folder once with its own timestamp.
+
 The opt-in server startup checks the schema-35 reset receipt before serving.
 Story Sync can adopt the corresponding inventory with the registered device.
 A disposable account reconnected at its original address after losing a
@@ -123,7 +128,7 @@ The restart test swaps two selections and checks the accepted body after a lost 
 The overstoryd executable opens an existing converted copy with
 `serve --staged <directory>` on an ephemeral loopback port. The activation
 test checks health and device authentication through that process before
-reopening the copy. Public converted serving remains disabled.
+reopening the copy. The public host still uses schema 34.
 
 Two conversions of the December 17 online host snapshot reproduced
 the same roots and reset mapping for all 28 trees. Both JSONL and SQLite
@@ -161,8 +166,7 @@ the original bytes on either side of the insertion. The
 source page must match the authored graph. A single move between pages
 uses one operation. A subsequent copy into the emptied body addresses
 byte zero with a zero-width range. The rehearsal compares the offline candidate root
-with the host commit and checks both pages after restart. Property reordering,
-noncanonical front matter changes and pastes to multiple destinations remain unsupported.
+with the host commit and checks both pages after restart. The later multi-destination and YAML spelling checks above extend this coverage.
 
 Story Sync retains the last installed converted graph in the placement's
 SQLite journal and prunes superseded objects. After a disconnected

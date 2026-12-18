@@ -267,6 +267,12 @@ func convertedBrowseSession() async throws {
     #expect(try await persisted.snapshot().source.contains("Followed in Browse"))
     let games = WorkspaceReference(tree: TreeID(rawValue: id), path: "/games")
     let offlineGames = try await reopened.provider.collectionRows(games)
+    let gameNode = try await reopened.provider.resolve(games)
+    guard case let .collection(_, count) = gameNode.surface else {
+        Issue.record("Typed node presented as an ordinary folder")
+        return
+    }
+    #expect(count == offlineGames.rows.values.reduce(0) { $0 + $1.count })
     #expect(offlineGames.rows.values.flatMap { $0 }.contains { $0["name"] == .string("Shogi") })
     let original = try await persisted.snapshot()
     let at = try #require(original.source.range(of: "Followed in Browse"))
@@ -435,6 +441,10 @@ func convertedBrowseSession() async throws {
     #expect(try await rows.sourceSnapshot(reference).source == spelling)
     #expect(await rows.pendingRowEdits(collection: "/games").count == 1)
     #expect(try await client.descriptor(tree: id).tree.update == accepted.update)
+    let sparse = try await TreeSession.open(accepted, client: client, settings: .browse())
+    let beforeRows = try await sparse.provider.collectionRows(games)
+    #expect(beforeRows.rows.values.flatMap { $0 }.contains { $0["name"] == .string("Shogi") })
+    #expect(await sparse.workingTree.hasUnloadedDirectories())
     let watchRows = HostWatchRunner(client: client, tree: id, coordinator: rows).start()
     defer { watchRows.cancel() }
     await rows.setTransportAvailable(true)
@@ -446,6 +456,24 @@ func convertedBrowseSession() async throws {
     #expect(await rows.refusedRowEdits() == nil)
     let changed = try await queued.provider.collectionRows(games)
     #expect(changed.rows.values.flatMap { $0 }.contains { $0["name"] == .string("Chess") })
+    // Reconnect after missing a typed edit. Do not fetch Archive until search.
+    let afterRow = try await client.descriptor(tree: id).tree
+    let reconnect = sparse.follow(after: accepted.update)
+    for _ in 0..<100 {
+        if try await sparse.workingTree.heads().acceptedUpdate == afterRow.update { break }
+        try await Task.sleep(for: .milliseconds(50))
+    }
+    reconnect.cancel()
+    await reconnect.value
+    #expect(try await sparse.workingTree.heads().acceptedUpdate == afterRow.update)
+    #expect(await sparse.workingTree.hasUnloadedDirectories())
+    let received = try await sparse.provider.collectionRows(games)
+    #expect(received.rows == changed.rows)
+    let sidebar = try await sparse.provider.search("", in: TreeID(rawValue: id))
+    let folder = try #require(sidebar.first { $0.reference.path == "/Archive" })
+    #expect(folder.modifiedAt != nil)
+    #expect(sidebar.filter { $0.reference.path == "/Archive/Note" }.count == 1)
+    await sparse.workingTree.close()
     let race = try await client.submitNodeUpdates(tree: id, base: accepted.update, updates: [[
         "authoredAt": .string(ProtocolEntryTime.now()),
         "operations": .array([.object([

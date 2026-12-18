@@ -1051,6 +1051,14 @@ public actor WorkingTree {
         guard directory.kind == .directory else { return nil }
         // A logical collection's rows are in the tree: its log's head entry
         // counts them, every model's together.
+        if let node = directory.nodeTemplate, node.schema != nil {
+            guard let hash = node.children else { return ("Collection", 0) }
+            guard let bytes = try? await objectBytes(hash: hash),
+                  let head = try? ProtocolObjectCodec.decodeLog(bytes, childLog: true) else {
+                return ("Collection", nil)
+            }
+            return ("Collection", head.rows)
+        }
         if let reference = directory.collection {
             guard let bytes = try? await objectBytes(hash: reference.log),
                   case let .log(head)? = try? ProtocolObjectCodec.decode(bytes, kind: .log) else { return ("Collection", nil) }
