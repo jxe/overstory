@@ -7,7 +7,8 @@ import { Database } from "bun:sqlite";
 import { Workspace } from "@ovst/story-sync";
 import { layoutOf, setupSql } from "@ovst/beetle/tables";
 import { compileSchema } from "@ovst/beetle";
-import { canonicalStableKey, markdownStableKey } from "@ovst/protocol";
+import { FilesystemNodeSurface } from "../../packages/story-sync/src/filesystem-node-surface.ts";
+import { ProtocolError, canonicalStableKey, markdownStableKey } from "@ovst/protocol";
 
 let root: string;
 let state: string;
@@ -258,4 +259,27 @@ describe("ignore rules in the workspace service", () => {
       await rm(home, { recursive: true, force: true });
     }
   });
+});
+
+test("listing resamples a vanished child once and reports persistent failure", async () => {
+  const missing = (path: string) => new ProtocolError("not-found", "Missing child", 404, { path });
+  const surface = new FilesystemNodeSurface({
+    tree: "local", rootName: "/", resolveRef: ref => ref.path,
+    fs() { throw new Error("Unexpected filesystem access"); },
+    writable: () => false, writableNode: () => false, notFound: missing, invalidChildren: missing,
+  });
+  let reads = 0;
+  surface.expandedNode = async path => {
+    if (path !== "/") throw missing(path);
+    reads++;
+    return { path, name: "/", kind: "directory", revision: String(reads), writable: false,
+      materialization: "available", diagnostics: [], children: reads === 2 ? [] : [
+        { name: "draft", path: "/draft", kind: "markdown", materialization: "available" },
+      ] };
+  };
+  const list = () => surface.children({ tree: "local", path: "/", stableKey: null }, null, "1");
+  expect((await list()).items).toEqual([]);
+  expect(reads).toBe(2);
+  await expect(list()).rejects.toThrow("Missing child");
+  expect(reads).toBe(4);
 });

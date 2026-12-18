@@ -8,7 +8,7 @@ import type {
   NodeSummary,
   TreeRef,
 } from "@ovst/protocol";
-import { isPageID, nodeDisplayName, markdownStableKey } from "@ovst/protocol";
+import { ProtocolError, isPageID, nodeDisplayName, markdownStableKey } from "@ovst/protocol";
 import type { WorkspaceFS } from "@ovst/fs";
 import { decodePageCursor, encodePageCursor } from "./cursors.ts";
 import {
@@ -132,13 +132,22 @@ export class FilesystemNodeSurface {
     additionalItems: readonly NodeSummary[] = [],
   ): Promise<ChildrenPage> {
     const path = await this.options.resolveRef(ref);
-    const node = await this.expandedNode(path);
-    if (node.kind !== "directory") throw this.options.invalidChildren(path);
-    const physical = await Promise.all((node.children ?? []).map(async (child) => summarizeExpandedNode(
-      await this.expandedNode(child.path),
-      this.options.tree,
-      child.materialization === "available" && this.options.writableNode(node),
-    )));
+    const sample = async () => {
+      const node = await this.expandedNode(path);
+      if (node.kind !== "directory") throw this.options.invalidChildren(path);
+      const physical = await Promise.all((node.children ?? []).map(async (child) => summarizeExpandedNode(
+        await this.expandedNode(child.path),
+        this.options.tree,
+        child.materialization === "available" && this.options.writableNode(node),
+      )));
+      return { node, physical };
+    };
+    // An ignore rule or rename may hide a child between listing and reading it.
+    // Resample once, including the parent revision used for pagination.
+    const { node, physical } = await sample().catch((error: unknown) => {
+      if (error instanceof ProtocolError && error.code === "not-found" && error.details?.path !== path) return sample();
+      throw error;
+    });
     const all = [...physical, ...additionalItems].sort((left, right) => left.name.localeCompare(right.name));
     const childrenRevision = node.childrenRevision ?? node.revision;
     const cursorKey = `children:${this.options.tree}:${path}:${childrenRevision}`;
