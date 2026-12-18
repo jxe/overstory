@@ -94,7 +94,19 @@ test("reserve, activate and move a mounted tree on a converted host", async () =
           }]));
         };
         const originalParent = (await client.descriptor(parent)).tree;
-        await mount("shelf/games");
+        const base = (await client.descriptor(parentConfig)).tree.update;
+        const configBatch = prepareNodeUpdates(parentConfig, base, ["initial", "shelf/games"].map(path => {
+          const bytes = new TextEncoder().encode(path + ": " + tree + "\n");
+          return { authoredAt: new Date().toISOString(), operations: [{ kind: "replace" as const, at: { path: ["mounts.yaml"] },
+            value: { file: hashObject(bytes), supply: [{ bytes }] } }] };
+        }));
+        const reserved = await client.submitNodeUpdates(parentConfig, configBatch);
+        expect(reserved.results).toHaveLength(2);
+        expect(await client.submitNodeUpdates(parentConfig, configBatch)).toEqual(reserved);
+        const stale = prepareNodeUpdates(parentConfig, base, configBatch.updates.map(({ changeId, ...update }, i) =>
+          i === 0 ? update : { ...update, authoredAt: "2020-01-01T00:00:00.000Z" }));
+        await expect(client.submitNodeUpdates(parentConfig, stale)).rejects.toThrow();
+        expect((await client.descriptor(parentConfig)).tree.update).toBe(reserved.head.commitId);
         expect((await client.descriptor(parent)).tree.root).toBe(originalParent.root);
         expect(host.overstoryd.get(tree)).toBeNull();
         const activated = await client.submitNodeUpdates(tree, activation);

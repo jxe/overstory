@@ -813,14 +813,14 @@ export class HostDaemon implements AsyncDisposable {
   async submitNodeConfig(tree: HostTree, request: NodeUpdateRequest, auth: HostAuthentication, omit: boolean) {
     const governed = tree.governs!;
     const allowed = () => this.authenticationIsActive(auth) && this.access.administers(auth.account.id, governed);
-    if (auth.account.homeHost || !allowed() || request.updates.length !== 1) return null;
+    if (auth.account.homeHost || !allowed()) return null;
     return this.withTreeLock(tree.id, async () => {
       let deviceConfig = this.currentUpdate(treeConfigurationID(auth.account.id))?.id;
       if (!await this.isAdministratorDevice(auth.account, auth.device)) return null;
       let boundary: AcceptedUpdate | undefined;
       return submitNodes(this.db, this.acceptedStore, this.objects, this.mergeTool, tree.id, request, auth.subject,
         () => allowed() && deviceConfig === this.currentUpdate(treeConfigurationID(auth.account.id))?.id, omit, async snapshot => {
-          if (this.currentUpdate(tree.id)?.id !== request.base) throw new Error("Configuration changed");
+          if (!await this.isAdministratorDevice(auth.account, auth.device)) throw new Error("Administrator device required");
           const kind = this.treeConfigKind(governed);
           const current = await this.treeConfig(governed);
           const next = readTreeConfigGraph(snapshot, kind, governed);
@@ -849,7 +849,8 @@ export class HostDaemon implements AsyncDisposable {
         }, update => {
           this.publishNode(update);
           if (boundary) this.publishNode(boundary);
-        });
+          boundary = undefined;
+        }, true);
     });
   }
 

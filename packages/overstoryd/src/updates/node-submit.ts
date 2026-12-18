@@ -42,11 +42,13 @@ function retainedBindings(db: Database, tree: string, request: NodeUpdateRequest
  * authored chain distinct from the commits returned to the client. */
 export async function submitNodes(db: Database, store: AcceptedUpdateStore, vault: ObjectStore, worker: MergeTool,
   tree: string, request: NodeUpdateRequest, subject: string, authorized: () => boolean, omitObjects: boolean,
-  prepare: (snapshot: TreeSnapshot) => Promise<() => void>, notify: (update: AcceptedUpdate) => void) {
+  prepare: (snapshot: TreeSnapshot) => Promise<() => void>, notify: (update: AcceptedUpdate) => void,
+  requireCurrentBasis = false) {
   const results: Result[] = [];
   const start = request.base === null ? null : store.get(request.base);
   if (request.base !== null && start?.tree !== tree) return null;
   const bindings = retainedBindings(db, tree, request);
+  let basisCommit = start?.id;
   let basis = start?.root;
   let transport = basis;
   const current = () => {
@@ -77,10 +79,14 @@ export async function submitNodes(db: Database, store: AcceptedUpdateStore, vaul
       if (!previous || previous.tree !== tree) throw new Error("Broken change reference");
       await deliver(previous, replay.outcome, changeId);
       if (replay.bindings) bindings.replay(changeId, decodeCanonicalCBOR(replay.bindings) as BindingRecord);
+      basisCommit = previous.id;
       basis = replay.authored_root;
       continue;
     }
     const head = current();
+    // Policy updates must chain through the actual commits, including a
+    // replayed prefix. Equal roots alone do not establish that ordering.
+    if (requireCurrentBasis && basisCommit !== head.id) return reject("Configuration changed");
     if (update.onlyIfHeadIs !== undefined && update.onlyIfHeadIs !== head.id) return reject("Head guard failed");
     if (!basis) return reject("Requires activation");
     const previous = store.entryOf(head.id);
@@ -181,6 +187,7 @@ export async function submitNodes(db: Database, store: AcceptedUpdateStore, vaul
     if (!accepted) return reject("Head moved");
     if (changed) notify(accepted);
     await deliver(accepted, outcome, changeId);
+    basisCommit = accepted.id;
     basis = authored.root;
   }
   if (!authorized()) return null;

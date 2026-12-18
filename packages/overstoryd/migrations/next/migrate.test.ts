@@ -7,7 +7,7 @@ import { tmpdir } from "node:os";
 import { NodePublication, CollectionProjections } from "@ovst/story-sync/state";
 import { writeNodePlacement } from "@ovst/fs";
 import { serveHost } from "@ovst/overstoryd";
-import { encodeProtocolPage, decodeNodeProperties, resolveNodeSupply, prepareNodeUpdates, decodeNodeRoot, decodeNodeDirectory, decodeProtocolDirectory, encodeProtocolDirectory, hashObject } from "@ovst/protocol";
+import { ProtocolClient, encodeProtocolPage, decodeNodeProperties, resolveNodeSupply, prepareNodeUpdates, decodeNodeRoot, decodeNodeDirectory, decodeProtocolDirectory, encodeProtocolDirectory, hashObject } from "@ovst/protocol";
 import { deviceClient, deviceSession, testAccount } from "../../../../tests/helpers/devices.ts";
 import { collectionDirectory, idRow } from "../../../../tests/support/collection-trees.ts";
 import { runBatch } from "../tools/batch.ts";
@@ -205,11 +205,32 @@ test("reset a stopped host copy including a typed collection, preserving the sou
           expect(live.from).toBeUndefined();
           expect(live.commit.previous?.commitId).toBe(answer.head.commitId);
           await watch.return(undefined);
-          const sparse = writer.watchNodes(community, answer.head.commitId, { objects: "none", signal: AbortSignal.timeout(10000) });
-          const latestFrame = (await sparse.next()).value;
-          if (!latestFrame || latestFrame.kind !== "tree.update") throw new Error("Expected sparse frame");
-          expect(latestFrame.supply).toEqual([]);
-          await sparse.return(undefined);
+          // Keep transport and authorization intact through a second HTTP
+          // listener, including downstream cancellation of the resumed SSE.
+          let cancelled = false;
+          const proxy = Bun.serve({
+            hostname: "127.0.0.1", port: 0,
+            async fetch(incoming) {
+              const url = new URL(incoming.url);
+              const headers = new Headers(incoming.headers);
+              headers.delete("host");
+              incoming.signal.addEventListener("abort", () => { cancelled = true; }, { once: true });
+              const upstream = await fetch(converted.url + url.pathname + url.search,
+                { headers, redirect: "manual", signal: incoming.signal });
+              return new Response(upstream.body, { status: upstream.status, headers: upstream.headers });
+            },
+          });
+          try {
+            const via = new ProtocolClient(proxy.url.origin, token);
+            const sparse = via.watchNodes(community, answer.head.commitId, { objects: "none", signal: AbortSignal.timeout(10000) });
+            const latestFrame = (await sparse.next()).value;
+            if (!latestFrame || latestFrame.kind !== "tree.update") throw new Error("Expected sparse frame");
+            expect(latestFrame.commit).toEqual(typed.head);
+            expect(latestFrame.supply).toEqual([]);
+            await sparse.return(undefined);
+            for (let i = 0; !cancelled && i < 100; i++) await Bun.sleep(10);
+            expect(cancelled).toBe(true);
+          } finally { proxy.stop(true); }
           expect((await writer.pathReadAnswer(community, typed.head.root, "/games/chess")).rows)
             .toMatchObject([{ model: "Game", row: { fields: { name: "Chess 960" } } }]);
           const broken = prepareNodeUpdates(community, typed.head.commitId, [{ authoredAt, operations: [
