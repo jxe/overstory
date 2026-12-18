@@ -88,15 +88,21 @@ fifteen minutes; the rehearsal is where the time should go.
    ```
 
    Record the result in the migration's README. Repeat until green.
-4. **Snapshot the Mac.** With every placement `idle` in `GET /v1/trees`, write
+4. **Confirm sync and snapshot the Mac.** Ask Joe to check that his latest
+   iPhone edits have arrived on the Mac, confirm Story on the phone has no
+   pending edits, then quit it and leave it closed until the upgrade.
+   Finish any Mac edits and quit Story on the Mac. Keep Story Sync running
+   until every placement is `idle` in `GET /v1/trees`. Then write
    the authored manifest over every placement path and copy `~/.story`:
 
    ```sh
    bun run packages/overstoryd/migrations/tools/authored-manifest.ts write authored-before.json <placement paths…>
    cp -a ~/.story dot-story.before
    ```
-5. **Quiesce writers.** `bun run story daemon stop`; make sure Story is not
-   running on the iPhone.
+5. **Quiesce writers.** Run `bun run story daemon stop`. Keep editors,
+   agents and other writers stopped. Check the final host heads against
+   the rehearsed backup before deploying. If any advanced, refresh the
+   backup and repeat the rehearsal against the frozen heads.
 6. **Deploy once.** The service builds from GitHub `main`: push the verified
    revision, then poll `railway deployment list` until the build succeeds (a few
    minutes). `railway up` uploads are not configured for this service and fail. The new server finds the
@@ -127,11 +133,11 @@ fifteen minutes; the rehearsal is where the time should go.
    bun run packages/overstoryd/migrations/tools/authored-manifest.ts diff authored-before.json authored-after.json
    ```
 9. **Round trip one edit.** Create a small file in a placed tree, watch the
-   tree's `update` advance in `GET /.overstory/trees/{id}`, fetch its canonical
+   tree’s commit advance in discovery, fetch its canonical
    page, delete the file, and see the page go away.
-10. **iPhone last.** Update the app whenever convenient; an old build cannot
-    sync against a server whose routes changed. A replica whose Overstory format
-    changed is deleted and re-placed on launch.
+10. **iPhone last.** Install the matching build before reopening Story.
+    Check that the latest Mac edit appears. If Story reports pending work
+    from the earlier format, preserve the replica and its journal for recovery.
 11. **Close out.** Keep the backup directory under `.backups/railway/` (the
     archive, the rehearsal copies, and `dot-story.before`) for two weeks, then
     delete it and this migration's directory. The

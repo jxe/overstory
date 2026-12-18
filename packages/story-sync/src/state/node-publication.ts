@@ -270,7 +270,7 @@ export class NodePublication {
       checkNested(basis, nested);
       const previous = behind?.snapshot ?? basis;
       checkNested(previous, nested);
-      const editable = placement.kind !== "tree-configuration" && !placement.readOnly &&
+      const editable = !!behind && placement.kind !== "tree-configuration" && !placement.readOnly &&
         placement.access === "write" && remote.access === "write";
       const saved = installing ? this.db.query("SELECT at_ms, expected FROM reset_scan WHERE id = 1").get() as
         { at_ms: number; expected: string } | null : null;

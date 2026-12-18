@@ -10,7 +10,7 @@ import { rehearseHost, type RecoveryBases } from "./run.ts";
 
 /** No listener or remote services. Print a reproducible inventory digest
  * instead of identifiers or page contents from a restored backup. */
-export async function rehearseOffline(fixture: string, outputParent?: string, bases?: RecoveryBases) {
+export async function rehearseOffline(fixture: string, outputParent?: string, bases?: RecoveryBases, allowBehind = false) {
   let bundle: string | undefined;
   if (outputParent !== undefined) {
     const output = await realpath(outputParent);
@@ -19,14 +19,14 @@ export async function rehearseOffline(fixture: string, outputParent?: string, ba
     bundle = await mkdtemp(join(output, "overstory-035-"));
   }
   try {
-    return await verifyCopy(fixture, bundle, bases);
+    return await verifyCopy(fixture, bundle, bases, allowBehind);
   } catch (error) {
     if (bundle) await rm(bundle, { recursive: true, force: true });
     throw error;
   }
 }
 
-async function verifyCopy(fixture: string, bundle?: string, bases?: RecoveryBases) {
+async function verifyCopy(fixture: string, bundle?: string, bases?: RecoveryBases, allowBehind = false) {
   let resetDigest: string | undefined;
   const report = await rehearseHost(fixture, async (scratch, plans, resets) => {
     let root = scratch;
@@ -70,7 +70,7 @@ async function verifyCopy(fixture: string, bundle?: string, bases?: RecoveryBase
       resetDigest = canonicalCBORHash(inventory);
       await writeFile(join(bundle, "reset.json"), JSON.stringify(inventory) + "\n", { flag: "wx", mode: 0o600 });
     }
-  }, bases);
+  }, bases, allowBehind);
   return { previousCommits: report.previousCommits, trees: report.trees.length, inventory: canonicalCBORHash(report.trees),
     ...(bundle ? { bundle, resetDigest } : {}) };
 }
@@ -79,18 +79,18 @@ export { readResets } from "@ovst/story-sync/state";
 
 if (import.meta.main) {
   const args = process.argv.slice(2);
-  if (args.length !== 1 && !((args.length === 3 || (args.length === 5 && args[3] === "--bases")) && args[1] === "--stage-in")) {
+  if (args.length !== 1 && !((args.length === 3 || (args.length === 5 && (args[3] === "--bases" || args[3] === "--recover-bases"))) && args[1] === "--stage-in")) {
     throw new Error("Expected <stopped schema-34 directory> [--stage-in <parent> [--bases <private JSON file>]]");
   }
   const bases = new Map<string, { root: string; commitId: string }>();
   if (args[4]) {
     const rows = await Bun.file(args[4]).json();
-    if (!Array.isArray(rows)) throw new Error("Expected a placement array");
+    if (!Array.isArray(rows) || !rows.length) throw new Error("Expected a placement array");
     for (const row of rows) {
       if (!isTreeID(row?.tree) || bases.has(row.tree) || typeof row.ref !== "string" || typeof row.update !== "string")
         throw new Error("Invalid or duplicate placement");
       bases.set(row.tree, { root: row.ref, commitId: row.update });
     }
   }
-  console.log(JSON.stringify(await rehearseOffline(args[0]!, args[2], bases)));
+  console.log(JSON.stringify(await rehearseOffline(args[0]!, args[2], bases, args[3] === "--recover-bases")));
 }

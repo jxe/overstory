@@ -59,7 +59,8 @@ test("converted daemon publishes a staged folder and installs peer edits across 
     await expect(rehearseOffline(source, source)).rejects.toThrow("outside the source");
     await expect(rehearseOffline(source, sandbox, new Map([[tree, { commitId: bases.get(tree)!.commitId,
       root: hashObject(new Uint8Array()) }]]))).rejects.toThrow("Unknown or conflicted recovery basis");
-    const report = await rehearseOffline(source, sandbox, bases);
+    await expect(rehearseOffline(source, sandbox, bases)).rejects.toThrow("frozen host head");
+    const report = await rehearseOffline(source, sandbox, bases, true);
     if (!report.bundle || !report.resetDigest) throw new Error("Staging did not produce a reset inventory");
     const selected = new Set([tree, community, configuration]);
     await expect(readResets(report.bundle, report.inventory, selected)).rejects.toThrow("Invalid reset inventory");

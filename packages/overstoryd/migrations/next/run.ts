@@ -18,7 +18,7 @@ type ResetHead = { behind?: { commitId: string; root: string; snapshot: ReturnTy
 
 /** Input is a stopped schema-34 fixture. Only the temporary copy is migrated.
  * The current host cannot open schema 35. Do not expose a cutover mode here. */
-export async function rehearseHost(fixture: string, exercise?: (root: string, plans: readonly Plan[], resets: ReadonlyMap<string, ResetHead>) => Promise<void>, bases: RecoveryBases = new Map()) {
+export async function rehearseHost(fixture: string, exercise?: (root: string, plans: readonly Plan[], resets: ReadonlyMap<string, ResetHead>) => Promise<void>, bases: RecoveryBases = new Map(), allowBehind = false) {
   const scratch = await mkdtemp(join(tmpdir(), "arbor-schema35-"));
   const database = join(scratch, "overstoryd.sqlite3");
   try {
@@ -48,6 +48,7 @@ export async function rehearseHost(fixture: string, exercise?: (root: string, pl
         if (!row || !head || String(row.ordinal) !== base.commitId || row.root !== base.root || row.conflicted || row.ordinal > head.ordinal)
           throw new Error("Unknown or conflicted recovery basis for " + tree);
         if (row.ordinal === head.ordinal) continue;
+        if (!allowBehind) throw new Error("Sync the placement to the frozen host head before conversion: " + tree);
         const prior = await old.completeSnapshot(row.root);
         const graph = convertRoot(row.root, prior.objects, row.accepted_at);
         behind.set(tree, { commitId: base.commitId, root: row.root, snapshot: encodeTreeSnapshotJSON(graph as TreeSnapshot) });

@@ -19,6 +19,7 @@ test("an uncertain legacy publication settles under its original identity before
   const label = "recover-device", owner = testAccount("owner", label, { communityWriter: true });
   const tree = owner.profileTree!, configuration = treeConfigurationID(tree);
   try {
+    const bases = new Map<string, { commitId: string; root: string }>();
     const host = await serveHost({ ...local, dataRoot, accounts: [owner] });
     try {
       const client = await deviceClient(host.url, label), device = testDevice(label);
@@ -26,8 +27,7 @@ test("an uncertain legacy publication settles under its original identity before
       const state = folderStateRoot(tree);
       const manifest = join(sandbox, "placements.json");
       const exportBases = async () => {
-        const command = Bun.spawn([process.execPath, join(import.meta.dir, "../../../story-sync/src/cli.ts"),
-          "--reset-bases", host.url, manifest], {
+        const command = Bun.spawn([process.execPath, join(import.meta.dir, "placement-bases.ts"), host.url, manifest], {
           env: { ...process.env, STORY_REQUIRE_HOME: "1" }, stdout: "ignore", stderr: "pipe",
         });
         return { code: await command.exited, error: await new Response(command.stderr).text() };
@@ -73,9 +73,10 @@ test("an uncertain legacy publication settles under its original identity before
       expect(exported.code, exported.error).toBe(0);
       const rows = await Bun.file(manifest).json();
       expect(rows).toHaveLength(2);
+      for (const row of rows) bases.set(row.tree, { commitId: row.update, root: row.ref });
       expect(rows).toContainEqual({ tree, ref: accepted.root, update: accepted.update });
     } finally { host.server.stop(true); await host.overstoryd[Symbol.asyncDispose](); }
-    const report = await rehearseOffline(dataRoot, sandbox);
+    const report = await rehearseOffline(dataRoot, sandbox, bases);
     const selected = new Set([tree, configuration]);
     const resets = await readResets(report.bundle!, report.resetDigest!, selected);
     const converted = await serveHost({ ...local, dataRoot: join(report.bundle!, "host"), nodeRoots: true });
@@ -86,6 +87,11 @@ test("an uncertain legacy publication settles under its original identity before
           accountClientFor: async () => ({ client, authenticated: true, origin: converted.url }),
           tokenFor: async () => undefined, forgetSession: async () => false,
         } });
+      await writeFile(join(folder, "work.md"), "edited during freeze");
+      await expect(daemon.synchronizeNow()).rejects.toThrow("Local changes require recovery");
+      expect(await readFile(join(folder, "work.md"), "utf8")).toBe("edited during freeze");
+      expect((await client.descriptor(tree)).tree.update).toBe(resets.get(tree)!.commitId);
+      await writeFile(join(folder, "work.md"), "first");
       await daemon.synchronizeNow();
       expect(daemon.trees.placementFor(tree)?.update).toBe(resets.get(tree)!.commitId);
       expect((await client.descriptor(tree)).tree.update).toBe(resets.get(tree)!.commitId);

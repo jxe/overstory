@@ -14,12 +14,16 @@ in Joe's Mac and iPhone builds), **deployed** (running on the public host),
 
 ## Filesystem 030 branch — 2026-12-17
 
+The normal Mac rehearsal checks the placement inventory against the frozen
+host and stops on stale heads or dirty folders. Earlier bases are optional
+in the separate `--recover-bases` experiment. The iPhone check is manual.
+
 Before archiving a replica or alongside journal for the node format,
 Story checks the previous publication control, change log and row queue.
 The macOS client test blocks reset with pending edits and a lost response,
 then passes after the original publication settles.
 
-The Story Sync `--reset-bases` command exports private per-origin refs
+The migration helper `placement-bases.ts` exports private per-origin refs
 from an isolated home. A schema-34 daemon test loses an acceptance reply,
 verifies that export stops, restarts the original coordinator, retries the
 same request, then resets the host and opens the placement on schema 35

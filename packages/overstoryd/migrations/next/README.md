@@ -8,6 +8,10 @@ cutover commit. The previous batch is
 [034-protocol-003](../034-protocol-003/README.md); copy its `run.ts`,
 `migrate.test.ts` and README shape when adding the first step.
 
+Follow [the migration procedure](../README.md#the-procedure) for the Mac,
+iPhone and Railway. The commands here operate on disposable copies. Keep the
+iPhone closed after Joe verifies sync. The Mac supplies the placement list.
+
 ## Offline check
 
 Run twice on the same stopped, restored schema-34 backup. Compare the
@@ -64,7 +68,7 @@ credentials. Run the following against that copy for each origin.
 
 ```sh
 STORY_REQUIRE_HOME=1 STORY_HOME=/private/copy STORY_CREDENTIAL_STORE=file \
-  bun packages/story-sync/src/cli.ts --reset-bases https://garden.example /private/placements.json
+  bun packages/overstoryd/migrations/next/placement-bases.ts https://garden.example /private/placements.json
 ```
 
 An uncertain attempt blocks export. Resume the original client against
@@ -73,8 +77,16 @@ Recheck a fresh copy after sync. Preserve the old home and host history if
 any outcome remains unknown. Export checks the journal and recorded refs.
 The later placement scan checks the actual files.
 
-For a device behind the final pre-reset commit, append `--bases /private/placements.json`
-to the staging command. Supply a JSON array of the device's recorded
+For the cutover rehearsal append `--bases /private/placements.json` to
+the staging command. Each Mac placement must match its frozen host head.
+A stale placement blocks staging. A changed folder blocks reset adoption.
+Resume the old clients and sync before taking a new snapshot if either check fails.
+
+### Separate recovery experiment
+
+Use `--recover-bases /private/placements.json` only on disposable copies
+to exercise a device behind the final pre-reset commit. Both options take
+a JSON array of the device's recorded
 `{ "tree": "...", "ref": "sha256:...", "update": "..." }` values, one per tree.
 Staging verifies the tree, root and commit together against the stopped
 backup. It includes the converted earlier snapshot in the private inventory

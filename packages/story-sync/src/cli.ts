@@ -1,7 +1,4 @@
 #!/usr/bin/env bun
-import { writeFile } from "node:fs/promises";
-import { loadTreeRegistry } from "./state/trees.ts";
-import { checkPreviousPublications, folderStateRoot } from "./folder-sync.ts";
 import { resolve } from "node:path";
 import { serveStorySync, serveStorySyncControl } from "./index.ts";
 import { allowCloudPlaceholderDownloads } from "./cloud-placeholders.ts";
@@ -11,7 +8,6 @@ import { STORY_VERSION } from "./version.ts";
 
 function usage(): never {
   console.error(`Usage:
-  story-sync --reset-bases <origin> <private-file>
   story-sync [workspace] [--port <number>] [--runtime-kind <persistent|foreground|cloud>] [--instance-id <id>]
   story-sync --control [--staged] [--port <number>] [--runtime-kind <persistent|foreground|cloud>] [--instance-id <id>] [--parent-pid <pid>]`);
   process.exit(2);
@@ -47,25 +43,6 @@ async function stagedControl(): Promise<NonNullable<Parameters<typeof serveStory
 
 export async function runStorySyncDaemon(args = process.argv.slice(2)): Promise<void> {
   setProtocolClientName(`story-sync/${STORY_VERSION}`);
-  if (args[0] === "--reset-bases") {
-    const [, origin, file] = args;
-    if (args.length !== 3 || !origin || !file || new URL(origin).origin !== origin) usage();
-    if (!process.env.STORY_REQUIRE_HOME || !process.env.STORY_HOME || process.env.STORY_CREDENTIAL_STORE !== "file")
-      throw new Error("Use a stopped, isolated Story home with file credentials");
-    const registry = await loadTreeRegistry();
-    if (registry.diagnostics.length) throw new Error("Resolve the placement registry diagnostics before conversion");
-    const bases = new Map<string, { tree: string; ref: string; update: string }>();
-    for (const placement of registry.placements) {
-      if (placement.endpoint !== origin) continue;
-      const { tree, ref, update } = placement;
-      if (!ref || !update || placement.conflicted || bases.has(tree)) throw new Error("Missing, conflicted or duplicate placement for " + tree);
-      await checkPreviousPublications(tree, folderStateRoot(tree));
-      bases.set(tree, { tree, ref, update });
-    }
-    if (!bases.size) throw new Error("No placements for this origin");
-    await writeFile(file, JSON.stringify([...bases.values()]) + "\n", { mode: 0o600, flag: "wx" });
-    return;
-  }
   const control = args.includes("--control");
   // The launch agent's log has no times of its own; a stall is only legible with them.
   if (control) for (const method of ["log", "warn", "error"] as const) {

@@ -161,19 +161,13 @@ flag day, so nothing converts old roots.
    identity as well as final bytes. Persist the complete script before
    acknowledgement. Exercise crash before send, lost response after acceptance,
    host advancement, restart with a pending successor, and one durable receipt.
-   Keep the legacy codec and replay receipts for attempted publications until
-   their outcomes are known. Never resubmit uncertain work under a new digest.
-   Before resetting tree history, settle or explicitly recover every pending
-   publication that depends on that history. Block cutover if any outcome
-   remains ambiguous. Include a restart with a still-queued dependent edit.
-   Translate unsent records only after checking their bases, referenced
-   identities and dependencies, and retaining an atomic recoverable mapping.
+   Verify the frozen Mac inventory against the final Railway backup before
+   retiring the legacy codec. Follow [the migration procedure](../../packages/overstoryd/migrations/README.md#the-procedure).
 2. **overstoryd:** acceptance, projections, path reads (the root node, the directories down to
    the parent, then the node's properties, children and schema), the merge tool (a node's properties,
    children, schema and each `meta` member merge independently; rename and move carry them all), and the provenance index, which
    is keyed by path.
-3. **Story Sync:** recover overlapping edits, deletes and typed changes across the reset,
-   mount relocation recovery, SQLite schema changes, creation and removal.
+3. **Story Sync:** mount relocation recovery, SQLite schema changes, creation and removal.
    Check cross-volume placements before enabling installs on them. Switch the production daemon after
    settling pending legacy journals.
    **Typed nodes** (spec 2026-11-18, same flag day): a node's `schema` names its

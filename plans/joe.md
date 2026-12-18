@@ -12,6 +12,12 @@ when it was a gate for something.
 
 ## Hand checks
 
+### Filesystem 030 cutover
+
+When the upgrade is scheduled, check that your latest iPhone edits reached
+the Mac and Story has no pending work. Quit Story on the iPhone and leave it
+closed until the upgrade is complete. See [the migration procedure](../packages/overstoryd/migrations/README.md#the-procedure).
+
 ### Beetle views on the host (Apps 015 and 012)
 
 Deployed with the Protocol 003 flag day (2026-11-16), which carried the Beetle host; the
