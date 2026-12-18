@@ -9,9 +9,8 @@ import { UpdateCoordinator, prepareNodeScan, type AcceptedTree, TreeSession, bro
 import { memorySource } from "@ovst/object-store/sources";
 import { materializeTree, scanNodePlacement } from "@ovst/fs";
 import { savePlacementSyncMetadata } from "@ovst/story-sync/state";
-import { readHandler } from "../../../story-sync/src/read-http.ts";
 import { encodeCanonicalCBOR, ProtocolTransportError, ProtocolClient, hashObject, prepareNodeUpdates, treeConfigurationID } from "@ovst/protocol";
-import { StorySyncDaemon } from "@ovst/story-sync";
+import { StorySyncDaemon, serveStorySyncControl } from "@ovst/story-sync";
 import { deviceClient, testAccount, testDevice } from "../../../../tests/helpers/devices.ts";
 import { installAccountHome } from "../../../../tests/helpers/account-home.ts";
 import { rehearseOffline, readResets } from "./rehearse.ts";
@@ -55,10 +54,10 @@ test("converted daemon publishes a staged folder and installs peer edits across 
       const host = await serveHost({ ...local, dataRoot, nodeRoots: true });
       const client = await deviceClient(host.url, label);
       let offline = false;
-      const open = (autoSync = false) => StorySyncDaemon.openControl({
+      const staged = {
         convertedTrees: selected,
         resetFor: placement => placement.configurationTree === configuration && placement.endpoint === initial.url
-          ? resets.get(placement.tree) : undefined, autoSync, syncIntervalMs: 60_000,
+          ? resets.get(placement.tree) : undefined,
         connections: {
           accountClientFor: async () => {
             if (offline) throw new Error("Host disconnected");
@@ -66,7 +65,8 @@ test("converted daemon publishes a staged folder and installs peer edits across 
           },
           tokenFor: async () => undefined, forgetSession: async () => false,
         },
-      });
+      } satisfies NonNullable<Parameters<typeof serveStorySyncControl>[1]>;
+      const open = (autoSync = false) => StorySyncDaemon.openControl({ ...staged, autoSync, syncIntervalMs: 60_000 });
       let daemon: StorySyncDaemon | undefined;
       try {
         const bytes = new TextEncoder().encode("accepted during cutover");
@@ -96,12 +96,12 @@ test("converted daemon publishes a staged folder and installs peer edits across 
         await daemon.synchronizeNow();
         const published = (await client.descriptor(tree)).tree;
         expect(published.root).not.toBe(head.root);
-        const reads = readHandler(daemon);
-        const proxy = Bun.serve({ hostname: "127.0.0.1", port: 0, async fetch(request, server) {
-          return await reads(request, new URL(request.url), server) ?? new Response(null, { status: 404 });
-        } });
+        await daemon[Symbol.asyncDispose]();
+        const control = await serveStorySyncControl({ port: 0, syncIntervalMs: 60_000 }, staged);
+        daemon = control.service;
         try {
-          const local = new ProtocolClient(proxy.url.origin);
+          const local = new ProtocolClient(control.url, control.token);
+          await expect(new ProtocolClient(control.url).descriptor(tree)).rejects.toThrow();
           offline = true;
           const descriptor = (await local.descriptor(tree)).tree;
           expect(descriptor.update).toBe(published.update);
@@ -113,7 +113,7 @@ test("converted daemon publishes a staged folder and installs peer edits across 
           expect(path.size).toBeLessThan(graph.objects.size);
           if (process.env.STORY_REHEARSE_SWIFT === "1") {
             await runSwiftClient("convertedAlongsideSession", {
-              STORY_LOOPBACK_URL: proxy.url.origin, STORY_LOOPBACK_TREE: tree, STORY_LOOPBACK_ROOT: descriptor.root,
+              STORY_LOOPBACK_URL: control.url, STORY_LOOPBACK_TOKEN: control.token, STORY_LOOPBACK_TREE: tree, STORY_LOOPBACK_ROOT: descriptor.root,
             }, "OverstoryClient");
           }
           for (const settings of [browseSettings(), alongsideStorySyncSettings(local, tree), replicaSettings(memorySource(new Map()))]) {
@@ -139,7 +139,7 @@ test("converted daemon publishes a staged folder and installs peer edits across 
               expect(event.supply.length > 0).toBe(objects !== "none");
             } finally { await events.return(undefined); }
           }
-        } finally { proxy.stop(true); }
+        } finally { control.server.stop(true); }
         expect(daemon.trees.placementFor(tree)?.update).toBe(published.update);
         await daemon[Symbol.asyncDispose]();
         offline = true;

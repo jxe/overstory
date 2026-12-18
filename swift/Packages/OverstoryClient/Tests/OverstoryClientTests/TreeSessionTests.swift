@@ -460,7 +460,7 @@ func convertedAlongsideSession() async throws {
     let env = ProcessInfo.processInfo.environment
     guard let address = env["STORY_LOOPBACK_URL"] else { return }
     let id = try #require(env["STORY_LOOPBACK_TREE"])
-    let reads = ProtocolClient(origin: try #require(URL(string: address)))
+    let reads = ProtocolClient(origin: try #require(URL(string: address)), credential: try #require(env["STORY_LOOPBACK_TOKEN"]))
     let descriptor = try await reads.descriptor(tree: id).tree
     #expect(descriptor.usesNodeRoots)
     let host = ProtocolClient(origin: URL(string: "http://127.0.0.1:9")!)

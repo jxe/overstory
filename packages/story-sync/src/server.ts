@@ -15,7 +15,7 @@ import {
   storySyncAuthorization,
 } from "@ovst/protocol";
 import { ResyncRequiredError } from "./events.ts";
-import { StorySyncDaemon } from "./service.ts";
+import { StorySyncDaemon, type StorySyncDaemonOptions } from "./service.ts";
 import { ProtocolError, type Workspace } from "./workspace.ts";
 
 export interface StorySyncServerOptions {
@@ -156,10 +156,12 @@ export async function serveStorySync(
 }
 
 /** Serve the control surface (placements, accounts, bootstrap) without inventing a local workspace. */
-export async function serveStorySyncControl(options: StorySyncServerOptions = {}) {
+export async function serveStorySyncControl(options: StorySyncServerOptions = {},
+  staged?: Required<Pick<StorySyncDaemonOptions, "convertedTrees" | "connections" | "resetFor">>) {
+  if (staged && (options.hostname ?? "127.0.0.1") !== "127.0.0.1") throw new Error("Staged control requires loopback");
   // Remote browsing must not invent a filesystem session, but it still owns
   // background reconciliation for the user's explicitly tracked placements.
-  const service = await StorySyncDaemon.openControl({ autoSync: true });
+  const service = await StorySyncDaemon.openControl({ ...staged, autoSync: true, syncIntervalMs: options.syncIntervalMs });
   try {
     return { mode: "control" as const, service, ...await startStorySyncServer(service, undefined, options) };
   } catch (error) {
