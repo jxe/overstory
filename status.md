@@ -14,7 +14,8 @@ in Joe's Mac and iPhone builds), **deployed** (running on the public host),
 
 ## Filesystem 030 branch — 2026-12-17
 
-Swift translates multi-selection pastes into sequential copies and replacements.
+Swift supports chained cross-document moves and transfers into an empty page.
+It translates multi-selection pastes into sequential copies and replacements.
 The restart test swaps two selections and checks the accepted body after a lost reply.
 
 The overstoryd executable opens an existing converted copy with

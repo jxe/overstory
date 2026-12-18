@@ -254,9 +254,8 @@ struct NodeBodyChange: Codable, Equatable, Sendable {
     }
 
     init(transfer: WorkspaceDocumentTransfer, originPath: String) throws {
-        let invalid = ProtocolValidationError.invalidValue("Expected a single move between page bodies")
-        guard transfer.moves.count == 1, transfer.edits.isEmpty, let move = transfer.moves.first,
-              move.anchor.document == .destination else { throw invalid }
+        let invalid = ProtocolValidationError.invalidValue("Expected moves between page bodies")
+        guard !transfer.moves.isEmpty, transfer.edits.isEmpty else { throw invalid }
         let origin = try Origin(.init(path: originPath, source: transfer.origin.source))
         path = transfer.destination.reference.path.split(separator: "/").map(String.init)
         guard origin.path != path, origin.path == transfer.origin.reference.path.split(separator: "/").map(String.init) else { throw invalid }
@@ -268,9 +267,39 @@ struct NodeBodyChange: Codable, Equatable, Sendable {
             guard range.lowerBound >= prefix else { throw invalid }
             return (range.lowerBound - prefix)..<(range.upperBound - prefix)
         }
-        let source = try bodyRange(move.source, transfer.origin.source, transfer.originSource)
-        let anchor = try bodyRange(move.anchor.range, transfer.destination.source, transfer.destinationSource)
-        edits = [Edit(range: source, text: "", destination: anchor, edge: move.side, copy: false, origin: origin)]
+        // Group chained moves by their stationary landing. Keep each
+        // group's final order even when the source cuts run right to left.
+        edits = []
+        var groups: [Int: [Range<Int>]] = [:]
+        var landing: [Range<Int>: Int] = [:]
+        for move in transfer.moves {
+            let source = try bodyRange(move.source, transfer.origin.source, transfer.originSource)
+            switch move.anchor.document {
+            case .destination:
+                let anchor = try bodyRange(move.anchor.range, transfer.destination.source, transfer.destinationSource)
+                let position = move.side == .before ? anchor.lowerBound : anchor.upperBound
+                guard groups[position] == nil else { throw invalid }
+                groups[position] = [source]
+                landing[source] = position
+            case .origin:
+                let anchor = try bodyRange(move.anchor.range, transfer.origin.source, transfer.originSource)
+                guard let position = landing[anchor], let index = groups[position]?.firstIndex(of: anchor) else { throw invalid }
+                groups[position]?.insert(source, at: index + (move.side == .before ? 0 : 1))
+                landing[source] = position
+            }
+        }
+        var order: [Range<Int>: Int] = [:]
+        for position in groups.keys.sorted() {
+            for source in groups[position] ?? [] { order[source] = order.count }
+        }
+        for source in landing.keys.sorted(by: { $0.lowerBound > $1.lowerBound }) {
+            guard var offset = landing[source], let index = order[source] else { throw invalid }
+            for previous in edits {
+                guard let prior = order[previous.range] else { throw invalid }
+                if prior < index { offset += previous.range.count }
+            }
+            edits.append(Edit(range: source, text: "", destination: offset..<offset, edge: .before, copy: false, origin: origin))
+        }
     }
 
     var transferOrigin: [String]? {
@@ -341,15 +370,15 @@ struct NodeBodyChange: Codable, Equatable, Sendable {
     func applying(to graph: ProtocolSnapshot, at time: Int, expected: ProtocolPage? = nil) throws -> ProtocolSnapshot {
         // Project both halves locally. Only the original move goes on the wire.
         if let from = transferOrigin {
-            guard edits.count == 1, fields.isEmpty, from != path else {
+            guard fields.isEmpty, from != path, edits.allSatisfy({ $0.copy == false && $0.origin?.path == from }) else {
                 throw ProtocolValidationError.invalidValue("Invalid document transfer")
             }
             var insertion = self
-            insertion.edits[0].copy = true
+            for i in insertion.edits.indices { insertion.edits[i].copy = true }
             let inserted = try insertion.applying(to: graph, at: time, expected: expected)
             var deletion = self
             deletion.path = from
-            deletion.edits = [Edit(range: edits[0].range, text: "")]
+            deletion.edits = edits.map { Edit(range: $0.range, text: "") }
             return try deletion.applying(to: inserted, at: time)
         }
         _ = try NodeObjectCodec.verifyLazyDirectories(graph)

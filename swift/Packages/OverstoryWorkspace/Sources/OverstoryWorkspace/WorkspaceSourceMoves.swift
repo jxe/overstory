@@ -48,7 +48,7 @@ public enum WorkspaceSourceArrangement {
 
     /// Apply `moves` in order, then `edits` (ascending and disjoint per file),
     /// returning every file the arrangement touches.
-    public static func apply(files: [String: Data], moves: [Move], edits: [Replacement]) throws -> [String: Data] {
+    public static func apply(files: [String: Data], moves: [Move], edits: [Replacement], allowEmptyDestination: Bool = false) throws -> [String: Data] {
         func check(_ span: Span, _ what: String) throws {
             guard let bytes = files[span.file] else { throw Failure.invalid("\(what) is not a source") }
             guard span.range.lowerBound >= 0, span.range.upperBound <= bytes.count else { throw Failure.invalid("\(what) range outside source") }
@@ -61,7 +61,7 @@ public enum WorkspaceSourceArrangement {
         for (index, move) in moves.enumerated() {
             try check(move.source, "move source"); try check(move.anchor, "move anchor")
             guard !move.source.range.isEmpty else { throw Failure.invalid("move source is empty") }
-            guard !move.anchor.range.isEmpty else { throw Failure.invalid("move anchor is empty") }
+            guard !move.anchor.range.isEmpty || (allowEmptyDestination && move.source.file != move.anchor.file) else { throw Failure.invalid("move anchor is empty") }
             if moves[..<index].contains(where: { overlaps($0.source, move.source) }) { throw Failure.invalid("moves overlap") }
             let slot: Slot
             if let chained = moves[..<index].firstIndex(where: { $0.source == move.anchor }) {
@@ -245,7 +245,8 @@ public struct WorkspaceDocumentTransfer: Hashable, Codable, Sendable {
             arranged = try WorkspaceSourceArrangement.apply(
                 files: [file(.origin): Data(origin.source.utf8), file(.destination): Data(destination.source.utf8)],
                 moves: moves.map { .init(source: .init(file: file(.origin), range: $0.source), anchor: .init(file: file($0.anchor.document), range: $0.anchor.range), side: $0.side) },
-                edits: edits.map { .init(span: .init(file: file($0.document), range: $0.edit.utf8Range), text: Data($0.edit.replacement.utf8)) })
+                edits: edits.map { .init(span: .init(file: file($0.document), range: $0.edit.utf8Range), text: Data($0.edit.replacement.utf8)) },
+                allowEmptyDestination: true)
         } catch let failure as WorkspaceSourceArrangement.Failure {
             throw WorkspacePatchError.invalidMoves(failure)
         }
