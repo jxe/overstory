@@ -95,6 +95,9 @@ describe("agent runs", () => {
     expect(run.changed).toEqual(["Groceries.md"]);
     expect(run.undoable).toBe(true);
     expect(await readFile(join(folder, "Groceries.md"), "utf8")).toBe("# Groceries\n\n> [!agent-done] merge the duplicates\n\n- milk\n- eggs\n");
+    // A terminal state is visible while the daemon persists the result.
+    // The folder is released and published after that write completes.
+    for (let attempt = 0; published === 0 && attempt < 200; attempt++) await Bun.sleep(25);
     expect(published).toBeGreaterThan(0);
     // Held from before the agent starts; let go before the final publish.
     expect(hostCalls[0]).toBe("hold tr_notes");
