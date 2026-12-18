@@ -52,7 +52,7 @@ test("converted schema subscriptions follow accepted child changes", async () =>
       const head = (await client.descriptor(tree)).tree;
       const { objects } = await client.snapshot(tree, head.root);
       const top = decodeProtocolDirectory(objects.get(head.root)!);
-      const games = collectionDirectory("main table Game:\n  name: unique Text\n\nview Games() {\n  games: { name } for={g in Game} orderBy={g.name}\n}\n\nmutation rename(g: Game, name: Text):\n  g.name = name\n", { Game: [idRow("g", { name: "Go" })] }, objects);
+      const games = collectionDirectory("main table Game:\n  name: unique Text\n  lists: List[]\n\ntable List:\n  name: Text\n  games: ordered Game[] <-> lists[]\n\nview Games() {\n  games: { name } for={g in Game} orderBy={g.name}\n}\n\nmutation rename(g: Game, name: Text):\n  g.name = name\n", { Game: [idRow("g", { name: "Go" })], List: [idRow("f", { name: "Favorites" })] }, objects);
       const feed = new TextEncoder().encode("import games/schema.beetle\n\nview():\n  <Text>Standalone</Text>\n\nview List(wanted: Text) {\n  names: { name } for={g in Game} where={g.name == wanted}\n}\n");
       const today = encodeProtocolPage({ type: "page", id: "today", properties: [],
         body: new TextEncoder().encode("# Today\n\n```view\n<Text>Today: {count(page.children)}</Text>\n```\n") });

@@ -339,6 +339,7 @@ private func describe(_ token: Token) -> String {
 }
 
 private struct Parser {
+    var nodeSchema = false
     let tokens: [Token]
     var pos = 0
     var depth = 0
@@ -532,14 +533,26 @@ private struct Parser {
             if !`is`(":") { throw SchemaSyntaxError(message: "Write a field with a colon: \(name): Type", at: here) }
             next()
             var modifiers: [SchemaName] = []
-            while token.kind == .ident && modifierKeywords.contains(token.text) && peek().kind == .ident {
+            while token.kind == .ident && (modifierKeywords.contains(token.text) || (nodeSchema && token.text == "unordered")) && peek().kind == .ident {
                 modifiers.append(SchemaName(name: token.text, at: start))
                 next()
             }
             let type = try ident("a type for field `\(name)`").text
             let arity = try arityChecked()
             var link: (inverse: String, arity: SchemaArity, ordered: SchemaPosition?, array: Bool, at: SchemaPosition)?
-            if `is`("<->") {
+            let direct = nodeSchema && arity == .many && modifiers.contains { $0.name == "ordered" || $0.name == "unordered" }
+            if nodeSchema && `is`("(") && peek().text == "inverse" {
+                let linkAt = here
+                next()
+                next()
+                guard try ident("the inverse table").text == type, `is`(".") else { throw fail("the inverse on " + type) }
+                next()
+                let inverse = try ident("the inverse field").text
+                let inverseArity = try arityChecked()
+                guard `is`(")") else { throw fail("the end of the inverse declaration") }
+                next()
+                link = (inverse, inverseArity, nil, direct && inverseArity == .many, linkAt)
+            } else if `is`("<->") {
                 next()
                 let linkAt = here
                 var ordered: SchemaPosition?
@@ -549,7 +562,7 @@ private struct Parser {
                 }
                 let inverse = try ident("the field \(type) gains").text
                 let inverseArity = try arityChecked()
-                var array = false
+                var array = direct && inverseArity == .many
                 if `is`("as") {
                     next()
                     if !`is`("array") { throw fail("`array`: only `as array` follows a connection's other end") }
@@ -766,13 +779,13 @@ public struct SchemaParseResult: Sendable {
 }
 
 /// Reads a schema.beetle's data tables. A syntax error stops at the first one.
-public func parseSchema(_ source: String) -> SchemaParseResult {
+public func parseSchema(_ source: String, nodeSchema: Bool = false) -> SchemaParseResult {
     do {
         if source.utf8.count > SchemaLimits.sourceBytes {
             throw SchemaSyntaxError(message: "A file is at most \(SchemaLimits.sourceBytes) bytes", at: SchemaPosition(line: 1, column: 1), code: "limit")
         }
         let tokens = try lex(dataLayer(source)).tokens
-        var parser = Parser(tokens: tokens)
+        var parser = Parser(nodeSchema: nodeSchema, tokens: tokens)
         let file = try parser.file()
         return SchemaParseResult(file: file, diagnostics: parser.presentation, defaulted: parser.defaulted)
     } catch let error as SchemaSyntaxError {
@@ -784,8 +797,8 @@ public func parseSchema(_ source: String) -> SchemaParseResult {
 
 /// Checks a collection's `schema.beetle` for its data tables. A seed row may
 /// leave out a field the table gives a default.
-public func compileCollectionSchema(_ source: String) -> SchemaCheckResult {
-    let parsed = parseSchema(source)
+public func compileCollectionSchema(_ source: String, nodeSchema: Bool = false) -> SchemaCheckResult {
+    let parsed = parseSchema(source, nodeSchema: nodeSchema)
     guard let file = parsed.file else { return SchemaCheckResult(diagnostics: parsed.diagnostics, models: [], connections: []) }
     var result = checkSchema(file)
     // A connection field stands as both a field and an end, so one mistake can be reported twice.

@@ -1098,7 +1098,7 @@ public actor WorkingTree {
             bytes = try await payload(of: schemaFile)
             head = reference.log
         }
-        let schema = compileCollectionSchema(String(decoding: bytes, as: UTF8.self))
+        let schema = compileCollectionSchema(String(decoding: bytes, as: UTF8.self), nodeSchema: directory.nodeTemplate?.schema != nil)
         if let first = schema.diagnostics.first { throw WorkspaceCollectionError.schema(first.message) }
         do {
             let tables = try await collectionTables(schema, head: head, childLog: directory.nodeTemplate?.schema != nil)

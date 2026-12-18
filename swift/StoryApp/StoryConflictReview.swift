@@ -431,8 +431,10 @@ struct StoryChoiceReviewPanel: View {
                 adjustments(draft, decision)
                 options(draft, decision)
                 if let preview = review.preview, review.showingAppliedResult || review.message != nil {
-                    DisclosureGroup("Result · \(preview.changes.count) changed \(preview.changes.count == 1 ? "path" : "paths")") {
-                        ForEach(preview.changes) { change in
+                    DisclosureGroup("Result · \(preview.changes.count) \(preview.changes.count == 1 ? "change" : "changes")") {
+                        // One schema decision can affect several rows at the same path.
+                        ForEach(preview.changes.indices, id: \.self) { index in
+                            let change = preview.changes[index]
                             DisclosureGroup("\(change.summary) \(change.path)") {
                                 Text(effectEvidence(change)).font(.caption.monospaced()).textSelection(.enabled)
                             }.font(.callout)

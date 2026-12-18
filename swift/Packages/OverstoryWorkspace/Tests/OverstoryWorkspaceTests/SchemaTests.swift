@@ -188,3 +188,21 @@ struct SchemaTests {
         #expect(parseSchema(String(repeating: "x", count: 1_100_000)).diagnostics.first?.code == "limit")
     }
 }
+
+@Test("Converted schema lists keep membership on the declared side")
+func nodeListStorage() throws {
+    for modifier in ["ordered", "unordered"] {
+        let schema = compileCollectionSchema("""
+        main table Game:
+          name: Text
+        table List:
+          name: Text
+          games: \(modifier) Game[] (inverse Game.lists[])
+        """, nodeSchema: true)
+        try #require(schema.diagnostics.isEmpty, "\(schema.diagnostics)")
+        let layout = try schemaLayout(schema, store: .files)
+        let list = try #require(layout.first { $0.stores == "List" })
+        #expect(list.columns.contains { $0.name == "games" && $0.array })
+        #expect(layout.count == 2)
+    }
+}

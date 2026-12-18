@@ -536,6 +536,7 @@ func convertedBrowseSession() async throws {
     #expect(try await rows.previewReviewDraft(repair).changes.count == 2)
     try await rows.applyReviewDraft(repair)
     #expect(try await rows.inspectChoices().decisions.isEmpty)
+    try await exerciseMembership(session: queued, rows: rows, games: games)
     try await resolvePageAndFile(client: client, id: id, rows: rows, tree: queued.workingTree)
     watchRows.cancel()
     await watchRows.value
@@ -545,6 +546,45 @@ func convertedBrowseSession() async throws {
     follow.cancel()
     await follow.value
     await session.workingTree.close()
+}
+
+private func exerciseMembership(session: TreeSession, rows: UpdateCoordinator, games: WorkspaceReference) async throws {
+    let list = #"[["id","f"]]"#
+    func publish(_ edits: [RowEdit]) async throws -> SchemaRow {
+        try await session.provider.appendRowEdits(edits, to: games)
+        for _ in 0..<100 {
+            if await rows.pendingRowEdits(collection: "/games").isEmpty { break }
+            try await Task.sleep(for: .milliseconds(50))
+        }
+        try #require(await rows.pendingRowEdits(collection: "/games").isEmpty)
+        #expect(await rows.refusedRowEdits() == nil)
+        let collection = try await session.provider.collectionRows(games)
+        return try #require(collection.rows["List"]?.first)
+    }
+    // Only the host checks this uniqueness constraint. A refusal must
+    // retire the rejected overlay and allow the next batch through.
+    try await session.provider.appendRowEdits([
+        .set(table: "Game", row: #"[["id","h"]]"#, field: "name", before: .string("Chess"), value: .string("Go"), at: nil)
+    ], to: games)
+    for _ in 0..<100 {
+        if await rows.refusedRowEdits() != nil { break }
+        try await Task.sleep(for: .milliseconds(50))
+    }
+    try #require(await rows.refusedRowEdits() != nil)
+    #expect(await rows.pendingRowEdits(collection: "/games").isEmpty)
+    #expect(try await session.provider.collectionRows(games).rows["Game"]?.contains { $0["name"] == .string("Chess") } == true)
+    let ordered = try await publish([
+        .connect(table: "List", row: list, field: "games", member: .string("g"), at: nil),
+        .connect(table: "List", row: list, field: "games", member: .string("h"), at: nil),
+        .move(table: "List", row: list, field: "games", member: .string("h"), after: nil, at: nil)
+    ])
+    #expect(ordered["games"] == .array([.string("h"), .string("g")]), "\(ordered)")
+    let empty = try await publish([
+        .disconnect(table: "List", row: list, field: "games", member: .string("g"), at: nil),
+        .disconnect(table: "List", row: list, field: "games", member: .string("h"), at: nil)
+    ])
+    #expect(empty["games"] == nil)
+    #expect(empty["name"] == .string("Favorites"))
 }
 
 private func resolvePageAndFile(client: ProtocolClient, id: String, rows: UpdateCoordinator, tree: WorkingTree) async throws {

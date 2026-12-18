@@ -18,6 +18,11 @@ The staged Story Sync control server authenticates Swift and TypeScript clients
 for offline placement reads. The rehearsal exercises the real HTTP handlers
 and checks refusal without the local credential.
 
+Swift projects ordered and unordered lists from converted child logs onto
+the declared field. The migration test checks a refused duplicate name,
+recovery on the next batch, first and last membership and reordering.
+Story shows multiple changes at the same path separately in conflict review.
+
 Swift supports chained cross-document moves and transfers into an empty page.
 It translates multi-selection pastes into sequential copies and replacements.
 The restart test swaps two selections and checks the accepted body after a lost reply.
