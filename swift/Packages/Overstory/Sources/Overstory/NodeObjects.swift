@@ -172,8 +172,8 @@ public extension NodeObjectCodec {
     }
 
     /// For local directory projections only. Wire bundles always require their full proof.
-    static func verifyLazyDirectories(_ snapshot: ProtocolSnapshot) throws -> ProtocolSnapshot {
-        try verifiedGraph(snapshot, path: nil, includesChildAnswer: false, basis: [], lazy: true)
+    static func verifyLazyDirectories(_ snapshot: ProtocolSnapshot, replacing basis: Set<String> = []) throws -> ProtocolSnapshot {
+        try verifiedGraph(snapshot, path: nil, includesChildAnswer: false, basis: basis, lazy: true)
     }
 
     internal static func verifiedGraph(_ snapshot: ProtocolSnapshot, path: String?, includesChildAnswer: Bool, basis: Set<String>, lazy: Bool = false) throws -> ProtocolSnapshot {

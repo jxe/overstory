@@ -14,6 +14,12 @@ in Joe's Mac and iPhone builds), **deployed** (running on the public host),
 
 ## Filesystem 030 branch — 2026-12-17
 
+Swift replicas retain plain page body edits in the existing change log.
+The coordinator submits sequential UTF-8 replacements and retries the
+same request after a lost response. The converted host rehearsal checks
+two queued edits across a restart. Changes to front matter and edits
+carrying move or copy history still require separate operation support.
+
 Story Sync uses the TypeScript change log and UpdateCoordinator to
 retain and submit scans of placed converted folders. A placement record
 ties the scan to the directory, host and tree through installation. The

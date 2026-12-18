@@ -378,7 +378,8 @@ public actor ProtocolClient {
     }
 
     public func submitUpdateResponse(_ prepared: PreparedProtocolUpdate) async throws -> ProtocolUpdateResponse {
-        var request = try await authorizedRequest(path: "/@@\(component(prepared.tree))")
+        let options = prepared.usesNodeRoots ? "?objects=none" : ""
+        var request = try await authorizedRequest(path: "/@@\(component(prepared.tree))" + options)
         request.httpMethod = "POST"
         // The body keeps the encoding it was prepared in; the success answers in the same one.
         request.setValue(prepared.encoding.mediaType, forHTTPHeaderField: "Content-Type")
@@ -399,7 +400,12 @@ public actor ProtocolClient {
                 let status = try statusCode(response)
                 // A success is read in the encoding its Content-Type names; errors are always JSON.
                 let answered = ProtocolWireEncoding(contentType: (response as? HTTPURLResponse)?.value(forHTTPHeaderField: "Content-Type"))
-                let decoded = status < 400 ? Result { try answered.decode(ProtocolUpdateResponse.self, from: data) } : nil
+                let decoded = status < 400 ? Result { () throws -> ProtocolUpdateResponse in
+                    if prepared.usesNodeRoots {
+                        return try answered.decode(NodeUpdateAnswer.self, from: data).coordinatorResponse(tree: prepared.tree)
+                    }
+                    return try answered.decode(ProtocolUpdateResponse.self, from: data)
+                } : nil
                 if case let .success(value)? = decoded {
                     entry.updateIDs = value.results.map { element in
                         switch element.result { case .accepted(let update), .unchanged(let update): update.id }

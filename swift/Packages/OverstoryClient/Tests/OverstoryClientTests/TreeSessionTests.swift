@@ -190,7 +190,14 @@ struct TreeSessionTests {
     }
 }
 
-@Test("Browse a converted tree and follow a peer edit through the session")
+private struct LoseNodeReply: UpdateFaultInjector {
+    struct Lost: Error {}
+    func reached(_ point: UpdateFailurePoint) throws {
+        if point == .afterServerAcceptance { throw Lost() }
+    }
+}
+
+@Test("Browse and publish offline edits through the converted replica coordinator")
 func convertedBrowseSession() async throws {
     let env = ProcessInfo.processInfo.environment
     guard let address = env["STORY_REPLICA_URL"] else { return }
@@ -245,13 +252,43 @@ func convertedBrowseSession() async throws {
     await coordinator.close()
     await replica.workingTree.close()
     let offline = ProtocolClient(origin: URL(string: "http://127.0.0.1:9")!)
-    let reopened = try await TreeSession.open(tree, client: offline, settings: settings)
+    var disconnected = settings
+    disconnected.transportAvailable = false
+    let reopened = try await TreeSession.open(tree, client: offline, settings: disconnected)
     #expect(try await reopened.workingTree.heads().acceptedRoot == response.head.root)
     let persisted = try await reopened.provider.openDocument(reference)
     #expect(try await persisted.snapshot().source.contains("Followed in Browse"))
+    let original = try await persisted.snapshot()
+    let at = try #require(original.source.range(of: "Followed in Browse"))
+    let offset = original.source[..<at.lowerBound].utf8.count
+    let edited = try await persisted.admit(patch: .init(baseContentRevision: original.contentRevision, edits: [
+        .init(utf8Range: offset..<offset + 8, replacement: "Café", expected: "Followed"),
+        .init(utf8Range: (offset + 12)..<(offset + 18), replacement: "Berlin", expected: "Browse")
+    ]))
+    #expect(edited.source.contains("Café in Berlin"))
+    let second = try await persisted.admit(source: edited.source + "After restart\n", baseContentRevision: edited.contentRevision)
     await persisted.close()
     await reopened.coordinator?.close()
+    let interrupted = try UpdateCoordinator(workingTree: reopened.workingTree,
+        transport: ProtocolReplicaTransport(client: client), stateRoot: home.appending(path: "log"),
+        platformObjectStore: reopened.workingTree, faultInjector: LoseNodeReply())
+    _ = try await interrupted.syncOnce()
+    let accepted = try await client.descriptor(tree: id).tree
+    #expect(accepted.update != response.head.commitId)
+    #expect(try await reopened.workingTree.heads().acceptedUpdate == response.head.commitId)
+    await interrupted.close()
     await reopened.workingTree.close()
+    let resumed = try await TreeSession.open(tree, client: client, settings: settings)
+    let publisher = try #require(resumed.coordinator)
+    let retained = try await resumed.provider.openDocument(reference)
+    #expect(try await retained.snapshot().source == second.source)
+    let result = try await publisher.syncOnce()
+    #expect(try await client.descriptor(tree: id).tree.update == accepted.update)
+    #expect(try await resumed.workingTree.heads().acceptedUpdate == accepted.update, "\(result)")
+    #expect(try await retained.snapshot().source == second.source)
+    await retained.close()
+    await publisher.close()
+    await resumed.workingTree.close()
     await document.close()
     follow.cancel()
     await follow.value

@@ -108,12 +108,15 @@ struct UpdateAttempt: Codable, Equatable, Sendable {
     /// All per-element digests in prefix order. Nil decodes a pre-plural durable one-element attempt.
     var requestDigests: [String]?
     var digest: String
+    var nodeChanges: [String]?
 
     var allRequestDigests: [String] { requestDigests ?? [digest] }
 
     /// The exact request this attempt sends, in the encoding it was written in.
     var prepared: PreparedProtocolUpdate {
-        PreparedProtocolUpdate(tree: tree, body: body, requestDigests: allRequestDigests, contentType: contentType)
+        var request = PreparedProtocolUpdate(tree: tree, body: body, requestDigests: allRequestDigests, contentType: contentType)
+        request.usesNodeRoots = nodeChanges != nil
+        return request
     }
 
     /// The request the body carries.

@@ -174,3 +174,22 @@ public struct NodeMutationAnswer: Decodable, Sendable, Equatable {
     public let affected: Affected?
     public let rows: [Row]
 }
+
+extension NodeUpdateAnswer {
+    /// The coordinator requests no supply and reads divergent heads from its object sources.
+    func coordinatorResponse(tree: String) throws -> ProtocolUpdateResponse {
+        guard head.tree == tree, !head.commitId.isEmpty else { throw ProtocolValidationError.invalidValue("Invalid node head") }
+        try validateObjectHash(head.root)
+        let elements = try results.map { item -> ProtocolUpdateElementResult in
+            let commit = item.commit
+            guard commit.tree == tree, item.supply?.isEmpty != false else {
+                throw ProtocolValidationError.invalidValue("Unexpected node result")
+            }
+            let update = try ProtocolAcceptedUpdate(id: commit.commitId, tree: tree, root: commit.root,
+                previous: commit.previous.map { .init(id: $0.commitId, root: $0.root) },
+                acceptedAt: Double(commit.acceptedAt), subject: commit.submittedBy, conflicted: commit.conflicted).validated()
+            return .init(result: item.outcome == .accepted ? .accepted(update) : .unchanged(update), requestDigest: item.changeId)
+        }
+        return .init(results: elements, head: .init(update: head.commitId, root: head.root, conflicted: head.conflicted))
+    }
+}

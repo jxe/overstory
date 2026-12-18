@@ -721,6 +721,7 @@ public struct ProtocolUpdateRequest: Codable, Sendable, Equatable {
 }
 
 public struct PreparedProtocolUpdate: Sendable, Equatable {
+    public var usesNodeRoots = false
     public var tree: String
     public var body: Data
     public var requestDigests: [String]

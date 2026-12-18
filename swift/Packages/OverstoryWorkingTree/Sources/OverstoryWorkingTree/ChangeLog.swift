@@ -64,6 +64,7 @@ public struct LocalChange: Codable, Equatable, Sendable {
     /// Every document whose source this record changes.
     public var documentReferences: [WorkspaceReference] { [document?.reference, transfer?.reference].compactMap { $0 } }
     var localTrash: WorkingTreeLocalTrash?
+    var nodeBody: NodeBodyChange?
 
     /// Digest of a captured intent, for exact-retry recognition without sources.
     public static func intentDigest(_ intent: WorkspaceDocumentIntent) -> String {
@@ -126,6 +127,19 @@ public struct LocalChange: Codable, Equatable, Sendable {
               parts.allSatisfy(ProtocolGraph.isPathComponent),
               !generations.isEmpty else { throw Self.invalid("Invalid source path or empty intent") }
         guard Set(graph.objects.map(\.hash)).count == graph.objects.count else { throw Self.invalid("Duplicate basis object") }
+        if let root = graph.objects.first(where: { $0.hash == graph.root }), try NodeObjectCodec.hasNodeRoot(root.bytes) {
+            let body = try NodeBodyChange(intent: intent, generations: generations)
+            let candidate = try body.applying(to: graph, at: stamp, expected: ProtocolPage.parse(Data(intent.basis.source.utf8)))
+            let known = Set(graph.objects.map(\.hash))
+            let update = ProtocolCandidateUpdate(candidate: candidate.root, change: change, at: at, trace: nil,
+                objects: candidate.objects.filter { !known.contains($0.hash) })
+            let capture = SourceDocumentCapture(reference: intent.basis.reference, basisRevision: intent.basis.contentRevision,
+                intentDigest: Self.intentDigest(intent))
+            self = try Self(change: change, tree: tree, basis: basis, graph: graph, candidate: candidate, update: update,
+                sourcePath: sourcePath, document: capture, entryTransfer: nil, entryActions: nil, creation: nil,
+                localTrash: nil, nodeBody: body)
+            return
+        }
         var decoded = try ProtocolObjectGraph.validate(graph, mode: .lazyDirectories)
         var bytes = Dictionary(uniqueKeysWithValues: graph.objects.map { ($0.hash, $0.bytes) })
         func store(_ object: ProtocolObject) throws -> String {
@@ -515,7 +529,8 @@ public struct LocalChange: Codable, Equatable, Sendable {
     /// so nothing is re-derived from document sources on load.
     init(change: String, tree: String, basis: LocalChangeBasis, graph: ProtocolSnapshot, candidate: ProtocolSnapshot, update: ProtocolCandidateUpdate,
          sourcePath: String?, document: SourceDocumentCapture?, entryTransfer: EntryTransfer?, entryActions: EntryActions?, creation: SourcePageCreation?, localTrash: WorkingTreeLocalTrash?,
-         transfer: SourceTransferCapture? = nil) throws {
+         transfer: SourceTransferCapture? = nil, nodeBody: NodeBodyChange? = nil) throws {
+        self.nodeBody = nodeBody
         self.change = change; self.tree = tree; self.basis = basis
         self.graph = ProtocolSnapshot(root: graph.root, objects: graph.objects.sorted { $0.hash < $1.hash })
         self.candidate = ProtocolSnapshot(root: candidate.root, objects: candidate.objects.sorted { $0.hash < $1.hash })
@@ -533,8 +548,19 @@ public struct LocalChange: Codable, Equatable, Sendable {
         guard !change.isEmpty, update.change == change, update.candidate == candidate.root else { throw Self.invalid("Wire element does not name its record") }
         guard Set(graph.objects.map(\.hash)).count == graph.objects.count,
               Set(candidate.objects.map(\.hash)).count == candidate.objects.count else { throw Self.invalid("Duplicate snapshot object") }
-        if !graphValidated { _ = try ProtocolObjectGraph.validate(graph, mode: .lazyDirectories) }
-        _ = try ProtocolObjectGraph.validate(candidate, mode: .lazyDirectories)
+        if let nodeBody {
+            let replay = try nodeBody.applying(to: graph, at: Self.entryTime(update.at))
+            guard let document, document.reference.path.split(separator: "/").map(String.init) == nodeBody.path,
+                  update.trace == nil, update.resolves.isEmpty, update.deltas.isEmpty, update.ifCurrent == nil,
+                  replay.root == candidate.root,
+                  Set(replay.objects.map(\.hash)) == Set(candidate.objects.map(\.hash)) else {
+                throw Self.invalid("Node operations differ from candidate")
+            }
+            _ = try NodeObjectCodec.verifyLazyDirectories(candidate)
+        } else {
+            if !graphValidated { _ = try ProtocolObjectGraph.validate(graph, mode: .lazyDirectories) }
+            _ = try ProtocolObjectGraph.validate(candidate, mode: .lazyDirectories)
+        }
         let known = Set(graph.objects.map(\.hash)), present = Dictionary(uniqueKeysWithValues: candidate.objects.map { ($0.hash, $0.bytes) })
         // An operation may introduce material that later operations change,
         // such as the empty directory receiving a moved page. Its original
@@ -670,6 +696,7 @@ private struct StoredLocalChange: Codable {
     var entryActions: EntryActions?
     var creation: SourcePageCreation?
     var transfer: SourceTransferCapture?
+    var nodeBody: NodeBodyChange?
 }
 
 /// Schema 4 stored hashes and the wire element with its frame chain as one
@@ -1053,7 +1080,7 @@ public actor ChangeLog {
             updateObjects: updateObjects,
             localTrash: record.localTrash.map { .init(nodes: $0.nodes, objects: $0.objects.map(\.hash).sorted()) },
             entryTransfer: record.entryTransfer, entryActions: record.entryActions, creation: record.creation,
-            transfer: record.transfer
+            transfer: record.transfer, nodeBody: record.nodeBody
         )
     }
 
@@ -1078,7 +1105,7 @@ public actor ChangeLog {
         return try LocalChange(change: record.change, tree: record.tree, basis: record.basis, graph: try snapshot(record.graph),
             candidate: try snapshot(record.candidate), update: update, sourcePath: record.sourcePath, document: record.document,
             entryTransfer: record.entryTransfer, entryActions: record.entryActions, creation: record.creation, localTrash: trash,
-            transfer: record.transfer)
+            transfer: record.transfer, nodeBody: record.nodeBody)
     }
 
     private func currentFingerprint() throws -> ChangeLogFingerprint? {

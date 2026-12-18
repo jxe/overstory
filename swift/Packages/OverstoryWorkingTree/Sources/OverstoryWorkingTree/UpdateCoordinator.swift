@@ -111,7 +111,9 @@ public actor UpdateCoordinator {
         self.faultInjector = faultInjector
         self.control = try files.load()
         // An incompatible or altered durable request must remain on disk for recovery.
-        if let attempt = control.attempt {
+        if let attempt = control.attempt, attempt.nodeChanges != nil {
+            try attempt.verifyNodeChain(tip: control.attemptTip)
+        } else if let attempt = control.attempt {
             let request = try attempt.request()
             let retainedControl = control
             guard request.base == attempt.base.update,
@@ -182,7 +184,7 @@ public actor UpdateCoordinator {
             if machine.phase.tip == nil, machine.phase.request?.tip == tip.change { return }
             let requiresAcceptance = try await changeLog().retained().contains {
                 !control.settled.contains($0.change) &&
-                ($0.update.trace != nil || !$0.update.resolves.isEmpty || $0.update.ifCurrent != nil)
+                ($0.nodeBody != nil || $0.update.trace != nil || !$0.update.resolves.isEmpty || $0.update.ifCurrent != nil)
             }
             dispatch(.localChange(change: tip.change, root: tip.candidate.root, settleIfUnchanged: !requiresAcceptance))
         } catch {
@@ -308,8 +310,20 @@ public actor UpdateCoordinator {
         }
         do {
             var prepared = try await changeLog().request(through: tip.change, accepted: Set(control.settled))
-            prepared.request = try await composePublication(in: prepared.request)
-            let attempt = try Self.attempt(tree: await workingTree.treeID().rawValue, base: prepared.base, request: prepared.request)
+            let attempt: UpdateAttempt
+            let tree = await workingTree.treeID().rawValue
+            let records = try await changeLog().retained()
+            if records.contains(where: { $0.change == tip.change && $0.nodeBody != nil }) {
+                let byID = Dictionary(uniqueKeysWithValues: records.map { ($0.change, $0) })
+                let chain = try prepared.request.updates.map { update in
+                    guard let record = byID[update.change] else { throw UpdateError.requestEmpty }
+                    return record
+                }
+                attempt = try .nodeChain(tree: tree, base: prepared.base, records: chain)
+            } else {
+                prepared.request = try await composePublication(in: prepared.request)
+                attempt = try Self.attempt(tree: tree, base: prepared.base, request: prepared.request)
+            }
             try faultInjector.reached(.beforeRequestPersistence)
             control.attempt = attempt
             control.attemptTip = tip.change
@@ -334,6 +348,22 @@ public actor UpdateCoordinator {
         startWorker()
     }
 
+    /// Recheck the private ID mapping against the log before replay. The request
+    /// itself still comes from the immutable body persisted before the first POST.
+    private func send(_ attempt: UpdateAttempt) async throws -> ProtocolUpdateResponse {
+        if let ids = attempt.nodeChanges {
+            let retained = try await changeLog().retained()
+            let byID = Dictionary(uniqueKeysWithValues: retained.map { ($0.change, $0) })
+            let chain = try ids.map { id in
+                guard let record = byID[id] else { throw UpdateError.requestEmpty }
+                return record
+            }
+            let expected = try UpdateAttempt.nodeChain(tree: await workingTree.treeID().rawValue, base: attempt.base, records: chain)
+            guard expected == attempt else { throw UpdateError.returnedRequestDigestMismatch }
+        }
+        return try await transport.submit(attempt.prepared)
+    }
+
     private func submit(_ request: UpdateMachine.PreparedRequest) async {
         guard let attempt = control.attempt, attempt.digest == request.id else { return }
         do {
@@ -344,7 +374,7 @@ public actor UpdateCoordinator {
             try faultInjector.reached(.duringUpload)
             let started = Date()
             Self.publicationLog.notice("submit begin base=\(attempt.base.update, privacy: .public) updates=\(attempt.allRequestDigests.count) bytes=\(attempt.body.count)")
-            let response = try await transport.submit(attempt.prepared)
+            let response = try await send(attempt)
             Self.publicationLog.notice("submit succeeded seconds=\(Date().timeIntervalSince(started)) results=\(response.results.count)")
             try faultInjector.reached(.afterServerAcceptance)
             let current = try await validate(response, for: attempt)
@@ -391,7 +421,7 @@ public actor UpdateCoordinator {
             if stashed == nil {
                 // Watch evidence or a restart: replaying the exact durable
                 // request obtains the host's stored response.
-                let response = try await transport.submit(attempt.prepared)
+                let response = try await send(attempt)
                 stashed = (attempt.digest, response, try await validate(response, for: attempt))
             }
             guard let (_, response, current) = stashed, let final = response.results.last else { throw UpdateError.returnedSnapshotMissing }
@@ -418,8 +448,9 @@ public actor UpdateCoordinator {
             }
             let installed = try await install(current: current, projection: projected)
             try faultInjector.reached(.beforeBaseAdvancement)
-            let request = try attempt.request()
-            control.settled = Array(Set(control.settled + localChanges(in: request))).sorted()
+            let request = attempt.nodeChanges == nil ? try attempt.request() : nil
+            let changes = attempt.nodeChanges ?? request.map { localChanges(in: $0) } ?? []
+            control.settled = Array(Set(control.settled + changes)).sorted()
             control.attempt = nil
             control.attemptTip = nil
             control.held = nil
@@ -427,7 +458,7 @@ public actor UpdateCoordinator {
             try writeControl()
             submission = nil
             try await compactLog()
-            try retireSubmittedReviews(Set(request.updates.map(\.change)))
+            if let request { try retireSubmittedReviews(Set(request.updates.map(\.change))) }
             await workingTree.invalidateDocumentViews()
             await publishTip()
             dispatch(.applied(installed: installed))
@@ -845,7 +876,7 @@ public actor UpdateCoordinator {
         try requireOpen()
         await ensureEntered()
         guard case let .held(_, _, request, _) = machine.phase, let attempt = control.attempt, attempt.digest == request.id else { return }
-        let changes = localChanges(in: try attempt.request())
+        let changes = try attempt.nodeChanges ?? localChanges(in: attempt.request())
         try await changeLog().discard(Set(changes).subtracting(control.settled))
         control.attempt = nil
         control.attemptTip = nil
