@@ -173,7 +173,7 @@ public struct TreeSession: Sendable {
             observedThrough = current.tree.update
             descriptor = current.tree
             workingTree = try await WorkingTree.inMemory(tree: treeID, platform: objects)
-            if settings.prefetch == .openedPages && !descriptor.usesNodeRoots { await workingTree.loadDirectoriesLazily() }
+            if settings.prefetch == .openedPages { await workingTree.loadDirectoriesLazily() }
             await workingTree.readPages(from: settings.folder)
             let hostIsSource = settings.sources.contains { if case .host = $0 { true } else { false } }
             if let reads = settings.pathReads ?? (hostIsSource ? client : nil) {
@@ -182,7 +182,10 @@ public struct TreeSession: Sendable {
             }
             // Lazily, the root directory and its bodies; otherwise every directory.
             let graph: ProtocolSnapshot
-            if descriptor.usesNodeRoots && hostIsSource {
+            if descriptor.usesNodeRoots && hostIsSource && settings.prefetch == .openedPages {
+                try await workingTree.hold(client.pathRead(tree: tree.id, root: descriptor.root, path: "/"))
+                graph = try await workingTree.browseNodeGraph(root: descriptor.root)
+            } else if descriptor.usesNodeRoots && hostIsSource {
                 graph = try await client.snapshot(tree: tree.id, root: descriptor.root)
             } else if let given = opening?.spine {
                 graph = given
@@ -292,7 +295,7 @@ public struct TreeSession: Sendable {
             do {
                 // A lazy session asks for frames without objects and reads
                 // again only the directories it holds (§1.1.3).
-                let lazy = settings.prefetch == .openedPages && !tree.usesNodeRoots
+                let lazy = settings.prefetch == .openedPages
                 let events = try await client.watch(tree: tree.id, after: after, withoutObjects: lazy)
                 for try await event in events {
                     connected()
@@ -327,11 +330,7 @@ public struct TreeSession: Sendable {
     public func pullCurrent() async throws -> String {
         let current = try await client.descriptor(tree: tree.id)
         let heads = try await workingTree.heads()
-        if tree.usesNodeRoots && current.tree.update != heads.acceptedUpdate {
-            let snapshot = try await client.snapshot(tree: tree.id, root: current.tree.root)
-            try await workingTree.replaceFromSystem(SnapshotBridge.replacement(snapshot: snapshot,
-                tree: TreeID(rawValue: tree.id), update: current.tree.update, cursor: current.tree.update))
-        } else if current.tree.root != heads.materializedRoot {
+        if current.tree.root != heads.materializedRoot || current.tree.update != heads.acceptedUpdate {
             try await pull(root: current.tree.root, update: current.tree.update, cursor: current.tree.update)
         }
         return current.tree.update

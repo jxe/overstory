@@ -40,7 +40,7 @@ public enum SnapshotBridge {
     ) throws -> WorkingTreeSystemReplacement {
         if let root = snapshot.objects.first(where: { $0.hash == snapshot.root }),
            try NodeObjectCodec.hasNodeRoot(root.bytes) {
-            return try nodeReplacement(snapshot, update: update, cursor: cursor, acceptedAt: acceptedAt)
+            return try nodeReplacement(snapshot, update: update, cursor: cursor, acceptedAt: acceptedAt, lazy: mode == .lazyDirectories)
         }
         let sparse = mode != .complete
         let lazy = mode == .lazyDirectories

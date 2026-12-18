@@ -5,8 +5,8 @@ import OverstoryWorkspace
 extension SnapshotBridge {
     /// A complete node graph has one entry per path. Only the filesystem
     /// projection needs to distinguish a sibling page from an index file.
-    static func nodeReplacement(_ snapshot: ProtocolSnapshot, update: String, cursor: String?, acceptedAt: Date?) throws -> WorkingTreeSystemReplacement {
-        let checked = try NodeObjectCodec.verifyBundle(snapshot, path: nil)
+    static func nodeReplacement(_ snapshot: ProtocolSnapshot, update: String, cursor: String?, acceptedAt: Date?, lazy: Bool) throws -> WorkingTreeSystemReplacement {
+        let checked = try lazy ? NodeObjectCodec.verifyLazyDirectories(snapshot) : NodeObjectCodec.verifyBundle(snapshot, path: nil)
         let objects = Dictionary(uniqueKeysWithValues: checked.objects.map { ($0.hash, $0.bytes) })
         var nodes: [WorkingTreeSystemNode] = []
         func read(_ hash: String) throws -> Data {
@@ -44,12 +44,18 @@ extension SnapshotBridge {
             append(path, directory ? .directory(source: body) : .markdown(source: source), node,
                    WorkingTreeEntryTimes.content(of: source), held: held)
             guard node.schema == nil, let children = node.children else { return }
+            if lazy && objects[children] == nil {
+                nodes[nodes.count - 1].unloadedDirectory = children
+                return
+            }
             for (name, entry) in try NodeObjectCodec.decodeDirectory(read(children)).sorted(by: { $0.key < $1.key }) {
                 let child = path == "/" ? "/" + name : path + "/" + name
                 switch entry {
                 case let .mount(tree): nodes.append(.init(path: child, content: .boundary(tree: TreeID(rawValue: tree))))
                 case let .node(next): try visit(next, child)
-                case let .file(hash, meta): append(child, .file(ref: .inline(try read(hash))), ProtocolNode(meta: meta), hash)
+                case let .file(hash, meta):
+                    let ref = objects[hash].map(ContentRef.inline) ?? .hash(hash, size: nil, mediaType: nil)
+                    append(child, .file(ref: ref), ProtocolNode(meta: meta), hash)
                 }
             }
         }
@@ -85,6 +91,14 @@ extension WorkingTreeProtocolCodec {
                 value.schema = schema
                 value.children = node.nodeTemplate?.children
                 for hash in node.collectionObjects ?? [] where objects[hash] == nil { objects[hash] = .some(nil) }
+                return value
+            }
+            if let hash = node.subtree {
+                guard children[node.path] == nil, node.nodeTemplate?.children == hash else {
+                    throw WorkingTreeError.corruptState("Invalid unloaded node directory")
+                }
+                value.children = hash
+                if objects[hash] == nil { objects[hash] = .some(nil) }
                 return value
             }
             var entries: [String: ProtocolEntry] = [:]

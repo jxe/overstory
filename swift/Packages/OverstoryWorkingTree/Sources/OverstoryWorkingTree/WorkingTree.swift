@@ -747,6 +747,44 @@ public actor WorkingTree {
         }
     }
 
+    /// Keep ordinary directory hashes until opened, and fetch file bytes only on demand.
+    /// A typed node still needs its schema and log for the collection projection.
+    public func browseNodeGraph(root: String, expanding: Set<String> = [],
+                                fallback: (@Sendable (String) async throws -> Data)? = nil) async throws -> ProtocolSnapshot {
+        try requireOpen()
+        let loaded = Set(state.nodes.filter { $0.kind == .directory && $0.subtree == nil }.map(\.path))
+            .union(expanding).union(["/"])
+        let bytes = try await readObject(root, fallback: fallback)
+        var objects = [root: bytes]
+        var pending = [("/", try NodeObjectCodec.decodeRoot(bytes))]
+        var leaves = Set<String>()
+        while let (path, node) = pending.popLast() {
+            if let properties = node.properties { leaves.insert(properties) }
+            if let schema = node.schema {
+                leaves.insert(schema)
+                var current = node.children
+                while let hash = current {
+                    let data = try await readObject(hash, fallback: fallback)
+                    objects[hash] = data
+                    let log = try ProtocolObjectCodec.decodeLog(data, childLog: true)
+                    if let file = log.snapshot { leaves.insert(file); break }
+                    current = log.previous
+                }
+            } else if let hash = node.children, loaded.contains(path) {
+                let data = try await readObject(hash, fallback: fallback)
+                objects[hash] = data
+                for (name, entry) in try NodeObjectCodec.decodeDirectory(data) {
+                    if case let .node(child) = entry {
+                        pending.append((WorkingTreeSemantics.child(name, of: path), child))
+                    }
+                }
+            }
+        }
+        objects.merge(try await readObjects(Array(leaves.subtracting(objects.keys)), fallback: fallback)) { first, _ in first }
+        try hold(objects)
+        return ProtocolSnapshot(root: root, objects: objects.map { ProtocolObjectEnvelope(hash: $0.key, bytes: $0.value) })
+    }
+
     /// The accepted graph at `root` as far as this tree holds it: every
     /// directory a lazy tree has loaded (by path), or every directory, with
     /// their Markdown bodies and collections. Objects come through
@@ -756,6 +794,7 @@ public actor WorkingTree {
     public func acceptedGraph(root: String, fallback: (@Sendable (String) async throws -> Data)? = nil) async throws -> ProtocolSnapshot {
         try requireOpen()
         if state.nodes.contains(where: { $0.path == "/" && $0.nodeTemplate != nil }) {
+            if loadsLazily { return try await browseNodeGraph(root: root, fallback: fallback) }
             let bytes = try await readObject(root, fallback: fallback)
             var walk = try NodeGraphWalk(root: root, bytes: bytes)
             var objects = [root: bytes]
@@ -837,6 +876,22 @@ public actor WorkingTree {
     /// the accepted hash is refused.
     private func load(_ directories: [(path: String, hash: String)]) async throws {
         guard !directories.isEmpty else { return }
+        if loadsLazily, state.nodes.contains(where: { $0.path == "/" && $0.nodeTemplate != nil }) {
+            let root = control.materializedRoot
+            guard root == control.acceptedRoot else { throw WorkingTreeError.corruptState("Cannot reload over local changes") }
+            let before = state
+            let graph = try await browseNodeGraph(root: root, expanding: Set(directories.map(\.path)))
+            guard control.materializedRoot == root else { return }
+            if state != before {
+                // Another load completed while we read. Include its directories too.
+                let remaining = directories.filter { item in state.nodes.contains { $0.path == item.path && $0.subtree == item.hash } }
+                return try await load(remaining)
+            }
+            let replacement = try SnapshotBridge.replacement(snapshot: graph, tree: treeID(),
+                update: control.acceptedUpdate ?? "lazy", mode: .lazyDirectories)
+            try installLoaded(state(from: replacement), stored: [:])
+            return
+        }
         let read = try await directoriesObjects(directories)
         var next = state
         var stored: [String: Data] = [:]
@@ -851,6 +906,10 @@ public actor WorkingTree {
             for object in objects { stored[object.hash] = object.bytes }
         }
         guard !stored.isEmpty else { return }
+        try installLoaded(next, stored: stored)
+    }
+
+    private func installLoaded(_ next: WorkingTreeState, stored: [String: Data]) throws {
         let snapshot = try WorkingTreeProtocolCodec.snapshot(for: next, memo: codecMemo)
         guard snapshot.root == control.materializedRoot else {
             throw WorkingTreeError.corruptState("A loaded directory does not rebuild the accepted root")

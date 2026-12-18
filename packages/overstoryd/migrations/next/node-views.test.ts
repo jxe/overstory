@@ -58,7 +58,15 @@ test("converted schema subscriptions follow accepted child changes", async () =>
         body: new TextEncoder().encode("# Today\n\n```view\n<Text>Today: {count(page.children)}</Text>\n```\n") });
       objects.set(hashObject(feed), feed);
       objects.set(hashObject(today), today);
+      const note = encodeProtocolPage({ type: "page", id: "note", properties: [],
+        body: new TextEncoder().encode("Nested note") });
+      objects.set(hashObject(note), note);
+      const archive = encodeProtocolDirectory({ type: "directory", entries: [
+        { name: "Note.md", page: hashObject(note), created: 1, modified: 1 },
+      ] });
+      objects.set(hashObject(archive), archive);
       const entries = [...top.entries,
+        { name: "Archive", directory: hashObject(archive) },
         { name: "Feeds.beetle", file: hashObject(feed), created: 1, modified: 1 },
         { name: "Today.md", page: hashObject(today), created: 1, modified: 1 }, { name: "games", directory: games }].sort((a,b) => Buffer.compare(Buffer.from(a.name), Buffer.from(b.name)));
       const bytes = encodeProtocolDirectory({ ...top, entries });

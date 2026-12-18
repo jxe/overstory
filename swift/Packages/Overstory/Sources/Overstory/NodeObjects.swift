@@ -171,7 +171,12 @@ public extension NodeObjectCodec {
         try verifiedGraph(snapshot, path: path, includesChildAnswer: includesChildAnswer, basis: [])
     }
 
-    internal static func verifiedGraph(_ snapshot: ProtocolSnapshot, path: String?, includesChildAnswer: Bool, basis: Set<String>) throws -> ProtocolSnapshot {
+    /// For local directory projections only. Wire bundles always require their full proof.
+    static func verifyLazyDirectories(_ snapshot: ProtocolSnapshot) throws -> ProtocolSnapshot {
+        try verifiedGraph(snapshot, path: nil, includesChildAnswer: false, basis: [], lazy: true)
+    }
+
+    internal static func verifiedGraph(_ snapshot: ProtocolSnapshot, path: String?, includesChildAnswer: Bool, basis: Set<String>, lazy: Bool = false) throws -> ProtocolSnapshot {
         let root = snapshot.root
         var objects: [String: Data] = [:]
         for object in snapshot.objects {
@@ -224,12 +229,13 @@ public extension NodeObjectCodec {
                     current = log.previous
                 }
             } else if let hash = node.children, directories.insert(hash).inserted {
+                if lazy && objects[hash] == nil { continue }
                 let entries = try decodeDirectory(read(hash))
                 if path != nil { continue }
                 for child in entries.values {
                     switch child {
                     case .mount: break
-                    case let .file(file, _): _ = try read(file)
+                    case let .file(file, _): if !lazy || objects[file] != nil { _ = try read(file) }
                     case let .node(next): pending.append(next)
                     }
                 }

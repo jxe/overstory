@@ -35,6 +35,23 @@ func nodeSnapshotRoundTrip() async throws {
     #expect(try overlay.reachableHashes(from: [hash]) == Set(objects.keys))
     let snapshot = ProtocolSnapshot(root: hash, objects: objects.map { .init(hash: $0.key, bytes: $0.value) })
     let tree = TreeID(rawValue: "tr_bbbbbbbbbbbbbbbbbbbbbbbbbb")
+    // No directory or file bytes are available for either of the two identical subtrees.
+    let browse = try await WorkingTree.inMemory(tree: tree)
+    await browse.loadDirectoriesLazily()
+    try await browse.hold(objects.filter { $0.key != nested && $0.key != file })
+    let partial = try await browse.browseNodeGraph(root: hash)
+    #expect(throws: ProtocolValidationError.self) { try NodeObjectCodec.verifyBundle(partial, path: nil) }
+    try await browse.initializeFromSystem(SnapshotBridge.replacement(snapshot: partial, tree: tree,
+        update: "7", mode: .lazyDirectories))
+    #expect(await browse.hasUnloadedDirectories())
+    #expect(try await browse.currentSnapshot().root == hash)
+    try await browse.hold([nested: try #require(objects[nested])])
+    try await browse.ensureLoaded("/page/code.beetle")
+    #expect(!(await browse.hasUnloadedDirectories()))
+    #expect(try await browse.currentSnapshot().root == hash)
+    #expect(try await browse.currentSnapshot().objects.contains { $0.hash == file && $0.bytes == nil })
+    await browse.close()
+
     let replacement = try SnapshotBridge.replacement(snapshot: snapshot, tree: tree, update: "7")
     let paths = replacement.nodes.map(\.path)
     #expect(paths.contains("/page/code.beetle"))

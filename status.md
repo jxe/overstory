@@ -15,12 +15,14 @@ in Joe's Mac and iPhone builds), **deployed** (running on the public host),
 ## Filesystem 030 branch — 2026-12-17
 
 Swift Browse recognizes converted descriptors through serialization,
-opens a full verified snapshot, and applies node watch frames to a running
+opens the root path and applies node watch frames to a running
 TreeSession. The shared watch decoder maps commit identity, caller,
 canonical location and change ID into the existing coordinator event.
 The working tree verifies node supply during replay. Browse advances
 its cursor after installation succeeds. The live loopback test reads the updated source from a document
-opened before a peer edit. Sparse Browse remains to be connected.
+opened before a peer edit. Browse loads ordinary directories on demand and
+leaves file bytes in the object store. The nested page test checks that opening
+a directory preserves the root. Typed nodes still load their complete log.
 
 Offline rehearsal can retain a private staged host and a separate reset
 inventory. Two independent staging runs on the November 16 archive agreed
