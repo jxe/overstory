@@ -12,7 +12,7 @@ import type {
   SnapshotEnvelope,
   UpdateRequestJSON,
 } from "@ovst/protocol";
-import { canonicalHTTPURL, canonicalNodePath, canonicalOverstoryLocator, canonicalURL, storyDataRoot, resolveLogicalURL, treeConfigurationID, ProtocolClient, ProtocolHTTPError, ProtocolTransportError, protocolObjectReferences, verifyTreeSnapshotGraph, type CurrentTree, type ObjectHash, type TreeSnapshot, type ProtocolObjectKind, type RemoteTreeDescriptor } from "@ovst/protocol";
+import { canonicalHTTPURL, canonicalNodePath, canonicalOverstoryLocator, canonicalURL, storyDataRoot, resolveLogicalURL, treeConfigurationID, ProtocolClient, ProtocolHTTPError, ProtocolTransportError, protocolObjectReferences, verifyTreeSnapshotGraph, walkNodeObjects, type CurrentTree, type ObjectHash, type TreeSnapshot, type ProtocolObjectKind, type RemoteTreeDescriptor } from "@ovst/protocol";
 import { basisDirectories, loadIgnorePolicy, membershipSkip, resolveSnapshot, snapshotDirectory, trackedEntries, type SkipPath } from "@ovst/fs";
 import { loadLocalPlacements, replaceLocalPlacement, type LocalPlacement } from "@ovst/client";
 import { NodePublication, CollectionProjections, type PlacementReset, type SharedTreePlacement } from "./state/index.ts";
@@ -184,6 +184,10 @@ export class StorySyncDaemon implements AsyncDisposable {
     return this.objectCache.bytes(tree, hash);
   }
 
+  usesNodeRoots(tree: string): boolean {
+    return this.convertedTrees?.has(tree) === true;
+  }
+
   /**
    * The standard current-tree read, answered from the daemon's recorded
    * accepted base (Clients 003): the root and update Story Sync last
@@ -225,6 +229,7 @@ export class StorySyncDaemon implements AsyncDisposable {
   /** The standard snapshot read of a placed tree: its complete graph at `root`. */
   async snapshot(tree: string, root: ObjectHash): Promise<TreeSnapshot> {
     const read = this.placedObject(tree);
+    if (this.usesNodeRoots(tree)) return { root, objects: await walkNodeObjects(root, read) };
     const objects = new Map<ObjectHash, Uint8Array>();
     const visit = async (hash: ObjectHash, kind: ProtocolObjectKind): Promise<void> => {
       if (objects.has(hash)) return;
@@ -241,8 +246,17 @@ export class StorySyncDaemon implements AsyncDisposable {
    * the tree's lazy node index: directories it already decoded are not read
    * again.
    */
-  pathRead(tree: string, root: ObjectHash, path: string): Promise<Map<ObjectHash, Uint8Array>> {
-    return this.nodeIndex(tree, root).pathRead(path);
+  async pathReadAnswer(tree: string, root: ObjectHash, path: string) {
+    if (!this.usesNodeRoots(tree)) return { objects: await this.nodeIndex(tree, root).pathRead(path), rows: null };
+    let typed = false;
+    const objects = await walkNodeObjects(root, this.placedObject(tree), path, () => { typed = true; });
+    // The proof does not contain a typed row. Only the host can answer that part.
+    if (typed) return (await this.hostClient(tree)).pathReadAnswer(tree, root, path);
+    return { objects, rows: null };
+  }
+
+  async pathRead(tree: string, root: ObjectHash, path: string): Promise<Map<ObjectHash, Uint8Array>> {
+    return (await this.pathReadAnswer(tree, root, path)).objects;
   }
 
   /** A placed tree's node index at `root`, over its object source chain (folder, pending, host). */
@@ -684,11 +698,12 @@ export class StorySyncDaemon implements AsyncDisposable {
     await mkdir(state, { recursive: true });
     const journal = new NodePublication(join(state, "converted.sqlite3"));
     try {
-      await this.withWorkspaceIO(workspace, () => journal.synchronize(client, placement, remote, workspace.root,
+      const accepted = await this.withWorkspaceIO(workspace, () => journal.synchronize(client, placement, remote, workspace.root,
         new CollectionProjections(), async next => {
           await this.trees.updateSyncMetadata(next);
           this.events.emit({ tree, kind: "updated", ref: { tree, path: "/", stableKey: null }, origin: "sync" });
         }, this.trees.nestedPlacements(tree), this.resetFor?.(placement)));
+      if (accepted) this.objectCache.remember(accepted.objects);
     } finally { journal.close(); }
     this.trees.setSyncState(tree, "idle");
     if (!this.autoSync || this.nodeWatches.has(tree)) return;

@@ -3,7 +3,9 @@ import {
   encodeAcceptedWatchChange,
   encodePathReadBundle,
   encodePathReadPath,
+  encodeBase64,
   encodeSnapshotBundle,
+  encodeSparseSnapshotBundle,
   encodeSSEFrame,
   ProtocolError,
   type ObjectHash,
@@ -11,7 +13,7 @@ import {
 import { json } from "./http.ts";
 import type { StorySyncDaemon } from "./service.ts";
 
-type ReadHTTPService = Pick<StorySyncDaemon, "acceptedTree" | "snapshot" | "pathRead" | "objectBytes" | "hostClient">;
+type ReadHTTPService = Pick<StorySyncDaemon, "usesNodeRoots" | "acceptedTree" | "snapshot" | "pathReadAnswer" | "objectBytes" | "hostClient">;
 
 const TREE = "([^/]+)";
 const HASH = "(sha256:[a-f0-9]{64})";
@@ -50,7 +52,14 @@ export function readHandler(service: ReadHTTPService) {
       const [, id, revision, suffix] = addressed;
       if (!revision && !suffix && accept === "application/vnd.overstory.resolution+json") {
         const { tree } = await service.acceptedTree(decodeURIComponent(id!));
-        return Response.json({ ref: { tree: tree.id, path: "/", stableKey: null }, revision: null, enclosingTree: tree },
+        let enclosingTree;
+        if (service.usesNodeRoots(tree.id)) {
+          const { kind, update, canonical, ...rest } = tree;
+          const location = canonical && { origin: canonical.endpoint, path: canonical.path,
+            parentTree: canonical.parentTree, url: canonical.url };
+          enclosingTree = { ...rest, flags: kind === "ordinary" ? [] : ["configuration"], commitId: update, canonical: location };
+        } else enclosingTree = tree;
+        return Response.json({ ref: { tree: tree.id, path: "/", stableKey: null }, revision: null, enclosingTree },
           { headers: { "content-type": accept, "cache-control": "no-store", vary: "Accept, Authorization" } });
       }
       const base = `/.overstory/trees/${id}`;
@@ -65,8 +74,10 @@ export function readHandler(service: ReadHTTPService) {
     if ((match = routes.snapshot.exec(url.pathname))) {
       const root = match[2] as ObjectHash;
       const tree = decodeURIComponent(match[1]!);
+      const converted = service.usesNodeRoots(tree);
       const snapshot = await service.snapshot(tree, root);
-      return new Response(encodeSnapshotBundle(snapshot) as Uint8Array<ArrayBuffer>, { headers: immutable(addressed ? accept! : "application/cbor", addressed ? "snapshot-" + root : root) });
+      const bundle = converted ? encodeSparseSnapshotBundle(snapshot.objects) : encodeSnapshotBundle(snapshot);
+      return new Response(bundle as Uint8Array<ArrayBuffer>, { headers: immutable(addressed ? accept! : "application/cbor", addressed ? "snapshot-" + root : root) });
     }
     if ((match = routes.path.exec(url.pathname))) {
       const root = match[2] as ObjectHash;
@@ -74,8 +85,9 @@ export function readHandler(service: ReadHTTPService) {
       try { path = decodePathReadPath(match[3] ?? "/"); }
       catch { throw new ProtocolError("invalid-request", "The path is not a valid logical path", 400); }
       const tree = decodeURIComponent(match[1]!);
-      const objects = await service.pathRead(tree, root, path);
-      return new Response(encodePathReadBundle(objects) as Uint8Array<ArrayBuffer>, { headers: immutable(addressed ? accept! : "application/cbor", `${addressed ? "path-" : ""}${root}${encodePathReadPath(path)}`) });
+      const converted = service.usesNodeRoots(tree);
+      const answer = await service.pathReadAnswer(tree, root, path);
+      return new Response(encodePathReadBundle(answer.objects, answer.rows ?? undefined, converted) as Uint8Array<ArrayBuffer>, { headers: immutable(addressed ? accept! : "application/cbor", `${addressed ? "path-" : ""}${root}${encodePathReadPath(path)}`) });
     }
     if ((match = routes.object.exec(url.pathname))) {
       const tree = decodeURIComponent(match[1]!);
@@ -99,7 +111,8 @@ export function readHandler(service: ReadHTTPService) {
       let opened!: () => void;
       let failed!: (error: unknown) => void;
       const open = new Promise<void>((resolve, reject) => { opened = resolve; failed = reject; });
-      const events = client.watch(tree, after, { signal: abort.signal, onOpen: () => opened(), ...(objects === "none" ? { objects: "none" as const } : {}) });
+      const options = { signal: abort.signal, onOpen: () => opened(), ...(objects === "none" ? { objects: "none" as const } : {}) };
+      const events = service.usesNodeRoots(tree) ? client.watchNodes(tree, after, options) : client.watch(tree, after, options);
       // The first frame is asked for now: the host's refusal (401, 404) is this
       // route's answer, not a stream that ends at once.
       let pending: ReturnType<typeof events.next> | undefined = events.next();
@@ -116,6 +129,15 @@ export function readHandler(service: ReadHTTPService) {
             if (event.kind === "resync-required") {
               controller.enqueue(encoder.encode(encodeSSEFrame({ event: "resync-required", data: { reason: event.reason } })));
               return controller.close();
+            }
+            if ("commit" in event) {
+              const { kind, supply, ...frame } = event;
+              const encoded = supply.map(item => "bytes" in item ? { bytes: encodeBase64(item.bytes) } : {
+                base: item.base, instructions: item.instructions.map(step => "copy" in step ? step : { insert: encodeBase64(step.insert) }),
+              });
+              controller.enqueue(encoder.encode(encodeSSEFrame({ id: frame.commit.commitId, event: kind,
+                data: { ...frame, ...(encoded.length ? { supply: encoded } : {}) } })));
+              return;
             }
             controller.enqueue(encoder.encode(encodeSSEFrame({
               id: event.cursor,

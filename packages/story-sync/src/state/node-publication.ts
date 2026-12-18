@@ -76,7 +76,7 @@ export class NodePublication {
    * an interrupted install before treating any bytes on disk as new work. */
   async synchronize(client: ProtocolClient, placement: SharedTreePlacement, remote: RemoteTreeDescriptor | undefined,
     directory: string, projections: CollectionProjections, save: (next: SharedTreePlacement) => Promise<void>,
-    nested: ReadonlyMap<string, string> = new Map(), reset?: PlacementReset) {
+    nested: ReadonlyMap<string, string> = new Map(), reset?: PlacementReset): Promise<TreeSnapshot | undefined> {
     const { tree, ref, update } = placement;
     if ((remote && tree !== remote.id) || Boolean(ref) !== Boolean(update)) throw new Error("Invalid placement identity");
     if (!remote && (ref || placement.readOnly || placement.kind === "tree-configuration")) throw new Error("Tree is unavailable");
@@ -115,9 +115,9 @@ export class NodePublication {
         canonicalURL: remote.canonical?.url, conflicted: false };
       await save(adopted);
       if (remote.update !== reset.commitId) {
-        await this.synchronize(client, adopted, remote, directory, projections, save, nested);
+        return this.synchronize(client, adopted, remote, directory, projections, save, nested);
       }
-      return;
+      return basis;
     }
     const finish = () => this.db.transaction(() => {
       this.db.run("DELETE FROM pending_install");
@@ -148,7 +148,7 @@ export class NodePublication {
     const commitId = accepted?.commitId ?? installing?.next_commit ?? remote.update;
     const root = accepted?.root ?? installing?.next_root ?? remote.root;
     const conflicted = accepted?.conflicted ?? (installing ? !!installing.conflicted : remote.conflicted);
-    if (!accepted && !installing && commitId === update && root === ref) return;
+    if (!accepted && !installing && commitId === update && root === ref) return basis;
     const snapshot = accepted ?? await client.snapshot(tree, root);
     checkNested(snapshot, nested);
     if (!installing) this.db.run("INSERT INTO pending_install VALUES (1, ?, ?, ?, ?, ?, ?, ?)",
@@ -160,6 +160,7 @@ export class NodePublication {
     await save({ ...placement, ref: root, update: commitId, cursor: commitId, conflicted, access: writable ? "write" : "read",
       canonicalPath: remote.canonical?.path, canonicalURL: remote.canonical?.url });
     finish();
+    return snapshot;
   }
 
   async publish(client: Transport, basis: Base | Initial, directory: string, projections?: CollectionProjections) {

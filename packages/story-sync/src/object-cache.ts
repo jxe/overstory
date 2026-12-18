@@ -67,6 +67,11 @@ export class TreeObjectCache {
     this.fetched = new ByteLRU(deps.maxFetchedBytes ?? 64 * 1024 * 1024);
   }
 
+  /** The converted installer already verified these bytes against the accepted graph. */
+  remember(objects: ReadonlyMap<ObjectHash, Uint8Array>): void {
+    for (const [hash, bytes] of objects) this.fetched.set(hash, bytes);
+  }
+
   async bytes(tree: string, hash: ObjectHash): Promise<Uint8Array | undefined> {
     return this.sources(tree).object(hash);
   }

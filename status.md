@@ -24,6 +24,12 @@ opened before a peer edit. Browse loads ordinary directories on demand and
 leaves file bytes in the object store. The nested page test checks that opening
 a directory preserves the root. Typed nodes still load their complete log.
 
+Story Sync serves converted descriptors, path proofs, snapshots and watch
+frames through its normal loopback handler. After a successful sync the
+bounded object cache can serve ordinary paths while disconnected. A typed
+child answer still comes from the host. The daemon test disconnects its
+account client for reads and exercises both watch supply modes on reconnect.
+
 Offline rehearsal can retain a private staged host and a separate reset
 inventory. Two independent staging runs on the November 16 archive agreed
 on all 28 roots and the reset digest. The daemon test reopens a staged host

@@ -5,7 +5,8 @@ import { join } from "node:path";
 import { serveHost } from "@ovst/overstoryd";
 import { materializeTree } from "@ovst/fs";
 import { savePlacementSyncMetadata } from "@ovst/story-sync/state";
-import { hashObject, prepareNodeUpdates, treeConfigurationID } from "@ovst/protocol";
+import { readHandler } from "../../../story-sync/src/read-http.ts";
+import { ProtocolClient, hashObject, prepareNodeUpdates, treeConfigurationID } from "@ovst/protocol";
 import { StorySyncDaemon } from "@ovst/story-sync";
 import { deviceClient, testAccount, testDevice } from "../../../../tests/helpers/devices.ts";
 import { installAccountHome } from "../../../../tests/helpers/account-home.ts";
@@ -49,12 +50,16 @@ test("converted daemon publishes a staged folder and installs peer edits across 
     {
       const host = await serveHost({ ...local, dataRoot, nodeRoots: true });
       const client = await deviceClient(host.url, label);
+      let offline = false;
       const open = (autoSync = false) => StorySyncDaemon.openControl({
         convertedTrees: selected,
         resetFor: placement => placement.configurationTree === configuration && placement.endpoint === initial.url
           ? resets.get(placement.tree) : undefined, autoSync, syncIntervalMs: 60_000,
         connections: {
-          accountClientFor: async () => ({ client, origin: host.url, authenticated: true }),
+          accountClientFor: async () => {
+            if (offline) throw new Error("Host disconnected");
+            return { client, origin: host.url, authenticated: true };
+          },
           tokenFor: async () => undefined, forgetSession: async () => false,
         },
       });
@@ -87,6 +92,32 @@ test("converted daemon publishes a staged folder and installs peer edits across 
         await daemon.synchronizeNow();
         const published = (await client.descriptor(tree)).tree;
         expect(published.root).not.toBe(head.root);
+        const reads = readHandler(daemon);
+        const proxy = Bun.serve({ hostname: "127.0.0.1", port: 0, async fetch(request, server) {
+          return await reads(request, new URL(request.url), server) ?? new Response(null, { status: 404 });
+        } });
+        try {
+          const local = new ProtocolClient(proxy.url.origin);
+          offline = true;
+          const descriptor = (await local.descriptor(tree)).tree;
+          expect(descriptor.update).toBe(published.update);
+          expect(descriptor.root).toBe(published.root);
+          const graph = await local.snapshot(tree, descriptor.root);
+          expect(graph.objects.has(descriptor.root)).toBe(true);
+          const path = await local.pathRead(tree, descriptor.root, "/local");
+          expect(path.has(descriptor.root)).toBe(true);
+          expect(path.size).toBeLessThan(graph.objects.size);
+          offline = false;
+          for (const objects of [undefined, "none"] as const) {
+            const events = local.watchNodes(tree, head.update, { objects, signal: AbortSignal.timeout(5000) });
+            try {
+              const event = (await events.next()).value;
+              if (!event || event.kind !== "tree.update") throw new Error("Missing loopback watch frame");
+              expect(event.commit.commitId).toBe(descriptor.update);
+              expect(event.supply.length > 0).toBe(objects !== "none");
+            } finally { await events.return(undefined); }
+          }
+        } finally { proxy.stop(true); }
         expect(daemon.trees.placementFor(tree)?.update).toBe(published.update);
         await daemon[Symbol.asyncDispose]();
         daemon = await open(true);
