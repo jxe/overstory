@@ -1,4 +1,4 @@
-import { lstat, mkdir, mkdtemp, readFile, readdir, rename, rm, writeFile } from "node:fs/promises";
+import { link, lstat, mkdir, mkdtemp, readFile, readdir, rename, rm } from "node:fs/promises";
 import { dirname, join, relative } from "node:path";
 import { writeNodePlacement } from "@ovst/fs";
 import { canonicalCBORHash, hashObject, type NodeState, type ProtocolNode } from "@ovst/protocol";
@@ -94,7 +94,9 @@ export async function installNodeChanges(directory: string, state: string, befor
       }
       if (next.has(path)) {
         await mkdir(dirname(dest), { recursive: true });
-        await writeFile(dest, await readFile(join(right, path)), { flag: "wx" });
+        // Publish the completed staged inode in one operation. Like the backup
+        // rename above this requires a shared volume. A racing create wins.
+        await link(join(right, path), dest);
       }
     }
   } finally { await rm(stage, { recursive: true, force: true }); }

@@ -19,7 +19,11 @@ retain and submit scans of placed converted folders. A placement record
 ties the scan to the directory, host and tree through installation. The
 activation test interrupts a later install before metadata is recorded,
 restarts, and publishes a newer local edit without overwriting it. Initial
-activation still has a separate null-basis request. A loopback test loses the first accepted response,
+activation still has a separate null-basis request. Ordinary file installs
+link complete staged files into place without overwriting a racing create.
+The recovery test reconstructs an interruption between two replacements
+and checks that a competing edit blocks the install without data loss.
+Staging and placement must share a volume for the backup rename and link. A loopback test loses the first accepted response,
 reopens the file control store with a successor queued, compares the retry
 bytes, and checks the resulting root and pending count.
 

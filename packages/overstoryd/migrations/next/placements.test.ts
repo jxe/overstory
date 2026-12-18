@@ -1,8 +1,8 @@
 import { installNodeChanges } from "../../../story-sync/src/state/node-install.ts";
 import { expect, test } from "bun:test";
 import { Database } from "bun:sqlite";
-import { decodeChildLog, decodeNodeDirectory, decodeNodeRoot } from "@ovst/protocol";
-import { mkdtemp, rm, readFile, readdir, writeFile } from "node:fs/promises";
+import { canonicalCBORHash, decodeChildLog, decodeNodeDirectory, decodeNodeRoot } from "@ovst/protocol";
+import { mkdir, rename, mkdtemp, rm, readFile, readdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { scanNodePlacement, writeNodePlacement, materializeTree, resolveSnapshot, snapshotDirectory } from "@ovst/fs";
@@ -98,4 +98,36 @@ table List:
       }
     }
   } finally { await rm(folder, { recursive: true, force: true }); }
+});
+
+test("a restarted install resumes displaced files and refuses a competing edit", async () => {
+  const home = await mkdtemp(join(tmpdir(), "node-install-"));
+  try {
+    const source = join(home, "source"), destination = join(home, "folder");
+    await mkdir(source);
+    for (const name of ["a.txt", "b.txt", "c.txt"]) await writeFile(join(source, name), "old " + name);
+    const before = await scanNodePlacement(source, 100);
+    await writeNodePlacement(destination, before);
+    for (const name of ["a.txt", "b.txt", "c.txt"]) await writeFile(join(source, name), "new " + name);
+    const after = await scanNodePlacement(source, 200, undefined, before);
+    const backup = join(home, "displaced-" + canonicalCBORHash([before.root, after.root]).slice(7));
+    await mkdir(backup);
+    // State after one completed replacement and another displacement, before its new file exists.
+    await rename(join(destination, "a.txt"), join(backup, "a.txt"));
+    await writeFile(join(destination, "a.txt"), "new a.txt");
+    await rename(join(destination, "b.txt"), join(backup, "b.txt"));
+    await writeFile(join(destination, "c.txt"), "unpublished edit");
+    const install = () => installNodeChanges(destination, home, before, after, new CollectionProjections());
+    await expect(install()).rejects.toThrow("Concurrent local edit");
+    expect(await readFile(join(destination, "c.txt"), "utf8")).toBe("unpublished edit");
+    expect(await readFile(join(backup, "b.txt"), "utf8")).toBe("old b.txt");
+    await writeFile(join(destination, "c.txt"), "old c.txt");
+    await install();
+    await install();
+    for (const name of ["a.txt", "b.txt", "c.txt"]) {
+      expect(await readFile(join(destination, name), "utf8")).toBe("new " + name);
+      expect(await readFile(join(backup, name), "utf8")).toBe("old " + name);
+    }
+    expect((await scanNodePlacement(destination, 300, undefined, after)).root).toBe(after.root);
+  } finally { await rm(home, { recursive: true, force: true }); }
 });
