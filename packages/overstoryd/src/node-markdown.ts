@@ -12,7 +12,8 @@ type List = (title: string, children: Link[]) => string;
 export async function nodeMarkdown(tree: string, root: string, load: (hash: string) => Promise<Uint8Array>,
   rawPath: string, list: List,
   render?: (source: string, path: string, index: boolean, children: Link[]) => Promise<Response>,
-  readable: (tree: string) => boolean = () => false): Promise<Response | null> {
+  readable: (tree: string) => boolean = () => false,
+  resolve?: (logical: string, key: string | null) => Response): Promise<Response | null> {
   const prefix = "/@@" + tree + "~" + root.slice(7);
   async function bytes(hash: string) {
     const value = await load(hash);
@@ -38,7 +39,8 @@ export async function nodeMarkdown(tree: string, root: string, load: (hash: stri
   if (parts[0]?.startsWith("@") && !parts[0].startsWith("@(")) {
     const token = parts.shift()!.slice(1);
     if (!token || token.includes(",") || !decodeStableKey("id:" + token)) return null;
-    const id = decodeURIComponent(token);
+    const id = literal(token);
+    if (!id) return null;
     const matches: { node: ProtocolNode; path: string[] }[] = [];
     async function find(current: ProtocolNode, names: string[]): Promise<void> {
       if (matches.length > 1) return;
@@ -63,6 +65,7 @@ export async function nodeMarkdown(tree: string, root: string, load: (hash: stri
     if (!child || "tree" in child) return null;
     if ("file" in child) {
       if (parts.length) return null;
+      if (resolve) return resolve("/" + [...path, name].join("/"), null);
       return new Response(new Uint8Array(await bytes(child.file)), { headers: {
         ...storedFileHeaders(name), "cache-control": "private, no-cache",
         vary: "Accept, Authorization, Overstory-Access-Link",
@@ -70,6 +73,10 @@ export async function nodeMarkdown(tree: string, root: string, load: (hash: stri
     }
     node = child;
     path.push(name);
+  }
+  if (resolve && !parts.length) return resolve(logical(), node.id ? JSON.stringify([["id", node.id]]) : null);
+  if (resolve && node.schema && parts.length === 1 && literal(parts[0]!) === "schema.beetle") {
+    return resolve("/" + [...path, "schema.beetle"].join("/"), null);
   }
   const childrenOf = async () => Object.entries(await entries(node))
     .filter(([, child]) => !("tree" in child) || readable(child.tree))
@@ -93,6 +100,7 @@ export async function nodeMarkdown(tree: string, root: string, load: (hash: stri
   if (table && table !== main) { path.push(table); parts.shift(); }
   const children = table ? rows.get(table) ?? [] : [];
   if (!parts.length) {
+    if (resolve) return resolve(logical(), null);
     const links = children.map(row => ({ name: row.name, href: url() + "/@(" + encodeStableKey(row.stableKey) + ")" }));
     if (table === main) for (const name of rows.keys()) {
       if (name !== main) links.push({ name, href: url() + "/" + encodeURIComponent(name) });
@@ -106,6 +114,7 @@ export async function nodeMarkdown(tree: string, root: string, load: (hash: stri
   const found = raw.startsWith("@(") ? children.find(row => row.stableKey === key) : children.find(row => row.name === name);
   if (!found) return null;
   path.push(found.name);
+  if (resolve) return resolve(logical(), found.stableKey);
   const source = protocolCollectionRowMarkdown({ model: found.model, path: found.name, stableKey: found.stableKey,
     properties: collectionRowProperties(found.row) });
   return render ? render(source, logical(), false, []) : response(source);

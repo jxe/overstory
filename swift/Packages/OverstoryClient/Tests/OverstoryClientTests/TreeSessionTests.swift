@@ -207,6 +207,9 @@ func convertedBrowseSession() async throws {
     #expect(account.configuration.usesNodeRoots)
     #expect(account.community.id == id)
     #expect(account.community.usesNodeRoots)
+    let located = try await client.resolve(path: "/Today")
+    #expect(located.enclosingTree.usesNodeRoots)
+    #expect(located.ref.stableKey == #"[["id","today"]]"#)
     let tree = try await client.descriptor(tree: id).tree
     #expect(tree.usesNodeRoots)
     let saved = try JSONEncoder().encode(tree)

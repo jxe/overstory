@@ -491,8 +491,7 @@ export async function serveHost(options: {
         const list = request.method === "GET" && (path === "/.overstory/health" || path === "/.overstory/trees" ||
           path === "/.overstory/account" || path === "/.overstory/account/directory" ||
           /^\/\.overstory\/trees\/[^/]+\/objects\/sha256:[a-f0-9]{64}$/.test(path) || /^\/\.overstory\/trees\/[^/]+\/conflicts$/.test(path));
-        const page = request.method === "GET" && !path.startsWith("/.") &&
-          (acceptsNodeContent(accept) || target.searchParams.has("view") || path.endsWith("/schema.beetle"));
+        const page = request.method === "GET" && !path.startsWith("/.");
         const mutation = request.method === "POST" && !path.startsWith("/.") && target.searchParams.has("mutation");
         if (!mutation && !session && !read && !write && !list && !page) return protocolError("unsupported-operation", "Unsupported converted tree operation", 405);
       }
@@ -576,8 +575,17 @@ export async function serveHost(options: {
       const methodNotAllowed = () => protocolError("invalid-request", "Method not allowed", 405);
       try {
         const mutation = request.method === "POST" && url.searchParams.has("mutation");
+        const browser = !accept || accept === "*/*" || accept.startsWith("text/html");
+        const unavailable = () => {
+          const response = protocolError("invalid-request", "Representation unavailable at this address", 406);
+          response.headers.set("vary", "Accept, Authorization, Overstory-Access-Link");
+          return response;
+        };
+        const unsupported = !acceptsNodeContent(accept) && accept !== "application/vnd.overstory.resolution+json" &&
+          !(treeURL && ["application/vnd.overstory.snapshot+cbor", "application/vnd.overstory.path+cbor", "text/event-stream"].includes(accept!));
+        const resolveNode = accept === "application/vnd.overstory.resolution+json" && (!treeURL || treeURL[3] !== undefined);
         if (overstoryd.nodeRoots && !url.pathname.startsWith("/.") && (mutation || (request.method === "GET" &&
-            (acceptsNodeContent(accept) || url.searchParams.has("view") || url.pathname.endsWith("/schema.beetle"))))) {
+            (unsupported || resolveNode || acceptsNodeContent(accept) || url.searchParams.has("view") || url.pathname.endsWith("/schema.beetle"))))) {
           let tree: HostTree;
           let path = treeURL?.[3] ?? "/";
           if (treeURL) tree = readableTree(treeURL[1]!).tree;
@@ -601,6 +609,50 @@ export async function serveHost(options: {
           const root = treeURL?.[2] ? "sha256:" + treeURL[2] : tree.ref;
           if (!overstoryd.hasRetainedRoot(tree.id, root)) return notFound();
           const nodePrefix = "/@@" + tree.id + (treeURL?.[2] ? "~" + treeURL[2] : "");
+          const load = async (hash: string) => {
+            const bytes = await overstoryd.retainedObject(hash);
+            if (!bytes) throw new Error("Missing object in retained page");
+            return bytes;
+          };
+          if (unsupported && !mutation && !url.searchParams.has("view")) {
+            return await nodeMarkdown(tree.id, root, load, path, childListMarkdown, undefined, undefined, unavailable) ?? notFound();
+          }
+          if (resolveNode && !mutation) {
+            const level = levelOf(tree);
+            if (!level) return notFound();
+            const enclosingTree = nodeDescriptor(publicOrigin, overstoryd, tree, level);
+            return await nodeMarkdown(tree.id, root, load, path, childListMarkdown, undefined, undefined,
+              (logical, stableKey) => json({
+                ref: { tree: tree.id, path: logical, stableKey }, revision: treeURL?.[2] ? root : null, enclosingTree,
+              }, 200, { "content-type": accept, "cache-control": "no-cache", vary: "Accept, Authorization, Overstory-Access-Link" })
+            ) ?? notFound();
+          }
+          // Resolve the selector at the same retained root as the read.
+          // A browser follows the readable URL. Protocol clients keep the
+          // representation they negotiated at the original address.
+          const pinned = !!treeURL?.[2];
+          const selector = path.startsWith("/@") || path.includes("/@(");
+          if (!mutation && browser && (selector || (treeURL && !pinned && tree.canonicalPath))) {
+            let resolved: string | undefined;
+            const answer = await nodeMarkdown(tree.id, root, load, path, childListMarkdown, undefined, undefined,
+              logical => { resolved = logical; return new Response(null); });
+            if (!answer || resolved === undefined) return notFound();
+            const encode = (name: string) => name === "/" ? "" : name.split("/").map(encodeURIComponent).join("/");
+            const suffix = encode(resolved);
+            let location: string;
+            if (pinned || !tree.canonicalPath) {
+              location = nodePrefix + suffix;
+            } else {
+              const mounted = (tree.canonicalPath === "/" ? "" : tree.canonicalPath) + (resolved === "/" ? "" : resolved) || "/";
+              if (overstoryd.resolve(mounted.replaceAll("%", "%25"))?.tree.id !== tree.id) return notFound();
+              const domain = overstoryd.customDomains.domainFor(mounted);
+              location = domain ? domainOrigin(domain.domain) + (encode(mounted.slice(domain.prefix.length)) || "/")
+                : publicOrigin + (encode(mounted) || "/");
+            }
+            return new Response(null, { status: 302, headers: {
+              location: location + url.search, "cache-control": "private, no-store", vary: "Accept, Authorization, Overstory-Access-Link",
+            } });
+          }
           const draw = (logical: string) => beetle.draw(tree.id, root as ObjectHash, logical, url.searchParams,
             { caller: { account, ...(link ? { linkDigest: link } : {}), ...(authentication ? { authentication } : {}) }, me: account?.id ?? null });
           const standalone = accept?.startsWith("text/html") && path.endsWith(".beetle");
@@ -648,11 +700,7 @@ export async function serveHost(options: {
               throw error;
             }
           }
-          return await nodeMarkdown(tree.id, root, async hash => {
-            const bytes = await overstoryd.retainedObject(hash);
-            if (!bytes) throw new Error("Missing object in retained page");
-            return bytes;
-          }, path, childListMarkdown, accept?.startsWith("text/html") ? async (source, logical, index, children) => {
+          return await nodeMarkdown(tree.id, root, load, path, childListMarkdown, browser ? async (source, logical, index, children) => {
             let views: Array<ViewTree | undefined> | undefined;
             if (viewBlocks(source).length) {
               try {
@@ -980,7 +1028,11 @@ export async function serveHost(options: {
           (accept === "application/vnd.overstory.snapshot+cbor" && (!pinned || pinned[3])) ||
           (accept === "application/vnd.overstory.path+cbor" && !pinned) ||
           (accept === "text/event-stream" && !liveRoot)
-        )) return protocolError("invalid-request", "Representation unavailable at this address", 406);
+        )) {
+          const { tree } = readableTree(treeURL[1]!);
+          if (pinned && !overstoryd.hasRetainedRoot(tree.id, pinned[2]!)) return notFound();
+          return unavailable();
+        }
         const acceptedSnapshot = pinned && !pinned[3] && accept === "application/vnd.overstory.snapshot+cbor" ? pinned : /^\/\.overstory\/trees\/([^/]+)\/snapshots\/(sha256:[a-f0-9]{64})$/.exec(url.pathname);
         if (acceptedSnapshot && request.method === "GET") {
           const root = acceptedSnapshot[2] as ObjectHash;

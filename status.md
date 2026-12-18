@@ -14,7 +14,14 @@ in Joe's Mac and iPhone builds), **deployed** (running on the public host),
 
 ## Filesystem 030 branch — 2026-12-17
 
-The staged host serves authenticated account and directory reads. Nestedntree descriptors use the same commit IDs, flags and origins as discovery.n
+Staged browser reads redirect live TreeIDs and selectors to their readable
+paths and keep pinned page IDs under the requested revision. Resolution
+requests use the same page and child lookup directly. Tests cover wildcard
+HTML, file and schema references, missing keys, and unavailable formats.
+
+The staged host serves authenticated account and directory reads. Nested
+tree descriptors use the same commit IDs, flags and origins as discovery.
+
 The Story Sync executable now reopens a staged account with both local and
 remote edits pending. The process test triggers synchronization over HTTP,
 reopens the account and checks that both edits survived.
@@ -28,9 +35,13 @@ the declared field. The migration test checks a refused duplicate name,
 recovery on the next batch, first and last membership and reordering.
 Story shows multiple changes at the same path separately in conflict review.
 
-Swift keeps local YAML spelling with pending page edits and through installation.nA spelling-only edit on a settled page survives restart without a publication.nProperty reordering preserves the longest prefix available in existing order.n
+Swift keeps local YAML spelling with pending page edits and through installation.
+A spelling-only edit on a settled page survives restart without a publication.
+Property reordering preserves the longest prefix available in existing order.
+
 Swift supports chained cross-document moves and transfers into an empty page.
-Edits inside moved spans follow the text, including lineage. Swift checks bothnrendered bodies before admitting simultaneous changes to either document.
+Edits inside moved spans follow the text, including lineage. Swift checks both
+rendered bodies before admitting simultaneous changes to either document.
 It translates multi-selection pastes into sequential copies and replacements.
 The restart test swaps two selections and checks the accepted body after a lost reply.
 

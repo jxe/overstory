@@ -99,6 +99,36 @@ test("converted schema subscriptions follow accepted child changes", async () =>
         const today = await mount("/Today", "#1");
         const get = (path: string) => fetch(converted.url + path, { headers: { authorization: "Bearer " + token } });
         const base = "/@@" + community;
+        const resolution = (path: string) => fetch(converted.url + path, {
+          headers: { accept: "application/vnd.overstory.resolution+json", authorization: "Bearer " + token },
+        });
+        expect((await client.resolve("/Today")).ref).toEqual({ tree: community, path: "/Today", stableKey: '[["id","today"]]' });
+        expect(await (await resolution(base + "~" + head.root.slice(7) + "/@today")).json()).toMatchObject({
+          revision: head.root, ref: { tree: community, path: "/Today", stableKey: '[["id","today"]]' },
+        });
+        expect(await (await resolution("/games/@(id:g)")).json()).toMatchObject({ ref: { stableKey: '[["id","g"]]' } });
+        expect((await resolution("/games/@(id:missing)")).status).toBe(404);
+        expect((await resolution("/@missing")).status).toBe(404);
+        expect((await client.resolve("/sample.bin")).ref.stableKey).toBeNull();
+        expect((await client.resolve("/games/schema.beetle")).ref.path).toBe("/games/schema.beetle");
+        const pin = base + "~" + head.root.slice(7);
+        for (const [from, to] of [[base + "/Today", "/Today"], ["/@today", "/Today"],
+          [base + "/@today", "/Today"], [pin + "/@today", pin + "/Today"]] as const) {
+          const response = await fetch(converted.url + from + "?mode=print", { redirect: "manual",
+            headers: { accept: "text/html", authorization: "Bearer " + token } });
+          expect(response.status).toBe(302);
+          expect(new URL(response.headers.get("location")!, converted.url).href).toBe(converted.url + to + "?mode=print");
+        }
+        const wildcard = await get("/Today");
+        expect(wildcard.headers.get("content-type")).toContain("text/html");
+        const unsupported = (path: string) => fetch(converted.url + path, {
+          headers: { accept: "application/vnd.overstory.snapshot+cbor", authorization: "Bearer " + token },
+        });
+        const unavailable = await unsupported("/Today");
+        expect(unavailable.status).toBe(406);
+        expect(unavailable.headers.get("vary")).toContain("Accept");
+        expect((await unsupported("/Missing")).status).toBe(404);
+        expect((await unsupported(base + "~" + "0".repeat(64) + "/Today")).status).toBe(404);
         const standalone = await fetch(converted.url + base + "/Feeds.beetle", {
           headers: { accept: "text/html", authorization: "Bearer " + token },
         });

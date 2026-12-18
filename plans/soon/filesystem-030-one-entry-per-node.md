@@ -44,7 +44,7 @@ flag day, so nothing converts old roots.
    direct reads at `/@@T~R/path`, redirects that retain that prefix, and rendered same-tree links that stay pinned.
 
    Finish [negotiated tree reads](../../docs/overstory-spec/1.3-reading.md).
-   Complete selector resolution, host-to-host pins, browser rendering and
+   Complete host-to-host pins and served-domain
    redirects. Audit callers outside the shared clients before removing the
    legacy routes. Verify served-domain and configuration access boundaries.
    Exercise negotiated errors, denied and expired roots, and Vary and distinct
@@ -62,7 +62,7 @@ flag day, so nothing converts old roots.
    fallback, duplicate public names, and direct standalone HTML views.
    Exercise actions embedded elsewhere and invocation without source-read
    permission. Migrate remaining action callers and retire the legacy route.
-   Exercise wildcard browser requests and use explicit protocol types on reads.
+   Audit explicit protocol types on remaining reads.
    Extend the converted listing and resolution descriptor (`flags`, `commitId`,
    `canonical.origin`) to custom-domain tests and persisted
    placements. Retire client adapters once all local readers have switched.
