@@ -63,11 +63,15 @@ public protocol UpdateTransport: Sendable {
     func descriptor(tree: String) async throws -> ProtocolCurrentTree
     func snapshot(tree: String, root: String) async throws -> ProtocolSnapshot
     func conflicts(tree: String, state: String, root: String, after: String?) async throws -> ProtocolDecisionPageContract
+    func nodeConflicts(tree: String, state: String, root: String, after: String?) async throws -> ProtocolDecisionPageContract
     /// One immutable object by hash, for directory walks that avoid a full snapshot.
     func object(tree: String, hash: String) async throws -> Data
 }
 
 extension UpdateTransport {
+    public func nodeConflicts(tree: String, state: String, root: String, after: String?) async throws -> ProtocolDecisionPageContract {
+        throw ConflictReviewError.unavailable
+    }
     public func object(tree: String, hash: String) async throws -> Data { throw UpdateError.returnedSnapshotMissing }
     public func conflicts(tree: String, state: String, root: String, after: String?) async throws -> ProtocolDecisionPageContract {
         throw ConflictReviewError.unavailable
@@ -89,6 +93,9 @@ public struct ProtocolReplicaTransport: UpdateTransport, Sendable {
     }
     public func conflicts(tree: String, state: String, root: String, after: String?) async throws -> ProtocolDecisionPageContract {
         try await client.conflicts(tree: tree, state: state, root: root, after: after)
+    }
+    public func nodeConflicts(tree: String, state: String, root: String, after: String?) async throws -> ProtocolDecisionPageContract {
+        try await client.conflicts(tree: tree, state: state, root: root, after: after, nodeRoots: true)
     }
     public func object(tree: String, hash: String) async throws -> Data { try await client.object(tree: tree, hash: hash) }
 }

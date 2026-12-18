@@ -135,14 +135,15 @@ public actor ProtocolClient {
         return try value.validated(expectedTree: tree)
     }
 
-    public func conflicts(tree: String, state: String, root: String, after: String? = nil, conflict: String? = nil) async throws -> ProtocolDecisionPageContract {
+    public func conflicts(tree: String, state: String, root: String, after: String? = nil, conflict: String? = nil, nodeRoots: Bool = false) async throws -> ProtocolDecisionPageContract {
         guard after == nil || conflict == nil else { throw ProtocolValidationError.invalidValue("Conflicting inspection options") }
         func queryValue(_ value: String) -> String { value.addingPercentEncoding(withAllowedCharacters: .alphanumerics)! }
         // `state` is the accepted update the inspection is pinned to.
-        var query = "update=\(queryValue(state))"
+        var query = (nodeRoots ? "commitId=" : "update=") + queryValue(state)
         if let after { query += "&after=\(queryValue(after))" }
         if let conflict { query += "&conflict=\(queryValue(conflict))" }
         let page: ProtocolDecisionPageContract = try await get(path: "/.overstory/trees/\(component(tree))/conflicts?\(query)")
+        guard (page.fields["commitId"] != nil) == nodeRoots else { throw ProtocolValidationError.invalidValue("Wrong conflict history") }
         try page.validateContext(tree: tree, state: state, root: root)
         return page
     }

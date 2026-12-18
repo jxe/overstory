@@ -251,13 +251,10 @@ test("reset a stopped host copy including a typed collection, preserving the sou
           expect(conflict.head.conflicted).toBe(true);
           expect(conflict.head.root).toBe(extended.head.root);
           expect(conflict.head.commitId).not.toBe(extended.head.commitId);
-          const inspect = async (id: string) => {
-            const response = await fetch(converted.url + "/.overstory/trees/" + community + "/conflicts?commitId=" + id,
-              { headers: { authorization: "Bearer " + token } });
-            expect(response.ok).toBe(true);
-            return await response.json() as { decisions: { id: string; alternatives: { id: string }[] }[] };
-          };
-          const review = await inspect(conflict.head.commitId);
+          let reviewer = writer;
+          const inspect = (head: { commitId: string; root: string }) => reviewer.nodeConflicts(community, head.commitId, head.root);
+          await expect(reviewer.nodeConflicts(community, conflict.head.commitId, stale.root)).rejects.toThrow();
+          const review = await inspect(conflict.head);
           expect(review.decisions).toMatchObject([{ property: "peer", alternatives: [
             { value: { value: "shared" }, contributions: [{ changeId: peer.results[0]!.changeId, operation: 0 }] },
             { value: { value: "different" }, contributions: [{ changeId: conflict.results[0]!.changeId, operation: 0 }] },
@@ -272,8 +269,8 @@ test("reset a stopped host copy including a typed collection, preserving the sou
           expect(resolved.head.conflicted).toBe(false);
           expect(resolved.head.root).toBe(conflict.head.root);
           expect(resolved.head.previous?.commitId).toBe(conflict.head.commitId);
-          expect((await inspect(resolved.head.commitId)).decisions).toEqual([]);
-          expect(await inspect(conflict.head.commitId)).toEqual(review);
+          expect((await inspect(resolved.head)).decisions).toEqual([]);
+          expect(await inspect(conflict.head)).toEqual(review);
           expect(await writer.submitNodeUpdates(community, resolution)).toEqual(resolved);
           const rename = (key: string, name: string) => ({ authoredAt, operations: [{
             kind: "replace" as const, at: { path: ["games"], row: { table: "Game", key: JSON.stringify([["id", key]]) }, field: "name" },
@@ -294,7 +291,7 @@ test("reset a stopped host copy including a typed collection, preserving the sou
             prepareNodeUpdates(community, one.head.commitId, [rename("g", "Chess III")]));
           expect(duplicate.head.conflicted).toBe(true);
           expect(duplicate.head.root).toBe(two.head.root);
-          const constraint = (await inspect(duplicate.head.commitId)).decisions[0]!;
+          const constraint = (await inspect(duplicate.head)).decisions[0]!;
           expect(constraint).toMatchObject({ kind: "typed-node", affected: [{ path: ["games"] }] });
           const repair = prepareNodeUpdates(community, duplicate.head.commitId, [{
             ...rename("g", "Go"), resolves: [{ commitId: duplicate.head.commitId,
@@ -307,7 +304,7 @@ test("reset a stopped host copy including a typed collection, preserving the sou
           await race("First");
           const competing = await race("Second");
           expect(competing.head.conflicted).toBe(true);
-          expect((await inspect(competing.head.commitId)).decisions).toMatchObject([{
+          expect((await inspect(competing.head)).decisions).toMatchObject([{
             kind: "field", child: { table: "Game", field: "name" },
             alternatives: [{ value: { value: "First" } }, { value: { value: "Second" } }],
           }]);
@@ -331,6 +328,7 @@ test("reset a stopped host copy including a typed collection, preserving the sou
             publicOrigin: "http://127.0.0.1:0", nodeRoots: true });
           token = await deviceSession(converted.url, "migration-test");
           const resumed = await deviceClient(converted.url, "migration-test");
+          reviewer = resumed;
           const moved = await resumed.submitNodeUpdates(community, chain);
           for (const revision of ["", pinned]) {
             const prefix = "/@@" + community + revision;
@@ -360,7 +358,7 @@ test("reset a stopped host copy including a typed collection, preserving the sou
           const left = body("left"), right = body("right");
           await resumed.submitNodeUpdates(community, left);
           const raced = await resumed.submitNodeUpdates(community, right);
-          const reviewText = (await inspect(raced.head.commitId)).decisions.find(d =>
+          const reviewText = (await inspect(raced.head)).decisions.find(d =>
             (d as { kind?: string }).kind === "text")!;
           expect(reviewText).toMatchObject({
             affected: [{ path: ["renamed"], range: [0, 13] }],
@@ -385,7 +383,7 @@ test("reset a stopped host copy including a typed collection, preserving the sou
           }]);
           const resolvedText = await resumed.submitNodeUpdates(community, acceptRight);
           expect(await (await markdown("/@x7")).text()).toEndWith("érightRoadmap");
-          expect((await inspect(resolvedText.head.commitId)).decisions.map(d => d.id)).not.toContain(reviewText.id);
+          expect((await inspect(resolvedText.head)).decisions.map(d => d.id)).not.toContain(reviewText.id);
           expect(resolvedText.head.conflicted).toBe(true); // the unrelated row choice remains
           const binary = (value: number) => {
             const bytes = new Uint8Array([255, value]);
@@ -400,7 +398,7 @@ test("reset a stopped host copy including a typed collection, preserving the sou
             ] }]));
           await changeFile(1);
           const fileRace = await changeFile(2);
-          const fileDecision = (await inspect(fileRace.head.commitId)).decisions.find(d =>
+          const fileDecision = (await inspect(fileRace.head)).decisions.find(d =>
             (d as { kind?: string }).kind === "file")!;
           expect(fileDecision).toMatchObject({ affected: [at], alternatives: [
             { value: { file: binary(1).file }, placement: at }, { value: { file: binary(2).file }, placement: at },
@@ -413,12 +411,12 @@ test("reset a stopped host copy including a typed collection, preserving the sou
             authoredAt, operations: [{ kind: "replace", at, value: binary(2) }],
             resolves: [{ commitId: fileRace.head.commitId, conflict: fileDecision.id, alternatives: fileDecision.alternatives.map(a => a.id) }],
           }]));
-          expect((await inspect(resolvedFile.head.commitId)).decisions.map(d => d.id)).not.toContain(fileDecision.id);
+          expect((await inspect(resolvedFile.head)).decisions.map(d => d.id)).not.toContain(fileDecision.id);
           await resumed.submitNodeUpdates(community, prepareNodeUpdates(community, resolvedFile.head.commitId,
             [{ authoredAt, operations: [{ kind: "remove", at }] }]));
           const deletion = await resumed.submitNodeUpdates(community, prepareNodeUpdates(community, resolvedFile.head.commitId,
             [{ authoredAt, operations: [{ kind: "replace", at, value: binary(3) }] }]));
-          const absent = (await inspect(deletion.head.commitId)).decisions.find(d =>
+          const absent = (await inspect(deletion.head)).decisions.find(d =>
             (d as { kind?: string }).kind === "file")!;
           expect(absent).toMatchObject({ alternatives: [
             { value: { absent: true } }, { value: { file: binary(3).file }, placement: at },

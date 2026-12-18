@@ -1,3 +1,4 @@
+import type { NodeDecision } from "@ovst/protocol";
 import { compileLogicalSchema, loadChildState, plainTables } from "@ovst/collection-schema";
 import type { NodeChildScope } from "@ovst/merge-protocol";
 import type { ObjectStore } from "@ovst/object-store";
@@ -5,13 +6,8 @@ import { canonicalCBORHash, logicalRowKey, type Hash, decodeCanonicalCBOR, decod
   encodeCanonicalCBOR, hashObject, nodeAuthoredOperation, pageValueJSON, type SubmittedNodeUpdate } from "@ovst/protocol";
 
 type Scope = { path: string[]; file: true } | { path: string[]; property: string } | NodeChildScope;
-type Value = { file: string } | { text: string } | { absent: true } | { value: unknown };
-type Source = { changeId: string; operation: number | null };
-export type NodeDecision = {
-  id: string; kind: "file" | "text" | "property" | "field" | "typed-node"; affected: [{ path?: string[]; range?: [number, number] }]; property?: string; child?: NonNullable<NodeChildScope["child"]>; selected: string;
-  alternatives: { id: string; revision: string; value: Value; placement?: { path: string[] }; contributions: Source[] }[];
-  dependencies: string[];
-};
+type Value = NodeDecision["alternatives"][number]["value"];
+type Source = NodeDecision["alternatives"][number]["contributions"][number];
 type Entry = {
   tree: string; root: string; previous: string | null; authoredRoot: string; update: SubmittedNodeUpdate;
   decisions: NodeDecision[];

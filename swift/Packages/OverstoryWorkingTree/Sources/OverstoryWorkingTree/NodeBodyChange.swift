@@ -390,8 +390,17 @@ extension UpdateAttempt {
         guard let last = records.last else { throw UpdateError.requestEmpty }
         var expected = LocalChangeBasis.accepted(base)
         let elements = try records.map { record -> [String: ProtocolReadValue] in
-            guard record.tree == tree, record.basis == expected, let body = record.nodeBody else { throw ProtocolValidationError.invalidValue("Mixed history") }
+            guard record.tree == tree, record.basis == expected else { throw ProtocolValidationError.invalidValue("Mixed history") }
             expected = .authored(change: record.change)
+            if let resolutions = record.nodeResolutions {
+                let declarations = resolutions.map { item in
+                    ProtocolReadValue.object(["commitId": .string(item.state), "conflict": .string(item.conflict),
+                        "alternatives": .array(item.alternatives.map(ProtocolReadValue.string))])
+                }
+                return ["authoredAt": .string(record.update.at), "operations": .array([]),
+                        "resolves": .array(declarations), "onlyIfHeadIs": .string(base.update)]
+            }
+            guard let body = record.nodeBody else { throw UpdateError.requestEmpty }
             return ["authoredAt": .string(record.update.at), "operations": .array(body.operations)]
         }
         var updates = elements

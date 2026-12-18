@@ -126,7 +126,7 @@ public enum NodeObjectCodec {
         return CanonicalCBOR.encode(encoded)
     }
 
-    private static func validateName(_ name: String) throws {
+    static func validateName(_ name: String) throws {
         guard !name.isEmpty, name != ".", name != "..", !name.contains("/"), !name.contains("\\"),
               !name.contains("\0"), name.utf8.elementsEqual(name.precomposedStringWithCanonicalMapping.utf8) else {
             throw invalid("Invalid child name")

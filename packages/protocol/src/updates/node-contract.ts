@@ -224,3 +224,80 @@ export function decodeNodeEvent(tree: string, cursor: string, raw: unknown) {
     { origin: string; path: string; parentTree: string | null; url?: string } | null, access: raw.access as "read" | "write",
     supply: "supply" in raw ? decodeSupply(raw.supply, "json") : [] };
 }
+
+export type NodeDecision = {
+  id: string;
+  kind: "file" | "text" | "property" | "field" | "typed-node";
+  affected: [{ path?: string[]; range?: [number, number] }];
+  property?: string;
+  child?: { table: string; key: string; field: string | null };
+  selected: string;
+  alternatives: {
+    id: string;
+    revision: string;
+    value: { file: string } | { text: string } | { absent: true } | { value: unknown };
+    placement?: { path: string[] };
+    contributions: { changeId: string; operation: number | null }[];
+  }[];
+  dependencies: string[];
+};
+
+export type NodeDecisionPage = {
+  tree: string; commitId: string; root: string; conflicted: boolean; decisions: NodeDecision[]; next: string | null;
+};
+
+export function decodeNodeDecisionPage(raw: unknown, tree: string, commitId: string, root: string): NodeDecisionPage {
+  fields(raw, ["tree", "commitId", "root", "conflicted", "decisions", "next"]);
+  requireThat(raw.tree === tree && raw.commitId === commitId && raw.root === root && hash(root) &&
+    typeof raw.conflicted === "boolean" && Array.isArray(raw.decisions) &&
+    (raw.next === null || (string(raw.next) && raw.decisions.length)) &&
+    (raw.conflicted || (!raw.decisions.length && raw.next === null)), "Invalid decision page");
+  const seen = new Set<string>();
+  for (const d of raw.decisions) {
+    fields(d, ["id", "kind", "affected", "property", "child", "selected", "alternatives", "dependencies"]);
+    requireThat(hash(d.id) && !seen.has(d.id) && string(d.kind) &&
+      ["file", "text", "property", "field", "typed-node"].includes(d.kind), "Invalid decision");
+    seen.add(d.id);
+    requireThat(Array.isArray(d.affected) && d.affected.length === 1, "Expected affected address");
+    fields(d.affected[0], ["path", "range"]);
+    validateNodeAddress(d.affected[0], 0);
+    requireThat(("property" in d) === (d.kind === "property") && ("child" in d) === (d.kind === "field"),
+      "Wrong decision selector");
+    if ("property" in d) requireThat(string(d.property) && d.property !== "id", "Invalid property");
+    if ("child" in d) {
+      fields(d.child, ["table", "key", "field"]);
+      requireThat(string(d.child.table) && string(d.child.key) && parseCanonicalStableKey(d.child.key) &&
+        (d.child.field === null || string(d.child.field)), "Invalid child");
+    }
+    requireThat(Array.isArray(d.dependencies) && d.dependencies.every(hash) && !d.dependencies.includes(d.id) &&
+      new Set(d.dependencies).size === d.dependencies.length, "Invalid dependencies");
+    requireThat(Array.isArray(d.alternatives) && d.alternatives.length >= 2, "Expected alternatives");
+    const ids = new Set<string>();
+    for (const a of d.alternatives) {
+      fields(a, ["id", "revision", "value", "placement", "contributions"]);
+      requireThat(hash(a.id) && hash(a.revision) && !ids.has(a.id), "Invalid alternative");
+      ids.add(a.id);
+      fields(a.value, ["file", "text", "absent", "value"]);
+      requireThat(Object.keys(a.value).length === 1 && (a.value.absent === true ||
+        (d.kind === "file" ? hash(a.value.file) : d.kind === "text" ? typeof a.value.text === "string" : "value" in a.value)),
+        "Invalid alternative value");
+      if ("placement" in a) {
+        fields(a.placement, ["path"]);
+        requireThat("file" in a.value && "path" in a.placement, "Invalid alternative placement");
+        validateNodeAddress(a.placement, 0);
+      }
+      requireThat(Array.isArray(a.contributions), "Expected contributions");
+      const sources = new Set<string>();
+      for (const c of a.contributions) {
+        fields(c, ["changeId", "operation"]);
+        requireThat(hash(c.changeId) && (c.operation === null || (natural(c.operation) && c.operation < 1024)),
+          "Invalid contribution");
+        const key = c.changeId + ":" + c.operation;
+        requireThat(!sources.has(key), "Duplicate contribution");
+        sources.add(key);
+      }
+    }
+    requireThat(hash(d.selected) && ids.has(d.selected), "Missing selected alternative");
+  }
+  return raw as NodeDecisionPage;
+}

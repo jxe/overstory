@@ -31,7 +31,10 @@ public struct ConflictReviewMaterial: Codable, Equatable, Sendable {
         within = try c.decodeIfPresent([String].self, forKey: .within)
         range = try c.decodeIfPresent([Int].self, forKey: .range)
         if c.contains(.material) { material = try c.decode(Material.self, forKey: .material); return }
-        if c.contains(.path) {
+        if let parts = try? c.decode([String].self, forKey: .path) {
+            material = Material(kind: "basis", path: "/" + parts.joined(separator: "/"), object: nil)
+
+        } else if c.contains(.path) {
             material = Material(kind: "basis", path: try c.decode(String.self, forKey: .path), object: try c.decode(String.self, forKey: .object))
         } else if c.contains(.change) { material = Material(kind: "operation", path: nil, object: nil) }
         else if c.contains(.update) { material = Material(kind: "alternative", path: nil, object: nil) }
@@ -63,6 +66,18 @@ public struct ConflictReviewAlternative: Codable, Equatable, Identifiable, Senda
     public struct Placement: Codable, Equatable, Sendable {
         public let parent: ConflictReviewMaterial
         public let name: String
+        public init(parent: ConflictReviewMaterial, name: String) { self.parent = parent; self.name = name }
+        public init(from decoder: Decoder) throws {
+            let fields = try decoder.singleValueContainer().decode([String: ProtocolReadValue].self)
+            if case var .array(parts) = fields["path"], case let .string(last)? = parts.popLast() {
+                name = last
+                parent = try JSONDecoder().decode(ConflictReviewMaterial.self, from: JSONEncoder().encode(["path": parts]))
+            } else {
+                let c = try decoder.container(keyedBy: CodingKeys.self)
+                parent = try c.decode(ConflictReviewMaterial.self, forKey: .parent)
+                name = try c.decode(String.self, forKey: .name)
+            }
+        }
         public var path: String? {
             parent.path.map { ($0 == "/" ? "" : $0) + "/" + name }
         }
@@ -94,6 +109,12 @@ public struct ConflictReviewDecision: Codable, Equatable, Identifiable, Sendable
     public let alternatives: [ConflictReviewAlternative]
     public let dependencies: [String]
     /// A property choice's property of the page `affected` names.
+    public struct Child: Codable, Equatable, Sendable {
+        public let table: String
+        public let key: String
+        public let field: String?
+    }
+    public var child: Child? = nil
     public var property: String? = nil
     public var path: String? {
         alternatives.first(where: { $0.id == selected })?.placement?.path
@@ -110,6 +131,8 @@ public struct ConflictReviewDecision: Codable, Equatable, Identifiable, Sendable
         return name
     }
     public var summary: String {
+        if let child { return "Two versions of " + child.table + (child.field.map { "." + $0 } ?? "") }
+        if kind == "typed-node" { return "Conflicting table changes" }
         if kind == "property", let property { return "Two values for \(property)" }
         if alternatives.contains(where: { $0.value.absent == true }) { return "Deleted in one version, kept in another" }
         if Set(alternatives.compactMap { $0.placement?.path }).count > 1 { return "Moved to different places" }

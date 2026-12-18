@@ -1,3 +1,4 @@
+import { decodeNodeDecisionPage, type NodeDecisionPage } from "./updates/node-contract.ts";
 import type { MutationCallRequest } from "./model/protocol.ts";
 import { decodeNodeEvent, decodeNodeResponse } from "./updates/node-contract.ts";
 import { verifyNodeChangeIds, type NodeUpdateRequest } from "./updates/node-update.ts";
@@ -453,6 +454,13 @@ export class ProtocolClient {
     const { enclosingTree } = await this.resolution(`/@@${encodeURIComponent(tree)}`);
     if (enclosingTree.id !== tree) throw new Error("Tree descriptor does not match its tree");
     return { tree: enclosingTree };
+  }
+
+  async nodeConflicts(tree: string, commitId: string, root: string, options: { after?: string; conflict?: string } = {}): Promise<NodeDecisionPage> {
+    if (options.after !== undefined && options.conflict !== undefined) throw new Error("Conflicting inspection options");
+    const query = new URLSearchParams({ commitId, ...options });
+    const response = await this.checked(await this.request(`/.overstory/trees/${encodeURIComponent(tree)}/conflicts?${query}`, { headers: this.headers() }));
+    return decodeNodeDecisionPage(await response.json(), tree, commitId, root);
   }
 
   async conflicts(tree: string, update: string, root: string, options: { after?: string; conflict?: string } = {}): Promise<DecisionPage> {

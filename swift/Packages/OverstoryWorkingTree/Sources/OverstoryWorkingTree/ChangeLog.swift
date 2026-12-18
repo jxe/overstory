@@ -65,6 +65,9 @@ public struct LocalChange: Codable, Equatable, Sendable {
     public var documentReferences: [WorkspaceReference] { [document?.reference, transfer?.reference].compactMap { $0 } }
     var localTrash: WorkingTreeLocalTrash?
     var nodeBody: NodeBodyChange?
+    var nodeResolutions: [ProtocolResolutionDeclaration]?
+
+    var keepsNodeContents: Bool { nodeResolutions != nil }
 
     /// Digest of a captured intent, for exact-retry recognition without sources.
     public static func intentDigest(_ intent: WorkspaceDocumentIntent) -> String {
@@ -529,7 +532,8 @@ public struct LocalChange: Codable, Equatable, Sendable {
     /// so nothing is re-derived from document sources on load.
     init(change: String, tree: String, basis: LocalChangeBasis, graph: ProtocolSnapshot, candidate: ProtocolSnapshot, update: ProtocolCandidateUpdate,
          sourcePath: String?, document: SourceDocumentCapture?, entryTransfer: EntryTransfer?, entryActions: EntryActions?, creation: SourcePageCreation?, localTrash: WorkingTreeLocalTrash?,
-         transfer: SourceTransferCapture? = nil, nodeBody: NodeBodyChange? = nil) throws {
+         transfer: SourceTransferCapture? = nil, nodeBody: NodeBodyChange? = nil, nodeResolutions: [ProtocolResolutionDeclaration]? = nil) throws {
+        self.nodeResolutions = nodeResolutions
         self.nodeBody = nodeBody
         self.change = change; self.tree = tree; self.basis = basis
         self.graph = ProtocolSnapshot(root: graph.root, objects: graph.objects.sorted { $0.hash < $1.hash })
@@ -549,6 +553,7 @@ public struct LocalChange: Codable, Equatable, Sendable {
         guard Set(graph.objects.map(\.hash)).count == graph.objects.count,
               Set(candidate.objects.map(\.hash)).count == candidate.objects.count else { throw Self.invalid("Duplicate snapshot object") }
         if let nodeBody {
+            guard nodeResolutions == nil else { throw Self.invalid("Mixed node intent") }
             let replay = try nodeBody.applying(to: graph, at: Self.entryTime(update.at))
             guard let document, (transfer?.reference ?? document.reference).path.split(separator: "/").map(String.init) == nodeBody.path,
                   (transfer == nil ? nil : document.reference.path.split(separator: "/").map(String.init)) == nodeBody.transferOrigin,
@@ -558,6 +563,14 @@ public struct LocalChange: Codable, Equatable, Sendable {
                 throw Self.invalid("Node operations differ from candidate")
             }
             _ = try NodeObjectCodec.verifyLazyDirectories(candidate)
+        } else if let nodeResolutions {
+            guard case .accepted(let base) = basis, update.ifCurrent == base.update,
+                  update.resolves.isEmpty, !nodeResolutions.isEmpty,
+                  nodeResolutions.allSatisfy({ $0.state == base.update && !$0.alternatives.isEmpty }),
+                  update.trace == nil, update.deltas.isEmpty, update.objects.isEmpty, graph == candidate else {
+                throw Self.invalid("Invalid guarded resolution")
+            }
+            _ = try NodeObjectCodec.verifyLazyDirectories(graph)
         } else {
             if !graphValidated { _ = try ProtocolObjectGraph.validate(graph, mode: .lazyDirectories) }
             _ = try ProtocolObjectGraph.validate(candidate, mode: .lazyDirectories)
@@ -698,6 +711,7 @@ private struct StoredLocalChange: Codable {
     var creation: SourcePageCreation?
     var transfer: SourceTransferCapture?
     var nodeBody: NodeBodyChange?
+    var nodeResolutions: [ProtocolResolutionDeclaration]?
 }
 
 /// Schema 4 stored hashes and the wire element with its frame chain as one
@@ -1081,7 +1095,7 @@ public actor ChangeLog {
             updateObjects: updateObjects,
             localTrash: record.localTrash.map { .init(nodes: $0.nodes, objects: $0.objects.map(\.hash).sorted()) },
             entryTransfer: record.entryTransfer, entryActions: record.entryActions, creation: record.creation,
-            transfer: record.transfer, nodeBody: record.nodeBody
+            transfer: record.transfer, nodeBody: record.nodeBody, nodeResolutions: record.nodeResolutions
         )
     }
 
@@ -1106,7 +1120,7 @@ public actor ChangeLog {
         return try LocalChange(change: record.change, tree: record.tree, basis: record.basis, graph: try snapshot(record.graph),
             candidate: try snapshot(record.candidate), update: update, sourcePath: record.sourcePath, document: record.document,
             entryTransfer: record.entryTransfer, entryActions: record.entryActions, creation: record.creation, localTrash: trash,
-            transfer: record.transfer, nodeBody: record.nodeBody)
+            transfer: record.transfer, nodeBody: record.nodeBody, nodeResolutions: record.nodeResolutions)
     }
 
     private func currentFingerprint() throws -> ChangeLogFingerprint? {

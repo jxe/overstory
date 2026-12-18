@@ -34,7 +34,7 @@ public struct ProtocolDecisionPageContract: Codable, Sendable, Equatable {
     public func encode(to encoder: Encoder) throws { var c = encoder.singleValueContainer(); try c.encode(fields) }
     public func validateContext(tree: String, state: String, root: String) throws {
         // A decision page names the update whose state it inspects.
-        for (k,v) in [("tree",tree),("update",state),("root",root)] { try AcceptedReadValidation.check(AcceptedReadValidation.equal(fields[k], .string(v))) }
+        for (k,v) in [("tree",tree),(fields["commitId"] == nil ? "update" : "commitId",state),("root",root)] { try AcceptedReadValidation.check(AcceptedReadValidation.equal(fields[k], .string(v))) }
     }
 }
 enum AcceptedReadValidation {
@@ -80,26 +80,62 @@ enum AcceptedReadValidation {
         // An accepted state is { update, root }.
         if v["previous"] != .null { let p=try object(v["previous"]); try required(p,["update","root"]); try check(p["id"] == nil); try token(p["update"]); try hash(p["root"]); try check(!equal(p["update"],v["id"])) }
     }
+    private struct ProtocolSource: Hashable { let change: String; let index: Int? }
+
+    private static func nodeAddress(_ raw: ProtocolReadValue, placement: Bool) throws {
+        let address = try object(raw)
+        try check(address.keys.allSatisfy { $0 == "path" || (!placement && $0 == "range") })
+        let path = try array(address["path"] ?? .array([]))
+        try check(path.count <= 256 && (!placement || !path.isEmpty) && (address["path"] == nil || !path.isEmpty))
+        for part in path { try NodeObjectCodec.validateName(string(part)) }
+        if let range = address["range"] {
+            let bounds = try array(range)
+            guard bounds.count == 2, case .number(let lo) = bounds[0], case .number(let hi) = bounds[1],
+                  lo >= 0, lo <= hi, hi <= 9007199254740991, lo.rounded() == lo, hi.rounded() == hi else {
+                throw ProtocolValidationError.invalidValue("Invalid affected text range")
+            }
+        }
+    }
+
     static func inspection(_ v: Obj) throws {
-        let decisions=try page(v,"decisions"); try required(v,["root","conflicted"]); try hash(v["root"])
+        let node = v["commitId"] != nil
+        func decisionID(_ value: ProtocolReadValue?) throws {
+            if node { try hash(value) } else { try id(value) }
+        }
+        var envelope = v
+        if node {
+            try check(v["update"] == nil)
+            envelope["update"] = v["commitId"]
+        }
+        let decisions=try page(envelope,"decisions"); try required(v,["root","conflicted"]); try hash(v["root"])
         guard case .bool(let conflicted)=v["conflicted"] else { try check(false); return }
         if !conflicted { try check(decisions.isEmpty && v["next"] == .null) }
         var seen=Set<String>()
         for raw in decisions {
             let d=try object(raw); try required(d,["id","kind","affected","selected","alternatives","dependencies"]); try check(d["actions"] == nil)
-            try id(d["id"]); try check(seen.insert(d["id"]!.text!).inserted); try token(d["kind"]); try id(d["selected"])
-            let affected=try array(d["affected"]); try check(!affected.isEmpty); for r in affected { try reference(r) }
-            try ids(d["dependencies"]); try check(!(d["dependencies"]!.items!.contains(d["id"]!)))
+            try decisionID(d["id"]); try check(seen.insert(d["id"]!.text!).inserted); try token(d["kind"]); try decisionID(d["selected"])
+            let affected = try array(d["affected"])
+            try check(!affected.isEmpty)
+            if node {
+                try check(affected.count == 1 && ["text", "file", "property", "field", "typed-node"].contains(d["kind"]?.text ?? ""))
+            }
+            for r in affected {
+                if node { try nodeAddress(r, placement: false) } else { try reference(r) }
+            }
+            let dependencies = try array(d["dependencies"])
+            for dependency in dependencies { try decisionID(dependency) }
+            try check(Set(dependencies.compactMap(\.text)).count == dependencies.count && !dependencies.contains(d["id"]!))
             // A field choice, and only one, names its row field (spec 01 §1.2.3).
             let field=d["kind"] == .string("field")
-            try check((d["row"] != nil)==field)
+            let selector = node ? "child" : "row"
+            try check((d[selector] != nil)==field)
             if field {
-                let row=try object(d["row"]); try check(row.count==3); try required(row,["model","key","field"])
+                let row=try object(d[selector]); try check(row.count==3); try required(row,[node ? "table" : "model","key","field"])
                 func name(_ x: ProtocolReadValue?) throws {
                     let s=try string(x)
                     try check(s.range(of: #"^[A-Za-z_][A-Za-z0-9_]{0,127}$"#, options: .regularExpression) != nil)
                 }
-                try name(row["model"]); let key=try string(row["key"]); try check(!key.isEmpty && key.utf8.count<=4096)
+                try name(row[node ? "table" : "model"]); let key=try string(row["key"]); try check(!key.isEmpty && key.utf8.count<=4096)
                 if row["field"] != .null { try name(row["field"]) }
             }
             // A property choice names its page's property the same way.
@@ -109,18 +145,41 @@ enum AcceptedReadValidation {
             }
             let alternatives=try array(d["alternatives"]); try check(alternatives.count>=2); var names=Set<String>()
             for raw in alternatives {
-                let a=try object(raw); try required(a,["id","revision","value","contributions"]); try id(a["id"]); try id(a["revision"])
-                try check(names.insert(a["id"]!.text!).inserted); try contributions(a["contributions"])
+                let a=try object(raw); try required(a,["id","revision","value","contributions"]); try decisionID(a["id"]); try decisionID(a["revision"])
+                try check(names.insert(a["id"]!.text!).inserted)
+                if node {
+                    var sources = Set<ProtocolSource>()
+                    for source in try array(a["contributions"]) {
+                        let c = try object(source)
+                        try hash(c["changeId"])
+                        let index: Int?
+                        switch c["operation"] {
+                        case .null: index = nil
+                        case .number(let n) where n >= 0 && n < 1024 && n.rounded() == n: index = Int(n)
+                        default: throw ProtocolValidationError.invalidValue("Invalid operation index")
+                        }
+                        try check(sources.insert(ProtocolSource(change: try string(c["changeId"]), index: index)).inserted)
+                    }
+                } else { try contributions(a["contributions"]) }
                 let value=try object(a["value"]); try check(value.count==1); let kind=value.keys.first!
+                if node && kind != "absent" {
+                    let expected = d["kind"]?.text
+                    try check(kind == (expected == "text" || expected == "file" ? expected : "value"))
+                }
                 switch kind {
                 case "text": _=try string(value["text"])
                 case "file","page","directory": try hash(value[kind])
                 case "tree": try token(value["tree"])
                 case "absent": try check(value["absent"] == .bool(true))
-                case "value": try check(d["kind"] == .string("field") || d["kind"] == .string("property"))
+                case "value": try check(node || d["kind"] == .string("field") || d["kind"] == .string("property"))
                 default: try check(false)
                 }
                 if let placement=a["placement"] {
+                    if node {
+                        try check(kind == "file")
+                        try nodeAddress(placement, placement: true)
+                        continue
+                    }
                     try check(["file","page","directory","tree"].contains(kind)); let p=try object(placement); try required(p,["parent","name"]); try reference(p["parent"],entry:true)
                     try reference(.object(["path":.string("/"),"object":v["root"]!,"within":.array([p["name"]!])]))
                 }

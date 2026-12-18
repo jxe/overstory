@@ -18,10 +18,23 @@ extension UpdateCoordinator {
         var cursors = Set<String>()
         var identities = Set<String>()
         repeat {
-            let page = try await transport.conflicts(tree: tree, state: snapshot.state, root: snapshot.root, after: after)
+            let page = current.tree.usesNodeRoots
+                ? try await transport.nodeConflicts(tree: tree, state: snapshot.state, root: snapshot.root, after: after)
+                : try await transport.conflicts(tree: tree, state: snapshot.state, root: snapshot.root, after: after)
             try page.validateContext(tree: tree, state: snapshot.state, root: snapshot.root)
             guard case let .array(values) = page.fields["decisions"] else { throw ConflictReviewError.unavailable }
-            for value in values {
+            for raw in values {
+                var value = raw
+                // In a node address an omitted path names the tree root.
+                if current.tree.usesNodeRoots, case var .object(decision) = raw,
+                   case let .array(affected) = decision["affected"] {
+                    decision["affected"] = .array(affected.map { item in
+                        guard case var .object(address) = item, address["path"] == nil else { return item }
+                        address["path"] = .array([])
+                        return .object(address)
+                    })
+                    value = .object(decision)
+                }
                 let decision = try JSONDecoder().decode(ConflictReviewDecision.self, from: JSONEncoder().encode(value))
                 guard identities.insert(decision.id).inserted else { throw ConflictReviewError.unavailable }
                 snapshot.decisions.append(decision)
@@ -193,7 +206,8 @@ extension UpdateCoordinator {
         let fresh = try await inspectChoices()
         guard draft.isCurrent(in: fresh) else { throw ConflictReviewError.changed }
         // The resolution's basis is the installed accepted spine; catch up first if the host moved.
-        if try await workingTree.heads().acceptedRoot != fresh.root { _ = try await syncOnce() }
+        let heads = try await workingTree.heads()
+        if heads.acceptedRoot != fresh.root || heads.acceptedUpdate != fresh.state { _ = try await syncOnce() }
         let accepted = try await workingTree.captureAcceptedGraph()
         guard accepted.graph.root == fresh.root, accepted.base.update == fresh.state else { throw ConflictReviewError.changed }
         // The resolution's time: it stamps the entries it chooses.
@@ -202,18 +216,23 @@ extension UpdateCoordinator {
         // New editor changes can arrive while material loads.
         guard !(try await hasLocalChanges()), control.attempt == nil else { throw ConflictReviewError.publicationPending }
         let known = Set(base.objects.map(\.hash))
-        let candidate = try Self.spine(of: preview.candidate, keeping: Set(preview.candidate.objects.map(\.hash)).subtracting(known))
+        let nodeRoot = try base.objects.first(where: { $0.hash == base.root }).map { try NodeObjectCodec.hasNodeRoot($0.bytes) } ?? false
+        let candidate = try nodeRoot ? accepted.graph :
+            Self.spine(of: preview.candidate, keeping: Set(preview.candidate.objects.map(\.hash)).subtracting(known))
         let basis = Set(accepted.graph.objects.map(\.hash))
         let change = UUID().uuidString
         let chosen = preview.operations ?? []
+        let declarations = draft.decisions.map {
+            ProtocolResolutionDeclaration(state: draft.snapshot.state, conflict: $0.id, alternatives: $0.alternatives.map(\.id))
+        }
         let update = ProtocolCandidateUpdate(candidate: candidate.root, change: change, at: at,
             trace: chosen.isEmpty ? nil : [ProtocolTraceFrame(before: fresh.root, after: candidate.root, operations: chosen)],
-            resolves: draft.decisions.map { .init(state: draft.snapshot.state, conflict: $0.id, alternatives: $0.alternatives.map(\.id)) },
+            resolves: nodeRoot ? [] : declarations,
             ifCurrent: draft.keepCurrent == true ? draft.snapshot.state : nil,
             objects: candidate.objects.filter { !basis.contains($0.hash) })
         let record = try LocalChange(change: change, tree: fresh.tree, basis: .accepted(accepted.base), graph: accepted.graph,
             candidate: candidate, update: update, sourcePath: nil, document: nil, entryTransfer: nil, entryActions: nil,
-            creation: nil, localTrash: nil)
+            creation: nil, localTrash: nil, nodeResolutions: nodeRoot ? declarations : nil)
         var journal = try loadReview()
         journal.submitted[change] = try draft.fingerprint()
         try writeReview(journal)

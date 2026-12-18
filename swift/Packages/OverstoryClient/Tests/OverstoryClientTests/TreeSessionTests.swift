@@ -395,6 +395,34 @@ func convertedBrowseSession() async throws {
     #expect(await rows.refusedRowEdits() == nil)
     let changed = try await queued.provider.collectionRows(games)
     #expect(changed.rows.values.flatMap { $0 }.contains { $0["name"] == .string("Chess") })
+    let race = try await client.submitNodeUpdates(tree: id, base: accepted.update, updates: [[
+        "authoredAt": .string(ProtocolEntryTime.now()),
+        "operations": .array([.object([
+            "kind": .string("replace"),
+            "at": .object(["path": .array([.string("games")]), "field": .string("name"),
+                           "row": .object(["table": .string("Game"), "key": .string(#"[["id","g"]]"#)])]),
+            "value": .string("Go")
+        ])])
+    ]])
+    #expect(race.head.conflicted)
+    for _ in 0..<100 {
+        if try await queued.workingTree.heads().acceptedUpdate == race.head.commitId { break }
+        try await Task.sleep(for: .milliseconds(50))
+    }
+    let inspection = try await rows.inspectChoices()
+    let choice = try #require(inspection.decisions.first)
+    #expect(choice.path == "/games")
+    #expect(choice.child?.field == "name")
+    #expect(choice.child?.table == "Game")
+    #expect(choice.alternatives.count == 2)
+    var draft = ConflictReviewDraft(snapshot: inspection, decision: choice, alternative: choice.selected)
+    draft.keepCurrent = true
+    try await rows.applyReviewDraft(draft)
+    let resolved = try await client.descriptor(tree: id).tree
+    #expect(!resolved.conflicted)
+    #expect(resolved.root == inspection.root)
+    #expect(resolved.update != inspection.state)
+    #expect(try await rows.inspectChoices().decisions.isEmpty)
     watchRows.cancel()
     await watchRows.value
     await rows.close()

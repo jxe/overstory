@@ -9,7 +9,12 @@ enum ConflictReviewCompiler {
     static func compile(_ draft: ConflictReviewDraft, base: ProtocolSnapshot, material: [String: Data], allDecisions: [ConflictReviewDecision] = [],
                         at: Int) throws -> ConflictReviewPreview {
         guard base.root == draft.snapshot.root else { throw ConflictReviewError.changed }
-        _ = try ProtocolObjectGraph.validate(base)
+        if let root = base.objects.first(where: { $0.hash == base.root }), try NodeObjectCodec.hasNodeRoot(root.bytes) {
+            guard draft.keepCurrent == true else { throw ConflictReviewError.unsupported }
+            _ = try NodeObjectCodec.verifyBundle(base, path: nil)
+        } else {
+            _ = try ProtocolObjectGraph.validate(base)
+        }
         // Keeping current contents chooses no version, so it has no version obligations.
         if draft.keepCurrent == true {
             guard draft.supportsKeepingCurrent else { throw ConflictReviewError.unsupported }

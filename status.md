@@ -19,6 +19,13 @@ the same roots and reset mapping for all 28 trees. Both JSONL and SQLite
 placements round-tripped with their mount bindings. This checks host
 conversion independently of installed clients.
 
+TypeScript and Swift inspect converted conflicts at a pinned commit and
+root. The Swift review journal can keep current contents using a guarded
+resolution. A loopback test races two edits to a typed field and verifies
+that the resolution changes the commit and clears the conflict without
+changing the root. Choosing a different version through Swift review
+still requires a converted operation compiler.
+
 Swift replicas read typed rows offline from the node schema and child log.
 The existing row queue translates edits to node addresses and retains
 the request across retries. The converted host test edits a field offline,
