@@ -119,15 +119,40 @@ struct NodeBodyChange: Codable, Equatable, Sendable {
         }
     }
 
-    // Insert right to left at one boundary. If a copy spans that boundary,
-    // its original bytes now lie on either side of the inserted suffix.
-    private mutating func paste(_ edit: WorkspaceSourceEdit, prefix: Int, body: inout Data) throws {
+    // All copy sources refer to the generation before any paste. Insert from
+    // right to left, then delete selections once every source has been read.
+    private mutating func paste(_ patch: WorkspaceDocumentPatch, prefix: Int, body: inout Data) throws {
         let invalid = ProtocolValidationError.invalidValue("Invalid copy source or destination")
-        guard edit.utf8Range.isEmpty, edit.utf8Range.lowerBound >= prefix,
-              edit.lineage?.isEmpty != false, let copies = edit.copies else { throw invalid }
-        let offset = edit.utf8Range.lowerBound - prefix
+        guard patch.moves == nil else { throw invalid }
+        var inserted: [(offset: Int, count: Int)] = []
+        var limit = body.count + prefix
+        for edit in patch.edits.reversed() {
+            guard edit.utf8Range.lowerBound >= prefix, edit.utf8Range.upperBound <= limit,
+                  edit.lineage?.isEmpty != false else { throw invalid }
+            limit = edit.utf8Range.lowerBound
+            let offset = limit - prefix
+            let size = body.count
+            try paste(edit, prefix: prefix, offset: offset, inserted: inserted, body: &body)
+            inserted.append((offset, body.count - size))
+        }
+        var shift = -prefix
+        for edit in patch.edits {
+            shift += edit.replacement.utf8.count
+            guard !edit.utf8Range.isEmpty else { continue }
+            let start = edit.utf8Range.lowerBound + shift
+            let step = Edit(range: start..<start + edit.utf8Range.count, text: "")
+            try step.apply(to: &body)
+            edits.append(step)
+            shift -= edit.utf8Range.count
+        }
+    }
+
+    private mutating func paste(_ edit: WorkspaceSourceEdit, prefix: Int, offset: Int,
+                                inserted: [(offset: Int, count: Int)], body: inout Data) throws {
+        let invalid = ProtocolValidationError.invalidValue("Invalid copy span")
         let here = offset..<offset
         let originalSize = body.count
+        let copies = edit.copies ?? []
         let bytes = Data(edit.replacement.utf8)
         func literal(_ span: Range<Int>) throws -> Edit? {
             guard !span.isEmpty else { return nil }
@@ -154,16 +179,22 @@ struct NodeBodyChange: Codable, Equatable, Sendable {
             }
             guard part.source.lowerBound >= shift else { throw invalid }
             let start = part.source.lowerBound - shift, stop = part.source.upperBound - shift
-            let delta = body.count - originalSize
-            let spans: [Range<Int>]
-            if external != nil || stop <= offset || delta == 0 {
-                spans = [start..<stop]
-            } else if start >= offset {
-                spans = [(start + delta)..<(stop + delta)]
-            } else {
-                spans = [(offset + delta)..<(stop + delta), start..<offset]
+            // Split the original range wherever a paste interrupted it.
+            // Emit rightmost pieces first, tracking shifts on the right.
+            var spans = [start..<stop]
+            if external == nil {
+                for gap in inserted + [(offset: offset, count: body.count - originalSize)] where gap.count > 0 {
+                    spans = spans.flatMap { span -> [Range<Int>] in
+                        if span.upperBound <= gap.offset { return [span] }
+                        let right = (max(span.lowerBound, gap.offset) + gap.count)..<(span.upperBound + gap.count)
+                        return span.lowerBound < gap.offset ? [span.lowerBound..<gap.offset, right] : [right]
+                    }
+                }
             }
-            for span in spans {
+            let priorSize = body.count
+            for original in spans.reversed() {
+                let shift = external == nil && original.lowerBound >= offset ? body.count - priorSize : 0
+                let span = (original.lowerBound + shift)..<(original.upperBound + shift)
                 let step = Edit(range: span, text: "", destination: here, edge: .before, copy: true, origin: origin)
                 try step.apply(to: &body, external: external)
                 edits.append(step)
@@ -179,10 +210,7 @@ struct NodeBodyChange: Codable, Equatable, Sendable {
     // have different histories. A later move may anchor to an earlier one.
     private mutating func arrange(_ patch: WorkspaceDocumentPatch, prefix: Int, body: inout Data) throws {
         if patch.edits.contains(where: { $0.copies?.isEmpty == false }) {
-            guard patch.edits.count == 1, patch.moves == nil else {
-                throw ProtocolValidationError.invalidValue("Copies require one paste destination")
-            }
-            try paste(patch.edits[0], prefix: prefix, body: &body)
+            try paste(patch, prefix: prefix, body: &body)
             return
         }
         let length = body.count

@@ -338,18 +338,30 @@ func convertedBrowseSession() async throws {
     await other.close()
     #expect(mixed.source.hasSuffix("restart againNested noteNested note (restart — note)"))
     let middle = anchor + 5
-    let final = try await persisted.admit(patch: .init(baseContentRevision: mixed.contentRevision, edits: [
+    let split = try await persisted.admit(patch: .init(baseContentRevision: mixed.contentRevision, edits: [
         .init(utf8Range: middle..<middle, replacement: "restart!", copies: [
             .init(source: anchor + 2..<anchor + 9, replacement: 0..<7)
         ])
     ]))
-    #expect(final.source.hasSuffix("(resrestart!tart — note)"))
+    #expect(split.source.hasSuffix("(resrestart!tart — note)"))
+    let res = anchor + 2
+    let note = split.source.utf8.count - 5
+    let final = try await persisted.admit(patch: .init(baseContentRevision: split.contentRevision, edits: [
+        .init(utf8Range: res..<res + 3, replacement: "note", copies: [
+            .init(source: note..<note + 4, replacement: 0..<4)
+        ]),
+        .init(utf8Range: note..<note + 4, replacement: "res", copies: [
+            .init(source: res..<res + 3, replacement: 0..<3)
+        ])
+    ]))
+    #expect(final.source.hasSuffix("(noterestart!tart — res)"))
     await persisted.close()
     let journal = try await #require(reopened.coordinator).changeLog().retained()
-    try #require(journal.count == 12)
+    try #require(journal.count == 13)
     let last = try #require(journal.last)
     #expect(journal[10].nodeBody?.operations.count == 5)
-    #expect(last.nodeBody?.operations.count == 3)
+    #expect(journal[11].nodeBody?.operations.count == 3)
+    #expect(last.nodeBody?.operations.count == 4)
     #expect(journal[8].nodeBody?.operations.count == 1)
     #expect(journal[8].nodeBody?.transferOrigin == ["Archive", "Note"])
     await reopened.coordinator?.close()
