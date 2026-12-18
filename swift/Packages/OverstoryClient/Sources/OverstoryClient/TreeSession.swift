@@ -168,8 +168,9 @@ public struct TreeSession: Sendable {
         var descriptor = tree
         switch settings.index {
         case .memory:
+            let reads = settings.pathReads ?? client
             let current: ProtocolCurrentTree
-            if let given = opening?.current { current = given } else { current = try await client.descriptor(tree: tree.id) }
+            if let given = opening?.current { current = given } else { current = try await reads.descriptor(tree: tree.id) }
             observedThrough = current.tree.update
             descriptor = current.tree
             workingTree = try await WorkingTree.inMemory(tree: treeID, platform: objects)
@@ -182,8 +183,19 @@ public struct TreeSession: Sendable {
             }
             // Lazily, the root directory and its bodies; otherwise every directory.
             let graph: ProtocolSnapshot
-            if descriptor.usesNodeRoots && hostIsSource && settings.prefetch == .openedPages {
-                try await workingTree.hold(client.pathRead(tree: tree.id, root: descriptor.root, path: "/"))
+            if descriptor.usesNodeRoots && settings.prefetch == .openedPages {
+                if let spine = opening?.spine {
+                    guard spine.root == descriptor.root else { throw ProtocolValidationError.invalidValue("Opening root mismatch") }
+                    var held: [String: Data] = [:]
+                    for object in spine.objects {
+                        guard held.updateValue(object.bytes, forKey: object.hash) == nil else {
+                            throw ProtocolValidationError.invalidValue("Duplicate opening object")
+                        }
+                    }
+                    try await workingTree.hold(held)
+                } else if hostIsSource || settings.pathReads != nil {
+                    try await workingTree.hold(reads.pathRead(tree: tree.id, root: descriptor.root, path: "/"))
+                }
                 graph = try await workingTree.browseNodeGraph(root: descriptor.root)
             } else if descriptor.usesNodeRoots && hostIsSource {
                 graph = try await client.snapshot(tree: tree.id, root: descriptor.root)

@@ -1,3 +1,4 @@
+import { runSwiftClient } from "./swift-rehearsal.ts";
 import { expect, test } from "bun:test";
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -107,6 +108,11 @@ test("converted daemon publishes a staged folder and installs peer edits across 
           const path = await local.pathRead(tree, descriptor.root, "/local");
           expect(path.has(descriptor.root)).toBe(true);
           expect(path.size).toBeLessThan(graph.objects.size);
+          if (process.env.STORY_REHEARSE_SWIFT === "1") {
+            await runSwiftClient("convertedAlongsideSession", {
+              STORY_LOOPBACK_URL: proxy.url.origin, STORY_LOOPBACK_TREE: tree, STORY_LOOPBACK_ROOT: descriptor.root,
+            }, "OverstoryClient");
+          }
           offline = false;
           for (const objects of [undefined, "none"] as const) {
             const events = local.watchNodes(tree, head.update, { objects, signal: AbortSignal.timeout(5000) });
@@ -170,4 +176,4 @@ test("converted daemon publishes a staged folder and installs peer edits across 
     }
     await rm(sandbox, { recursive: true, force: true });
   }
-}, 30000);
+}, 180_000);

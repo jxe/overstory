@@ -231,3 +231,25 @@ func convertedBrowseSession() async throws {
     await follow.value
     await session.workingTree.close()
 }
+
+@Test("Alongside opens a converted accepted page with only Story Sync available")
+func convertedAlongsideSession() async throws {
+    let env = ProcessInfo.processInfo.environment
+    guard let address = env["STORY_LOOPBACK_URL"] else { return }
+    let id = try #require(env["STORY_LOOPBACK_TREE"])
+    let reads = ProtocolClient(origin: try #require(URL(string: address)))
+    let descriptor = try await reads.descriptor(tree: id).tree
+    #expect(descriptor.usesNodeRoots)
+    let host = ProtocolClient(origin: URL(string: "http://127.0.0.1:9")!)
+    let log = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: log) }
+    let settings = TreeSessionSettings.alongsideStorySync(reads: reads, tree: id, folder: nil,
+        changeLog: log, transportAvailable: false)
+    let session = try await TreeSession.open(descriptor, client: host, settings: settings)
+    #expect(try await session.workingTree.heads().acceptedRoot == env["STORY_LOOPBACK_ROOT"])
+    let doc = try await session.provider.openDocument(WorkspaceReference(tree: TreeID(rawValue: id), path: "/local"))
+    #expect(try await doc.snapshot().source.contains("First"))
+    await doc.close()
+    await session.coordinator?.close()
+    await session.workingTree.close()
+}
