@@ -197,7 +197,7 @@ test("converted schema subscriptions follow accepted child changes", async () =>
           expect(source).toContain("restart after\nrestart againNested noteNested note (noterestart!tart — res)");
           const origin = await fetch(converted.url + base + "/Archive/Note", { headers: { authorization: "Bearer " + token, accept: "text/markdown" } });
           expect(origin.status).toBe(200);
-          expect((await origin.text()).trimEnd().split("\n").at(-1)).toBe("note");
+          expect((await origin.text()).trimEnd().split("\n").at(-1)).toBe("first and second");
           expect(source).toContain("Native edit\nNative successor\nEarlier\nLater");
           const rootPage = await fetch(converted.url + base, { headers: { authorization: "Bearer " + token, accept: "text/markdown" } });
           expect(await rootPage.text()).toContain("still here");

@@ -445,6 +445,34 @@ func convertedBrowseSession() async throws {
     #expect(resolved.update != inspection.state)
     #expect(try await rows.inspectChoices().decisions.isEmpty)
     #expect(try await rows.reviewDrafts().isEmpty)
+    func rewriteNote(_ text: String) async throws {
+        _ = try await client.submitNodeUpdates(tree: id, base: resolved.update, updates: [[
+            "authoredAt": .string(ProtocolEntryTime.now()),
+            "operations": .array([.object([
+                "kind": .string("replace"), "value": .string(text),
+                "at": .object(["path": .array([.string("Archive"), .string("Note")]),
+                               "range": .array([.number(0), .number(4)])])
+            ])])
+        ]])
+    }
+    try await rewriteNote("first")
+    try await rewriteNote("second")
+    let conflict = try await client.descriptor(tree: id).tree
+    try #require(conflict.conflicted)
+    for _ in 0..<100 {
+        if try await queued.workingTree.heads().acceptedUpdate == conflict.update { break }
+        try await Task.sleep(for: .milliseconds(50))
+    }
+    let texts = try await rows.inspectChoices()
+    let noteChoice = try #require(texts.decisions.first)
+    #expect(noteChoice.kind == "text")
+    let visible = try #require(try await rows.reviewCurrentText(at: "/Archive/Note", root: texts.root))
+    #expect(String(decoding: visible, as: UTF8.self).hasSuffix("first"))
+    let alternate = try #require(noteChoice.alternatives.first { $0.id != noteChoice.selected })
+    let editedDraft = ConflictReviewDraft(snapshot: texts, decision: noteChoice, alternative: alternate.id, source: "first and second")
+    try await rows.applyReviewDraft(editedDraft)
+    #expect(try await rows.inspectChoices().decisions.isEmpty)
+    #expect(try await rows.reviewDrafts().isEmpty)
     watchRows.cancel()
     await watchRows.value
     await rows.close()

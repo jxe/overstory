@@ -37,7 +37,8 @@ root. Swift can guard a resolution that keeps current contents or submits
 an alternative for a field, property, file or page body, including edited
 body text. The host computes the resulting graph. A loopback test races
 two edits to a typed field, chooses the other value, checks the updated
-view and verifies that the review draft retires after installation.
+view and verifies that the review draft retires after installation. Another
+reads a nested page from the inspected root and submits a combined text edit.
 
 Swift replicas read typed rows offline from the node schema and child log.
 The existing row queue translates edits to node addresses and retains

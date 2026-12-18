@@ -123,9 +123,24 @@ extension UpdateCoordinator {
             return bytes
         }
         let names = path.split(separator: "/").map(String.init)
+        let rootBytes = try await load(root)
+        if try NodeObjectCodec.hasNodeRoot(rootBytes) {
+            var node = try NodeObjectCodec.decodeRoot(rootBytes)
+            for (index, name) in names.enumerated() {
+                guard node.schema == nil, let children = node.children else { return nil }
+                switch try NodeObjectCodec.decodeDirectory(await load(children))[name] {
+                case let .node(child): node = child
+                case let .file(hash, _) where index == names.count - 1: return try await load(hash)
+                default: return nil
+                }
+            }
+            guard let properties = node.properties else { return nil }
+            return try ProtocolPage.decodeNodeProperties(await load(properties), id: node.id).canonicalFile
+        }
         var directory = root
         for (index, name) in names.enumerated() {
-            guard case let .directory(entries, _) = try ProtocolObjectCodec.decode(await load(directory), kind: .directory) else {
+            let bytes = index == 0 ? rootBytes : try await load(directory)
+            guard case let .directory(entries, _) = try ProtocolObjectCodec.decode(bytes, kind: .directory) else {
                 throw UpdateError.returnedSnapshotMismatch
             }
             guard let entry = entries.first(where: { $0.name == name }) else { return nil }
