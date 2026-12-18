@@ -123,6 +123,22 @@ export function folderStateRoot(tree: string): string {
   return join(overstoryPrivateRoot(), "trees", Buffer.from(tree).toString("base64url"));
 }
 
+/** Compaction retains a settled tail for recovery. Its presence alone
+ * does not imply that a publication still needs the previous host. */
+export async function checkPreviousPublications(tree: string, state: string) {
+  const control = await new FileControlStore(state).load();
+  if (control.attempt || control.attemptTip) throw new Error("Recover the previous publication outcome before conversion");
+  if (control.held || control.acceptedConflicted || existsSync(join(state, "sync", "declined.json"))) {
+    throw new Error("Resolve held, conflicted or declined work before conversion");
+  }
+  const settled = new Set(control.settled);
+  const records = await new ChangeLog(tree, state).retained();
+  if (records.some(record => !settled.has(record.change)) ||
+      control.publications?.some(group => group.changes.some(change => !settled.has(change)))) {
+    throw new Error("Recover the previous publication journal before conversion");
+  }
+}
+
 /** Bytes a pending local change in `log` carries, whole or as a delta. */
 export async function pendingBytes(log: ChangeLog, hash: string): Promise<Uint8Array | undefined> {
   for (const record of await log.retained()) {

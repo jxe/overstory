@@ -14,6 +14,10 @@ in Joe's Mac and iPhone builds), **deployed** (running on the public host),
 
 ## Filesystem 030 branch — 2026-12-17
 
+Story Sync checks the previous control record before adopting a reset.
+Settled journal tails stay intact. Pending records, ambiguous attempts,
+held work, conflicts and declined paths block adoption.
+
 The disposable Story Sync helper is killed after moving aside the original
 file during a merge. A fresh process restores the peer edit and the offline
 page without another host commit. Page-link tests use the local API and

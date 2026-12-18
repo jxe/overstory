@@ -1,3 +1,4 @@
+import { checkPreviousPublications } from "../../../story-sync/src/folder-sync.ts";
 import { runSwiftClient } from "./swift-rehearsal.ts";
 import { expect, test } from "bun:test";
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
@@ -291,6 +292,7 @@ test("converted daemon publishes a staged folder and installs peer edits across 
         const scan = prepareNodeScan(tree, { kind: "accepted", ...base }, graph, first, new Date().toISOString());
         const log = new ChangeLog(tree, journal);
         await log.retain(scan);
+        await expect(checkPreviousPublications(tree, journal)).rejects.toThrow("previous publication journal");
         const installed: AcceptedTree = {
           accepted: async () => base,
           object: async hash => graph.objects.get(hash),
@@ -315,6 +317,7 @@ test("converted daemon publishes a staged folder and installs peer edits across 
         try {
           const lost = await runner.syncOnce();
           expect(lost.state, lost.detail).toBe("offline");
+          await expect(checkPreviousPublications(tree, journal)).rejects.toThrow("previous publication outcome");
           expect<string>((await client.descriptor(tree)).tree.root).toBe(first.root);
           runner.close();
           await writeFile(join(folder, "two.md"), "Second scan");
@@ -324,6 +327,10 @@ test("converted daemon publishes a staged folder and installs peer edits across 
           const done = await runner.syncOnce();
           expect(done.state, done.detail).toBe("current");
           expect(done.pending).toBe(0);
+          const retained = await new ChangeLog(tree, journal).retained();
+          expect(retained.length).toBeGreaterThan(0);
+          await checkPreviousPublications(tree, journal);
+          expect(await new ChangeLog(tree, journal).retained()).toEqual(retained);
           expect(bodies.length).toBe(3);
           expect(bodies[1]).toEqual(bodies[0]);
           expect<string>(base.root).toBe(second.root);

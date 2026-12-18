@@ -1,6 +1,6 @@
 import { localSyncConnections, type SyncConnections } from "./sync-connections.ts";
 import { existsSync } from "node:fs";
-import { FolderSync, folderPausePath, setFolderPaused, folderStateRoot, pendingBytes, type DeclinedReport } from "./folder-sync.ts";
+import { checkPreviousPublications, FolderSync, folderPausePath, setFolderPaused, folderStateRoot, pendingBytes, type DeclinedReport } from "./folder-sync.ts";
 import type { TrackedRoot } from "./filesystem-object-source.ts";
 import { ChangeLog } from "@ovst/working-tree/node";
 import { NodeIndex } from "@ovst/working-tree";
@@ -750,7 +750,7 @@ export class StorySyncDaemon implements AsyncDisposable {
   private async syncNodeFolder(placement: SharedTreePlacement, workspace: Workspace, client: ProtocolClient, remote: RemoteTreeDescriptor | undefined) {
     const tree = placement.tree;
     const state = folderStateRoot(tree);
-    if ((await new ChangeLog(tree, state).retained()).length) throw new Error("Recover the previous publication journal before conversion");
+    await checkPreviousPublications(tree, state);
     await mkdir(state, { recursive: true });
     const journal = this.nodeJournal(tree);
     const paused = () => existsSync(folderPausePath(state));
