@@ -141,13 +141,7 @@ public struct ProtocolTreeDescriptor: Codable, Sendable, Equatable {
             update = try node.decode(String.self, forKey: .commitId)
             canonical = nil
             if let location = try container.decodeIfPresent(NodeWatchEvent.Location.self, forKey: .canonical) {
-                guard let origin = URLComponents(string: location.origin), ["http", "https"].contains(origin.scheme),
-                      origin.host != nil, origin.path.isEmpty, origin.user == nil, origin.password == nil,
-                      origin.query == nil, origin.fragment == nil else {
-                    throw ProtocolValidationError.invalidValue("Invalid canonical origin")
-                }
-                canonical = .init(path: location.path, endpoint: location.origin + "/@@" + id,
-                    parentTree: location.parentTree, url: location.url)
+                canonical = try location.descriptor(tree: id)
             }
         } else {
             kind = try container.decode(String.self, forKey: .kind)

@@ -81,6 +81,15 @@ public struct NodeWatchEvent: Decodable, Sendable, Equatable {
         public let origin: String
         public let parentTree: String?
         public let url: String?
+
+        func descriptor(tree: String) throws -> ProtocolCanonicalDescriptor {
+            guard let parts = URLComponents(string: origin), ["http", "https"].contains(parts.scheme),
+                  parts.host != nil, parts.path.isEmpty, parts.user == nil, parts.password == nil,
+                  parts.query == nil, parts.fragment == nil, path.hasPrefix("/") else {
+                throw ProtocolValidationError.invalidValue("Invalid canonical location")
+            }
+            return .init(path: path, endpoint: origin + "/@@" + tree, parentTree: parentTree, url: url)
+        }
     }
     public enum Access: String, Decodable, Sendable { case read, write }
     public let commit: NodeUpdateAnswer.Commit

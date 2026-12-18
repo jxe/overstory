@@ -215,10 +215,12 @@ export function decodeNodeEvent(tree: string, cursor: string, raw: unknown) {
   const canonical = raw.canonical;
   if (canonical !== null) {
     fields(canonical, ["origin", "path", "parentTree", "url"]);
-    requireThat(string(canonical.origin) && string(canonical.path) && canonical.path.startsWith("/") &&
+    requireThat(string(canonical.origin) && /^https?:/.test(canonical.origin) &&
+      new URL(canonical.origin).origin === canonical.origin && string(canonical.path) && canonical.path.startsWith("/") &&
       (canonical.parentTree === null || string(canonical.parentTree)) &&
       (!("url" in canonical) || string(canonical.url)), "Invalid canonical location");
   }
-  return { commit, from, changeId: raw.changeId as Hash | undefined, canonical, access: raw.access,
+  return { commit, from, changeId: raw.changeId as Hash | undefined, canonical: canonical as
+    { origin: string; path: string; parentTree: string | null; url?: string } | null, access: raw.access as "read" | "write",
     supply: "supply" in raw ? decodeSupply(raw.supply, "json") : [] };
 }

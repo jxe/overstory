@@ -693,7 +693,7 @@ export class ProtocolClient {
    * the stream.
    */
   async *watch(tree: TreeID, after: EventCursor | null, options: { signal?: AbortSignal; onOpen?: () => void; objects?: "none" } = {}): AsyncGenerator<WatchEvent> {
-    yield* this.watchStream(tree, after, options, this.watchEvents.bind(this));
+    yield* this.watchStream(tree, after, options, (id, body) => this.watchEvents(id, body, after, options.objects === "none"));
   }
 
   async *watchNodes(tree: TreeID, after: EventCursor | null, options: { signal?: AbortSignal; onOpen?: () => void; objects?: "none" } = {}) {
@@ -759,13 +759,32 @@ export class ProtocolClient {
     }
   }
 
-  private async *watchEvents(tree: TreeID, body: ReadableStream<Uint8Array>): AsyncGenerator<WatchEvent> {
+  private async *watchEvents(tree: TreeID, body: ReadableStream<Uint8Array>, after: string | null, sparse: boolean): AsyncGenerator<WatchEvent> {
     for await (const frame of parseSSEStream(body)) {
       if (!frame.data) continue;
       if (frame.event === "tree.update") {
         if (!frame.id) throw new Error("Malformed Overstory watch event: no cursor");
         let change: AcceptedWatchChange<NonNullable<RemoteTreeDescriptor["canonical"]>>;
-        try { change = decodeAcceptedWatchChange(JSON.parse(frame.data), tree); }
+        try {
+          const raw = JSON.parse(frame.data);
+          if (sparse && raw?.commit) {
+            const event = decodeNodeEvent(tree, frame.id, raw);
+            const { commit, from, canonical: location } = event;
+            if (event.supply.length || (after !== null && (from ?? commit.previous)?.commitId !== after)) {
+              throw new Error("Invalid sparse watch basis or payload");
+            }
+            const link = (ref: { commitId: string; root: string }) => ({ update: ref.commitId, root: ref.root });
+            yield { kind: "tree.update", cursor: frame.id, tree, access: event.access,
+              canonical: location && { path: location.path, parentTree: location.parentTree,
+                endpoint: location.origin + "/@@" + encodeURIComponent(tree), ...(location.url ? { url: location.url } : {}) },
+              transition: { objects: [], deltas: [], requestDigest: event.changeId, from: from && link(from),
+                update: { id: commit.commitId, tree, root: commit.root, previous: commit.previous && link(commit.previous),
+                  acceptedAt: commit.acceptedAt, conflicted: commit.conflicted, subject: commit.submittedBy } } };
+            after = frame.id;
+            continue;
+          }
+          change = decodeAcceptedWatchChange(raw, tree);
+        }
         catch (error) { throw new Error(`Malformed Overstory watch event: ${error instanceof Error ? error.message : String(error)}`); }
         yield { kind: "tree.update", cursor: frame.id, tree, access: change.access, canonical: change.canonical, transition: change.transition };
       } else if (frame.event === "resync-required") {

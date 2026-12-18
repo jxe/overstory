@@ -244,6 +244,6 @@ struct WatchFrame: Decodable {
             subject: commit.submittedBy, conflicted: commit.conflicted)
         frame = ProtocolTreeUpdateFrame(transition: .init(update: update, objects: [],
             requestDigest: event.changeId, from: event.from.map(link)), access: event.access.rawValue,
-            canonical: event.canonical.map { .init(path: $0.path, endpoint: $0.origin, parentTree: $0.parentTree, url: $0.url) })
+            canonical: try event.canonical?.descriptor(tree: commit.tree))
     }
 }

@@ -14,6 +14,13 @@ in Joe's Mac and iPhone builds), **deployed** (running on the public host),
 
 ## Filesystem 030 branch — 2026-12-17
 
+TypeScript TreeSession opens converted pages through the shared NodeIndex
+in Browse, Replica and Alongside configurations. The index retains decoded
+directories by hash across root changes and stops at mount boundaries.
+The loopback test also follows a payload-free watch to the next root.
+The Swift and TypeScript watch adapters use the descriptor's canonical
+endpoint convention.
+
 Replica and Alongside storage distinguish node history in the wire format
 marker. A failed archive stops the open before a new marker is written. The
 Swift migration test follows a peer edit through HostWatchRunner and the

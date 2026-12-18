@@ -4,6 +4,8 @@ import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { serveHost } from "@ovst/overstoryd";
+import { TreeSession, browseSettings, alongsideStorySyncSettings, replicaSettings } from "@ovst/working-tree";
+import { memorySource } from "@ovst/object-store/sources";
 import { materializeTree } from "@ovst/fs";
 import { savePlacementSyncMetadata } from "@ovst/story-sync/state";
 import { readHandler } from "../../../story-sync/src/read-http.ts";
@@ -113,7 +115,20 @@ test("converted daemon publishes a staged folder and installs peer edits across 
               STORY_LOOPBACK_URL: proxy.url.origin, STORY_LOOPBACK_TREE: tree, STORY_LOOPBACK_ROOT: descriptor.root,
             }, "OverstoryClient");
           }
+          for (const settings of [browseSettings(), alongsideStorySyncSettings(local, tree), replicaSettings(memorySource(new Map()))]) {
+            const session = await TreeSession.open(tree, local, settings);
+            const opened = await session.openPage("/local");
+            expect(opened.has(descriptor.root)).toBe(true);
+            expect(await session.index.entry("/local")).toHaveProperty("node");
+            expect((await session.index.entry("/incoming.txt"))?.file).toBe(hashObject(bytes));
+          }
           offline = false;
+          const follower = await TreeSession.open(tree, local, browseSettings(), { tree: head });
+          const stop = new AbortController();
+          await follower.follow(AbortSignal.any([stop.signal, AbortSignal.timeout(5000)]), () => stop.abort())
+            .catch(error => { if (!stop.signal.aborted) throw error; });
+          expect(follower.current.tree.update).toBe(published.update);
+          expect((await follower.openPage("/local")).has(published.root)).toBe(true);
           for (const objects of [undefined, "none"] as const) {
             const events = local.watchNodes(tree, head.update, { objects, signal: AbortSignal.timeout(5000) });
             try {

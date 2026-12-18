@@ -79,10 +79,10 @@ export class TreeSession {
     return this.currentTree.tree.root as ObjectHash;
   }
 
-  private async keep(hash: string): Promise<void> {
-    if (this.held.has(hash)) return;
-    const bytes = await this.objects.object(hash);
-    if (bytes) this.held.set(hash, bytes);
+  private async keep(hash: string): Promise<Uint8Array> {
+    const bytes = await this.objects.require(hash);
+    this.held.set(hash, bytes);
+    return bytes;
   }
 
   /**
@@ -95,10 +95,10 @@ export class TreeSession {
       const objects = await this.client.pathRead(this.tree, root, path);
       for (const [hash, bytes] of objects) this.held.set(hash, bytes);
       // The index decodes the directories it brought from the held copies.
-      await this.index.pathRead(path);
+      await this.index.at(root).pathRead(path);
       return objects;
     }
-    const objects = await this.index.pathRead(path);
+    const objects = await this.index.at(root).pathRead(path);
     for (const [hash, bytes] of objects) this.held.set(hash, bytes);
     return objects;
   }

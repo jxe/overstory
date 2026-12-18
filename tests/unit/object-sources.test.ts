@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { encodeProtocolDirectory, hashObject, type ObjectHash } from "@ovst/protocol";
+import { encodeNodeDirectory, encodeNodeRoot, encodeNodeProperties, encodeProtocolDirectory, hashObject, type ObjectHash } from "@ovst/protocol";
 import { memorySource, ObjectSourceChain, ObjectSourceMissing, type ObjectSourceSkip } from "@ovst/object-store/sources";
 import { NodeIndex } from "@ovst/working-tree";
 
@@ -85,4 +85,42 @@ describe("lazy node index", () => {
     expect(reads).toEqual([hashObject(changed)]);
     expect(index.at(hashObject(root) as ObjectHash).root).toBe(hashObject(root) as ObjectHash);
   });
+});
+
+test("converted index retains a page and its children together across rebases", async () => {
+  const meta = { created: 1, modified: 2 };
+  const objects = new Map<string, Uint8Array>();
+  function put(bytes: Uint8Array) {
+    const hash = hashObject(bytes);
+    objects.set(hash, bytes);
+    return hash;
+  }
+  const file = put(text("asset"));
+  const properties = put(encodeNodeProperties({ type: "page", properties: [], body: text("page") })!);
+  const children = put(encodeNodeDirectory({ photo: { file, meta } }));
+  const parent = { properties, children, meta, id: "trip" };
+  const directory = put(encodeNodeDirectory({ Trips: parent, remote: { tree: "other" } }));
+  const root = put(encodeNodeRoot({ children: directory, meta }));
+  const reads: string[] = [];
+  const index = new NodeIndex(root, new ObjectSourceChain([{ async object(hash) {
+    reads.push(hash);
+    return objects.get(hash);
+  } }]));
+  expect(await index.entry("/Trips")).toEqual({ name: "Trips", node: parent });
+  expect(reads).toEqual([root, directory]);
+  expect(await index.entry("/remote/photo")).toBeUndefined();
+  expect(await index.entry("/constructor/photo")).toBeUndefined();
+  expect((await index.entry("/Trips/photo"))?.file).toBe(file);
+  const next = put(encodeNodeRoot({ meta, children: directory, properties }));
+  index.rebase(next);
+  reads.length = 0;
+  expect((await index.entry("/Trips/photo"))?.file).toBe(file);
+  expect(reads).toEqual([next]);
+  await index.prefetch("directories-and-pages");
+  expect(reads).toContain(properties);
+  expect(reads).not.toContain(file);
+  await index.prefetch("everything");
+  expect(reads).toContain(file);
+  objects.delete(file);
+  await expect(index.prefetch("everything")).rejects.toThrow("Missing replica object");
 });

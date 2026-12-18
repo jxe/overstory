@@ -1127,6 +1127,7 @@ struct LiveProtocolTests {
         var iterator = events.makeAsyncIterator()
         let delivered = try await iterator.next()
         let event = try #require(delivered?.nodeFrame)
+        #expect(delivered?.canonical?.endpoint == event.canonical.map { $0.origin + "/@@" + tree })
         #expect(delivered?.requestDigest == event.changeId)
         #expect(delivered?.update.id == event.commit.commitId)
         #expect(event.commit == answer.head)
