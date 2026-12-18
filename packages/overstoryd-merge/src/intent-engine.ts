@@ -1522,6 +1522,45 @@ class Engine {
     }
     return local.filter(e => !repeated.has(e));
   }
+  /** `local` with each whole-line insertion whose anchor current deleted
+   * moved to just before current's edit there: where the deleted lines were,
+   * before the nearest line that survives. Null when there is nothing to
+   * move, or when an incoming edit would still overlap current's.
+   *
+   * An insertion qualifies when it is whole lines once read from its line's
+   * start (an editor that types a new item after the next item's marker
+   * inserts "text\n\n- ", the same bytes as "- text\n\n" at the line start),
+   * it falls inside one current edit that starts a line, and every base byte
+   * between that start and it is gone from current, so the move passes over
+   * nothing that survives. The caller still checks the result by format. */
+  async relocatedOrphans<E extends PieceEdit>(base: Piece[], local: E[], remote: PieceEdit[], now: Piece[]): Promise<E[] | null> {
+    const text = Buffer.from(await this.bytes(base));
+    const newline = 0x0a;
+    let moved = false;
+    const out: E[] = [];
+    for (const edit of local) {
+      const p = edit.range[0];
+      const host = edit.range[1] === p && edit.pieces.length
+        ? remote.find((r) => r.range[0] <= p && p < r.range[1]) : undefined;
+      if (!host) { out.push(edit); continue; }
+      const [s] = host.range;
+      if (s > 0 && text[s - 1] !== newline) return null;
+      const lineStart = p === 0 ? 0 : text.lastIndexOf(newline, p - 1) + 1;
+      if (lineStart < s) return null;
+      const added = Buffer.from(await this.bytes(edit.pieces)), lead = text.subarray(lineStart, p);
+      if (added.length <= lead.length || !added.subarray(added.length - lead.length).equals(lead)) return null;
+      const split = added.length - lead.length;
+      if (added[split - 1] !== newline) return null;
+      // Nothing between the new place and the old survives in current.
+      const passed = slice(base, s, lineStart);
+      if (passed.some((q) => now.some((n) => intersect(n, q)))) return null;
+      out.push({ ...edit, range: [s, s], attachment: true,
+        pieces: [...slice(edit.pieces, split, added.length), ...slice(edit.pieces, 0, split)] });
+      moved = true;
+    }
+    if (!moved || out.some((a) => remote.some((c) => overlap(a, c)))) return null;
+    return out;
+  }
   /** The choices a format refusal requires. Each group of edits the refusal
    * concerns (every group holding an incoming edit, or, when the refusal names
    * blocks, the groups in those blocks and any group where both sides' edits
@@ -2838,6 +2877,31 @@ class Engine {
                 (!blocks || competing || linkBound.has(basePath(id)));
               // The blocks a refusal names; without them it couples every incoming edit.
               let scope: Array<[number, number]> | undefined;
+              // Lines added after lines current deleted try their nearest
+              // surviving place first; any refusal leaves them where written.
+              const relocated = !transferred && (blocks || format === "text")
+                ? await this.relocatedOrphans(b.pieces, localEdits, remoteEdits, remote.pieces) : null;
+              if (relocated) {
+                const proposal = normalize(applyPieceEdits(b.pieces, [...relocated, ...remoteEdits]));
+                const path = basePath(id);
+                const moved = normalize(applyPieceEdits(b.pieces, relocated));
+                const { scope: _refused, ...evidence } = await evaluateFormat(
+                  path,
+                  await baseBytes(),
+                  await this.bytes(remote.pieces),
+                  await this.bytes(moved),
+                  await this.bytes(proposal),
+                  remoteEdits,
+                  relocated,
+                  config,
+                  blocks ? [b.pieces, remote.pieces, moved, proposal] : undefined
+                );
+                if (evidence.outcome === "resolved") {
+                  this.formatEvidence.push({ ...evidence, reason: `${evidence.reason}; lines added where current deleted their neighbors land before the next surviving line` });
+                  this.assign(merged, remote, "pieces", proposal);
+                  continue;
+                }
+              }
               if (
                 !transferred &&
                 !localEdits.some((a) => remoteEdits.some((c) => overlap(a, c)))
