@@ -142,6 +142,16 @@ test("converted daemon publishes a staged folder and installs peer edits across 
         } finally { proxy.stop(true); }
         expect(daemon.trees.placementFor(tree)?.update).toBe(published.update);
         await daemon[Symbol.asyncDispose]();
+        offline = true;
+        await writeFile(join(folder, "local.md"), "Unpublished");
+        daemon = await open();
+        expect((await daemon.acceptedTree(tree)).tree.root).toBe(published.root);
+        const cold = await daemon.snapshot(tree, published.root);
+        expect(cold.objects.has(published.root)).toBe(true);
+        expect(await readFile(join(folder, "local.md"), "utf8")).toBe("Unpublished");
+        await writeFile(join(folder, "local.md"), "First");
+        await daemon[Symbol.asyncDispose]();
+        offline = false;
         daemon = await open(true);
         expect(daemon.trees.placementFor(configuration)?.update).toBe(configHead.commitId);
         await daemon.synchronizeNow();

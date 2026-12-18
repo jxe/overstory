@@ -9,6 +9,7 @@ export interface TreeObjectCacheDeps {
   workspaceFor(tree: string): Promise<Workspace | undefined>;
   boundariesFor(workspace: Workspace): ReadonlyMap<string, string>;
   exclusionsFor(workspace: Workspace): readonly string[];
+  acceptedBytes?(tree: string, hash: ObjectHash): Uint8Array | undefined;
   /** Bytes a tree's pending local changes carry. */
   pendingBytes(tree: string, hash: ObjectHash): Promise<Uint8Array | undefined>;
   /** The account client for a placed tree; nothing for a tree placed elsewhere. */
@@ -76,10 +77,18 @@ export class TreeObjectCache {
     return this.sources(tree).object(hash);
   }
 
-  /** The tree's chain: folder, pending changes, host. */
+  /** Try retained accepted bytes before reconstructing them from a mutable folder. */
   sources(tree: string): ObjectSourceChain {
-    const names = ["filesystem", "pending", "overstoryd"] as const;
+    const names = ["accepted", "filesystem", "pending", "overstoryd"] as const;
     return new ObjectSourceChain([
+      { object: async (key) => {
+        const hash = key as ObjectHash;
+        try { return this.fetched.get(hash) ?? this.deps.acceptedBytes?.(tree, hash); }
+        catch (error) {
+          this.report(objectReadError({ source: "accepted", tree, hash }, error));
+          return undefined;
+        }
+      } },
       { object: (hash) => this.fromIndex(tree, hash as ObjectHash) },
       { object: (hash) => this.fromPending(tree, hash as ObjectHash) },
       { object: (hash) => this.fromHost(tree, hash as ObjectHash) },
@@ -113,8 +122,6 @@ export class TreeObjectCache {
   }
 
   private async fromHost(tree: string, hash: ObjectHash): Promise<Uint8Array | undefined> {
-    const cached = this.fetched.get(hash);
-    if (cached) return cached;
     const client = await this.deps.clientFor(tree).catch((error) => {
       this.report(objectReadError({ source: "overstoryd-client", tree, hash }, error));
       return undefined;

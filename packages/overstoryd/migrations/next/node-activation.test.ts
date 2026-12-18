@@ -164,8 +164,12 @@ test("reserve, activate and move a mounted tree on a converted host", async () =
           expect(installed.update).toBe(prior.update);
           await writeFile(join(folder, "start.md"), "Written after interruption");
           journal = new NodePublication(path);
+          expect(journal.acceptedBytes(prior.root)).toBeDefined();
+          expect(journal.acceptedBytes(advanced.root)).toBeDefined();
           await journal.synchronize(client, installed, advanced, folder, new CollectionProjections(), save);
           expect(installed.update).toBe(advanced.update);
+          expect(journal.acceptedBytes(prior.root)).toBeUndefined();
+          expect(journal.acceptedBytes(advanced.root)).toBeDefined();
           expect(await readFile(join(folder, "start.md"), "utf8")).toBe("Written after interruption");
           await journal.synchronize(client, installed, advanced, folder, new CollectionProjections(), save);
           expect(installed.update).not.toBe(advanced.update);

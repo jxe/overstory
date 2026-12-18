@@ -99,6 +99,7 @@ export class StorySyncDaemon implements AsyncDisposable {
   private readonly listings = new Map<string, RemoteTreeDescriptor[]>();
   private readonly unsubscribeEvents: () => void;
   private readonly files: LocalFileService;
+  private readonly nodeJournals = new Map<string, NodePublication>();
   private readonly objectCache: TreeObjectCache;
   private readonly nodeIndexes = new Map<string, NodeIndex>();
   /** Agents working in placed folders, shown in their trees' presence. */
@@ -128,6 +129,8 @@ export class StorySyncDaemon implements AsyncDisposable {
       else this.folders.get(event.tree)?.sync.scheduleScan();
     });
     this.objectCache = new TreeObjectCache({
+      acceptedBytes: (tree, hash) => this.usesNodeRoots(tree) && this.trees.placementFor(tree)
+        ? this.nodeJournal(tree).acceptedBytes(hash) : undefined,
       pendingBytes: (tree, hash) => pendingBytes(this.folders.get(tree)?.sync.log ?? new ChangeLog(tree, folderStateRoot(tree)), hash),
       workspaceFor: (tree) => trees.workspaceByTree(tree),
       boundariesFor: (workspace) => trees.sharedBoundariesWithin(workspace.root),
@@ -691,20 +694,27 @@ export class StorySyncDaemon implements AsyncDisposable {
     );
   }
 
+  private nodeJournal(tree: string): NodePublication {
+    let journal = this.nodeJournals.get(tree);
+    if (!journal) {
+      journal = new NodePublication(join(folderStateRoot(tree), "converted.sqlite3"));
+      this.nodeJournals.set(tree, journal);
+    }
+    return journal;
+  }
+
   private async syncNodeFolder(placement: SharedTreePlacement, workspace: Workspace, client: ProtocolClient, remote: RemoteTreeDescriptor | undefined) {
     const tree = placement.tree;
     const state = folderStateRoot(tree);
     if ((await new ChangeLog(tree, state).retained()).length) throw new Error("Recover the previous publication journal before conversion");
     await mkdir(state, { recursive: true });
-    const journal = new NodePublication(join(state, "converted.sqlite3"));
-    try {
-      const accepted = await this.withWorkspaceIO(workspace, () => journal.synchronize(client, placement, remote, workspace.root,
-        new CollectionProjections(), async next => {
-          await this.trees.updateSyncMetadata(next);
-          this.events.emit({ tree, kind: "updated", ref: { tree, path: "/", stableKey: null }, origin: "sync" });
-        }, this.trees.nestedPlacements(tree), this.resetFor?.(placement)));
-      if (accepted) this.objectCache.remember(accepted.objects);
-    } finally { journal.close(); }
+    const journal = this.nodeJournal(tree);
+    const accepted = await this.withWorkspaceIO(workspace, () => journal.synchronize(client, placement, remote, workspace.root,
+      new CollectionProjections(), async next => {
+        await this.trees.updateSyncMetadata(next);
+        this.events.emit({ tree, kind: "updated", ref: { tree, path: "/", stableKey: null }, origin: "sync" });
+      }, this.trees.nestedPlacements(tree), this.resetFor?.(placement)));
+    if (accepted) this.objectCache.remember(accepted.objects);
     this.trees.setSyncState(tree, "idle");
     if (!this.autoSync || this.nodeWatches.has(tree)) return;
     const controller = new AbortController();
@@ -857,6 +867,8 @@ export class StorySyncDaemon implements AsyncDisposable {
     this.ignoredChanges.clear();
     await Promise.all([...this.folders.values()].map((folder) => folder.sync.close()));
     this.folders.clear();
+    for (const journal of this.nodeJournals.values()) journal.close();
+    this.nodeJournals.clear();
     await this.trees[Symbol.asyncDispose]();
   }
 }

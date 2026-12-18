@@ -26,6 +26,12 @@ byte zero with a zero-width range. The rehearsal compares the offline candidate 
 with the host commit and checks both pages after restart. Property reordering,
 noncanonical front matter changes and compound copies remain unsupported.
 
+Story Sync retains the last installed converted graph in the placement's
+SQLite journal and prunes superseded objects. After a disconnected
+restart it can read the accepted snapshot even with unpublished folder
+edits. Both graphs survive an interruption at the metadata write. The next
+install prunes the superseded graph.
+
 Story Sync uses the TypeScript change log and UpdateCoordinator to
 retain and submit scans of placed converted folders. A placement record
 ties the scan to the directory, host and tree through installation. The

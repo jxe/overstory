@@ -3,7 +3,7 @@ import { ProtocolHTTPError, ProtocolObjectHashMismatch, ProtocolTransportError, 
 
 /** Local operational evidence, not a protocol response or retained user content. */
 export interface ObjectReadDiagnostic {
-  source: "filesystem" | "workspace" | "pending" | "overstoryd-client" | "overstoryd";
+  source: "accepted" | "filesystem" | "workspace" | "pending" | "overstoryd-client" | "overstoryd";
   reason: "missing" | "permission-denied" | "unauthenticated" | "cloud-placeholder" | "io-error" | "network-error" | "http-error" | "hash-mismatch" | "invalid-data";
   hash?: ObjectHash;
   tree?: string;

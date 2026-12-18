@@ -60,6 +60,9 @@ export class NodePublication {
   constructor(private readonly path: string) {
     this.db = new Database(path, { create: true });
     this.db.exec(`PRAGMA synchronous=FULL;
+      CREATE TABLE IF NOT EXISTS accepted_objects (
+        hash TEXT PRIMARY KEY, bytes BLOB NOT NULL
+      ) WITHOUT ROWID;
       CREATE TABLE IF NOT EXISTS runner_scan (
         id INTEGER PRIMARY KEY CHECK (id = 1), tree TEXT NOT NULL, origin TEXT NOT NULL, directory TEXT NOT NULL,
         change_id TEXT NOT NULL, next_commit TEXT, next_root TEXT, conflicted INTEGER
@@ -74,6 +77,49 @@ export class NodePublication {
       )`);
   }
   close() { this.db.close(); }
+  /** Keep only the last installed graph. Never reconstruct accepted bytes
+   * from a folder that may have changed while the daemon was stopped. */
+  private cachedRoot?: string;
+  private stageAccepted(snapshot: TreeSnapshot) {
+    if (snapshot.root === this.cachedRoot) return false;
+    this.cachedRoot = undefined;
+    const write = this.db.query("INSERT OR REPLACE INTO accepted_objects VALUES (?, ?)");
+    this.db.transaction(() => {
+      this.db.run("CREATE TEMP TABLE IF NOT EXISTS reachable (hash TEXT PRIMARY KEY) WITHOUT ROWID");
+      this.db.run("DELETE FROM reachable");
+      const mark = this.db.query("INSERT INTO reachable VALUES (?)");
+      const existing = this.db.query("SELECT 1 FROM accepted_objects WHERE hash = ?");
+      for (const [hash, bytes] of snapshot.objects) {
+        mark.run(hash);
+        if (!existing.get(hash)) write.run(hash, bytes);
+      }
+    })();
+    return true;
+  }
+
+  private pruneAccepted(snapshot: TreeSnapshot) {
+    this.db.run("DELETE FROM accepted_objects WHERE hash NOT IN (SELECT hash FROM reachable)");
+    this.cachedRoot = snapshot.root;
+  }
+
+  // A crash on either side of the metadata write must leave the graph
+  // named by that metadata readable, even if the host goes offline.
+  private async saveAccepted(snapshot: TreeSnapshot, next: SharedTreePlacement, save: (next: SharedTreePlacement) => Promise<void>) {
+    if (next.ref !== snapshot.root) throw new Error("Accepted graph differs from placement");
+    const staged = this.stageAccepted(snapshot);
+    await save(next);
+    if (staged) this.pruneAccepted(snapshot);
+  }
+
+  acceptedBytes(hash: string): Uint8Array | undefined {
+    const row = this.db.query("SELECT bytes FROM accepted_objects WHERE hash = ?").get(hash) as { bytes: Uint8Array } | null;
+    if (!row) return;
+    if (hashObject(row.bytes) === hash) return row.bytes;
+    this.cachedRoot = undefined;
+    this.db.run("DELETE FROM accepted_objects WHERE hash = ?", [hash]);
+    return;
+  }
+
   private pending() {
     return this.db.query("SELECT * FROM pending_node WHERE id = 1").get() as Frozen | null;
   }
@@ -121,7 +167,7 @@ export class NodePublication {
       const adopted: SharedTreePlacement = { ...placement, ref: reset.root, update: reset.commitId, cursor: reset.commitId,
         access: placement.readOnly ? "read" : remote.access, canonicalPath: remote.canonical?.path,
         canonicalURL: remote.canonical?.url, conflicted: false };
-      await save(adopted);
+      await this.saveAccepted(basis, adopted, save);
       if (remote.update !== reset.commitId) {
         return this.synchronize(client, adopted, remote, directory, projections, save, nested);
       }
@@ -160,7 +206,10 @@ export class NodePublication {
     const commitId = accepted?.commitId ?? installing?.next_commit ?? remote.update;
     const root = accepted?.root ?? installing?.next_root ?? remote.root;
     const conflicted = accepted?.conflicted ?? (installing ? !!installing.conflicted : remote.conflicted);
-    if (!accepted && !installing && commitId === update && root === ref) return basis;
+    if (!accepted && !installing && commitId === update && root === ref && basis.commitId !== null) {
+      if (this.stageAccepted(basis)) this.pruneAccepted(basis);
+      return basis;
+    }
     const snapshot = accepted ?? await client.snapshot(tree, root);
     checkNested(snapshot, nested);
     if (!installing) this.db.run("INSERT INTO pending_install VALUES (1, ?, ?, ?, ?, ?, ?, ?)",
@@ -169,8 +218,8 @@ export class NodePublication {
     const empty = encodeNodeRoot({ meta: { created: 0, modified: 0 } });
     const initial = { root: hashObject(empty), objects: new Map([[hashObject(empty), empty]]) };
     await installNodeChanges(directory, dirname(this.path), accepted?.authored ?? (basis.commitId ? basis : initial), snapshot, projections);
-    await save({ ...placement, ref: root, update: commitId, cursor: commitId, conflicted, access: writable ? "write" : "read",
-      canonicalPath: remote.canonical?.path, canonicalURL: remote.canonical?.url });
+    await this.saveAccepted(snapshot, { ...placement, ref: root, update: commitId, cursor: commitId, conflicted, access: writable ? "write" : "read",
+      canonicalPath: remote.canonical?.path, canonicalURL: remote.canonical?.url }, save);
     finish();
     return snapshot;
   }
@@ -229,8 +278,8 @@ export class NodePublication {
       this.db.run("UPDATE runner_scan SET next_commit = ?, next_root = ?, conflicted = ? WHERE id = 1",
         [update, root, Number(conflicted)]);
       await installNodeChanges(directory, state, before, graph, projections);
-      await save({ ...placement, ref: root, update, cursor: update, conflicted, access: remote.access,
-        canonicalPath: remote.canonical?.path, canonicalURL: remote.canonical?.url });
+      await this.saveAccepted(graph, { ...placement, ref: root, update, cursor: update, conflicted, access: remote.access,
+        canonicalPath: remote.canonical?.path, canonicalURL: remote.canonical?.url }, save);
       current = { root, update, cursor: update, conflicted };
       installed = before = graph;
     };

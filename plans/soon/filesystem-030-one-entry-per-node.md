@@ -175,7 +175,7 @@ flag day, so nothing converts old roots.
    children, schema and each `meta` member merge independently; rename and move carry them all), and the provenance index, which
    is keyed by path.
 3. **Story Sync:** recover accounts behind the last pre-reset head,
-   mount relocation recovery, cold-cache reads after restart and SQLite schema changes, creation and removal. Exercise process loss during a remote merge on a disposable placement.
+   mount relocation recovery, SQLite schema changes, creation and removal. Exercise process loss during a remote merge on a disposable placement.
    Check cross-volume placements before enabling installs on them. Switch the production daemon after
    settling pending legacy journals.
    **Typed nodes** (spec 2026-11-18, same flag day): a node's `schema` names its
