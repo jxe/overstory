@@ -1,9 +1,11 @@
+import { compareReset } from "./compare.ts";
+import { applyReset } from "./apply.ts";
 import { expect, test } from "bun:test";
-import { mkdtemp, rm, writeFile, readFile } from "node:fs/promises";
+import { cp, mkdtemp, rm, writeFile, readFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { serveHost } from "@ovst/overstoryd";
-import { ProtocolTransportError, treeConfigurationID } from "@ovst/protocol";
+import { hashObject, ProtocolTransportError, treeConfigurationID } from "@ovst/protocol";
 import { StorySyncDaemon } from "@ovst/story-sync";
 import { FileControlStore } from "@ovst/working-tree/node";
 import { checkPreviousPublications, folderStateRoot } from "../../../story-sync/src/folder-sync.ts";
@@ -79,8 +81,24 @@ test("an uncertain legacy publication settles under its original identity before
     const report = await rehearseOffline(dataRoot, sandbox, bases);
     const selected = new Set([tree, configuration]);
     const resets = await readResets(report.bundle!, report.resetDigest!, selected);
-    const converted = await serveHost({ ...local, dataRoot: join(report.bundle!, "host"), nodeRoots: true });
+    const rollback = join(sandbox, "rollback");
+    await cp(dataRoot, rollback, { recursive: true });
+    const wrong = hashObject(new Uint8Array());
+    await expect(applyReset(dataRoot, wrong)).rejects.toThrow("differ from rehearsal");
+    const result = await applyReset(dataRoot, report.resetDigest!);
+    expect(result.migrated).toBe(true);
+    expect((await applyReset(dataRoot, report.resetDigest!)).migrated).toBe(false);
+    await expect(applyReset(dataRoot, wrong)).rejects.toThrow("another reset");
+    expect((await compareReset(rollback, dataRoot)).trees).toBe(report.trees);
+    const converted = await serveHost({ ...local, dataRoot, nodeRoots: true });
     try {
+      const reportFile = join(sandbox, "report.json");
+      await writeFile(reportFile, JSON.stringify(result));
+      const verify = Bun.spawn([process.execPath, join(import.meta.dir, "../tools/verify.ts"), converted.url, reportFile, "--no-sync"],
+        { stdout: "pipe", stderr: "inherit" });
+      const verification = await new Response(verify.stdout).text();
+      expect(await verify.exited, verification).toBe(0);
+      expect(JSON.parse(verification).publicReads).toBeGreaterThan(0);
       const client = await deviceClient(converted.url, label);
       await using daemon = await StorySyncDaemon.openControl({ autoSync: false, convertedTrees: selected,
         resetFor: placement => resets.get(placement.tree), connections: {

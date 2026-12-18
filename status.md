@@ -14,6 +14,12 @@ in Joe's Mac and iPhone builds), **deployed** (running on the public host),
 
 ## Filesystem 030 branch — 2026-12-17
 
+Two disposable copies of a Railway snapshot with 8,821 commits produced
+identical schema-35 migration reports. The offline comparison checked
+28 trees, 231 files and five schemas. The local restore reproduced the
+reset digest, and the converted host audited 434 packs. See the
+[rehearsal record](packages/overstoryd/migrations/next/README.md#applying-the-batch-to-a-disposable-copy).
+
 The normal Mac rehearsal checks the placement inventory against the frozen
 host and stops on stale heads or dirty folders. Earlier bases are optional
 in the separate `--recover-bases` experiment. The iPhone check is manual.

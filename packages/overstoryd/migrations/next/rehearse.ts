@@ -49,16 +49,17 @@ async function verifyCopy(fixture: string, bundle?: string, bases?: RecoveryBase
         if (commits.length !== 1 || commits[0]!.root !== plan.root || commits[0]!.id !== resets.get(plan.id)?.commitId || !snapshot) {
           throw new Error("Cold start did not recover the converted head");
         }
-        const directory = join(root, "placement");
+        const directory = join(scratch, "placement-" + plan.id);
+        const baseDirectory = join(scratch, "bases", plan.id);
         const rows = db.query("SELECT path, tree_id FROM mounts WHERE parent_tree = ? AND tree_id IN (SELECT id FROM trees)").all(plan.id) as
           Array<{ path: string; tree_id: string }>;
         const expected = new Map(rows.map(row => ["/" + row.path, row.tree_id]));
         for (const form of [{ kind: "files", format: "jsonl" }, { kind: "sqlite" }] as const) {
-          const projections = new CollectionProjections({ form: () => form });
+          const projections = new CollectionProjections({ baseDirectory, form: () => form });
           try {
             const mounts = await writeNodePlacement(directory, snapshot, projections.writeNode.bind(projections));
             if (!isDeepStrictEqual(mounts, expected)) throw new Error("Mounted children differ from stored boundaries");
-            const fresh = new CollectionProjections({ form: () => form });
+            const fresh = new CollectionProjections({ baseDirectory, form: () => form });
             const scan = await scanNodePlacement(directory, Date.now(), fresh.readNode.bind(fresh), snapshot);
             if (scan.issues.length || scan.root !== plan.root) throw new Error("Placement round trip differs for " + form.kind);
           } finally { await rm(directory, { recursive: true, force: true }); }

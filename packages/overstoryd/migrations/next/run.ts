@@ -1,7 +1,7 @@
 import { isDeepStrictEqual } from "node:util";
 import { readStoredProfile, storedProfileOf } from "../../src/profile.ts";
 import { Database } from "bun:sqlite";
-import { cp, mkdtemp, rm } from "node:fs/promises";
+import { cp, copyFile, mkdtemp, rm } from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { ObjectStore } from "@ovst/object-store";
@@ -22,11 +22,19 @@ export async function rehearseHost(fixture: string, exercise?: (root: string, pl
   const scratch = await mkdtemp(join(tmpdir(), "arbor-schema35-"));
   const database = join(scratch, "overstoryd.sqlite3");
   try {
-    const source = new Database(join(fixture, "overstoryd.sqlite3"), { readonly: true });
+    // A restored WAL-mode database can lack both sidecars. SQLite must
+    // initialize them on the copy, without writing to the backup.
+    const original = join(fixture, "overstoryd.sqlite3");
+    await copyFile(original, database);
+    for (const suffix of ["-wal", "-journal"]) {
+      try { await copyFile(original + suffix, database + suffix); }
+      catch (error) { if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error; }
+    }
+    const source = new Database(database, { readwrite: true, create: false });
     try {
       assertCurrentHostSchema(source);
       assertHostData(source);
-      source.query("VACUUM INTO ?").run(database);
+      source.query("PRAGMA wal_checkpoint(TRUNCATE)").all();
     } finally { source.close(); }
     // Opening a pack index can write to it, even for an object read.
     await cp(join(fixture, "objects"), join(scratch, "source"), { recursive: true });

@@ -104,6 +104,37 @@ reproduced the 28-tree inventory above and the same reset digest
 The daemon test starts a separate synthetic staged host with a legacy
 profile checkout and a peer edit made after conversion.
 
+## Applying the batch to a disposable copy
+
+Restore a second copy from the same stopped backup. Keep the original
+for rollback. Use the independent normal rehearsal’s `resetDigest`.
+The first command modifies the second copy in place.
+
+```sh
+bun packages/overstoryd/migrations/next/apply.ts /private/second-copy <resetDigest>
+bun packages/overstoryd/migrations/next/compare.ts /private/before /private/second-copy
+```
+
+The runner recreates the plan and checks its digest before appending
+objects. It reopens and verifies those objects before replacing history
+and stamping the schema in a single transaction. The original objects
+remain in the vault. Repeating the command with the same digest returns
+`migrated: false`. Compare the old and new files and mounts before any
+new writes. The comparison applies the verified schema spelling conversion
+to the old schema files and checks the typed graph against the old log.
+
+On December 17 a read-only Railway snapshot contained 28 trees and 8,821
+commits. Two independent in-place conversions on disposable copies produced
+identical reports. Restoring the local archive reproduced the inventory
+and reset digest. Both comparisons checked 231 files including five schemas.
+The converted host’s offline audit verified 434 packs. The local HTTP verifier checked seven public roots. The other 21 were unavailable anonymously. The temporary SQLite
+projection bases are isolated by tree, and restored databases can open
+without pre-existing WAL sidecars. The source was online during capture.
+Repeat with writers stopped before deployment.
+
+- Inventory `sha256:46379936a92f8c734ac8b48eddab6ed20a930bf33f91a406ab10272f4fd58cfd`
+- Reset `sha256:ba8276e6d91e6c951dd9d19ffc65fb5116588adc10f7830f147c9e1501549a4a`
+
 ## Steps
 
 Run `bun run overstoryd serve --staged <bundle>/host` to open the converted
