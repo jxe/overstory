@@ -210,7 +210,7 @@ flag day, so nothing converts old roots.
    (ordered pairs, the body as the property `""`, last); `id` moves to the node entry; times and
    `style` move into the entry's `meta`; directories are canonical CBOR maps from name to entry;
    no object carries a `type` tag.
-4. **Story and StoryKit:** extend converted replica publication to front matter, moves and copies. Finish typed editing, the sidebar and `presentPage`. Exercise sparse Browse across reconnects and typed log changes.
+4. **Story and StoryKit:** extend converted replica publication to moves and copies and handle front matter spelling and order. Finish typed editing, the sidebar and `presentPage`. Exercise sparse Browse across reconnects and typed log changes.
    Remove legacy pairing after migration. Folders show their own times. Links to a `.beetle` file keep its extension.
 5. **Rehearsal:** check for additional schema dialects and resolve any mixed typed
    and ordinary children reported by preflight. Exercise remote membership enrollment, profile pin changes and cache
