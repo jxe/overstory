@@ -10,7 +10,7 @@ import { UpdateCoordinator, prepareNodeScan, type AcceptedTree, TreeSession, bro
 import { memorySource } from "@ovst/object-store/sources";
 import { materializeTree, scanNodePlacement } from "@ovst/fs";
 import { savePlacementSyncMetadata } from "@ovst/story-sync/state";
-import { decodeNodeUpdateRequest, storySyncHeaders, encodeCanonicalCBOR, ProtocolTransportError, ProtocolClient, hashObject, prepareNodeUpdates, treeConfigurationID } from "@ovst/protocol";
+import { decodeProtocolDirectory, encodeProtocolDirectory, decodeNodeUpdateRequest, storySyncHeaders, encodeCanonicalCBOR, ProtocolTransportError, ProtocolClient, hashObject, prepareNodeUpdates, treeConfigurationID } from "@ovst/protocol";
 import { StorySyncDaemon, serveStorySyncControl } from "@ovst/story-sync";
 import { deviceSession, deviceClient, testAccount, testDevice } from "../../../../tests/helpers/devices.ts";
 import { installAccountHome } from "../../../../tests/helpers/account-home.ts";
@@ -27,6 +27,7 @@ test("converted daemon publishes a staged folder and installs peer edits across 
     const owner = testAccount("owner", label, { communityWriter: true });
     const tree = owner.profileTree!;
     const configuration = treeConfigurationID(tree);
+    const bases = new Map<string, { root: string; commitId: string }>();
     let community: string;
     const parent = join(sandbox, "community");
     const initial = await serveHost({ ...local, dataRoot: source, accounts: [owner] });
@@ -39,12 +40,26 @@ test("converted daemon publishes a staged folder and installs peer edits across 
       const snapshot = await localClient.snapshot(tree, profile.root);
       await materializeTree(folder, profile.root, async hash => snapshot.objects.get(hash)!);
       await savePlacementSyncMetadata(tree, { ref: profile.root, update: profile.update }, configuration);
+      bases.set(tree, { root: profile.root, commitId: profile.update });
+      // This device goes offline one legacy commit before the reset.
+      const top = decodeProtocolDirectory(snapshot.objects.get(profile.root)!);
+      const bytes = new TextEncoder().encode("before cutover");
+      const file = hashObject(bytes);
+      snapshot.objects.set(file, bytes);
+      const entries = [...top.entries, { name: "peer.txt", file, created: 1, modified: 1 }]
+        .sort((a, b) => Buffer.compare(Buffer.from(a.name), Buffer.from(b.name)));
+      const encoded = encodeProtocolDirectory({ ...top, entries });
+      const root = hashObject(encoded);
+      snapshot.objects.set(root, encoded);
+      await localClient.submitUpdate(tree, profile.update, { root, objects: snapshot.objects });
     } finally {
       initial.server.stop(true);
       await initial.overstoryd[Symbol.asyncDispose]();
     }
     await expect(rehearseOffline(source, source)).rejects.toThrow("outside the source");
-    const report = await rehearseOffline(source, sandbox);
+    await expect(rehearseOffline(source, sandbox, new Map([[tree, { commitId: bases.get(tree)!.commitId,
+      root: hashObject(new Uint8Array()) }]]))).rejects.toThrow("Unknown or conflicted recovery basis");
+    const report = await rehearseOffline(source, sandbox, bases);
     if (!report.bundle || !report.resetDigest) throw new Error("Staging did not produce a reset inventory");
     const selected = new Set([tree, community, configuration]);
     await expect(readResets(report.bundle, report.inventory, selected)).rejects.toThrow("Invalid reset inventory");
@@ -80,6 +95,8 @@ test("converted daemon publishes a staged folder and installs peer edits across 
         await mkdir(folder, { recursive: true });
         const configHead = resets.get(configuration)!;
         const localEdit = join(home, "configurations", configuration, "offline.md");
+        const dirty = join(folder, "peer.txt");
+        await writeFile(dirty, "offline version");
         await writeFile(localEdit, "recover this");
         daemon = await open();
         await expect(daemon.synchronizeNow()).rejects.toThrow("Local changes require recovery");
@@ -87,10 +104,16 @@ test("converted daemon publishes a staged folder and installs peer edits across 
         expect(await readFile(localEdit, "utf8")).toBe("recover this");
         expect((await client.descriptor(configuration)).tree.update).toBe(configHead.commitId);
         await rm(localEdit);
+        await expect(daemon.synchronizeNow()).rejects.toThrow("Local changes require recovery");
+        expect(daemon.trees.placementFor(tree)?.update).toBe(bases.get(tree)!.commitId);
+        expect(await readFile(dirty, "utf8")).toBe("offline version");
+        expect((await client.descriptor(tree)).tree.update).toBe(head.update);
+        await rm(dirty);
         await daemon.synchronizeNow();
         expect(daemon.trees.placementFor(configuration)?.update).toBe(resets.get(configuration)!.commitId);
         expect((await readFile(join(folder, "_index.md"), "utf8")).length).toBeGreaterThan(0);
         expect(daemon.trees.placementFor(tree)?.ref).toBe(head.root);
+        expect(await readFile(join(folder, "peer.txt"), "utf8")).toBe("before cutover");
         expect(await readFile(join(folder, "incoming.txt"), "utf8")).toBe("accepted during cutover");
         expect((await client.descriptor(tree)).tree.update).toBe(head.update);
         await daemon.pauseFolder(tree);

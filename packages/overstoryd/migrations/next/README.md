@@ -59,6 +59,18 @@ covers all trees. Use `readResets` with the report's `resetDigest` and the
 specific account's TreeIDs on the operator's machine. Never publish the full
 inventory to clients. Discard incomplete directories left by interruption.
 
+For a device behind the final pre-reset commit, append `--bases /private/placements.json`
+to the staging command. Supply a JSON array of the device's recorded
+`{ "tree": "...", "ref": "sha256:...", "update": "..." }` values, one per tree.
+Staging verifies the tree, root and commit together against the stopped
+backup. It includes the converted earlier snapshot in the private inventory
+only for lagging trees. This inventory contains historical file contents.
+Use a separate bundle per device and keep it on the operator's machine.
+The staged daemon checks that the folder still matches its earlier snapshot
+before installing the reset and catching up to later commits. A dirty folder
+or an outstanding publication requires recovery first. Preserve the folder
+and its journal together.
+
 On December 17 two independent staging runs from the November 16 archive
 reproduced the 28-tree inventory above and the same reset digest
 `sha256:c14138e76e94d50f94003b43e8c5605012020ace41c204dd693e1b50b4b468e0`.

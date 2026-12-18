@@ -10,7 +10,7 @@ import { decodeTreeSnapshotJSON, decodeCanonicalCBOR, decodeNodeResponse, decode
 import type { SharedTreePlacement, RemoteTreeDescriptor, Hash } from "@ovst/protocol";
 import type { CollectionProjections } from "./providers/collection-projection.ts";
 
-export type PlacementReset = { previousRoot: string; previousCommit: string; root: string; commitId: string };
+export type PlacementReset = { behind?: { commitId: string; root: string; snapshot: TreeSnapshot }; previousRoot: string; previousCommit: string; root: string; commitId: string };
 type Base = Pick<NodeCommit, "commitId" | "tree" | "root"> & { objects: TreeSnapshot["objects"] };
 type Initial = { tree: string; commitId: null; root: ""; objects: TreeSnapshot["objects"] };
 type Transport = Pick<ProtocolClient, "origin" | "submitNodeUpdates">;
@@ -196,11 +196,17 @@ export class NodePublication {
     const installing = this.db.query("SELECT * FROM pending_install").get() as {
       tree: string; origin: string; directory: string; old_commit: string; next_commit: string; next_root: string; conflicted: number;
     } | null;
-    // A reset changes the identity of the basis. Only adopt it after a
-    // complete scan reproduces the converted snapshot without publishing.
-    if (reset && update && (update === reset.previousCommit || ref === reset.previousRoot)) {
-      if (installing || this.pending() || placement.conflicted || !remote ||
-          update !== reset.previousCommit || ref !== reset.previousRoot ||
+    // Old and new commit numbers alone do not identify an incarnation.
+    // Only resume an installation bound to this exact folder and reset.
+    const behind = reset?.behind?.commitId === update && reset?.behind?.root === ref ? reset?.behind : undefined;
+    if (reset && update && !behind && update !== reset.previousCommit && /^[1-9][0-9]*$/.test(update) &&
+        BigInt(update) < BigInt(reset.commitId)) throw new Error("Stage the earlier placement basis before history reset");
+    if (reset && update && (behind || update === reset.previousCommit || ref === reset.previousRoot)) {
+      if (this.pending() || this.db.query("SELECT 1 FROM runner_scan").get() || placement.conflicted || !remote ||
+          (!behind && (update !== reset.previousCommit || ref !== reset.previousRoot)) ||
+          (installing && (!behind || installing.tree !== tree || installing.origin !== client.origin ||
+            installing.directory !== directory || installing.old_commit !== update || installing.next_commit !== reset.commitId ||
+            installing.next_root !== reset.root || installing.conflicted)) ||
           (remote.update === reset.commitId && (remote.root !== reset.root || remote.conflicted))) {
         throw new Error("Placement does not match the history reset");
       }
@@ -218,12 +224,23 @@ export class NodePublication {
       }
       const basis = await client.snapshot(tree, reset.root);
       checkNested(basis, nested);
+      if (behind) {
+        checkNested(behind.snapshot, nested);
+        if (!installing) {
+          const local = await scanNodePlacement(directory, Date.now(), projections.readNode.bind(projections), behind.snapshot);
+          if (local.issues.length || local.root !== behind.snapshot.root) throw new Error("Local changes require recovery before history reset");
+          this.db.run("INSERT INTO pending_install VALUES (1, ?, ?, ?, ?, ?, ?, 0)",
+            [tree, client.origin, directory, update, reset.commitId, reset.root]);
+        }
+        await installNodeChanges(directory, dirname(this.path), behind.snapshot, basis, projections);
+      }
       const scan = await scanNodePlacement(directory, Date.now(), projections.readNode.bind(projections), basis);
       if (scan.issues.length || scan.root !== reset.root) throw new Error("Local changes require recovery before history reset");
       const adopted: SharedTreePlacement = { ...placement, ref: reset.root, update: reset.commitId, cursor: reset.commitId,
         access: placement.readOnly ? "read" : remote.access, canonicalPath: remote.canonical?.path,
         canonicalURL: remote.canonical?.url, conflicted: false };
       await this.saveAccepted(basis, adopted, save);
+      if (behind) this.db.run("DELETE FROM pending_install");
       if (remote.update !== reset.commitId) {
         return this.synchronize(client, adopted, remote, directory, projections, save, nested, undefined, held);
       }

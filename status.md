@@ -18,6 +18,11 @@ Story Sync checks the previous control record before adopting a reset.
 Settled journal tails stay intact. Pending records, ambiguous attempts,
 held work, conflicts and declined paths block adoption.
 
+Staging can verify a lagging folder’s recorded root and commit against the
+old backup and include its converted basis in a private reset inventory.
+A clean folder catches up across both histories without publishing. A
+conflicting offline file blocks installation and keeps its original bytes.
+
 The disposable Story Sync helper is killed after moving aside the original
 file during a merge. A fresh process restores the peer edit and the offline
 page without another host commit. Page-link tests use the local API and

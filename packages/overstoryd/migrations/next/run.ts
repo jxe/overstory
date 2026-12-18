@@ -6,18 +6,19 @@ import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { ObjectStore } from "@ovst/object-store";
 import { encodeNodeEntry, readNodeEntry } from "../../src/updates/node-history.ts";
-import { readNodeProfile, prepareNodeUpdates, decodeNodeUpdateRequest, executeNodeUpdate, hashObject } from "@ovst/protocol";
+import { encodeTreeSnapshotJSON, type TreeSnapshot, readNodeProfile, prepareNodeUpdates, decodeNodeUpdateRequest, executeNodeUpdate, hashObject } from "@ovst/protocol";
 import { assertCurrentHostSchema, assertHostData } from "../../src/schema.ts";
 import { runBatch } from "../tools/batch.ts";
 import { verifyRoot } from "./verify-root.ts";
 import { convertRoot } from "./convert-root.ts";
 import { heads, nodeRoots, type Plan } from "./steps/035-node-roots.ts";
 
-type ResetHead = { previousRoot: string; previousCommit: string; root: string; commitId: string };
+export type RecoveryBases = ReadonlyMap<string, { commitId: string; root: string }>;
+type ResetHead = { behind?: { commitId: string; root: string; snapshot: ReturnType<typeof encodeTreeSnapshotJSON> }; previousRoot: string; previousCommit: string; root: string; commitId: string };
 
 /** Input is a stopped schema-34 fixture. Only the temporary copy is migrated.
  * The current host cannot open schema 35. Do not expose a cutover mode here. */
-export async function rehearseHost(fixture: string, exercise?: (root: string, plans: readonly Plan[], resets: ReadonlyMap<string, ResetHead>) => Promise<void>) {
+export async function rehearseHost(fixture: string, exercise?: (root: string, plans: readonly Plan[], resets: ReadonlyMap<string, ResetHead>) => Promise<void>, bases: RecoveryBases = new Map()) {
   const scratch = await mkdtemp(join(tmpdir(), "arbor-schema35-"));
   const database = join(scratch, "overstoryd.sqlite3");
   try {
@@ -34,11 +35,24 @@ export async function rehearseHost(fixture: string, exercise?: (root: string, pl
     const plans: Plan[] = [];
     const expected = new Set<string>();
     const db = new Database(database, { readonly: true });
+    const behind = new Map<string, NonNullable<ResetHead["behind"]>>();
     let previousCommits: number;
     try {
       old.recover();
       previousCommits = (db.query("SELECT count(*) AS n FROM accepted_updates").get() as { n: number }).n;
-      for (const head of heads(db)) {
+      const inventory = heads(db);
+      for (const [tree, base] of bases) {
+        const head = inventory.find(item => item.id === tree);
+        const row = db.query("SELECT ordinal, root, accepted_at, conflicted FROM accepted_updates WHERE tree_id = ? AND ordinal = ?")
+          .get(tree, base.commitId) as { ordinal: number; root: string; accepted_at: number; conflicted: number } | null;
+        if (!row || !head || String(row.ordinal) !== base.commitId || row.root !== base.root || row.conflicted || row.ordinal > head.ordinal)
+          throw new Error("Unknown or conflicted recovery basis for " + tree);
+        if (row.ordinal === head.ordinal) continue;
+        const prior = await old.completeSnapshot(row.root);
+        const graph = convertRoot(row.root, prior.objects, row.accepted_at);
+        behind.set(tree, { commitId: base.commitId, root: row.root, snapshot: encodeTreeSnapshotJSON(graph as TreeSnapshot) });
+      }
+      for (const head of inventory) {
         const source = await old.completeSnapshot(head.ref);
         const { root, objects } = convertRoot(head.ref, source.objects, head.accepted_at);
         const request = prepareNodeUpdates(head.id, null, [{
@@ -75,7 +89,7 @@ export async function rehearseHost(fixture: string, exercise?: (root: string, pl
       for (const plan of plans) {
         const current = first.get(plan.id);
         if (!current || current.ref !== plan.root) throw new Error("Converted commit does not match planned root");
-        resets.set(plan.id, { previousRoot: plan.ref, previousCommit: String(plan.ordinal),
+        resets.set(plan.id, { ...(behind.has(plan.id) ? { behind: behind.get(plan.id)! } : {}), previousRoot: plan.ref, previousCommit: String(plan.ordinal),
           root: plan.root, commitId: String(current.ordinal) });
       }
       for (const plan of plans) {
