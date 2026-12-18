@@ -1,6 +1,6 @@
 import { applyTransitionPayload, AuthoredContractError, decodeBase64, decodeTreeSnapshotJSON, ProtocolHTTPError, ProtocolUnsupportedOperation, ProtocolUpdateConflict,
   type CurrentTree, type TreeSnapshot, type UpdateResponse, type WatchEvent, type ProtocolClient } from "@ovst/protocol";
-import { attemptEncoding, attemptRequest, emptyControl, encodeAttempt, verifyAttempt, UpdateStateError, UpdateValidationError,
+import { encodeNodeAttempt, nodeAttemptRequest, attemptEncoding, attemptRequest, emptyControl, encodeAttempt, verifyAttempt, UpdateStateError, UpdateValidationError,
   type ControlStore, type UpdateAttempt, type UpdateControl } from "./control.ts";
 import { compactTransport, dropIntermediates, branchPublications, publication, restampUpdate, type ChangePublication } from "./publication.ts";
 import { equal, wireUpdate, type LocalChange, type LocalUpdate } from "./local-change.ts";
@@ -22,7 +22,7 @@ export interface ChangeLogPort {
   discard(changes: ReadonlySet<string>): Promise<void>;
 }
 
-export type UpdateTransport = Pick<ProtocolClient, "submitUpdates" | "descriptor"> & Partial<Pick<ProtocolClient, "snapshot" | "object">>;
+export type UpdateTransport = Pick<ProtocolClient, "submitUpdates" | "descriptor"> & Partial<Pick<ProtocolClient, "snapshot" | "object" | "submitNodeUpdates">>;
 
 /**
  * An accepted state to install: its root, and its objects through an object
@@ -156,6 +156,7 @@ export class UpdateCoordinator {
     this.loaded ??= (async () => {
       const control = await this.store.load();
       verifyAttempt(control);
+      if (control.attempt && control.attempt.tree !== this.tree) throw new UpdateStateError("Attempt belongs to another tree");
       this.control = control;
     })();
     return this.loaded;
@@ -353,8 +354,16 @@ export class UpdateCoordinator {
     }
     try {
       const prepared = await this.log.request(tip.change, this.settledSet());
-      const composed = await this.composePublication(prepared.request);
-      const attempt = encodeAttempt(this.tree, prepared.base, { base: composed.base, updates: (composed.updates as LocalUpdate[]).map(wireUpdate) });
+      const records = new Map((await this.log.retained()).map(record => [record.change, record]));
+      const chain = prepared.request.updates as LocalUpdate[];
+      let attempt: UpdateAttempt;
+      if (chain.some(item => records.get(item.change)?.nodeSnapshot)) {
+        if (!chain.every(item => records.get(item.change)?.nodeSnapshot)) throw new UpdateStateError("Mixed history in node request");
+        attempt = encodeNodeAttempt(this.tree, prepared.base, chain);
+      } else {
+        const composed = await this.composePublication(prepared.request);
+        attempt = encodeAttempt(this.tree, prepared.base, { base: composed.base, updates: (composed.updates as LocalUpdate[]).map(wireUpdate) });
+      }
       this.control.attempt = attempt;
       this.control.attemptTip = tip.change;
       await this.writeControl();
@@ -365,6 +374,19 @@ export class UpdateCoordinator {
     }
   }
 
+  private async sendAttempt(attempt: UpdateAttempt): Promise<UpdateResponse> {
+    if (!attempt.nodeChanges) return this.transport.submitUpdates(this.tree, attemptRequest(attempt), { encoding: attemptEncoding(attempt) });
+    if (!this.transport.submitNodeUpdates) throw new UpdateStateError("Transport cannot publish node scans");
+    // Installation reads a divergent head through the accepted source chain.
+    const { results, head } = await this.transport.submitNodeUpdates(this.tree, nodeAttemptRequest(attempt), { objects: "none" });
+    return { head: { update: head.commitId, root: head.root, conflicted: head.conflicted },
+      results: results.map(({ outcome, changeId, commit }) => ({
+        outcome, requestDigest: changeId, update: { id: commit.commitId, tree: commit.tree, root: commit.root,
+          previous: commit.previous && { update: commit.previous.commitId, root: commit.previous.root },
+          acceptedAt: commit.acceptedAt, subject: commit.submittedBy, conflicted: commit.conflicted },
+      })) };
+  }
+
   private async submit(request: PreparedRequest): Promise<void> {
     const attempt = this.control.attempt;
     if (!attempt || attempt.digest !== request.id) return;
@@ -373,7 +395,7 @@ export class UpdateCoordinator {
       // durability before treating the attempt as sendable.
       await this.writeControl();
       this.dispatch({ type: "submitStarted", id: attempt.digest });
-      const response = await this.transport.submitUpdates(this.tree, attemptRequest(attempt), { encoding: attemptEncoding(attempt) });
+      const response = await this.sendAttempt(attempt);
       const current = await this.validate(response, attempt);
       this.submission = { digest: attempt.digest, response, current };
       this.failure = undefined;
@@ -421,14 +443,13 @@ export class UpdateCoordinator {
       }
       if (!stashed) {
         // Watch evidence or a restart: replaying the exact durable request obtains the host's stored response.
-        const response = await this.transport.submitUpdates(this.tree, attemptRequest(attempt), { encoding: attemptEncoding(attempt) });
+        const response = await this.sendAttempt(attempt);
         stashed = { digest: attempt.digest, response, current: await this.validate(response, attempt) };
       }
       const { response, current } = stashed;
       const final = response.results.at(-1);
       if (!final) throw new UpdateValidationError("The host returned no result");
-      const request = attemptRequest(attempt);
-      const carried = new Set(this.localChanges(request));
+      const carried = new Set(attempt.nodeChanges ?? this.localChanges(attemptRequest(attempt)));
       const records = await this.log.retained();
       // The projection of our own candidate, while the log still holds it.
       let objects = new Map<string, Uint8Array>();
@@ -792,7 +813,7 @@ export class UpdateCoordinator {
     const state = this.machine, attempt = this.control.attempt;
     if (state.kind !== "held" || !attempt || attempt.digest !== state.request.id) return;
     const settled = this.settledSet();
-    await this.log.discard(new Set(this.localChanges(attemptRequest(attempt)).filter(change => !settled.has(change))));
+    await this.log.discard(new Set((attempt.nodeChanges ?? this.localChanges(attemptRequest(attempt))).filter(change => !settled.has(change))));
     delete this.control.attempt;
     delete this.control.attemptTip;
     delete this.control.held;

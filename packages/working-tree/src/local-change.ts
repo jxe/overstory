@@ -1,6 +1,6 @@
 import {prepareEntryActions, prepareEntryTransfer, type EntryActions, type EntryTransfer} from "./entry-transfer.ts";
 import { applySourceChange, applySourceEdits, canonicalCBORHash, composeSourceEdits, type PlainSourceEdit, type SourceEdit, type SourceMove } from "@ovst/protocol";
-import { decodeTreeSnapshotJSON, encodeTreeSnapshotJSON, verifyTreeSnapshotGraph, decodeProtocolDirectory, decodeProtocolPage, encodeProtocolPage, isProtocolContentKind, parsePage, samePage, protocolObjectReferences, type ProtocolObjectKind,
+import { verifyNodeBundle, decodeTreeSnapshotJSON, encodeTreeSnapshotJSON, verifyTreeSnapshotGraph, decodeProtocolDirectory, decodeProtocolPage, encodeProtocolPage, isProtocolContentKind, parsePage, samePage, protocolObjectReferences, type ProtocolObjectKind,
   encodeProtocolDirectory, hashObject, decodeCandidateUpdateJSON, entryTimeOf, stampedEntry, encodeCandidateUpdateJSON, encodeBase64, encodeAuthoredCandidateIntent,
   type TreeSnapshot, type TreeSnapshotJSON, type AuthoredUpdateIntent, type CandidateUpdate, type CandidateUpdateJSON, type ObjectEnvelopeJSON, type ObjectDeltaJSON, type SourceOperation } from "@ovst/protocol";
 
@@ -45,6 +45,8 @@ export interface SourceDocumentCapture { path: string; basisRevision: string; in
 /** Records keep hashes, the wire element, and a capture summary; undo is an
  * ordinary edit and no document source or editor transaction is retained. */
 export interface LocalChange {
+  /** Folder scan with node roots. Its local identity never goes on the wire. */
+  nodeSnapshot?: true;
   creation?: SourcePageCreation;
   change: string; tree: string; basis: LocalChangeBasis; graph: TreeSnapshotJSON;
   sourcePath: string | null; document: SourceDocumentCapture | null; entryTransfer?: EntryTransfer; entryActions?: EntryActions; candidate: TreeSnapshotJSON; update: LocalUpdate;
@@ -441,13 +443,30 @@ export function prepareEntryChange(input: {
   return {change,tree:input.tree,basis:input.basis,graph:snapshotJSON(input.graph),sourcePath:null,document:null,...(input.entryActions ? {entryActions:structuredClone(input.entryActions)} : {entryTransfer:structuredClone(input.entryTransfer)}),candidate:snapshotJSON(candidate),update};
 }
 
+/** A folder retains the exact scan and basis before the coordinator chooses a request. */
+export function prepareNodeScan(tree: string, basis: LocalChangeBasis, graph: TreeSnapshot, candidate: TreeSnapshot,
+  at: string, change: string = crypto.randomUUID()): LocalChange {
+  const encoded = snapshotJSON(candidate);
+  const objects = encoded.objects.filter(object => !graph.objects.has(object.hash));
+  return { tree, change, basis, graph: snapshotJSON(graph), candidate: encoded, nodeSnapshot: true,
+    sourcePath: null, document: null, update: { change, at, candidate: candidate.root, trace: null, resolves: [], objects, deltas: [] } };
+}
+
 /** Structural integrity of one record: hash-checked graphs, a wire element
  * naming this candidate and change, update objects drawn from the candidate. */
-export function validateLocalChange(record: LocalChange): void {
+export async function validateLocalChange(record: LocalChange): Promise<void> {
   if (!record.change || record.update.change !== record.change || record.update.candidate !== record.candidate.root) throw new Error("Wire element does not name its record");
   const graph = decodeTreeSnapshotJSON(record.graph), candidate = decodeTreeSnapshotJSON(record.candidate);
   if (new Set(record.graph.objects.map(o => o.hash)).size !== record.graph.objects.length ||
       new Set(record.candidate.objects.map(o => o.hash)).size !== record.candidate.objects.length) throw new Error("Duplicate snapshot object");
+  if (record.nodeSnapshot === true) {
+    await verifyNodeBundle(graph.root, graph.objects);
+    await verifyNodeBundle(candidate.root, candidate.objects);
+    const scan = prepareNodeScan(record.tree, record.basis, graph, candidate, record.update.at, record.change);
+    if (!equal(scan, record) || !Number.isFinite(Date.parse(record.update.at)) ||
+        new Date(record.update.at).toISOString() !== record.update.at) throw new Error("Invalid retained node scan");
+    return;
+  }
   verifyTreeSnapshotGraph(graph, "sparse-files"); verifyTreeSnapshotGraph(candidate, "sparse-files");
   for (const object of decodeLocalUpdate(record.update).objects) {
     const present = candidate.objects.get(object.hash);
@@ -481,11 +500,11 @@ export function requireOneChain(added: readonly LocalChange[], pending: readonly
 /** Validate a chain of records. `checked` names records whose own structure was already
  * validated (a log validates each record once, when it first reads or retains it); their
  * place in the chain is still checked. */
-export function validateLocalChanges(records: LocalChange[], tree: string, checked: ReadonlySet<string> = new Set()): void {
+export async function validateLocalChanges(records: LocalChange[], tree: string, checked: ReadonlySet<string> = new Set()): Promise<void> {
   const prior = new Map<string, LocalChange>();
   for (const record of records) {
     if (record.tree !== tree || prior.has(record.change)) throw new Error("Invalid queue scope or duplicate identity");
-    if (!checked.has(record.change)) validateLocalChange(record);
+    if (!checked.has(record.change)) await validateLocalChange(record);
     if (record.basis.kind === "accepted") {
       if (!record.basis.update || record.basis.root !== record.graph.root) throw new Error("Accepted basis does not match graph");
     } else if (record.basis.kind !== "authored" || !equal(prior.get(record.basis.change)?.candidate, record.graph)) throw new Error("Missing or altered authored basis");

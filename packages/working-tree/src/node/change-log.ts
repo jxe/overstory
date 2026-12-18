@@ -61,7 +61,7 @@ export class ChangeLog {
       // Repeat the durable write on an exact retry: an earlier rename may have
       // succeeded before directory synchronization failed. Records the log
       // already holds were validated when it read or retained them.
-      validateLocalChanges(records, this.tree, held);
+      await validateLocalChanges(records, this.tree, held);
       await this.write(records);
     });
     writers.set(this.path, next);
@@ -130,7 +130,7 @@ export class ChangeLog {
     const records = journal.records.map(record => this.materialize(record));
     // A record this log read or wrote before, stored the same, was validated then.
     const checked = new Set(journal.records.filter(record => this.storedForms.get(record.change) === JSON.stringify(record)).map(record => record.change));
-    validateLocalChanges(records, this.tree, checked);
+    await validateLocalChanges(records, this.tree, checked);
     this.storedForms = new Map(journal.records.map(record => [record.change, JSON.stringify(record)]));
     this.records = deepFreeze(records);
     this.fingerprint = await this.currentFingerprint();
@@ -147,8 +147,12 @@ export class ChangeLog {
     }
     // Update envelopes are exactly the objects introduced relative to each
     // graph. They remain queue-owned until the admission settles.
-    for (const record of records) if (!held.has(record.change)) for (const object of decodeLocalUpdate(record.update).objects) {
-      presented.set(object.hash, object.bytes);
+    for (const record of records) if (!held.has(record.change)) {
+      if (record.nodeSnapshot) {
+        for (const { hash } of record.update.objects) presented.set(hash, this.objects.get(hash)!);
+      } else {
+        for (const object of decodeLocalUpdate(record.update).objects) presented.set(object.hash, object.bytes);
+      }
     }
     await mkdir(this.objectsPath, { recursive: true, mode: 0o700 });
     await Promise.all([...presented].map(([hash, bytes]) => this.writeObject(hash, bytes)));

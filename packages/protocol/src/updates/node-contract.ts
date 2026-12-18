@@ -195,7 +195,7 @@ export function decodeNodeResponse(tree: string, request: NodeUpdateRequest, raw
     requireThat(value.changeId === changeId, "Unexpected result changeId");
     const outcome = value.outcome;
     requireThat(outcome === "accepted" || outcome === "unchanged", "Unexpected outcome");
-    return { changeId, outcome, commit: decodeCommit(value.commit, tree),
+    return { changeId, outcome: outcome as "accepted" | "unchanged", commit: decodeCommit(value.commit, tree),
       supply: "supply" in value ? decodeSupply(value.supply, encoding) : [] };
   });
   return { head, results };

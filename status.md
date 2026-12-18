@@ -14,6 +14,11 @@ in Joe's Mac and iPhone builds), **deployed** (running on the public host),
 
 ## Filesystem 030 branch — 2026-12-17
 
+The TypeScript change log and UpdateCoordinator can retain and submit
+converted folder scans. A loopback test loses the first accepted response,
+reopens the file control store with a successor queued, compares the retry
+bytes, and checks the resulting root and pending count.
+
 TypeScript TreeSession opens converted pages through the shared NodeIndex
 in Browse, Replica and Alongside configurations. The index retains decoded
 directories by hash across root changes and stops at mount boundaries.

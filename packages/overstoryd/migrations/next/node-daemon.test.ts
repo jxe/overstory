@@ -4,12 +4,13 @@ import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { serveHost } from "@ovst/overstoryd";
-import { TreeSession, browseSettings, alongsideStorySyncSettings, replicaSettings } from "@ovst/working-tree";
+import { ChangeLog, FileControlStore } from "@ovst/working-tree/node";
+import { UpdateCoordinator, prepareNodeScan, type AcceptedTree, TreeSession, browseSettings, alongsideStorySyncSettings, replicaSettings } from "@ovst/working-tree";
 import { memorySource } from "@ovst/object-store/sources";
-import { materializeTree } from "@ovst/fs";
+import { materializeTree, scanNodePlacement } from "@ovst/fs";
 import { savePlacementSyncMetadata } from "@ovst/story-sync/state";
 import { readHandler } from "../../../story-sync/src/read-http.ts";
-import { ProtocolClient, hashObject, prepareNodeUpdates, treeConfigurationID } from "@ovst/protocol";
+import { encodeCanonicalCBOR, ProtocolTransportError, ProtocolClient, hashObject, prepareNodeUpdates, treeConfigurationID } from "@ovst/protocol";
 import { StorySyncDaemon } from "@ovst/story-sync";
 import { deviceClient, testAccount, testDevice } from "../../../../tests/helpers/devices.ts";
 import { installAccountHome } from "../../../../tests/helpers/account-home.ts";
@@ -179,6 +180,56 @@ test("converted daemon publishes a staged folder and installs peer edits across 
         await writeFile(join(folder, "note.md"), "Collision");
         await expect(daemon.synchronizeNow()).rejects.toThrow("shadowed-body");
         expect((await client.descriptor(tree)).tree.update).toBe(merged.update);
+        await daemon[Symbol.asyncDispose]();
+        daemon = undefined;
+        await rm(join(folder, "note.md"));
+        const journal = join(sandbox, "coordinator");
+        const graph = await client.snapshot(tree, merged.root);
+        await writeFile(join(folder, "one.md"), "First scan");
+        const first = await scanNodePlacement(folder, Date.now(), undefined, graph);
+        expect(first.issues).toEqual([]);
+        const base = { root: merged.root, update: merged.update, cursor: merged.update };
+        const scan = prepareNodeScan(tree, { kind: "accepted", ...base }, graph, first, new Date().toISOString());
+        const log = new ChangeLog(tree, journal);
+        await log.retain(scan);
+        const installed: AcceptedTree = {
+          accepted: async () => base,
+          object: async hash => graph.objects.get(hash),
+          install: async (next, source) => {
+            expect(hashObject(await source.object(next.root))).toBe(next.root);
+            Object.assign(base, next);
+          },
+          recordAccepted: async next => { Object.assign(base, next); },
+        };
+        const bodies: Uint8Array[] = [];
+        const start = () => new UpdateCoordinator(tree, new ChangeLog(tree, journal), new FileControlStore(journal), {
+          descriptor: client.descriptor.bind(client),
+          submitUpdates: async () => { throw new Error("Tried legacy publication"); },
+          submitNodeUpdates: async (id, request, options) => {
+            bodies.push(encodeCanonicalCBOR(request));
+            const reply = await client.submitNodeUpdates(id, request, options);
+            if (bodies.length === 1) throw new ProtocolTransportError("lost reply", undefined);
+            return reply;
+          },
+        }, installed);
+        let runner = start();
+        try {
+          const lost = await runner.syncOnce();
+          expect(lost.state, lost.detail).toBe("offline");
+          expect<string>((await client.descriptor(tree)).tree.root).toBe(first.root);
+          runner.close();
+          await writeFile(join(folder, "two.md"), "Second scan");
+          const second = await scanNodePlacement(folder, Date.now(), undefined, first);
+          await log.retain(prepareNodeScan(tree, { kind: "authored", change: scan.change }, first, second, new Date().toISOString()));
+          runner = start();
+          const done = await runner.syncOnce();
+          expect(done.state, done.detail).toBe("current");
+          expect(done.pending).toBe(0);
+          expect(bodies.length).toBe(3);
+          expect(bodies[1]).toEqual(bodies[0]);
+          expect<string>(base.root).toBe(second.root);
+          expect<string>((await client.descriptor(tree)).tree.root).toBe(second.root);
+        } finally { runner.close(); }
       } finally {
         await daemon?.[Symbol.asyncDispose]();
         host.server.stop(true);

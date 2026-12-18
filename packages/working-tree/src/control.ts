@@ -1,7 +1,7 @@
-import { decodeBase64, decodeWireBody, encodeBase64, encodeUpdateRequestJSON, encodeWireBody, updateRequestDigests, decodeUpdateRequestJSON,
+import { decodeNodeUpdateRequest, prepareNodeUpdates, hashObject, decodeBase64, decodeWireBody, encodeBase64, encodeUpdateRequestJSON, encodeWireBody, updateRequestDigests, decodeUpdateRequestJSON,
   type UpdateRequest, type WireEncoding } from "@ovst/protocol";
 import type { ChangePublication } from "./publication.ts";
-import { wireUpdate } from "./local-change.ts";
+import { wireUpdate, type LocalUpdate } from "./local-change.ts";
 import type { HeldReason } from "./update-machine.ts";
 
 /**
@@ -40,6 +40,9 @@ export interface UpdateAttempt {
   contentType?: "application/cbor";
   /** All per-element digests in prefix order. */
   requestDigests: string[];
+  /** Private journal keys paired by position with the submitted change IDs. */
+  nodeChanges?: string[];
+  nodeChecksum?: string;
   digest: string;
 }
 
@@ -106,10 +109,16 @@ function decodeAttempt(value: unknown, file: string): UpdateAttempt {
       || typeof attempt.digest !== "string" || typeof attempt.base?.root !== "string" || typeof attempt.base?.update !== "string") {
     throw new UpdateStateError(`${file} has an invalid attempt`);
   }
+  if (attempt.nodeChanges !== undefined || attempt.nodeChecksum !== undefined) {
+    if (!strings(attempt.nodeChanges) || !attempt.nodeChanges.length || typeof attempt.nodeChecksum !== "string") {
+      throw new UpdateStateError("Incomplete node attempt");
+    }
+  }
   const digests = attempt.requestDigests ?? [attempt.digest];
   if (!strings(digests)) throw new UpdateStateError(`${file} has invalid request digests`);
   if (attempt.contentType !== undefined && attempt.contentType !== "application/cbor") throw new UpdateStateError(`${file} has an attempt in an unknown encoding`);
   return { tree: attempt.tree, base: { root: attempt.base.root, update: attempt.base.update }, candidate: attempt.candidate,
+    ...(attempt.nodeChanges ? { nodeChanges: [...attempt.nodeChanges], nodeChecksum: attempt.nodeChecksum } : {}),
     generation: typeof attempt.generation === "number" ? attempt.generation : 0, body: attempt.body,
     ...(attempt.contentType ? { contentType: attempt.contentType } : {}), requestDigests: [...digests], digest: attempt.digest };
 }
@@ -129,6 +138,37 @@ export function encodeAttempt(tree: string, base: { root: string; update: string
     ...(encoding === "cbor" ? { contentType: "application/cbor" as const } : {}), requestDigests: digests, digest: digests.at(-1)! };
 }
 
+/** Encode the chain in order. A repeated settled prefix can omit supply without changing identity. */
+export function encodeNodeAttempt(tree: string, base: UpdateAttempt["base"], updates: LocalUpdate[]): UpdateAttempt {
+  const request = prepareNodeUpdates(tree, base.update, updates.map(update => ({
+    authoredAt: update.at, operations: [{ kind: "replace", at: {}, value: { node: update.candidate,
+      supply: update.objects.map(object => ({ bytes: decodeBase64(object.bytes) })) } }],
+  })));
+  const requestDigests = request.updates.map(update => update.changeId);
+  const body = encodeWireBody(request, "cbor");
+  const nodeChanges = updates.map(update => update.change);
+  return { tree, base, candidate: updates.at(-1)!.candidate, generation: 0, body: encodeBase64(body),
+    contentType: "application/cbor", nodeChanges, nodeChecksum: hashObject(encodeWireBody({ tree, base, body, nodeChanges }, "cbor")),
+    requestDigests, digest: requestDigests.at(-1)! };
+}
+
+export function nodeAttemptRequest(attempt: UpdateAttempt) {
+  const body = decodeBase64(attempt.body);
+  const { tree, base, nodeChanges } = attempt;
+  if (!nodeChanges || attempt.contentType !== "application/cbor" ||
+      hashObject(encodeWireBody({ tree, base, body, nodeChanges }, "cbor")) !== attempt.nodeChecksum) {
+    throw new UpdateStateError("Damaged node attempt");
+  }
+  const request = decodeNodeUpdateRequest(tree, decodeWireBody(body, "cbor"), "cbor");
+  const last = request.updates.at(-1)?.operations[0];
+  if (request.base !== base.update || nodeChanges.length !== request.updates.length ||
+      new Set(nodeChanges).size !== nodeChanges.length || request.updates.length !== attempt.requestDigests.length ||
+      request.updates.some((update, i) => update.changeId !== attempt.requestDigests[i]) ||
+      attempt.digest !== attempt.requestDigests.at(-1) || last?.kind !== "replace" ||
+      (last.value as { node?: string })?.node !== attempt.candidate) throw new UpdateStateError("Invalid node attempt");
+  return request;
+}
+
 /** The encoding an attempt's body is in: JSON unless it names CBOR. */
 export function attemptEncoding(attempt: UpdateAttempt): WireEncoding {
   return attempt.contentType === "application/cbor" ? "cbor" : "json";
@@ -144,6 +184,11 @@ export function attemptRequest(attempt: UpdateAttempt): UpdateRequest {
 export function verifyAttempt(control: UpdateControl): void {
   const attempt = control.attempt;
   if (!attempt) return;
+  if (attempt.nodeChanges) {
+    nodeAttemptRequest(attempt);
+    if (attempt.nodeChanges.at(-1) !== control.attemptTip) throw new UpdateStateError("Incorrect node tip");
+    return;
+  }
   const request = attemptRequest(attempt);
   const digests = updateRequestDigests(attempt.tree, request);
   if (request.base !== attempt.base.update || request.updates.at(-1)?.candidate !== attempt.candidate
