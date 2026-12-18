@@ -530,3 +530,26 @@ enum Status:
   expect(() => schemaSource(new TextEncoder().encode(new TextDecoder().decode(source).replace("@fold ", "")), fingerprint))
     .toThrow("Unsupported legacy connection");
 });
+
+test("placement schema rewrite preflights all files and resumes from the verified spelling", async () => {
+  const { prepareSchemas } = await import("./placement-schemas.ts");
+  const root = await mkdtemp(join(tmpdir(), "schema-placement-"));
+  try {
+    const before = new TextEncoder().encode("original"), after = new TextEncoder().encode("converted");
+    const changes = ["first", "second"].map(name => ({ tree: "t", path: name + "/schema.beetle", before, after }));
+    const folders = new Map([["t", root]]);
+    const manifest = Object.fromEntries(changes.map(c => [root + ":" + c.path, hashObject(before).slice(7)]));
+    for (const name of ["first", "second"]) await mkdir(join(root, name));
+    const first = join(root, "first/schema.beetle"), second = join(root, "second/schema.beetle");
+    await writeFile(first, before);
+    await writeFile(second, "local edit");
+    await expect(prepareSchemas(changes, folders, manifest)).rejects.toThrow("Local schema edit");
+    expect(await Bun.file(first).text()).toBe("original");
+    await writeFile(second, after);
+    const plan = await prepareSchemas(changes, folders, manifest);
+    expect(plan.count).toBe(1);
+    await plan.apply();
+    expect(await Bun.file(first).text()).toBe("converted");
+    expect((await prepareSchemas(changes, folders, manifest)).count).toBe(0);
+  } finally { await rm(root, { recursive: true, force: true }); }
+});

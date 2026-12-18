@@ -648,7 +648,7 @@ export class StorySyncDaemon implements AsyncDisposable {
       if (!ref || !update) throw new ProtocolError("invalid-request", "Placement has no installed basis", 409, { tree });
       const graph = await this.snapshot(tree, ref as ObjectHash);
       const next = await this.withWorkspaceIO(workspace, () => this.nodeJournal(tree).preview(
-        placement, workspace.root, graph, this.trees.nestedPlacements(tree), new CollectionProjections()));
+        placement, workspace.root, graph, this.trees.nestedPlacements(tree), new CollectionProjections({ baseDirectory: join(folderStateRoot(tree), "projection-bases") })));
       const request = next && JSON.parse(JSON.stringify(next, (_, value) =>
         value instanceof Uint8Array ? Buffer.from(value).toString("base64") : value));
       return { tree, paused, base: request ? { root: ref, update } : null, request };
@@ -759,7 +759,7 @@ export class StorySyncDaemon implements AsyncDisposable {
     const journal = this.nodeJournal(tree);
     const paused = () => existsSync(folderPausePath(state));
     const accepted = await this.withWorkspaceIO(workspace, () => journal.synchronize(client, placement, remote, workspace.root,
-      new CollectionProjections(), async next => {
+      new CollectionProjections({ baseDirectory: join(folderStateRoot(tree), "projection-bases") }), async next => {
         await this.trees.updateSyncMetadata(next);
         this.events.emit({ tree, kind: "updated", ref: { tree, path: "/", stableKey: null }, origin: "sync" });
       }, this.trees.nestedPlacements(tree), this.resetFor?.(placement), () => paused() || this.nodeHolds.has(tree)));

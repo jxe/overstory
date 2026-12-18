@@ -135,6 +135,30 @@ Repeat with writers stopped before deployment.
 - Inventory `sha256:46379936a92f8c734ac8b48eddab6ed20a930bf33f91a406ab10272f4fd58cfd`
 - Reset `sha256:ba8276e6d91e6c951dd9d19ffc65fb5116588adc10f7830f147c9e1501549a4a`
 
+## Preparing placed schemas
+
+The December 18 comparison found two changed schema files in one tree.
+A disposable placement with those original files matched the expected
+manifest after conversion. Repeating the conversion wrote zero files.
+An unchanged placement needs no rewrite.
+
+After the guide's Mac backup and writer freeze, map each placed TreeID to
+its absolute placement directory in a private JSON object named `folders.json`.
+Use the same paths as the authored manifest. Rehearse first with copies
+and a manifest recorded on those copies. Use the stopped before and converted
+host copies matching the frozen heads. Keep the original manifest for rollback.
+
+```sh
+bun packages/overstoryd/migrations/next/placement-schemas.ts before migrated folders.json authored-before.json preview.json
+bun packages/overstoryd/migrations/next/placement-schemas.ts before migrated folders.json authored-before.json expected.json --apply
+```
+
+The first command checks every affected file. The second replaces only
+the verified legacy spelling. Keep all editors stopped. If interrupted,
+rerun with a new output filename. Use `expected.json` for the guide's
+comparison against `authored-after.json`. A mismatch blocks restart.
+For rollback restore the backed-up original schemas too.
+
 ## Rehearsing release startup
 
 On a disposable copy after applying the batch, set

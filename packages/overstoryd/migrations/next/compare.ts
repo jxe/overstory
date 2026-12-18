@@ -27,10 +27,12 @@ async function manifest(root: string, schemas = new Map<string, string>()) {
   return result;
 }
 
+export type SchemaChange = { tree: string; path: string; before: Uint8Array; after: Uint8Array };
+
 /** Compare two stopped copies. The old and new filesystem writers read
  * their own graphs independently. Typed rows stay in the graphs, where
  * conversion checks their multiset hash and count against the old log. */
-export async function compareReset(before: string, after: string) {
+export async function compareReset(before: string, after: string, changes?: SchemaChange[]) {
   function inventory(directory: string) {
     // A freshly restored WAL database can lack sidecars. Let SQLite
     // initialize them on the disposable copy and prohibit SQL writes.
@@ -70,6 +72,13 @@ export async function compareReset(before: string, after: string) {
         if (!isDeepStrictEqual(mounts, projected)) throw new Error("Mounts changed for " + row.id);
         const a = await manifest(left, fingerprints), b = await manifest(right);
         if (!isDeepStrictEqual(a, b)) throw new Error("File contents changed for " + row.id);
+        if (changes) for (const schema of fingerprints.keys()) {
+          const path = relative(left, schema);
+          const before = await readFile(schema);
+          if (hashObject(before) !== b.get(path)) {
+            changes.push({ tree: row.id, path, before, after: await readFile(join(right, path)) });
+          }
+        }
         files += a.size;
         schemas += fingerprints.size;
       } finally { await rm(work, { recursive: true, force: true }); }

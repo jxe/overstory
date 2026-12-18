@@ -12,7 +12,18 @@ States used below: **implemented** (built and tested), **installed** (running
 in Joe's Mac and iPhone builds), **deployed** (running on the public host),
 **verified** (exercised by hand against live data).
 
-## Filesystem 030 branch — 2026-12-17
+## Filesystem 030 branch — 2026-12-18
+
+The converted host checks profile domains and exposes the published
+device keys. A local domain test verified redirects, direct TreeID lookup,
+anonymous peer resolution and reading the profile through hashed objects.
+The online backup had no remote accounts or locator pins.
+
+Two schema spellings in one tree needed conversion. The stopped-folder
+helper checked both original hashes and produced the expected manifest
+on a copy. A second run wrote nothing. A disposable Story Sync account
+also passed the guide's local verifier, authored manifest comparison and
+create, fetch and delete check after restart.
 
 Story presents a converted typed node through its collection view and
 reads the count from the child log offline. The Swift rehearsal reconnected
