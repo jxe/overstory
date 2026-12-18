@@ -119,9 +119,72 @@ struct NodeBodyChange: Codable, Equatable, Sendable {
         }
     }
 
+    // Insert right to left at one boundary. If a copy spans that boundary,
+    // its original bytes now lie on either side of the inserted suffix.
+    private mutating func paste(_ edit: WorkspaceSourceEdit, prefix: Int, body: inout Data) throws {
+        let invalid = ProtocolValidationError.invalidValue("Invalid copy source or destination")
+        guard edit.utf8Range.isEmpty, edit.utf8Range.lowerBound >= prefix,
+              edit.lineage?.isEmpty != false, let copies = edit.copies else { throw invalid }
+        let offset = edit.utf8Range.lowerBound - prefix
+        let here = offset..<offset
+        let originalSize = body.count
+        let bytes = Data(edit.replacement.utf8)
+        func literal(_ span: Range<Int>) throws -> Edit? {
+            guard !span.isEmpty else { return nil }
+            guard let text = String(data: bytes[span], encoding: .utf8) else { throw invalid }
+            return Edit(range: here, text: text)
+        }
+        var end = bytes.count
+        for part in copies.reversed() {
+            if let step = try literal(part.replacement.upperBound..<end) {
+                try step.apply(to: &body)
+                edits.append(step)
+            }
+            end = part.replacement.lowerBound
+            let origin = try part.document.map(Origin.init)
+            let shift: Int
+            let external: Data?
+            if let document = part.document {
+                guard origin?.path != path, let page = ProtocolPage.parse(Data(document.source.utf8)) else { throw invalid }
+                shift = document.source.utf8.count - page.body.count
+                external = page.body
+            } else {
+                shift = prefix
+                external = nil
+            }
+            guard part.source.lowerBound >= shift else { throw invalid }
+            let start = part.source.lowerBound - shift, stop = part.source.upperBound - shift
+            let delta = body.count - originalSize
+            let spans: [Range<Int>]
+            if external != nil || stop <= offset || delta == 0 {
+                spans = [start..<stop]
+            } else if start >= offset {
+                spans = [(start + delta)..<(stop + delta)]
+            } else {
+                spans = [(offset + delta)..<(stop + delta), start..<offset]
+            }
+            for span in spans {
+                let step = Edit(range: span, text: "", destination: here, edge: .before, copy: true, origin: origin)
+                try step.apply(to: &body, external: external)
+                edits.append(step)
+            }
+        }
+        if let step = try literal(0..<end) {
+            try step.apply(to: &body)
+            edits.append(step)
+        }
+    }
+
     // Track byte positions, never search for the text. Identical strings can
     // have different histories. A later move may anchor to an earlier one.
     private mutating func arrange(_ patch: WorkspaceDocumentPatch, prefix: Int, body: inout Data) throws {
+        if patch.edits.contains(where: { $0.copies?.isEmpty == false }) {
+            guard patch.edits.count == 1, patch.moves == nil else {
+                throw ProtocolValidationError.invalidValue("Copies require one paste destination")
+            }
+            try paste(patch.edits[0], prefix: prefix, body: &body)
+            return
+        }
         let length = body.count
         var cuts: [(source: Range<Int>, landing: Int)] = []
         func translated(_ span: Range<Int>) throws -> Range<Int> {
@@ -154,36 +217,10 @@ struct NodeBodyChange: Codable, Equatable, Sendable {
             let lineage = try edit.lineage?.map { part in
                 WorkspaceSourceLineage(source: try translated(part.source), replacement: part.replacement)
             }
-            if let copies = edit.copies, !copies.isEmpty {
-                guard patch.edits.count == 1, copies.count == 1,
-                      edit.utf8Range.isEmpty, copies[0].replacement == 0..<edit.replacement.utf8.count else {
-                    throw ProtocolValidationError.invalidValue("Requires a compound copy")
-                }
-                let origin = try copies[0].document.map(Origin.init)
-                let from: Range<Int>
-                if let document = copies[0].document {
-                    let shift = document.source.utf8.count - ProtocolPage.splitFrontmatter(document.source).body.utf8.count
-                    guard copies[0].source.lowerBound >= shift, origin?.path != path else {
-                        throw ProtocolValidationError.invalidValue("Invalid foreign copy")
-                    }
-                    from = (copies[0].source.lowerBound - shift)..<(copies[0].source.upperBound - shift)
-                } else {
-                    from = try translated(copies[0].source)
-                }
-                let insertion = try translated(edit.utf8Range)
-                return Edit(range: from, text: "", destination: insertion, edge: .before, copy: true, origin: origin)
-            }
             return Edit(range: try translated(edit.utf8Range), text: edit.replacement, lineage: lineage)
         }
         for step in replacements.sorted(by: { $0.range.lowerBound < $1.range.lowerBound }).reversed() {
-            if let origin = step.origin, let document = patch.edits.first?.copies?.first?.document {
-                guard origin.path != path, let page = ProtocolPage.parse(Data(document.source.utf8)) else {
-                    throw ProtocolValidationError.invalidValue("Invalid copy source")
-                }
-                try step.apply(to: &body, external: page.body)
-            } else {
-                try step.apply(to: &body)
-            }
+            try step.apply(to: &body)
             edits.append(step)
         }
     }

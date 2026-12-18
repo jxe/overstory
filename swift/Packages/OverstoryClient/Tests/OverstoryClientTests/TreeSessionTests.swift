@@ -314,21 +314,39 @@ func convertedBrowseSession() async throws {
         destinationSource: seventh.source + "Nested noteNested note")
     let moved = try #require(try await other.admit(transfer: move))
     #expect(moved.origin.source == move.originSource)
-    let final = moved.destination
-    let fresh = try await #require(reopened.coordinator).copyDocument(final)
+    let transferred = moved.destination
+    let fresh = try await #require(reopened.coordinator).copyDocument(transferred)
     let empty = moved.origin.source.utf8.count
     let restored = try await other.admit(patch: .init(baseContentRevision: moved.origin.contentRevision, edits: [
         .init(utf8Range: empty..<empty, replacement: "note",
               copies: [.init(source: insertion + 7..<insertion + 11, replacement: 0..<4, document: fresh)])
     ]))
     #expect(restored.source == moved.origin.source + "note")
+    let copiedBack = try await #require(reopened.coordinator).copyDocument(restored)
+    let current = try await persisted.snapshot()
+    #expect(current.source == transferred.source)
+    let anchor = current.source.utf8.count
+    let mixed = try await persisted.admit(patch: .init(baseContentRevision: current.contentRevision, edits: [
+        .init(utf8Range: anchor..<anchor, replacement: " (restart — note)", copies: [
+            .init(source: start..<start + 7, replacement: 2..<9),
+            .init(source: empty..<empty + 4, replacement: 14..<18, document: copiedBack)
+        ])
+    ]))
     await other.close()
-    #expect(final.source.hasSuffix("restart againNested noteNested note"))
+    #expect(mixed.source.hasSuffix("restart againNested noteNested note (restart — note)"))
+    let middle = anchor + 5
+    let final = try await persisted.admit(patch: .init(baseContentRevision: mixed.contentRevision, edits: [
+        .init(utf8Range: middle..<middle, replacement: "restart!", copies: [
+            .init(source: anchor + 2..<anchor + 9, replacement: 0..<7)
+        ])
+    ]))
+    #expect(final.source.hasSuffix("(resrestart!tart — note)"))
     await persisted.close()
     let journal = try await #require(reopened.coordinator).changeLog().retained()
-    try #require(journal.count == 10)
+    try #require(journal.count == 12)
     let last = try #require(journal.last)
-    #expect(last.nodeBody?.operations.count == 1)
+    #expect(journal[10].nodeBody?.operations.count == 5)
+    #expect(last.nodeBody?.operations.count == 3)
     #expect(journal[8].nodeBody?.operations.count == 1)
     #expect(journal[8].nodeBody?.transferOrigin == ["Archive", "Note"])
     await reopened.coordinator?.close()
