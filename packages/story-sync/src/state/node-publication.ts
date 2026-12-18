@@ -6,7 +6,7 @@ import { UpdateCoordinator, prepareNodeScan, verifyAttempt, encodeNodeAttempt, n
 import { ChangeLog, FileControlStore } from "@ovst/working-tree/node";
 import { scanNodePlacement } from "@ovst/fs";
 import { decodeTreeSnapshotJSON, decodeCanonicalCBOR, decodeNodeResponse, decodeNodeUpdateRequest, encodeCanonicalCBOR,
-  decodeNodeDirectory, decodeNodeRoot, encodeNodeRoot, hashObject, prepareNodeUpdates, resolveNodeSupply, type NodeCommit, type ProtocolClient, type TreeSnapshot } from "@ovst/protocol";
+  type ProtocolNode, type NodeState, encodeNodeDirectory, decodeNodeDirectory, decodeNodeRoot, encodeNodeRoot, hashObject, prepareNodeUpdates, resolveNodeSupply, type NodeCommit, type ProtocolClient, type TreeSnapshot } from "@ovst/protocol";
 import type { SharedTreePlacement, RemoteTreeDescriptor, Hash } from "@ovst/protocol";
 import type { CollectionProjections } from "./providers/collection-projection.ts";
 
@@ -52,6 +52,47 @@ function checkNested(snapshot: TreeSnapshot, nested: ReadonlyMap<string, string>
   }
 }
 
+/** Carry independent leaf edits over the reset. A missing entry might
+ * mean an incomplete checkout, so never infer a deletion at this boundary.
+ * The second scan must reproduce this exact graph before metadata advances. */
+function recoveredRoot(old: TreeSnapshot, local: Awaited<ReturnType<typeof scanNodePlacement>>, target: TreeSnapshot) {
+  const stop = () => { throw new Error("Local changes require recovery before history reset"); };
+  if (local.issues.length) return stop();
+  if (old.root === local.root) return target.root;
+  const root = (graph: NodeState) => decodeNodeRoot(graph.objects.get(graph.root)!);
+  const children = (graph: NodeState, node?: ProtocolNode) => new Map(Object.entries(node?.children
+    ? decodeNodeDirectory(graph.objects.get(node.children)!) : {}));
+  const same = (a: unknown, b: unknown) => Buffer.from(encodeCanonicalCBOR(a ?? null)).equals(encodeCanonicalCBOR(b ?? null));
+  function overlay(before: ProtocolNode | undefined, current: ProtocolNode, after: ProtocolNode | undefined): ProtocolNode {
+    if (before?.schema || current.schema || after?.schema || !!before !== !!after || before?.id !== after?.id) return stop();
+    const { children: _old, ...original } = before ?? {};
+    const { children: _local, ...edited } = current;
+    const { children: _remote, ...remote } = after ?? {};
+    const changed = !same(original, edited);
+    if (changed && before && (!same(original, remote) || before.id !== current.id || !current.properties)) return stop();
+    const next: ProtocolNode = changed ? edited : after ? { ...after } : edited;
+    const prior = children(old, before), disk = children(local, current), merged = children(target, after);
+    for (const name of prior.keys()) if (!disk.has(name)) return stop();
+    for (const [name, entry] of disk) {
+      const previous = prior.get(name), incoming = merged.get(name);
+      if (same(previous, entry)) continue;
+      if (name.startsWith(".") || "tree" in entry) return stop();
+      if ("file" in entry) {
+        if (!same(previous, incoming) || (previous && !("file" in previous))) return stop();
+        merged.set(name, entry);
+      } else {
+        if ((previous && !("meta" in previous && !("file" in previous))) ||
+            (incoming && !("meta" in incoming && !("file" in incoming)))) return stop();
+        merged.set(name, overlay(previous, entry, incoming));
+      }
+    }
+    if (merged.size) next.children = hashObject(encodeNodeDirectory(Object.fromEntries(merged)));
+    else delete next.children;
+    return next;
+  }
+  return hashObject(encodeNodeRoot(overlay(root(old), root(local), root(target))));
+}
+
 /** One database per converted placement, outside the folder. Keep the
  * request through acceptance, until the caller durably installs its commit.
  * An outstanding request always wins over a newer disk scan. */
@@ -66,6 +107,9 @@ export class NodePublication {
       CREATE TABLE IF NOT EXISTS runner_scan (
         id INTEGER PRIMARY KEY CHECK (id = 1), tree TEXT NOT NULL, origin TEXT NOT NULL, directory TEXT NOT NULL,
         change_id TEXT NOT NULL, next_commit TEXT, next_root TEXT, conflicted INTEGER
+      );
+      CREATE TABLE IF NOT EXISTS reset_scan (
+        id INTEGER PRIMARY KEY CHECK (id = 1), at_ms INTEGER NOT NULL, expected TEXT NOT NULL
       );
       CREATE TABLE IF NOT EXISTS pending_install (
         id INTEGER PRIMARY KEY CHECK (id = 1), tree TEXT NOT NULL, origin TEXT NOT NULL, directory TEXT NOT NULL,
@@ -224,30 +268,42 @@ export class NodePublication {
       }
       const basis = await client.snapshot(tree, reset.root);
       checkNested(basis, nested);
-      if (behind) {
-        checkNested(behind.snapshot, nested);
-        if (!installing) {
-          const local = await scanNodePlacement(directory, Date.now(), projections.readNode.bind(projections), behind.snapshot);
-          if (local.issues.length || local.root !== behind.snapshot.root) throw new Error("Local changes require recovery before history reset");
+      const previous = behind?.snapshot ?? basis;
+      checkNested(previous, nested);
+      const editable = placement.kind !== "tree-configuration" && !placement.readOnly &&
+        placement.access === "write" && remote.access === "write";
+      const saved = installing ? this.db.query("SELECT at_ms, expected FROM reset_scan WHERE id = 1").get() as
+        { at_ms: number; expected: string } | null : null;
+      const now = saved?.at_ms ?? Date.now();
+      const scan = () => scanNodePlacement(directory, now, projections.readNode.bind(projections), basis);
+      let expected: string = saved?.expected ?? basis.root;
+      if (!installing) {
+        const local = await scanNodePlacement(directory, now, projections.readNode.bind(projections), previous);
+        if (editable) expected = recoveredRoot(previous, local, basis);
+        else if (local.issues.length || local.root !== previous.root) throw new Error("Local changes require recovery before history reset");
+        if (behind) this.db.transaction(() => {
+          this.db.run("INSERT OR REPLACE INTO reset_scan VALUES (1, ?, ?)", [now, expected]);
           this.db.run("INSERT INTO pending_install VALUES (1, ?, ?, ?, ?, ?, ?, 0)",
             [tree, client.origin, directory, update, reset.commitId, reset.root]);
-        }
-        await installNodeChanges(directory, dirname(this.path), behind.snapshot, basis, projections);
+        })();
       }
-      const scan = await scanNodePlacement(directory, Date.now(), projections.readNode.bind(projections), basis);
-      if (scan.issues.length || scan.root !== reset.root) throw new Error("Local changes require recovery before history reset");
+      if (!editable && expected !== basis.root) throw new Error("Write access lost during recovery");
+      if (behind) await installNodeChanges(directory, dirname(this.path), previous, basis, projections);
+      const verified = await scan();
+      if (verified.issues.length || verified.root !== expected) throw new Error("Local changes require recovery before history reset");
       const adopted: SharedTreePlacement = { ...placement, ref: reset.root, update: reset.commitId, cursor: reset.commitId,
         access: placement.readOnly ? "read" : remote.access, canonicalPath: remote.canonical?.path,
         canonicalURL: remote.canonical?.url, conflicted: false };
       await this.saveAccepted(basis, adopted, save);
-      if (behind) this.db.run("DELETE FROM pending_install");
-      if (remote.update !== reset.commitId) {
+      if (behind) this.db.exec("DELETE FROM pending_install; DELETE FROM reset_scan");
+      if (remote.update !== reset.commitId || expected !== basis.root) {
         return this.synchronize(client, adopted, remote, directory, projections, save, nested, undefined, held);
       }
       return basis;
     }
     const finish = () => this.db.transaction(() => {
       this.db.run("DELETE FROM pending_install");
+      this.db.run("DELETE FROM reset_scan");
       this.db.run("DELETE FROM pending_node");
     })();
     if (installing) {

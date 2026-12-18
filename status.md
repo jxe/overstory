@@ -22,6 +22,9 @@ Staging can verify a lagging folder’s recorded root and commit against the
 old backup and include its converted basis in a private reset inventory.
 A clean folder catches up across both histories without publishing. A
 conflicting offline file blocks installation and keeps its original bytes.
+Independent file and page edits survive a reset in a writable placement.
+Story Sync records the expected root and scan time before installation,
+checks the disk against that root and publishes through the ordinary queue.
 
 The disposable Story Sync helper is killed after moving aside the original
 file during a merge. A fresh process restores the peer edit and the offline

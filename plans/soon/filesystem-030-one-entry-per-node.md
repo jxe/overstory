@@ -172,7 +172,7 @@ flag day, so nothing converts old roots.
    the parent, then the node's properties, children and schema), the merge tool (a node's properties,
    children, schema and each `meta` member merge independently; rename and move carry them all), and the provenance index, which
    is keyed by path.
-3. **Story Sync:** recover dirty folders behind the last pre-reset head,
+3. **Story Sync:** recover overlapping edits, deletes and typed changes across the reset,
    mount relocation recovery, SQLite schema changes, creation and removal.
    Check cross-volume placements before enabling installs on them. Switch the production daemon after
    settling pending legacy journals.

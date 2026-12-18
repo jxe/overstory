@@ -67,8 +67,9 @@ backup. It includes the converted earlier snapshot in the private inventory
 only for lagging trees. This inventory contains historical file contents.
 Use a separate bundle per device and keep it on the operator's machine.
 The staged daemon checks that the folder still matches its earlier snapshot
-before installing the reset and catching up to later commits. A dirty folder
-or an outstanding publication requires recovery first. Preserve the folder
+before installing the reset and catching up to later commits. Independent ordinary file and page edits on a writable placement
+carry forward after a second scan verifies the expected graph. Overlaps,
+missing entries, dirty configurations and pending attempts stop recovery. Preserve the folder
 and its journal together.
 
 On December 17 two independent staging runs from the November 16 archive

@@ -90,7 +90,7 @@ test("converted daemon publishes a staged folder and installs peer edits across 
           authoredAt: new Date().toISOString(), operations: [{ kind: "create", at: { path: ["incoming.txt"] },
             value: { file: hashObject(bytes), supply: [{ bytes }] } }],
         }]));
-        const head = (await client.descriptor(tree)).tree;
+        const beforeRecovery = (await client.descriptor(tree)).tree;
         const parentHead = (await client.descriptor(community)).tree;
         await mkdir(folder, { recursive: true });
         const configHead = resets.get(configuration)!;
@@ -107,11 +107,17 @@ test("converted daemon publishes a staged folder and installs peer edits across 
         await expect(daemon.synchronizeNow()).rejects.toThrow("Local changes require recovery");
         expect(daemon.trees.placementFor(tree)?.update).toBe(bases.get(tree)!.commitId);
         expect(await readFile(dirty, "utf8")).toBe("offline version");
-        expect((await client.descriptor(tree)).tree.update).toBe(head.update);
+        expect((await client.descriptor(tree)).tree.update).toBe(beforeRecovery.update);
         await rm(dirty);
+        await mkdir(join(folder, "offline"));
+        await writeFile(join(folder, "offline", "entry.md"), "independent local work");
         await daemon.synchronizeNow();
         expect(daemon.trees.placementFor(configuration)?.update).toBe(resets.get(configuration)!.commitId);
         expect((await readFile(join(folder, "_index.md"), "utf8")).length).toBeGreaterThan(0);
+        const head = (await client.descriptor(tree)).tree;
+        expect(head.update).not.toBe(beforeRecovery.update);
+        expect(head.conflicted).toBe(false);
+        expect(await readFile(join(folder, "offline", "entry.md"), "utf8")).toBe("independent local work");
         expect(daemon.trees.placementFor(tree)?.ref).toBe(head.root);
         expect(await readFile(join(folder, "peer.txt"), "utf8")).toBe("before cutover");
         expect(await readFile(join(folder, "incoming.txt"), "utf8")).toBe("accepted during cutover");
