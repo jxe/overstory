@@ -1,5 +1,6 @@
 import { localSyncConnections, type SyncConnections } from "./sync-connections.ts";
-import { FolderSync, folderStateRoot, pendingBytes, type DeclinedReport } from "./folder-sync.ts";
+import { existsSync } from "node:fs";
+import { FolderSync, folderPausePath, setFolderPaused, folderStateRoot, pendingBytes, type DeclinedReport } from "./folder-sync.ts";
 import type { TrackedRoot } from "./filesystem-object-source.ts";
 import { ChangeLog } from "@ovst/working-tree/node";
 import { NodeIndex } from "@ovst/working-tree";
@@ -150,8 +151,8 @@ export class StorySyncDaemon implements AsyncDisposable {
         const placement = trees.placementFor(tree);
         return placement ? this.accountClient(placement) : undefined;
       },
-      hold: (tree, holder) => this.folders.get(tree)?.sync.hold(holder),
-      release: async (tree, holder) => { await this.folders.get(tree)?.sync.release(holder); },
+      hold: (tree, holder) => this.holdPublication(tree, holder),
+      release: (tree, holder) => this.releasePublication(tree, holder),
     });
     this.runs = new AgentRuns({
       folder: async (tree) => {
@@ -159,8 +160,8 @@ export class StorySyncDaemon implements AsyncDisposable {
         const descriptor = (await trees.descriptors()).find((candidate) => candidate.id === tree);
         return descriptor?.placement === "placed" && descriptor.osPath && !descriptor.missing ? descriptor.osPath : null;
       },
-      hold: (tree, holder) => this.folders.get(tree)?.sync.hold(holder),
-      release: async (tree, holder) => { await this.folders.get(tree)?.sync.release(holder); },
+      hold: (tree, holder) => this.holdPublication(tree, holder),
+      release: (tree, holder) => this.releasePublication(tree, holder),
       // Only the run's tree: not behind a full pass, and not failed by another tree.
       publish: async (tree) => {
         const folder = this.folders.get(tree);
@@ -558,6 +559,32 @@ export class StorySyncDaemon implements AsyncDisposable {
     return result;
   }
 
+  private readonly nodeHolds = new Map<string, Set<string>>();
+
+  private holdPublication(tree: string, holder: string) {
+    if (!this.usesNodeRoots(tree)) return this.folders.get(tree)?.sync.hold(holder);
+    const holders = this.nodeHolds.get(tree) ?? new Set<string>();
+    holders.add(holder);
+    this.nodeHolds.set(tree, holders);
+  }
+
+  private async releasePublication(tree: string, holder: string) {
+    if (!this.usesNodeRoots(tree)) return this.folders.get(tree)?.sync.release(holder);
+    const holders = this.nodeHolds.get(tree);
+    if (!holders?.delete(holder) || holders.size) return;
+    this.nodeHolds.delete(tree);
+    await this.syncAll();
+  }
+
+  private async setNodePause(tree: string, paused: boolean) {
+    const placement = this.trees.placementFor(tree);
+    if (!placement) throw new ProtocolError("not-found", "Missing placement", 404, { tree });
+    await setFolderPaused(folderPausePath(folderStateRoot(tree)), paused);
+    if (paused) this.trees.setSyncState(tree, "paused");
+    else await this.syncAll(true, placement.configurationTree);
+    return { tree, paused };
+  }
+
   private folderSync(tree: string): FolderSync {
     const folder = this.folders.get(tree);
     if (!folder) throw new ProtocolError("not-found", `Tree has no synchronizing placement: ${tree}`, 404, { tree });
@@ -591,6 +618,7 @@ export class StorySyncDaemon implements AsyncDisposable {
 
   /** Stop publishing a placed folder's changes until resumed, across restarts. */
   async pauseFolder(tree: string): Promise<{ tree: string; paused: boolean }> {
+    if (this.usesNodeRoots(tree)) return this.setNodePause(tree, true);
     const sync = this.folderSync(tree);
     await sync.pause();
     return { tree, paused: sync.isPaused };
@@ -598,6 +626,7 @@ export class StorySyncDaemon implements AsyncDisposable {
 
   /** Publish a paused folder's changes again, starting with a scan of what it holds. */
   async resumeFolder(tree: string): Promise<{ tree: string; paused: boolean }> {
+    if (this.usesNodeRoots(tree)) return this.setNodePause(tree, false);
     const sync = this.folderSync(tree);
     await sync.resume();
     return { tree, paused: sync.isPaused };
@@ -709,13 +738,14 @@ export class StorySyncDaemon implements AsyncDisposable {
     if ((await new ChangeLog(tree, state).retained()).length) throw new Error("Recover the previous publication journal before conversion");
     await mkdir(state, { recursive: true });
     const journal = this.nodeJournal(tree);
+    const paused = () => existsSync(folderPausePath(state));
     const accepted = await this.withWorkspaceIO(workspace, () => journal.synchronize(client, placement, remote, workspace.root,
       new CollectionProjections(), async next => {
         await this.trees.updateSyncMetadata(next);
         this.events.emit({ tree, kind: "updated", ref: { tree, path: "/", stableKey: null }, origin: "sync" });
-      }, this.trees.nestedPlacements(tree), this.resetFor?.(placement)));
+      }, this.trees.nestedPlacements(tree), this.resetFor?.(placement), () => paused() || this.nodeHolds.has(tree)));
     if (accepted) this.objectCache.remember(accepted.objects);
-    this.trees.setSyncState(tree, "idle");
+    this.trees.setSyncState(tree, paused() ? "paused" : "idle");
     if (!this.autoSync || this.nodeWatches.has(tree)) return;
     const controller = new AbortController();
     this.nodeWatches.set(tree, controller);

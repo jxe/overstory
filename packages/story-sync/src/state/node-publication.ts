@@ -128,7 +128,7 @@ export class NodePublication {
    * an interrupted install before treating any bytes on disk as new work. */
   async synchronize(client: ProtocolClient, placement: SharedTreePlacement, remote: RemoteTreeDescriptor | undefined,
     directory: string, projections: CollectionProjections, save: (next: SharedTreePlacement) => Promise<void>,
-    nested: ReadonlyMap<string, string> = new Map(), reset?: PlacementReset): Promise<TreeSnapshot | undefined> {
+    nested: ReadonlyMap<string, string> = new Map(), reset?: PlacementReset, held: () => boolean = () => false): Promise<TreeSnapshot | undefined> {
     const { tree, ref, update } = placement;
     if ((remote && tree !== remote.id) || Boolean(ref) !== Boolean(update)) throw new Error("Invalid placement identity");
     if (!remote && (ref || placement.readOnly || placement.kind === "tree-configuration")) throw new Error("Tree is unavailable");
@@ -169,7 +169,7 @@ export class NodePublication {
         canonicalURL: remote.canonical?.url, conflicted: false };
       await this.saveAccepted(basis, adopted, save);
       if (remote.update !== reset.commitId) {
-        return this.synchronize(client, adopted, remote, directory, projections, save, nested);
+        return this.synchronize(client, adopted, remote, directory, projections, save, nested, undefined, held);
       }
       return basis;
     }
@@ -197,9 +197,10 @@ export class NodePublication {
       basis = { tree, root: "", commitId: null, objects: new Map() };
     }
     if (basis.commitId && remote && !pending && !installing) {
-      const coordinated = await this.coordinate(client, placement, remote, directory, projections, save, nested, basis, writable);
+      const coordinated = await this.coordinate(client, placement, remote, directory, projections, save, nested, basis, writable, held);
       if (coordinated) return coordinated;
     }
+    if (!pending && !installing && activating && held()) return;
     const accepted = writable && (pending || (activating && !installing))
       ? await this.publish(client, basis, directory, projections) : null;
     if (!remote) remote = (await client.descriptor(tree)).tree;
@@ -229,7 +230,7 @@ export class NodePublication {
    * of the install until both metadata and control are durable. */
   private async coordinate(client: ProtocolClient, placement: SharedTreePlacement, remote: RemoteTreeDescriptor,
     directory: string, projections: CollectionProjections, save: (next: SharedTreePlacement) => Promise<void>,
-    nested: ReadonlyMap<string, string>, basis: Base, writable: boolean): Promise<TreeSnapshot | undefined> {
+    nested: ReadonlyMap<string, string>, basis: Base, writable: boolean, held: () => boolean): Promise<TreeSnapshot | undefined> {
     const state = dirname(this.path);
     const home = this.path + ".runner";
     const tree = placement.tree;
@@ -254,6 +255,9 @@ export class NodePublication {
       if (!writable) return;
       const now = Date.now();
       const scan = await scanNodePlacement(directory, now, projections.readNode.bind(projections), basis);
+      // Hold a dirty scan locally. Clean folders can still install remote
+      // commits. Already retained attempts must finish with their original IDs.
+      if (held() && (scan.issues.length || scan.root !== basis.root)) return basis;
       if (scan.issues.length) throw new Error("Conflicting placement representations: " + scan.issues[0]!.kind);
       if (scan.root === basis.root) return;
       checkNested(scan, nested);

@@ -22,6 +22,10 @@ HTML, file and schema references, missing keys, and unavailable formats.
 The staged host serves authenticated account and directory reads. Nested
 tree descriptors use the same commit IDs, flags and origins as discovery.
 
+Converted placements honor the existing pause file across restart and
+agent holds while running. Clean folders can still receive peer updates.
+A dirty scan waits for release, and retained attempts keep their identity.
+
 The Story Sync executable now reopens a staged account with both local and
 remote edits pending. The process test triggers synchronization over HTTP,
 reopens the account and checks that both edits survived.

@@ -230,7 +230,7 @@ export class FolderSync implements AcceptedTree {
     // every object it names rather than leaning on a folder that keeps changing.
     this.log = new ChangeLog(tree, stateRoot);
     this.knownPath = join(stateRoot, "sync", "folder.json");
-    this.pausedPath = join(stateRoot, "sync", "paused.json");
+    this.pausedPath = folderPausePath(stateRoot);
     this.declinedPath = join(stateRoot, "sync", "declined.json");
     this.paused = existsSync(this.pausedPath);
     // A key device's session can end before the store replaces it: forget it and try once more.
@@ -775,16 +775,14 @@ export class FolderSync implements AcceptedTree {
 
   /** Stop publishing the folder's changes, durably; accepted updates still arrive. */
   async pause(): Promise<void> {
-    await mkdir(dirname(this.pausedPath), { recursive: true, mode: 0o700 });
-    const file = await open(this.pausedPath, "w", 0o600);
-    try { await file.writeFile(JSON.stringify({ paused: true })); await file.sync(); } finally { await file.close(); }
+    await setFolderPaused(this.pausedPath, true);
     this.paused = true;
     this.report(folderSyncState(this.coordinator.state));
   }
 
   /** Publish again, starting with what the folder holds now. */
   async resume(): Promise<void> {
-    await rm(this.pausedPath, { force: true });
+    await setFolderPaused(this.pausedPath, false);
     this.paused = false;
     this.report(folderSyncState(this.coordinator.state));
     await this.scan();
@@ -961,4 +959,13 @@ async function holdsLocalContent(directory: ObjectHash, bytes: (hash: ObjectHash
     if (entry.directory !== undefined && await holdsLocalContent(entry.directory, bytes)) return true;
   }
   return false;
+}
+
+export function folderPausePath(state: string) { return join(state, "sync", "paused.json"); }
+
+export async function setFolderPaused(path: string, paused: boolean) {
+  if (!paused) return rm(path, { force: true });
+  await mkdir(dirname(path), { recursive: true, mode: 0o700 });
+  const file = await open(path, "w", 0o600);
+  try { await file.writeFile(JSON.stringify({ paused: true })); await file.sync(); } finally { await file.close(); }
 }

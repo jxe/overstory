@@ -92,8 +92,14 @@ test("converted daemon publishes a staged folder and installs peer edits across 
         expect(daemon.trees.placementFor(tree)?.ref).toBe(head.root);
         expect(await readFile(join(folder, "incoming.txt"), "utf8")).toBe("accepted during cutover");
         expect((await client.descriptor(tree)).tree.update).toBe(head.update);
+        await daemon.pauseFolder(tree);
         await writeFile(join(folder, "local.md"), "First");
+        await daemon[Symbol.asyncDispose]();
+        daemon = await open();
         await daemon.synchronizeNow();
+        expect((await client.descriptor(tree)).tree.update).toBe(head.update);
+        expect(await readFile(join(folder, "local.md"), "utf8")).toBe("First");
+        await daemon.resumeFolder(tree);
         const published = (await client.descriptor(tree)).tree;
         expect(published.root).not.toBe(head.root);
         await daemon[Symbol.asyncDispose]();
