@@ -309,20 +309,28 @@ func convertedBrowseSession() async throws {
     #expect(eighth.source.hasSuffix("restart againNested note"))
     let origin = try await other.snapshot()
     let move = try WorkspaceDocumentTransfer(origin: origin, destination: eighth,
-        moves: [.init(source: begin..<begin + 7, anchor: .init(document: .destination, range: insertion..<insertion + 6), side: .before)],
-        edits: [], originSource: origin.source.replacingOccurrences(of: "Nested note", with: "note"),
-        destinationSource: seventh.source + "Nested Nested note")
+        moves: [.init(source: begin..<begin + 11, anchor: .init(document: .destination, range: insertion..<insertion + 6), side: .before)],
+        edits: [], originSource: origin.source.replacingOccurrences(of: "Nested note", with: ""),
+        destinationSource: seventh.source + "Nested noteNested note")
     let moved = try #require(try await other.admit(transfer: move))
     #expect(moved.origin.source == move.originSource)
     let final = moved.destination
+    let fresh = try await #require(reopened.coordinator).copyDocument(final)
+    let empty = moved.origin.source.utf8.count
+    let restored = try await other.admit(patch: .init(baseContentRevision: moved.origin.contentRevision, edits: [
+        .init(utf8Range: empty..<empty, replacement: "note",
+              copies: [.init(source: insertion + 7..<insertion + 11, replacement: 0..<4, document: fresh)])
+    ]))
+    #expect(restored.source == moved.origin.source + "note")
     await other.close()
-    #expect(final.source.hasSuffix("restart againNested Nested note"))
+    #expect(final.source.hasSuffix("restart againNested noteNested note"))
     await persisted.close()
     let journal = try await #require(reopened.coordinator).changeLog().retained()
-    #expect(journal.count == 9)
+    try #require(journal.count == 10)
     let last = try #require(journal.last)
     #expect(last.nodeBody?.operations.count == 1)
-    #expect(last.nodeBody?.transferOrigin == ["Archive", "Note"])
+    #expect(journal[8].nodeBody?.operations.count == 1)
+    #expect(journal[8].nodeBody?.transferOrigin == ["Archive", "Note"])
     await reopened.coordinator?.close()
     let interrupted = try UpdateCoordinator(workingTree: reopened.workingTree,
         transport: ProtocolReplicaTransport(client: client), stateRoot: home.appending(path: "log"),

@@ -47,7 +47,7 @@ struct NodeBodyChange: Codable, Equatable, Sendable {
             guard valid(range, in: input), external == nil || copy == true else { throw invalid }
             let source = (input.startIndex + range.lowerBound)..<(input.startIndex + range.upperBound)
             if let destination, let edge {
-                guard valid(destination, in: bytes), !destination.isEmpty, !range.isEmpty,
+                guard valid(destination, in: bytes), !range.isEmpty,
                       copy == true || !destination.overlaps(range), text.isEmpty, lineage == nil else { throw invalid }
                 let moved = input.subdata(in: source)
                 var offset = edge == .before ? destination.lowerBound : destination.upperBound
@@ -155,7 +155,7 @@ struct NodeBodyChange: Codable, Equatable, Sendable {
                 WorkspaceSourceLineage(source: try translated(part.source), replacement: part.replacement)
             }
             if let copies = edit.copies, !copies.isEmpty {
-                guard patch.edits.count == 1, copies.count == 1, length > 0,
+                guard patch.edits.count == 1, copies.count == 1,
                       edit.utf8Range.isEmpty, copies[0].replacement == 0..<edit.replacement.utf8.count else {
                     throw ProtocolValidationError.invalidValue("Requires a compound copy")
                 }
@@ -170,19 +170,8 @@ struct NodeBodyChange: Codable, Equatable, Sendable {
                 } else {
                     from = try translated(copies[0].source)
                 }
-                let offset = try translated(edit.utf8Range).lowerBound
-                // Anchor to one complete UTF-8 scalar beside the insertion.
-                var anchor = offset..<offset
-                if offset == length {
-                    var start = length - 1
-                    while start > 0 && body[body.startIndex + start] & 0xc0 == 0x80 { start -= 1 }
-                    anchor = start..<length
-                } else {
-                    var end = offset + 1
-                    while end < length && body[body.startIndex + end] & 0xc0 == 0x80 { end += 1 }
-                    anchor = offset..<end
-                }
-                return Edit(range: from, text: "", destination: anchor, edge: offset == length ? .after : .before, copy: true, origin: origin)
+                let insertion = try translated(edit.utf8Range)
+                return Edit(range: from, text: "", destination: insertion, edge: .before, copy: true, origin: origin)
             }
             return Edit(range: try translated(edit.utf8Range), text: edit.replacement, lineage: lineage)
         }

@@ -17,11 +17,12 @@ in Joe's Mac and iPhone builds), **deployed** (running on the public host),
 Swift replicas retain page body and canonical front matter edits in the existing change log.
 The coordinator submits field operations and sequential UTF-8 replacements and retries the
 same request after a lost response. The converted host rehearsal checks
-nine queued edits across a restart, including field creation, replacement
+ten queued edits across a restart, including field creation, replacement
 and removal, chained moves with a replacement inside moved text, explicit
 lineage and single insertions copied from the same or another page. The
 source page must match the authored graph. A single move between pages
-uses one operation. The rehearsal compares the offline candidate root
+uses one operation. A subsequent copy into the emptied body addresses
+byte zero with a zero-width range. The rehearsal compares the offline candidate root
 with the host commit and checks both pages after restart. Property reordering,
 noncanonical front matter changes and compound copies remain unsupported.
 
