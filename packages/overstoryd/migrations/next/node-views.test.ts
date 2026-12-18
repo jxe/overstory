@@ -194,7 +194,7 @@ test("converted schema subscriptions follow accepted child changes", async () =>
           expect(source).toContain("score: 2");
           expect(source).not.toContain("temporary");
           expect(source).toContain("Café in Berlin");
-          expect(source).toContain("After restart");
+          expect(source).toContain("restart after\nrestart againNested note");
           expect(source).toContain("Native edit\nNative successor\nEarlier\nLater");
           const rootPage = await fetch(converted.url + base, { headers: { authorization: "Bearer " + token, accept: "text/markdown" } });
           expect(await rootPage.text()).toContain("still here");

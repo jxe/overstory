@@ -4,9 +4,71 @@ import OverstoryWorkspace
 
 /// Editor ranges count bytes of the source file. Node operations count bytes of its body.
 struct NodeBodyChange: Codable, Equatable, Sendable {
+    struct Origin: Codable, Equatable, Sendable {
+        var path: [String]
+        var hash: String
+        var index: Bool
+
+        init(_ document: WorkspaceCopyDocument) throws {
+            guard document.path.hasPrefix("/"), document.path.hasSuffix(".md") else {
+                throw ProtocolValidationError.invalidValue("Expected a page source")
+            }
+            index = document.path.hasSuffix("/_index.md")
+            let name = document.path.dropLast(index ? "/_index.md".count : 3)
+            path = name.split(separator: "/").map(String.init)
+            guard path.allSatisfy(ProtocolGraph.isPathComponent), name == (path.isEmpty ? "" : "/" + path.joined(separator: "/")) else {
+                throw ProtocolValidationError.invalidValue("Invalid page source")
+            }
+            guard let page = ProtocolPage.parse(Data(document.source.utf8)) else {
+                throw ProtocolValidationError.invalidValue("Invalid source page")
+            }
+            hash = ProtocolObjectCodec.hash(try page.encoded())
+        }
+    }
+
     struct Edit: Codable, Equatable, Sendable {
         var range: Range<Int>
         var text: String
+        var destination: Range<Int>?
+        var edge: WorkspaceSourceMove.Side?
+        var copy: Bool?
+        var origin: Origin?
+        var lineage: [WorkspaceSourceLineage]?
+
+        func apply(to bytes: inout Data, external: Data? = nil) throws {
+            let invalid = ProtocolValidationError.invalidValue("Invalid body operation")
+            func valid(_ span: Range<Int>, in bytes: Data) -> Bool {
+                span.lowerBound >= 0 && span.upperBound <= bytes.count &&
+                    [span.lowerBound, span.upperBound].allSatisfy {
+                        $0 == bytes.count || bytes[bytes.startIndex + $0] & 0xc0 != 0x80
+                    }
+            }
+            let input = external ?? bytes
+            guard valid(range, in: input), external == nil || copy == true else { throw invalid }
+            let source = (input.startIndex + range.lowerBound)..<(input.startIndex + range.upperBound)
+            if let destination, let edge {
+                guard valid(destination, in: bytes), !destination.isEmpty, !range.isEmpty,
+                      copy == true || !destination.overlaps(range), text.isEmpty, lineage == nil else { throw invalid }
+                let moved = input.subdata(in: source)
+                var offset = edge == .before ? destination.lowerBound : destination.upperBound
+                if copy != true {
+                    if offset >= range.upperBound { offset -= range.count }
+                    bytes.removeSubrange(source)
+                }
+                bytes.insert(contentsOf: moved, at: bytes.startIndex + offset)
+            } else {
+                guard destination == nil, edge == nil, copy == nil else { throw invalid }
+                if let lineage {
+                    let replacement = Data(text.utf8)
+                    for part in lineage {
+                        guard valid(part.source, in: bytes), part.replacement.lowerBound >= 0, part.replacement.upperBound <= replacement.count,
+                              bytes.dropFirst(part.source.lowerBound).prefix(part.source.count) == replacement[part.replacement]
+                        else { throw invalid }
+                    }
+                }
+                bytes.replaceSubrange(source, with: text.utf8)
+            }
+        }
     }
     var path: [String]
     var edits: [Edit]
@@ -35,10 +97,105 @@ struct NodeBodyChange: Codable, Equatable, Sendable {
             if field.kind != "remove" { op["value"] = field.value }
             return .object(op)
         }
+        func address(_ range: Range<Int>, origin: Origin? = nil, edge: WorkspaceSourceMove.Side? = nil) -> ProtocolReadValue {
+            var at: [String: ProtocolReadValue] = ["path": .array((origin?.path ?? path).map(ProtocolReadValue.string)),
+                "range": .array([.number(Double(range.lowerBound)), .number(Double(range.upperBound))])]
+            if let edge { at["edge"] = .string(edge.rawValue) }
+            return .object(at)
+        }
         return properties + edits.map { edit in
-            .object(["kind": .string("replace"), "value": .string(edit.text),
-                "at": .object(["path": .array(path.map(ProtocolReadValue.string)),
-                    "range": .array([.number(Double(edit.range.lowerBound)), .number(Double(edit.range.upperBound))])])])
+            if let destination = edit.destination {
+                return .object(["kind": .string(edit.copy == true ? "copy" : "move"), "from": address(edit.range, origin: edit.origin),
+                    "to": address(destination, edge: edit.edge)])
+            }
+            var op: [String: ProtocolReadValue] = ["kind": .string("replace"), "value": .string(edit.text), "at": address(edit.range)]
+            if let lineage = edit.lineage {
+                op["lineage"] = .array(lineage.map { part in
+                    .object(["from": address(part.source), "range": .array([
+                        .number(Double(part.replacement.lowerBound)), .number(Double(part.replacement.upperBound))])])
+                })
+            }
+            return .object(op)
+        }
+    }
+
+    // Track byte positions, never search for the text. Identical strings can
+    // have different histories. A later move may anchor to an earlier one.
+    private mutating func arrange(_ patch: WorkspaceDocumentPatch, prefix: Int, body: inout Data) throws {
+        let length = body.count
+        var cuts: [(source: Range<Int>, landing: Int)] = []
+        func translated(_ span: Range<Int>) throws -> Range<Int> {
+            let invalid = ProtocolValidationError.invalidValue("Cannot map span through moves")
+            guard span.lowerBound >= prefix, span.upperBound <= prefix + length else { throw invalid }
+            var start = span.lowerBound - prefix
+            for (source, landing) in cuts {
+                let end = start + span.count
+                if start >= source.lowerBound && end <= source.upperBound {
+                    start = landing + start - source.lowerBound
+                } else {
+                    guard !source.overlaps(start..<end) else { throw invalid }
+                    if start >= source.upperBound { start -= source.count }
+                    if start >= landing { start += source.count }
+                    else if start + span.count > landing { throw invalid }
+                }
+            }
+            return start..<(start + span.count)
+        }
+        for move in patch.moves ?? [] {
+            let source = try translated(move.source), anchor = try translated(move.anchor)
+            let step = Edit(range: source, text: "", destination: anchor, edge: move.side)
+            try step.apply(to: &body)
+            edits.append(step)
+            var landing = move.side == .before ? anchor.lowerBound : anchor.upperBound
+            if landing >= source.upperBound { landing -= source.count }
+            cuts.append((source, landing))
+        }
+        let replacements = try patch.edits.map { edit -> Edit in
+            let lineage = try edit.lineage?.map { part in
+                WorkspaceSourceLineage(source: try translated(part.source), replacement: part.replacement)
+            }
+            if let copies = edit.copies, !copies.isEmpty {
+                guard patch.edits.count == 1, copies.count == 1, length > 0,
+                      edit.utf8Range.isEmpty, copies[0].replacement == 0..<edit.replacement.utf8.count else {
+                    throw ProtocolValidationError.invalidValue("Requires a compound copy")
+                }
+                let origin = try copies[0].document.map(Origin.init)
+                let from: Range<Int>
+                if let document = copies[0].document {
+                    let shift = document.source.utf8.count - ProtocolPage.splitFrontmatter(document.source).body.utf8.count
+                    guard copies[0].source.lowerBound >= shift, origin?.path != path else {
+                        throw ProtocolValidationError.invalidValue("Invalid foreign copy")
+                    }
+                    from = (copies[0].source.lowerBound - shift)..<(copies[0].source.upperBound - shift)
+                } else {
+                    from = try translated(copies[0].source)
+                }
+                let offset = try translated(edit.utf8Range).lowerBound
+                // Anchor to one complete UTF-8 scalar beside the insertion.
+                var anchor = offset..<offset
+                if offset == length {
+                    var start = length - 1
+                    while start > 0 && body[body.startIndex + start] & 0xc0 == 0x80 { start -= 1 }
+                    anchor = start..<length
+                } else {
+                    var end = offset + 1
+                    while end < length && body[body.startIndex + end] & 0xc0 == 0x80 { end += 1 }
+                    anchor = offset..<end
+                }
+                return Edit(range: from, text: "", destination: anchor, edge: offset == length ? .after : .before, copy: true, origin: origin)
+            }
+            return Edit(range: try translated(edit.utf8Range), text: edit.replacement, lineage: lineage)
+        }
+        for step in replacements.sorted(by: { $0.range.lowerBound < $1.range.lowerBound }).reversed() {
+            if let origin = step.origin, let document = patch.edits.first?.copies?.first?.document {
+                guard origin.path != path, let page = ProtocolPage.parse(Data(document.source.utf8)) else {
+                    throw ProtocolValidationError.invalidValue("Invalid copy source")
+                }
+                try step.apply(to: &body, external: page.body)
+            } else {
+                try step.apply(to: &body)
+            }
+            edits.append(step)
         }
     }
 
@@ -50,10 +207,8 @@ struct NodeBodyChange: Codable, Equatable, Sendable {
             let target = Data(generation.source.utf8)
             guard let before = ProtocolPage.parse(original), let after = ProtocolPage.parse(target),
                   before.id == after.id,
-                  original.suffix(before.body.count) == before.body, target.suffix(after.body.count) == after.body,
-
-                  generation.patch.moves == nil else {
-                throw ProtocolValidationError.invalidValue("Cannot change page identity or move material in a plain edit")
+                  original.suffix(before.body.count) == before.body, target.suffix(after.body.count) == after.body else {
+                throw ProtocolValidationError.invalidValue("Cannot change page identity in a plain edit")
             }
             let prefix = original.count - before.body.count
             if original.prefix(prefix) != target.dropLast(after.body.count) {
@@ -75,12 +230,15 @@ struct NodeBodyChange: Codable, Equatable, Sendable {
                 }
             }
             var body = before.body
+            if generation.patch.moves != nil || generation.patch.edits.contains(where: { $0.lineage?.isEmpty == false || $0.copies?.isEmpty == false }) {
+                try arrange(generation.patch, prefix: prefix, body: &body)
+                guard body == after.body else { throw ProtocolValidationError.invalidValue("Translated edit differs from source") }
+                original = target
+                continue
+            }
             // Disjoint ranges in one editor generation all refer to the same source.
             // Applying them right to left leaves earlier offsets intact.
             for edit in generation.patch.edits.reversed() {
-                guard edit.lineage?.isEmpty != false, edit.copies?.isEmpty != false else {
-                    throw ProtocolValidationError.invalidValue("This change requires source lineage")
-                }
                 let range = edit.utf8Range
                 let step: Edit
                 if range == 0..<original.count && generation.patch.edits.count == 1 {
@@ -94,7 +252,7 @@ struct NodeBodyChange: Codable, Equatable, Sendable {
                     }
                     step = Edit(range: (range.lowerBound - prefix)..<(range.upperBound - prefix), text: edit.replacement)
                 }
-                body.replaceSubrange(step.range, with: step.text.utf8)
+                try step.apply(to: &body)
                 edits.append(step)
             }
             guard body == after.body else { throw ProtocolValidationError.invalidValue("Body edit differs from source") }
@@ -115,6 +273,18 @@ struct NodeBodyChange: Codable, Equatable, Sendable {
             objects[hash] = data
             return hash
         }
+        func copyBody(_ origin: Origin) throws -> Data {
+            var node = try NodeObjectCodec.decodeRoot(read(graph.root))
+            for name in origin.path {
+                guard node.schema == nil, let children = node.children,
+                      case let .node(child)? = try NodeObjectCodec.decodeDirectory(read(children))[name] else { throw invalid }
+                node = child
+            }
+            guard (origin.path.isEmpty || node.meta.indexFile) == origin.index, let properties = node.properties else { throw invalid }
+            let page = try ProtocolPage.decodeNodeProperties(read(properties), id: node.id)
+            guard try ProtocolObjectCodec.hash(page.encoded()) == origin.hash else { throw invalid }
+            return page.body
+        }
         func replace(_ node: ProtocolNode, _ depth: Int) throws -> ProtocolNode {
             var result = node
             if depth < path.count {
@@ -134,13 +304,7 @@ struct NodeBodyChange: Codable, Equatable, Sendable {
                     let json = try JSONDecoder().decode(ProtocolSemanticValue.self, from: JSONEncoder().encode(field.value))
                     page = try page.setting(field.name, to: field.kind == "remove" ? nil : PageValue(json: json))
                 }
-                for edit in edits {
-                    guard edit.range.lowerBound >= 0, edit.range.upperBound <= page.body.count,
-                          [edit.range.lowerBound, edit.range.upperBound].allSatisfy({
-                              $0 == page.body.count || page.body[$0] & 0xc0 != 0x80
-                          }) else { throw invalid }
-                    page.body.replaceSubrange(edit.range, with: edit.text.utf8)
-                }
+                for edit in edits { try edit.apply(to: &page.body, external: edit.origin.map(copyBody)) }
                 result.properties = try page.encodedNodeProperties().map(put)
                 result.meta.modified = time
             }

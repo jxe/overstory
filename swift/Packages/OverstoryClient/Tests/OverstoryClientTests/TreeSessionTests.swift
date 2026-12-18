@@ -271,7 +271,43 @@ func convertedBrowseSession() async throws {
     page = page.setting("score", to: .integer(1)).setting("temporary", to: .string("draft"))
     let third = try await persisted.admit(source: String(decoding: page.canonicalFile, as: UTF8.self), baseContentRevision: second.contentRevision)
     page = page.setting("score", to: .integer(2)).setting("temporary", to: nil)
-    let final = try await persisted.admit(source: String(decoding: page.canonicalFile, as: UTF8.self), baseContentRevision: third.contentRevision)
+    let fourth = try await persisted.admit(source: String(decoding: page.canonicalFile, as: UTF8.self), baseContentRevision: third.contentRevision)
+    let phrase = try #require(fourth.source.range(of: "After restart"))
+    let start = fourth.source[..<phrase.lowerBound].utf8.count
+    let fifth = try await persisted.admit(patch: .init(baseContentRevision: fourth.contentRevision,
+        edits: [.init(utf8Range: start..<start + 5, replacement: "after", expected: "After")],
+        moves: [.init(source: start..<start + 5, anchor: start + 6..<start + 13, side: .after),
+                .init(source: start + 5..<start + 6, anchor: start..<start + 5, side: .before)]))
+    #expect(fifth.source.contains("restart after"))
+    let end = fifth.source.utf8.count
+    let sixth = try await persisted.admit(patch: .init(baseContentRevision: fifth.contentRevision, edits: [
+        .init(utf8Range: end..<end, replacement: "restart", copies: [.init(source: start..<start + 7, replacement: 0..<7)])
+    ]))
+    let seventh = try await persisted.admit(patch: .init(baseContentRevision: sixth.contentRevision, edits: [
+        .init(utf8Range: end..<end + 7, replacement: "restart again", lineage: [.init(source: end..<end + 7, replacement: 0..<7)])
+    ]))
+    #expect(seventh.source.hasSuffix("restart again"))
+    let other = try await reopened.provider.openDocument(WorkspaceReference(tree: TreeID(rawValue: id), path: "/Archive/Note"))
+    let copy = try await #require(reopened.coordinator).copyDocument(other.snapshot())
+    let copied = try #require(copy.source.range(of: "Nested note"))
+    let begin = copy.source[..<copied.lowerBound].utf8.count
+    let insertion = seventh.source.utf8.count
+    func paste(_ source: WorkspaceCopyDocument) -> WorkspaceDocumentPatch {
+        .init(baseContentRevision: seventh.contentRevision, edits: [
+            .init(utf8Range: insertion..<insertion, replacement: "Nested note",
+                  copies: [.init(source: begin..<begin + 11, replacement: 0..<11, document: source)])
+        ])
+    }
+    var stale = copy
+    stale.source += " changed elsewhere"
+    do {
+        _ = try await persisted.admit(patch: paste(stale))
+        Issue.record("Stale source was accepted")
+    } catch is ProtocolValidationError { }
+    #expect(try await persisted.snapshot().source == seventh.source)
+    let final = try await persisted.admit(patch: paste(copy))
+    await other.close()
+    #expect(final.source.hasSuffix("restart againNested note"))
     await persisted.close()
     await reopened.coordinator?.close()
     let interrupted = try UpdateCoordinator(workingTree: reopened.workingTree,
