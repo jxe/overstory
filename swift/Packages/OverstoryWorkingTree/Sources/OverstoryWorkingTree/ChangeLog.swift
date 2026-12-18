@@ -780,6 +780,22 @@ public actor ChangeLog {
         return records
     }
 
+    /// Amend only the local header on the last edit to this page. Comparing
+    /// the entire journal also detects a concurrent change to an earlier header.
+    func retainSpelling(_ intent: WorkspaceDocumentIntent, expected: [LocalChange]) async throws {
+        try await reloadIfChanged()
+        let path = intent.basis.reference.path.split(separator: "/").map(String.init)
+        let bytes = Data(intent.source.utf8)
+        guard records == expected, let index = records.lastIndex(where: {
+            $0.nodeBody?.path == path && $0.nodeBody?.transferOrigin == nil
+        }), let page = ProtocolPage.parse(bytes), bytes.suffix(page.body.count) == page.body else {
+            throw WorkingTreeError.pendingLocalChanges
+        }
+        var next = records
+        next[index].nodeBody?.frontMatter = Data(bytes.dropLast(page.body.count))
+        try persist(next)
+    }
+
     /// Acknowledges only after the complete record and its basis are fsynced.
     public func retain(_ record: LocalChange, settled: Set<String>? = nil, merging: Bool = false) async throws {
         try await retain([record], settled: settled, merging: merging)

@@ -241,6 +241,7 @@ extension UpdateCoordinator {
     func hasLocalChanges() async throws -> Bool { !(try await pendingLocalChanges()).isEmpty }
 
     private struct LocalSourceToken: Codable {
+        var spelling: String?
         var change: String
         var reference: WorkspaceReference
     }
@@ -345,7 +346,7 @@ extension UpdateCoordinator {
             .last(where: { $0.nodeBody?.path == path && $0.nodeBody?.transferOrigin == nil })?.nodeBody {
             document.source = body.spelling(of: document.source)
         }
-        document.contentRevision = "source-candidate:" + (try sortedKeysJSON(LocalSourceToken(change: record.change, reference: captured.document.reference))).base64EncodedString()
+        document.contentRevision = "source-candidate:" + (try sortedKeysJSON(LocalSourceToken(spelling: ProtocolObjectCodec.hash(Data(document.source.utf8)), change: record.change, reference: captured.document.reference))).base64EncodedString()
         return CapturedSourceBasis(document: document, graph: record.candidate, accepted: nil, sourcePath: captured.sourcePath)
     }
 
@@ -458,9 +459,19 @@ extension UpdateCoordinator {
            intent.patch.edits.allSatisfy({ $0.copies?.isEmpty != false && $0.lineage?.isEmpty != false }),
            !intent.source.utf8.elementsEqual(intent.basis.source.utf8),
            let page = ProtocolPage.parse(Data(intent.basis.source.utf8)), page.isHeld(by: Data(intent.source.utf8)),
-           try await pendingLocalChanges().isEmpty,
            try await workingTree.resolve(intent.basis.reference).nodeTemplate != nil {
-            try await workingTree.retainPageSpelling(intent)
+            let expected = try await queue.retained()
+            if let tip = try await chainTip(expected) {
+                let current = try await localSourceView(tip, reference: intent.basis.reference).document
+                guard current.contentRevision == intent.basis.contentRevision,
+                      current.source.utf8.elementsEqual(intent.basis.source.utf8) else {
+                    throw WorkingTreeError.staleRevision(expected: intent.basis.contentRevision, actual: current.contentRevision)
+                }
+                try await queue.retainSpelling(intent, expected: expected)
+            } else {
+                guard try await pendingLocalChanges().isEmpty else { throw WorkingTreeError.pendingLocalChanges }
+                try await workingTree.retainPageSpelling(intent)
+            }
             return try await sourceSnapshot(intent.basis.reference)
         }
         let intentBytes = try sortedKeysJSON(intent)

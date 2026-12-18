@@ -14,6 +14,10 @@ in Joe's Mac and iPhone builds), **deployed** (running on the public host),
 
 ## Filesystem 030 branch — 2026-12-17
 
+Swift keeps a pending page’s YAML-only header changes in the local journal
+without adding an operation. The restart test carries the revised comment
+through a lost publication reply and retry, then edits it again after settlement.
+
 Administrator lookups resolve converted configuration roots. The CLI can
 declare trees, edit access and mounts with a head guard, and project node
 configuration snapshots for agent checkouts. A disposable host exercises
