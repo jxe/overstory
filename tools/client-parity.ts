@@ -129,6 +129,19 @@ export interface ModuleParity {
 export async function parity(module: Module, file: ParityFile): Promise<ModuleParity> {
   const ts = await names(module.ts, ".ts", TS_EXPORT);
   const swift = await names(module.swift, ".swift", SWIFT_PUBLIC, new Set([...ELSEWHERE].filter((path) => !module.swift.includes(path))));
+  // The shared coalescing vectors exercise internal compiler functions. Only
+  // count those declarations in the two compiler files, never arbitrary helpers.
+  if (module.key === "sync") {
+    const compiler = file.required.sync?.filter(name => ["publication", "composeMoves", "composePlainRuns"].includes(name)) ?? [];
+    const functions = await names(module.ts.filter(path => path.endsWith("/publication.ts")), ".ts",
+      /^(?:export )?(function) (\w+)\(/gm);
+    const methods = await names(module.swift.filter(path => path.endsWith("/ChangePublication.swift")), ".swift",
+      /^    static (func) (\w+)\(/gm);
+    for (const name of compiler) {
+      if (functions.has(name)) ts.set(name, functions.get(name)!);
+      if (methods.has(name)) swift.set(name, methods.get(name)!);
+    }
+  }
   const swiftByKey = new Map([...swift.keys()].map((name) => [normalized(name), name]));
   const matchedSwift = new Set<string>();
   const both: string[] = [];

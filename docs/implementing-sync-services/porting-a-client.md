@@ -5,7 +5,7 @@
 The client library exists once per language (TypeScript and Swift now), and
 every port has the same seven modules with the same interfaces and the same
 conformance files. A port is complete when an app written on it can hold a
-tree in each of the three ways. §2 gives the order to build the modules
+tree in each of the three ways. §1 gives the order to build the modules
 in, what each one holds, and which conformance files check it.
 `bun tools/client-parity.ts` lists each module's public types in TypeScript
 and Swift and flags the ones only one side has; extend its module table when
@@ -20,7 +20,7 @@ keychains, sockets) come in through small interfaces.
 |---|---|---|---|---|---|
 | 1 | protocol | canonical CBOR, objects, pages, directories, deltas, source traces, locators, the HTTP client, SSE, path reads | `@ovst/protocol` | `Overstory` | `canonical-cbor-*`, `protocol-*.json` (including `protocol-path-reads.json`), `pages.json`, `directory-documents.json`, `url-resolution.json`, `markdown-*.json`, `observation-events*.sse`, `presence-events*.sse`, `errors.json`, `device-keys.json` |
 | 2 | objects | `ObjectSource` and its chain; memory, disk and host sources | `@ovst/object-store` (`./sources` is browser-safe) | `OverstoryObjectStore` | `protocol-objects.json`, `protocol-snapshot-bundles.json` |
-| 3 | tree | the lazy node index: directories load on first use, kept by hash across roots; the prefetch policies run over it | `NodeIndex` in `@ovst/working-tree` | `WorkingTree` (not yet lazy) | `node-model.json`, `node-targets.json`, `stable-key-tokens.json` |
+| 3 | tree | the lazy node index: directories load on first use, kept by hash across roots; the prefetch policies run over it | `NodeIndex` in `@ovst/working-tree` | `WorkingTree` | `node-model.json`, `node-targets.json`, `stable-key-tokens.json` |
 | 3b | folder (daemons only) | the folder `AcceptedTree` that writes accepted files to disk | `@ovst/fs` | not needed | `source-preservation.json` |
 | 4 | sync | local changes, the change log, the update machine, the coordinator, publication, review | `@ovst/working-tree` | `OverstoryWorkingTree` | `client-state-machines.json`, `coalesced-publication.json` (the publication compiler: `publication`, `composePlainRuns`, `composeMoves`), `protocol-update-intent.json`, `source-*.json`, `entry-actions.json`, `accepted-ambiguity.json` |
 | 5 | session | `TreeSession`: open a tree with settings, the three ways, prefetch, opening a page with one path read, following the watch (payload-free where the session holds only part of the tree) | `TreeSession` in `@ovst/working-tree` | `TreeSession` in `OverstoryClient` | the path-read and watch vectors of module 1, through the session |
@@ -56,4 +56,7 @@ Outside the library, in each language: editors, app UI, and the daemon process
 7. **Workspace.** The interface an editor binds to, over the session.
 
 Run `bun tools/client-parity.ts <module>` as you go; `--strict` fails when a
-type that `parity.json` requires in both ports has no twin.
+declaration that `parity.json` requires in both ports has no twin. The three
+publication functions are checked in the compiler files even when internal.
+Run the shared vectors to check behavior. Matching names alone cannot
+establish that a retry sends the same change after a restart.
