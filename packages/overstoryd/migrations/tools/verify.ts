@@ -1,6 +1,6 @@
 // Verify a cutover: server health, each public tree's ref against the migration
 // report, every local placement idle, and the authored manifest unchanged.
-//   bun run packages/overstoryd/migrations/tools/verify.ts <overstoryd-origin> <report.json> [--manifest before.json after.json] [--sync http://127.0.0.1:4317 | --no-sync]
+//   bun run packages/overstoryd/migrations/tools/verify.ts <overstoryd-origin> <report.json> [--bases placements.json] [--manifest before.json after.json] [--sync http://127.0.0.1:4317 | --no-sync]
 // The report is what a migration's run.ts prints: { trees: [{ id, root }] }.
 import { readFile } from "node:fs/promises";
 import { resolve } from "node:path";
@@ -22,12 +22,26 @@ const report = JSON.parse(reportText.slice(reportText.indexOf("{"))) as { to?: n
 const converted = report.to === 35;
 const roots = new Map(report.trees.map(tree => [tree.id, tree.root]));
 if (!roots.size || roots.size !== report.trees.length) throw new Error("Invalid migration report inventory");
+const required = new Set<string>();
+if (args.includes("--bases")) {
+  const path = flag("--bases", 1)?.[0];
+  if (!path || !verifySync || !converted) throw new Error("--bases requires converted Story Sync verification");
+  const bases = JSON.parse(await readFile(path, "utf8"));
+  if (!Array.isArray(bases) || !bases.length) throw new Error("Missing placement inventory");
+  for (const { tree } of bases) {
+    if (!roots.has(tree) || required.has(tree)) throw new Error("Unknown or duplicate expected placement");
+    required.add(tree);
+  }
+}
 const unavailable: string[] = [];
 let publicReads = 0, localReads = 0;
 const failures: string[] = [];
 
 const health = await fetch(`${origin}/.overstory/health`).catch(() => null);
 if (!health?.ok) failures.push(`health: ${health?.status ?? "unreachable"}`);
+else if (converted && (await health.json() as { status?: string }).status !== "ok") {
+  throw new Error("Host is not serving converted trees. Check maintenance status.");
+}
 
 for (const tree of report.trees) {
   const response = await (converted
@@ -52,12 +66,16 @@ else if (local) {
     if (converted && roots.has(tree.id)) {
       if (tree.root !== roots.get(tree.id) || tree.missing || tree.conflicted || tree.declined?.paths.length)
         failures.push(tree.id + " has missing, divergent or unresolved local content");
-      else localReads++;
+      else {
+        required.delete(tree.id);
+        localReads++;
+      }
     }
     if (tree.sync !== "idle") failures.push(`${tree.id}: local placement is ${tree.sync ?? "unknown"}, not idle`);
   }
 }
 
+for (const id of required) failures.push(id + " was not verified locally");
 if (converted && !publicReads) failures.push("No public tree was verified");
 if (converted && verifySync && !localReads) failures.push("No local placement was verified");
 

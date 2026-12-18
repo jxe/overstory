@@ -106,9 +106,10 @@ fifteen minutes; the rehearsal is where the time should go.
 6. **Deploy once.** The service builds from GitHub `main`: push the verified
    revision, then poll `railway deployment list` until the build succeeds (a few
    minutes). `railway up` uploads are not configured for this service and fail. The new server finds the
-   old schema stamp and serves maintenance mode by itself: health reports
-   `maintenance`, every other route is 503, and ssh keeps working. No
-   environment variable is involved.
+   old schema stamp and enters maintenance mode. Both `/` and
+   `/.overstory/health` return HTTP 200 with status `maintenance`. Application
+   routes return 503, and ssh keeps working. Follow the batch instructions
+   for any required deployment settings.
 7. **Migrate in place.**
 
    ```sh
@@ -118,8 +119,8 @@ fifteen minutes; the rehearsal is where the time should go.
    The report must match the rehearsal's roots exactly. The CLI prefixes its
    own notices to the output; `verify.ts` skips anything before the first `{`.
    Then `railway redeploy --from-source -y` (a plain `redeploy` rebuilds the
-   latest deployment, which may be a failed one) and poll `/` or a tree route
-   until it serves, about a minute. Never poll `/.overstory/integrity`: it is a full
+   latest deployment, which may be a failed one) and check `/.overstory/health`
+   for status `ok`, then read a tree. Never poll `/.overstory/integrity`: it is a full
    audit and repeated calls exhaust the server's memory.
 8. **Bring the Mac back.** `bun run story daemon start`. If the migration
    changed any root, the daemon's private-state stamp makes it discard

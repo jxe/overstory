@@ -14,6 +14,25 @@ in Joe's Mac and iPhone builds), **deployed** (running on the public host),
 
 ## Filesystem 030 branch — 2026-12-18
 
+A two-update configuration request can replay its accepted prefix.
+A stale successor fails before it can overwrite newer policy. A loopback
+proxy test resumed a watch without objects and observed cancellation.
+The Mac and iOS Release builds produced unsigned arm64 apps using local
+Quagmire. The CLI built for macOS and Linux on arm64 and x64. Its local
+package suite passed 14 tests. Both the packaged Mac CLI and a development-
+signed copy of the bundled Story Sync helper completed the isolated recovery
+test. The ad hoc helper could not load the native watcher until both had the
+same signing team. Distribution signing and physical device tests are pending.
+
+The December 18 Railway snapshot and four copied Mac folders plus the
+configuration matched at all five recorded heads. The private journals were
+settled. The offline scanner reproduced all five converted roots and the
+manifest matched across 176 files. See the [rehearsal and deployment
+commands](packages/overstoryd/migrations/next/README.md#december-18-rehearsal).
+Story Sync serializes registry refreshes with placement cursor writes.
+Pairing updates the converted device configuration, and a fresh device
+signed in with the resulting key in a disposable account.
+
 The converted host checks profile domains and exposes the published
 device keys. A local domain test verified redirects, direct TreeID lookup,
 anonymous peer resolution and reading the profile through hashed objects.
@@ -433,7 +452,7 @@ The reset still uses the current internal merge record. Both clients read
 the converted fixture over HTTP, including present and absent typed children.
 Converted-tree writes are pending.
 
-The complete host and client migration remains in the [plan](plans/soon/filesystem-030-one-entry-per-node.md).
+The remaining compatibility checks are in the [plan](plans/soon/filesystem-030-node-cutover.md).
 
 ## Beetle schema syntax and membership validation — 2026-12-12
 
@@ -447,7 +466,7 @@ The shared mutation executor checks required columns after applying defaults.
 The in-memory and SQLite tests exercise a reorder with a retained reason,
 an explicit reason, a default, and a missing required reason that rejects
 the mutation with `invalid`. These tests use the existing connection tables.
-[Filesystem 030](plans/soon/filesystem-030-one-entry-per-node.md) tracks
+[Filesystem 030](plans/soon/filesystem-030-node-cutover.md) tracks
 the new membership model and coordinated protocol migration.
 
 ## Join a workspace first — 2026-12-07

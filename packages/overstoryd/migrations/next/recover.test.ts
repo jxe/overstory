@@ -1,3 +1,4 @@
+import { checkPlacements } from "./check-placements.ts";
 import { resetControl } from "../../../story-sync/src/cli.ts";
 import { compareReset } from "./compare.ts";
 import { applyReset } from "./apply.ts";
@@ -6,8 +7,8 @@ import { cp, mkdtemp, rm, writeFile, readFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { serveHost } from "@ovst/overstoryd";
-import { hashObject, ProtocolTransportError, treeConfigurationID } from "@ovst/protocol";
-import { StorySyncDaemon, serveStorySyncControl } from "@ovst/story-sync";
+import { storySyncHeaders, hashObject, ProtocolTransportError, treeConfigurationID } from "@ovst/protocol";
+import { StorySyncDaemon } from "@ovst/story-sync";
 import { FileControlStore } from "@ovst/working-tree/node";
 import { checkPreviousPublications, folderStateRoot } from "../../../story-sync/src/folder-sync.ts";
 import { deviceClient, testAccount, testDevice } from "../../../../tests/helpers/devices.ts";
@@ -94,6 +95,15 @@ test("an uncertain legacy publication settles under its original identity before
     }
     const before = await manifest("before.json");
     const report = await rehearseOffline(dataRoot, sandbox, bases);
+    const paths = join(sandbox, "folders.json");
+    const offline = join(sandbox, "offline.json");
+    const inventory = Bun.spawn([process.execPath, join(import.meta.dir, "placement-bases.ts"), "--single-home", offline, paths], {
+      env: { ...process.env, STORY_HOME: home, STORY_REQUIRE_HOME: "1", STORY_CREDENTIAL_STORE: "file" }, stderr: "inherit",
+    });
+    expect(await inventory.exited).toBe(0);
+    expect(await Bun.file(offline).json()).toHaveLength(2);
+    const folders = await Bun.file(paths).json();
+    expect(await checkPlacements(report.bundle!, report.resetDigest!, folders)).toEqual({ verified: 2 });
     const selected = new Set([tree, configuration]);
     const resets = await readResets(report.bundle!, report.resetDigest!, selected);
     const rollback = join(sandbox, "rollback");
@@ -123,6 +133,7 @@ test("an uncertain legacy publication settles under its original identity before
       {
         await using daemon = await StorySyncDaemon.openControl({ autoSync: false, ...options });
         await writeFile(join(folder, "work.md"), "edited during freeze");
+        await expect(checkPlacements(report.bundle!, report.resetDigest!, folders)).rejects.toThrow("Placement differs");
         await expect(daemon.synchronizeNow()).rejects.toThrow("Local changes require recovery");
         expect(await readFile(join(folder, "work.md"), "utf8")).toBe("edited during freeze");
         expect((await client.descriptor(tree)).tree.update).toBe(resets.get(tree)!.commitId);
@@ -132,29 +143,52 @@ test("an uncertain legacy publication settles under its original identity before
         expect((await client.descriptor(tree)).tree.update).toBe(resets.get(tree)!.commitId);
         expect(await readFile(join(folder, "work.md"), "utf8")).toBe("first");
       }
-      const control = await serveStorySyncControl({ port: 0 }, await resetControl());
+      const app = process.env.STORY_REHEARSE_MAC_APP;
+      const cli = process.env.STORY_REHEARSE_CLI;
+      const command = cli ? [cli, "daemon", "run"] : app
+        ? [join(app, "Contents/MacOS/story-sync"), join(app, "Contents/Resources/story-sync/story-sync.js")]
+        : [process.execPath, join(import.meta.dir, "../../../story-sync/src/cli.ts")];
+      const helper = Bun.spawn([...command, "--control", "--port", "0"], {
+        env: { ...process.env, STORY_HOME: home, STORY_REQUIRE_HOME: "1", STORY_CREDENTIAL_STORE: "file", STORY_SYNC_RUNNER: "0" },
+        stdout: "pipe", stderr: "inherit",
+      });
+      const timeout = setTimeout(() => helper.kill("SIGKILL"), 20000);
       try {
-        await control.service.synchronizeNow();
-        const verify = Bun.spawn([process.execPath, join(import.meta.dir, "../tools/verify.ts"), converted.url, reportFile, "--sync", control.url,
-          "--manifest", before, await manifest("after.json")],
+        let output = "";
+        const reader = helper.stdout.getReader();
+        while (!output.includes("listening at ") || !output.endsWith("\n")) {
+          const { done, value } = await reader.read();
+          if (done) throw new Error("Control helper exited during startup");
+          output += new TextDecoder().decode(value);
+        }
+        const url = output.match(/listening at (http:\/\/127\.0\.0\.1:\d+)/)?.[1];
+        if (!url) throw new Error("Missing loopback address");
+        const synchronize = async () => {
+          const response = await fetch(url + "/v1/sync", { method: "POST", headers: await storySyncHeaders(home) });
+          expect(await response.json()).toEqual({ synchronized: true });
+        };
+        await synchronize();
+        const verify = Bun.spawn([process.execPath, join(import.meta.dir, "../tools/verify.ts"), converted.url, reportFile, "--sync", url,
+          "--bases", join(sandbox, "placements.json"), "--manifest", before, await manifest("after.json")],
           { env: { ...process.env, STORY_HOME: home, STORY_REQUIRE_HOME: "1" }, stdout: "pipe", stderr: "inherit" });
         const verification = await new Response(verify.stdout).text();
         expect(await verify.exited, verification).toBe(0);
         expect(JSON.parse(verification).publicReads).toBeGreaterThan(0);
         expect(JSON.parse(verification).localReads).toBeGreaterThan(0);
         const probe = join(folder, "roundtrip.md");
-        const url = origin + "/@@" + tree + "/roundtrip";
-        const read = () => fetch(url, { headers: { accept: "text/markdown" } });
+        const pageURL = origin + "/@@" + tree + "/roundtrip";
+        const read = () => fetch(pageURL, { headers: { accept: "text/markdown" } });
         await writeFile(probe, "Rehearsal only");
-        await control.service.synchronizeNow();
+        await synchronize();
         expect((await client.descriptor(tree)).tree.update).not.toBe(resets.get(tree)!.commitId);
         expect(await (await read()).text()).toContain("Rehearsal only");
         await rm(probe);
-        await control.service.synchronizeNow();
+        await synchronize();
         expect((await read()).status).toBe(404);
       } finally {
-        control.server.stop(true);
-        await control.service[Symbol.asyncDispose]();
+        helper.kill();
+        await helper.exited;
+        clearTimeout(timeout);
       }
     } finally { converted.server.stop(true); await converted.overstoryd[Symbol.asyncDispose](); }
   } finally {

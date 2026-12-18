@@ -16,7 +16,9 @@ when it was a gate for something.
 
 When the upgrade is scheduled, check that your latest iPhone edits reached
 the Mac and Story has no pending work. Quit Story on the iPhone and leave it
-closed until the upgrade is complete. See [the migration procedure](../packages/overstoryd/migrations/README.md#the-procedure).
+closed until the upgrade is complete. Give the go-ahead for the final
+backup, coordinated deployment, live migration and matching signed releases.
+After upgrading the phone, check the Mac edit on it. See [the migration procedure](../packages/overstoryd/migrations/README.md#the-procedure).
 
 ### Beetle views on the host (Apps 015 and 012)
 

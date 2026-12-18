@@ -152,11 +152,9 @@ Story reads `.beetle` files and draws views and small apps embedded in pages thr
 SwiftUI (no web view, no React), with state owned by the app, the page or the reader, and draws collections from their views.
 Absorbs Apps 001, 003 and 019; an HTML renderer comes later.
 
-**[Filesystem 030: move to one entry per node](soon/filesystem-030-one-entry-per-node.md).**
-The spec now holds each node's page, children and link base in one entry, with the root as a
-node, `_index.md` read wherever it occurs and kept through `base`, and `.beetle` files as plain
-files. The code still pairs page and directory entries. Moves the protocol packages, overstoryd,
-Story Sync and Story over on a flag day that drops history again.
+**[Filesystem 030 node cutover and remaining compatibility checks](soon/filesystem-030-node-cutover.md).**
+Joe wants one entry per node across Railway, Story Sync and native Story.
+Ship the clients together because the new roots start fresh history.
 
 ## Later
 

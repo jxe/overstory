@@ -12,6 +12,49 @@ Follow [the migration procedure](../README.md#the-procedure) for the Mac,
 iPhone and Railway. The commands here operate on disposable copies. Keep the
 iPhone closed after Joe verifies sync. The Mac supplies the placement list.
 
+## December 18 rehearsal
+
+The second read-only Railway capture included 8,841 commits in 28 trees.
+The first capture fell behind one Mac placement. The refreshed capture
+matched all four folder bases and the account configuration. Their five
+copied journals were settled. All five copied folders reproduced the
+converted roots with zero scan issues and 176 unchanged file hashes.
+Neither of the two changed schemas was in a Mac placement.
+
+The online snapshot used SQLite serialization, checksummed packs and
+loose objects. We restored the resulting local archive to three directories,
+applied the conversion to one twice, compared 231 files and five schemas,
+and reproduced the inventory and reset digest from the rollback copy.
+The offline integrity check covered 434 packs. Normal CLI startup on loopback
+served seven public trees. The other 21 were inaccessible anonymously.
+The authenticated daemon round trip used a separate disposable device.
+Repeat after freezing writers, using the guide's volume backup.
+
+- Inventory `sha256:6f76eba02f876800e0a0f09d2aeaabdafee986076716e99a9451d5d204cd7146`
+- Reset `sha256:cde1597c12e3f21d91de2d07e041d4c66548c97fc71b48ff04c547eb1479209f`
+
+## Testing the packaged clients
+
+Run the recovery test against each local distribution before publishing.
+It uses a temporary Story home, loopback host and disposable device.
+The two overrides select the daemon executable for the restart, verifier
+and create, read and delete round trip. Set only one at a time.
+
+```sh
+STORY_REHEARSE_CLI=/path/to/bin/story bun run test:migration packages/overstoryd/migrations/next/recover.test.ts
+STORY_REHEARSE_MAC_APP=/path/to/Story.app bun run test:migration packages/overstoryd/migrations/next/recover.test.ts
+```
+
+The December 18 run passed against the packaged Apple Silicon CLI and a
+development-signed copy of the Mac app's bundled helper and watcher.
+The hardened helper requires the native watcher to have the same signing
+team. Ad hoc signatures failed this check. The Mac release script signs
+both with the same Developer ID. Repeat on the signed release candidate.
+
+On the restored schema-34 copy, the release settings served maintenance
+status and returned 503 for tree discovery. The verifier rejected that
+response. The same settings opened the converted copy after the batch.
+
 ## Offline check
 
 Run twice on the same stopped, restored schema-34 backup. Compare the
@@ -63,6 +106,20 @@ covers all trees. Use `readResets` with the report's `resetDigest` and the
 specific account's TreeIDs on the operator's machine. Never publish the full
 inventory to clients. Discard incomplete directories left by interruption.
 
+For Joe's single home host, export from the stopped copy without opening
+Keychain or the live daemon. The file-store setting isolates the command.
+No device key is needed.
+
+```sh
+STORY_REQUIRE_HOME=1 STORY_HOME=/private/copy STORY_CREDENTIAL_STORE=file \
+  bun packages/overstoryd/migrations/next/placement-bases.ts --single-home /private/placements.json /private/folders.json
+```
+
+The folder map names the original placed paths and the copied configuration.
+Make a second map `copied-folders.json` pointing every TreeID to its disposable
+copy. Use this map for rehearsal. At cutover use the stopped originals,
+including the original configuration path. Retain both maps privately.
+
 With the old daemon stopped, take an isolated copy of its home with file
 credentials. Run the following against that copy for each origin.
 
@@ -81,6 +138,13 @@ For the cutover rehearsal append `--bases /private/placements.json` to
 the staging command. Each Mac placement must match its frozen host head.
 A stale placement blocks staging. A changed folder blocks reset adoption.
 Resume the old clients and sync before taking a new snapshot if either check fails.
+
+After [preparing the copied schemas](#preparing-placed-schemas), verify every
+copied folder against its staged root, including the account configuration.
+
+```sh
+bun packages/overstoryd/migrations/next/check-placements.ts <bundle> <resetDigest> /private/copied-folders.json
+```
 
 ### Separate recovery experiment
 
@@ -210,8 +274,7 @@ refuses unresolved conflicts, missing trees and heads changed since planning.
 After reopening the destination store, the rehearsal follows every root,
 checks object hashes and canonical encodings, and validates the typed
 children against the schema. It removes the temporary copy on exit. The
-first commit uses the same node history format as subsequent writes. The deployed
-host cannot read this format of root. There is no live migration command.
+first commit uses the same node history format as subsequent writes. The deployed host cannot read this format of root.
 
 From the repository root, run the migration tests and check a disposable
 ordinary folder fixture with the current filesystem scanner.
@@ -262,7 +325,18 @@ backup or installed client was involved.
 
 ## Cutover
 
-The [common procedure](../README.md#the-procedure) applies to the whole batch.
+Use the [common procedure](../README.md#the-procedure) with these batch-specific commands.
+
+- In steps 3 and 5 check the device inventory with `--bases` and the copied
+  folders as above. Stop if either differs. Retain the final digest.
+- Stage `OVERSTORYD_RESET_DIGEST` with the release in step 6. This branch
+  otherwise serves schema 34. Verify maintenance before running step 7.
+- In step 7 use `apply.ts /data <resetDigest>` from the renamed batch
+  instead of `run.ts`. Compare the report before restarting.
+- Before step 8 install the private [control settings](#rehearsing-release-startup)
+  and prepare the placed schemas. Pass `--bases /private/placements.json`
+  to `verify.ts` so any missing placement fails the check.
+
 The cutover commit bumps `OVERSTORYD_SCHEMA_VERSION`, makes each step's product
 change, passes `assertCurrentHostSchema` and `assertHostData` as `run.ts`'s
 `finish`, renames this directory to `NNN-<batch-name>/` (NNN the new schema)
