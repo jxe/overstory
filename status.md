@@ -14,6 +14,11 @@ in Joe's Mac and iPhone builds), **deployed** (running on the public host),
 
 ## Filesystem 030 branch — 2026-12-17
 
+Replica and Alongside storage distinguish node history in the wire format
+marker. A failed archive stops the open before a new marker is written. The
+Swift migration test follows a peer edit through HostWatchRunner and the
+ordinary coordinator, then reopens the disk replica offline at that commit.
+
 Swift Browse recognizes converted descriptors through serialization,
 opens the root path and applies node watch frames to a running
 TreeSession. The shared watch decoder maps commit identity, caller,

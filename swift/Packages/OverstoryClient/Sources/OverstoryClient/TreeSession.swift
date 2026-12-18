@@ -118,6 +118,36 @@ public struct TreeReplicaStorage: Sendable {
         self.recoveryName = recoveryName
         self.changeLogRecoveryName = changeLogRecoveryName
     }
+
+    /// A node conversion resets commit history even when the local layout is unchanged.
+    func format(for tree: ProtocolTreeDescriptor) -> String {
+        tree.usesNodeRoots ? format + "-nodes" : format
+    }
+
+    fileprivate func archiveExisting(changeLog: URL?) throws {
+        var archive: URL?
+        for (source, name) in [(self.root, self.recoveryName), (changeLog, self.changeLogRecoveryName)] {
+            guard let source, FileManager.default.fileExists(atPath: source.path) else { continue }
+            let directory = archive ?? self.recoveryArchive()
+            archive = directory
+            try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+            try FileManager.default.moveItem(at: source, to: directory.appending(path: name))
+        }
+    }
+
+    /// Alongside stores only its log here. Never relabel a log after a failed archive.
+    public func prepareChangeLog(for tree: ProtocolTreeDescriptor) throws -> URL {
+        let marker = root.appending(path: "wire-format")
+        let expected = format(for: tree)
+        if FileManager.default.fileExists(atPath: marker.path) {
+            let recorded = try String(contentsOf: marker, encoding: .utf8)
+            if recorded.trimmingCharacters(in: .whitespacesAndNewlines) == expected { return root }
+        }
+        try archiveExisting(changeLog: nil)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        try expected.write(to: marker, atomically: true, encoding: .utf8)
+        return root
+    }
 }
 
 /// What the caller already read of the tree's accepted state: the current
@@ -259,24 +289,20 @@ public struct TreeSession: Sendable {
         transport: ProtocolReplicaTransport,
         platform: any ObjectStore
     ) async throws -> WorkingTree {
+        let format = storage.format(for: tree)
         let formatMarker = storage.root.appending(path: "wire-format")
         let placedFormat = (try? String(contentsOf: formatMarker, encoding: .utf8))?
             .trimmingCharacters(in: .whitespacesAndNewlines)
-        if placedFormat == storage.format,
+        if placedFormat == format,
            FileManager.default.fileExists(atPath: storage.root.appending(path: "materialized/tree.json").path) {
             return try await WorkingTree.open(at: storage.root, tree: TreeID(rawValue: tree.id), platform: platform)
         }
-        var archive: URL?
-        for (source, name) in [(storage.root, storage.recoveryName), (changeLog, storage.changeLogRecoveryName)] {
-            guard let source, FileManager.default.fileExists(atPath: source.path) else { continue }
-            let directory = archive ?? storage.recoveryArchive()
-            archive = directory
-            try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-            try FileManager.default.moveItem(at: source, to: directory.appending(path: name))
-        }
         let current = try await transport.descriptor(tree: tree.id)
         let snapshot = try await transport.snapshot(tree: tree.id, root: current.tree.root)
-        guard !current.tree.update.isEmpty else { throw UpdateError.replicaIsNotPlaced }
+        guard !current.tree.update.isEmpty, current.tree.usesNodeRoots == tree.usesNodeRoots else {
+            throw UpdateError.replicaIsNotPlaced
+        }
+        try storage.archiveExisting(changeLog: changeLog)
         let workingTree = try await WorkingTree.open(at: storage.root, tree: TreeID(rawValue: tree.id), platform: platform)
         try await workingTree.initializeFromSystem(SnapshotBridge.replacement(
             snapshot: snapshot,
@@ -284,7 +310,7 @@ public struct TreeSession: Sendable {
             update: current.tree.update,
             cursor: current.tree.update
         ))
-        try storage.format.write(to: formatMarker, atomically: true, encoding: .utf8)
+        try format.write(to: formatMarker, atomically: true, encoding: .utf8)
         return workingTree
     }
 

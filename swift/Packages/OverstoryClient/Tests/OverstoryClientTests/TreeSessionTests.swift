@@ -210,6 +210,15 @@ func convertedBrowseSession() async throws {
     let reference = WorkspaceReference(tree: TreeID(rawValue: id), path: "/Today")
     let document = try await session.provider.openDocument(reference)
     #expect(try await document.snapshot().source.contains("Native successor"))
+    let home = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: home) }
+    let storage = TreeReplicaStorage(root: home.appending(path: "tree"), format: "6",
+        recoveryArchive: { home.appending(path: "archive") }, recoveryName: "Tree", changeLogRecoveryName: "Sync")
+    let settings = TreeSessionSettings.replica(storage, changeLog: home.appending(path: "log"))
+    let replica = try await TreeSession.open(tree, client: client, settings: settings)
+    let coordinator = try #require(replica.coordinator)
+    let runner = HostWatchRunner(client: client, tree: id, coordinator: coordinator).start()
+    defer { runner.cancel() }
     let follow = session.follow(after: nil)
     defer { follow.cancel() }
     let response = try await client.submitNodeUpdates(tree: id, base: tree.update, updates: [[
@@ -226,6 +235,23 @@ func convertedBrowseSession() async throws {
     }
     #expect(try await session.workingTree.heads().acceptedUpdate == response.head.commitId)
     #expect(try await document.snapshot().source.contains("Followed in Browse"))
+    for _ in 0..<100 {
+        if try await coordinator.watchCursor() == response.head.commitId { break }
+        try await Task.sleep(for: .milliseconds(50))
+    }
+    runner.cancel()
+    await runner.value
+    #expect(try await coordinator.watchCursor() == response.head.commitId)
+    await coordinator.close()
+    await replica.workingTree.close()
+    let offline = ProtocolClient(origin: URL(string: "http://127.0.0.1:9")!)
+    let reopened = try await TreeSession.open(tree, client: offline, settings: settings)
+    #expect(try await reopened.workingTree.heads().acceptedRoot == response.head.root)
+    let persisted = try await reopened.provider.openDocument(reference)
+    #expect(try await persisted.snapshot().source.contains("Followed in Browse"))
+    await persisted.close()
+    await reopened.coordinator?.close()
+    await reopened.workingTree.close()
     await document.close()
     follow.cancel()
     await follow.value
@@ -252,4 +278,36 @@ func convertedAlongsideSession() async throws {
     await doc.close()
     await session.coordinator?.close()
     await session.workingTree.close()
+}
+
+@Test("A failed archive cannot relabel a pending log for reset history")
+func convertedLogRecovery() throws {
+    let base = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: base) }
+    let root = base.appending(path: "current")
+    let archive = base.appending(path: "archive")
+    let marker = root.appending(path: "wire-format")
+    let pending = root.appending(path: "pending")
+    let manager = FileManager.default
+    try manager.createDirectory(at: root, withIntermediateDirectories: true)
+    try Data("6".utf8).write(to: marker)
+    try Data("recover me".utf8).write(to: pending)
+    let storage = TreeReplicaStorage(root: root, format: "6", recoveryArchive: { archive },
+        recoveryName: "Sync", changeLogRecoveryName: "Sync")
+    let json = """
+    {"id":"tr_bbbbbbbbbbbbbbbbbbbbbbbbbb","access":"write","flags":[],"canonical":null,
+     "root":"sha256:\(String(repeating: "a", count: 64))","commitId":"1","conflicted":false}
+    """
+    let descriptor = try JSONDecoder().decode(ProtocolTreeDescriptor.self, from: Data(json.utf8))
+    try Data("occupied".utf8).write(to: archive)
+    #expect(throws: (any Error).self) { try storage.prepareChangeLog(for: descriptor) }
+    #expect(try String(contentsOf: marker, encoding: .utf8) == "6")
+    #expect(try String(contentsOf: pending, encoding: .utf8) == "recover me")
+    try manager.removeItem(at: archive)
+    _ = try storage.prepareChangeLog(for: descriptor)
+    #expect(try String(contentsOf: archive.appending(path: "Sync/pending"), encoding: .utf8) == "recover me")
+    #expect(try String(contentsOf: marker, encoding: .utf8) == "6-nodes")
+    try Data("new edit".utf8).write(to: pending)
+    _ = try storage.prepareChangeLog(for: descriptor)
+    #expect(try String(contentsOf: pending, encoding: .utf8) == "new edit")
 }

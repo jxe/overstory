@@ -555,29 +555,6 @@ final class StoryWorkspaceState {
         timing.record("tree-open", detail: "\(tree.id) · device", extra: StoryLaunchTiming.milestones)
     }
 
-    /// A change log kept beside an index rebuilt on every launch (a tree
-    /// alongside Story Sync on the Mac), under this app's wire format. Its
-    /// journal and `update-control.json` name accepted updates and request
-    /// shapes that do not survive a format change (Protocol 003 restarts every
-    /// tree's history), so one written under another format, or before
-    /// formats were recorded, moves to `FormatRecovery` and the tree starts
-    /// with no local work rather than replaying requests the host cannot know.
-    nonisolated static func changeLogUnderCurrentFormat(_ directory: URL) -> URL {
-        let marker = directory.appending(path: "wire-format")
-        let manager = FileManager.default
-        let recorded = (try? String(contentsOf: marker, encoding: .utf8))?.trimmingCharacters(in: .whitespacesAndNewlines)
-        if recorded != workingTreeFormat {
-            if manager.fileExists(atPath: directory.path) {
-                let archive = StorySupportDirectories.root.appending(path: "FormatRecovery/\(UUID().uuidString)", directoryHint: .isDirectory)
-                try? manager.createDirectory(at: archive, withIntermediateDirectories: true)
-                try? manager.moveItem(at: directory, to: archive.appending(path: "Sync", directoryHint: .isDirectory))
-            }
-            try? manager.createDirectory(at: directory, withIntermediateDirectories: true)
-            try? workingTreeFormat.write(to: marker, atomically: true, encoding: .utf8)
-        }
-        return directory
-    }
-
     /// Where a replica of this app lives, under the wire format this app
     /// places replicas with; an incompatible one moves to `FormatRecovery`.
     static func replicaStorage(root: URL, recoveryName: String, changeLogRecoveryName: String) -> TreeReplicaStorage {
@@ -1617,8 +1594,10 @@ final class StoryWorkspaceState {
                 reads: client.reads(),
                 tree: treeID,
                 folder: placed.osPath.map { URL(filePath: $0, directoryHint: .isDirectory) },
-                changeLog: Self.changeLogUnderCurrentFormat(StorySupportDirectories.workingTrees
-                    .appending(path: StorySupportDirectories.workingTreeKey(treeID), directoryHint: .isDirectory)),
+                changeLog: try Self.replicaStorage(
+                    root: StorySupportDirectories.workingTrees.appending(path: StorySupportDirectories.workingTreeKey(treeID), directoryHint: .isDirectory),
+                    recoveryName: "Sync", changeLogRecoveryName: "Sync"
+                ).prepareChangeLog(for: descriptor),
                 transportAvailable: nativeTransportAvailable
             ),
             opening: TreeOpening(current: opening.current)
