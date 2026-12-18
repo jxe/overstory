@@ -8,6 +8,7 @@ import type {
   SnapshotEnvelope,
   TreeRef,
   UpdateRequestJSON,
+  NodeUpdateRequest,
   WorkspaceEvent,
 } from "@ovst/protocol";
 import { parseSSEStream, reconnectingStream, type ParsedSSEFrame } from "@ovst/protocol/sse";
@@ -101,7 +102,7 @@ export interface PendingUpdate {
   paused: boolean;
   /** The accepted base the request names; null with `request` when nothing is pending. */
   base: { root: string; update: string } | null;
-  request: UpdateRequestJSON | null;
+  request: UpdateRequestJSON | NodeUpdateRequest | null;
 }
 
 /** `GET /v1/declined?tree=`: a placed folder's declined work, kept on disk while the rest syncs. */

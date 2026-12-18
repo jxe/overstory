@@ -9,7 +9,7 @@ import { UpdateCoordinator, prepareNodeScan, type AcceptedTree, TreeSession, bro
 import { memorySource } from "@ovst/object-store/sources";
 import { materializeTree, scanNodePlacement } from "@ovst/fs";
 import { savePlacementSyncMetadata } from "@ovst/story-sync/state";
-import { storySyncHeaders, encodeCanonicalCBOR, ProtocolTransportError, ProtocolClient, hashObject, prepareNodeUpdates, treeConfigurationID } from "@ovst/protocol";
+import { decodeNodeUpdateRequest, storySyncHeaders, encodeCanonicalCBOR, ProtocolTransportError, ProtocolClient, hashObject, prepareNodeUpdates, treeConfigurationID } from "@ovst/protocol";
 import { StorySyncDaemon, serveStorySyncControl } from "@ovst/story-sync";
 import { deviceSession, deviceClient, testAccount, testDevice } from "../../../../tests/helpers/devices.ts";
 import { installAccountHome } from "../../../../tests/helpers/account-home.ts";
@@ -99,13 +99,40 @@ test("converted daemon publishes a staged folder and installs peer edits across 
         await daemon.synchronizeNow();
         expect((await client.descriptor(tree)).tree.update).toBe(head.update);
         expect(await readFile(join(folder, "local.md"), "utf8")).toBe("First");
+        const preview = await daemon.pendingUpdate(tree);
+        expect(preview.paused).toBe(true);
+        const request = decodeNodeUpdateRequest(tree, preview.request, "json");
+        expect(request.base).toBe(head.update);
+        expect((await client.descriptor(tree)).tree.update).toBe(head.update);
         await daemon.resumeFolder(tree);
         const published = (await client.descriptor(tree)).tree;
         expect(published.root).not.toBe(head.root);
+        expect(request.updates[0]!.operations[0]).toMatchObject({ kind: "replace", value: { node: published.root } });
+        expect((await daemon.pendingUpdate(tree)).request).toBeNull();
         await daemon[Symbol.asyncDispose]();
         const control = await serveStorySyncControl({ port: 0, syncIntervalMs: 60_000 }, staged);
         daemon = control.service;
         try {
+          const story = async (command: string, ...args: string[]) => {
+            const cli = Bun.spawn([process.execPath, join(import.meta.dir, "../../../cli/src/index.ts"), "sync", command, folder, ...args], {
+              env: { ...process.env, STORY_HOME: home, STORY_REQUIRE_HOME: "1", STORY_CREDENTIAL_STORE: "file", STORY_SYNC_URL: control.url },
+              stdout: "pipe", stderr: "pipe",
+            });
+            const [code, output, errors] = await Promise.all([cli.exited, new Response(cli.stdout).text(), new Response(cli.stderr).text()]);
+            expect(code, errors).toBe(0);
+            return output;
+          };
+          expect(await story("pause")).toContain("Paused");
+          await writeFile(join(folder, "local.md"), "CLI preview");
+          const summary = await story("pending");
+          expect(summary).toContain("replace root sha256:");
+          const pending = decodeNodeUpdateRequest(tree, JSON.parse(await story("pending", "--json")), "json");
+          expect(pending.base).toBe(published.update);
+          expect(summary).toContain(pending.updates[0]!.changeId);
+          expect((await client.descriptor(tree)).tree.update).toBe(published.update);
+          await writeFile(join(folder, "local.md"), "First");
+          expect(await story("resume")).toContain("Resumed");
+          expect(await story("pending")).toContain("Nothing pending");
           const local = new ProtocolClient(control.url, control.token);
           await expect(new ProtocolClient(control.url).descriptor(tree)).rejects.toThrow();
           offline = true;

@@ -2,7 +2,7 @@ import { installNodeChanges } from "./node-install.ts";
 import { realpath, readdir } from "node:fs/promises";
 import { dirname, join, relative, isAbsolute } from "node:path";
 import { Database } from "bun:sqlite";
-import { UpdateCoordinator, prepareNodeScan, verifyAttempt } from "@ovst/working-tree";
+import { UpdateCoordinator, prepareNodeScan, verifyAttempt, encodeNodeAttempt, nodeAttemptRequest } from "@ovst/working-tree";
 import { ChangeLog, FileControlStore } from "@ovst/working-tree/node";
 import { scanNodePlacement } from "@ovst/fs";
 import { decodeTreeSnapshotJSON, decodeCanonicalCBOR, decodeNodeResponse, decodeNodeUpdateRequest, encodeCanonicalCBOR,
@@ -118,6 +118,62 @@ export class NodePublication {
     this.cachedRoot = undefined;
     this.db.run("DELETE FROM accepted_objects WHERE hash = ?", [hash]);
     return;
+  }
+
+  private previewed?: { root: string; update: string; directory: string; at: number; candidate: string };
+
+  private async scanForPublication(directory: string, basis: TreeSnapshot, update: string, projections: CollectionProjections) {
+    const prior = this.previewed;
+    const scan = (at: number) => scanNodePlacement(directory, at, projections.readNode.bind(projections), basis);
+    if (prior && prior.root === basis.root && prior.update === update && prior.directory === directory) {
+      const current = await scan(prior.at);
+      if (current.root === prior.candidate && !current.issues.length) return { at: prior.at, scan: current };
+      this.previewed = undefined;
+    }
+    const at = Date.now();
+    return { at, scan: await scan(at) };
+  }
+
+  /** Preview uses the same scan and encoding as admission. The timestamp
+   * matters because a new entry's times participate in the root hash. */
+  async preview(placement: SharedTreePlacement, directory: string, graph: TreeSnapshot,
+    nested: ReadonlyMap<string, string>, projections: CollectionProjections) {
+    const { tree, ref, update } = placement;
+    if (!ref || !update || graph.root !== ref) throw new Error("Pending scan needs an installed basis");
+    directory = await realpath(directory);
+    const home = this.path + ".runner";
+    const control = await new FileControlStore(home).load();
+    verifyAttempt(control);
+    if (control.attempt) {
+      const attempt = control.attempt;
+      if (attempt.tree !== tree || attempt.base.root !== ref || attempt.base.update !== update) {
+        throw new Error("Pending request differs from placement");
+      }
+      return nodeAttemptRequest(attempt);
+    }
+    if (this.db.query("SELECT 1 FROM pending_install").get()) throw new Error("Placement installation in progress");
+    const frozen = this.pending();
+    if (frozen) {
+      if (frozen.tree !== tree || frozen.directory !== directory || frozen.root !== ref ||
+          hashObject(frozen.request) !== frozen.digest) throw new Error("Pending publication does not match placement");
+      return decodeNodeUpdateRequest(tree, decodeCanonicalCBOR(frozen.request), "cbor");
+    }
+    const pending = (await new ChangeLog(tree, home).retained()).filter(record => !control.settled.includes(record.change));
+    const base = { update, root: ref };
+    if (pending.length) {
+      const [record] = pending;
+      if (pending.length !== 1 || !record?.nodeSnapshot || record.basis.kind !== "accepted" ||
+          record.basis.root !== ref || record.basis.update !== update) throw new Error("Pending scan differs from placement");
+      return nodeAttemptRequest(encodeNodeAttempt(tree, base, [record.update]));
+    }
+    if (placement.readOnly || placement.access !== "write") return null;
+    const { at, scan } = await this.scanForPublication(directory, graph, update, projections);
+    if (scan.issues.length) throw new Error("Conflicting placement representations: " + scan.issues[0]!.kind);
+    if (scan.root === ref) return null;
+    checkNested(scan, nested);
+    this.previewed = { root: ref, update, directory, at, candidate: scan.root };
+    const record = prepareNodeScan(tree, { kind: "accepted", ...base }, graph, scan, new Date(at).toISOString());
+    return nodeAttemptRequest(encodeNodeAttempt(tree, base, [record.update]));
   }
 
   private pending() {
@@ -253,14 +309,14 @@ export class NodePublication {
       // the durable control already records incorporation of the local change.
       if (binding) this.db.run("DELETE FROM runner_scan");
       if (!writable) return;
-      const now = Date.now();
-      const scan = await scanNodePlacement(directory, now, projections.readNode.bind(projections), basis);
+      const { at: now, scan } = await this.scanForPublication(directory, basis, basis.commitId, projections);
       // Hold a dirty scan locally. Clean folders can still install remote
       // commits. Already retained attempts must finish with their original IDs.
       if (held() && (scan.issues.length || scan.root !== basis.root)) return basis;
       if (scan.issues.length) throw new Error("Conflicting placement representations: " + scan.issues[0]!.kind);
       if (scan.root === basis.root) return;
       checkNested(scan, nested);
+      this.previewed = undefined;
       record = prepareNodeScan(tree, { kind: "accepted", root: basis.root, update: basis.commitId },
         basis, scan, new Date(now).toISOString());
       this.db.run("INSERT INTO runner_scan (id, tree, origin, directory, change_id) VALUES (1, ?, ?, ?, ?)",

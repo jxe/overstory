@@ -12,6 +12,7 @@ import type {
   LocatorResolution,
   SnapshotEnvelope,
   UpdateRequestJSON,
+  NodeUpdateRequest,
 } from "@ovst/protocol";
 import { canonicalHTTPURL, canonicalNodePath, canonicalOverstoryLocator, canonicalURL, storyDataRoot, resolveLogicalURL, treeConfigurationID, ProtocolClient, ProtocolHTTPError, ProtocolTransportError, protocolObjectReferences, verifyTreeSnapshotGraph, walkNodeObjects, type CurrentTree, type ObjectHash, type TreeSnapshot, type ProtocolObjectKind, type RemoteTreeDescriptor } from "@ovst/protocol";
 import { basisDirectories, loadIgnorePolicy, membershipSkip, resolveSnapshot, snapshotDirectory, trackedEntries, type SkipPath } from "@ovst/fs";
@@ -34,7 +35,7 @@ export interface PendingUpdate {
   tree: string;
   paused: boolean;
   base: { root: string; update: string } | null;
-  request: UpdateRequestJSON | null;
+  request: UpdateRequestJSON | NodeUpdateRequest | null;
 }
 
 /** What a loopback client needs to open a placed tree as its own working tree. */
@@ -634,6 +635,20 @@ export class StorySyncDaemon implements AsyncDisposable {
 
   /** Exactly what the folder's next publication would POST, without sending or retaining it. */
   async pendingUpdate(tree: string): Promise<PendingUpdate> {
+    if (this.usesNodeRoots(tree)) {
+      const placement = this.trees.placementFor(tree);
+      const workspace = await this.trees.workspaceByTree(tree);
+      if (!placement || !workspace) throw new ProtocolError("not-found", "Missing placement", 404, { tree });
+      const paused = existsSync(folderPausePath(folderStateRoot(tree)));
+      const { ref, update } = placement;
+      if (!ref || !update) throw new ProtocolError("invalid-request", "Placement has no installed basis", 409, { tree });
+      const graph = await this.snapshot(tree, ref as ObjectHash);
+      const next = await this.withWorkspaceIO(workspace, () => this.nodeJournal(tree).preview(
+        placement, workspace.root, graph, this.trees.nestedPlacements(tree), new CollectionProjections()));
+      const request = next && JSON.parse(JSON.stringify(next, (_, value) =>
+        value instanceof Uint8Array ? Buffer.from(value).toString("base64") : value));
+      return { tree, paused, base: request ? { root: ref, update } : null, request };
+    }
     const sync = this.folderSync(tree);
     const pending = await sync.preview();
     return { tree, paused: sync.isPaused, base: pending?.base ?? null, request: pending?.request ?? null };

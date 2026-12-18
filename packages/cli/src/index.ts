@@ -582,6 +582,14 @@ async function pendingCommand(args: string[]): Promise<void> {
     const reads = await client.reads();
     let before = pending.base.root;
     for (const [index, element] of updates.entries()) {
+      if ("changeId" in element) {
+        console.log(`\nUpdate ${index + 1} of ${updates.length}: ${element.changeId}`);
+        for (const op of element.operations) {
+          const value = "value" in op ? op.value as { node?: string; supply?: unknown[] } : undefined;
+          console.log(value?.node ? `  ${op.kind} root ${value.node} (${value.supply?.length ?? 0} supplied objects)` : "  " + op.kind);
+        }
+        continue;
+      }
       const update = decodeCandidateUpdateJSON(element);
       for (const object of update.objects) objects.set(object.hash, object.bytes);
       console.log(`\nUpdate ${index + 1} of ${updates.length}: ${update.change}${update.trace === null ? "" : " (traced)"}`);
