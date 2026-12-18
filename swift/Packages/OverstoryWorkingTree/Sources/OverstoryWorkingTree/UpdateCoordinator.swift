@@ -823,11 +823,16 @@ public actor UpdateCoordinator {
         return try await workingTree.heads().acceptedCursor
     }
 
+    var canPublishRows: Bool { !closed && machine.transportAvailable }
+
     /** Records network-path availability; reconnection resumes from durable state. */
     public func setTransportAvailable(_ available: Bool) async {
         await ensureEntered()
         dispatch(.transportAvailable(available))
-        if available { await settle() }
+        if available {
+            if let rows = try? rowQueue(), !rows.pending.isEmpty { startRowPump() }
+            await settle()
+        }
     }
 
     /** Refreshed credentials resume a request that failed authentication. */

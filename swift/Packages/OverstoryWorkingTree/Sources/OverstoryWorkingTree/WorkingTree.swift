@@ -1084,14 +1084,24 @@ public actor WorkingTree {
     /// A logical collection's checked schema and its rows as data-file layout
     /// rows (Schema language 006): read-only, from the tree's own objects.
     func collectionRows(for directory: WorkingTreeNode) async throws -> WorkspaceCollectionRows {
-        guard directory.kind == .directory, let reference = directory.collection else { throw WorkspaceCollectionError.notCollection }
-        guard let schemaFile = childNodes(of: directory.path).first(where: { WorkingTreeSemantics.name(of: $0.path) == collectionSchemaFileName }) else {
-            throw WorkspaceCollectionError.noSchema
+        guard directory.kind == .directory else { throw WorkspaceCollectionError.notCollection }
+        let bytes: Data
+        let head: String?
+        if let node = directory.nodeTemplate, let hash = node.schema {
+            bytes = try await objectBytes(hash: hash)
+            head = node.children
+        } else {
+            guard let reference = directory.collection else { throw WorkspaceCollectionError.notCollection }
+            guard let schemaFile = childNodes(of: directory.path).first(where: { WorkingTreeSemantics.name(of: $0.path) == collectionSchemaFileName }) else {
+                throw WorkspaceCollectionError.noSchema
+            }
+            bytes = try await payload(of: schemaFile)
+            head = reference.log
         }
-        let schema = compileCollectionSchema(String(decoding: try await payload(of: schemaFile), as: UTF8.self))
+        let schema = compileCollectionSchema(String(decoding: bytes, as: UTF8.self))
         if let first = schema.diagnostics.first { throw WorkspaceCollectionError.schema(first.message) }
         do {
-            let tables = try await collectionTables(schema, head: reference.log)
+            let tables = try await collectionTables(schema, head: head, childLog: directory.nodeTemplate?.schema != nil)
             let layout = try schemaLayout(schema, store: .files)
             return WorkspaceCollectionRows(schema: schema, rows: try schemaRowsFromLogical(schema, layout: layout, tables: tables))
         } catch ObjectStoreError.missing {
@@ -1112,13 +1122,13 @@ public actor WorkingTree {
     /// Each entry's row count is checked; its rows hash is not, since that
     /// needs SHAKE256, which CryptoKit doesn't offer. The host checked every
     /// entry when it accepted it, and the root commits to them all.
-    private func collectionTables(_ schema: SchemaCheckResult, head: String) async throws -> SchemaLogicalTables {
+    private func collectionTables(_ schema: SchemaCheckResult, head: String?, childLog: Bool = false) async throws -> SchemaLogicalTables {
         var pending: [(hash: String, log: ProtocolLog)] = []
         var tables: [String: [String: SchemaLogicalRow]] = [:]
         var count = 0
         var at: String? = head
         while let hash = at {
-            guard case let .log(entry) = try ProtocolObjectCodec.decode(try await objectBytes(hash: hash), kind: .log) else { break }
+            let entry = try ProtocolObjectCodec.decodeLog(try await objectBytes(hash: hash), childLog: childLog)
             if let file = entry.snapshot {
                 let layout = try schemaLayout(schema, store: .database)
                 let rows = try schemaSnapshotRows(layout, bytes: try await objectBytes(hash: file))

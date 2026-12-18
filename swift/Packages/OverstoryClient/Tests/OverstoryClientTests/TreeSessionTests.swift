@@ -258,6 +258,9 @@ func convertedBrowseSession() async throws {
     #expect(try await reopened.workingTree.heads().acceptedRoot == response.head.root)
     let persisted = try await reopened.provider.openDocument(reference)
     #expect(try await persisted.snapshot().source.contains("Followed in Browse"))
+    let games = WorkspaceReference(tree: TreeID(rawValue: id), path: "/games")
+    let offlineGames = try await reopened.provider.collectionRows(games)
+    #expect(offlineGames.rows.values.flatMap { $0 }.contains { $0["name"] == .string("Shogi") })
     let original = try await persisted.snapshot()
     let at = try #require(original.source.range(of: "Followed in Browse"))
     let offset = original.source[..<at.lowerBound].utf8.count
@@ -368,9 +371,34 @@ func convertedBrowseSession() async throws {
     #expect(try await client.descriptor(tree: id).tree.update == accepted.update)
     #expect(try await resumed.workingTree.heads().acceptedUpdate == accepted.update, "\(result)")
     #expect(try await retained.snapshot().source == final.source)
+    await publisher.setTransportAvailable(false)
+    try await resumed.provider.appendRowEdits([
+        .set(table: "Game", row: #"[["id","g"]]"#, field: "name", before: .string("Shogi"), value: .string("Chess"), at: nil)
+    ], to: games)
+    #expect(try await resumed.provider.collectionRows(games).rows.values.flatMap { $0 }.contains { $0["name"] == .string("Chess") })
+    #expect(await publisher.pendingRowEdits(collection: "/games").count == 1)
     await retained.close()
     await publisher.close()
     await resumed.workingTree.close()
+    let queued = try await TreeSession.open(tree, client: client, settings: disconnected)
+    let rows = try #require(queued.coordinator)
+    #expect(await rows.pendingRowEdits(collection: "/games").count == 1)
+    #expect(try await client.descriptor(tree: id).tree.update == accepted.update)
+    let watchRows = HostWatchRunner(client: client, tree: id, coordinator: rows).start()
+    defer { watchRows.cancel() }
+    await rows.setTransportAvailable(true)
+    for _ in 0..<100 {
+        if await rows.pendingRowEdits(collection: "/games").isEmpty { break }
+        try await Task.sleep(for: .milliseconds(50))
+    }
+    #expect(await rows.pendingRowEdits(collection: "/games").isEmpty)
+    #expect(await rows.refusedRowEdits() == nil)
+    let changed = try await queued.provider.collectionRows(games)
+    #expect(changed.rows.values.flatMap { $0 }.contains { $0["name"] == .string("Chess") })
+    watchRows.cancel()
+    await watchRows.value
+    await rows.close()
+    await queued.workingTree.close()
     await document.close()
     follow.cancel()
     await follow.value

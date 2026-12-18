@@ -19,6 +19,12 @@ the same roots and reset mapping for all 28 trees. Both JSONL and SQLite
 placements round-tripped with their mount bindings. This checks host
 conversion independently of installed clients.
 
+Swift replicas read typed rows offline from the node schema and child log.
+The existing row queue translates edits to node addresses and retains
+the request across retries. The converted host test edits a field offline,
+reopens the queue, reconnects, and checks the accepted value through
+both the Swift workspace and a host view.
+
 Swift replicas retain page body and canonical front matter edits in the existing change log.
 The coordinator submits field operations and sequential UTF-8 replacements and retries the
 same request after a lost response. The converted host rehearsal checks

@@ -11,8 +11,7 @@ struct PendingRowEdits: Codable, Equatable, Sendable {
     var edits: [JSONValue]
 }
 
-/// The request carrying some pending batches: one derived element whose one
-/// frame holds every batch's row operations in order (source intent §2.2).
+/// A single update carrying the queued batches in order.
 /// Its body is fixed, so every retry is the same request.
 struct RowSubmission: Codable, Equatable, Sendable {
     var tree: String
@@ -25,6 +24,7 @@ struct RowSubmission: Codable, Equatable, Sendable {
     /// reported, and the tree's accepted update then. The batches stay shown
     /// until the tree installs the result or anything after it.
     var accepted: Accepted?
+    var usesNodeRoots: Bool?
 
     struct Accepted: Codable, Equatable, Sendable {
         var update: String
@@ -33,7 +33,9 @@ struct RowSubmission: Codable, Equatable, Sendable {
     }
 
     var prepared: PreparedProtocolUpdate {
-        PreparedProtocolUpdate(tree: tree, body: body, requestDigests: requestDigests, contentType: contentType)
+        var request = PreparedProtocolUpdate(tree: tree, body: body, requestDigests: requestDigests, contentType: contentType)
+        request.usesNodeRoots = usesNodeRoots == true
+        return request
     }
 }
 
@@ -88,7 +90,7 @@ extension UpdateCoordinator {
     public func refusedRowEdits() -> String? { (try? rowQueue())?.refused }
 
     func startRowPump() {
-        guard rowPump == nil, (try? requireOpen()) != nil else { return }
+        guard canPublishRows, rowPump == nil, (try? requireOpen()) != nil else { return }
         rowPump = Task { [weak self] in
             await self?.pumpRows()
             await self?.rowPumpEnded()
@@ -106,7 +108,7 @@ extension UpdateCoordinator {
     private func pumpRows() async {
         var delay: Duration = .seconds(1)
         var waits = 0
-        while (try? requireOpen()) != nil {
+        while canPublishRows {
             do {
                 var state = try rowQueue()
                 if let submission = state.submission {
@@ -131,6 +133,7 @@ extension UpdateCoordinator {
                         continue
                     }
                     do {
+                        guard canPublishRows else { return }
                         let response = try await transport.submit(submission.prepared)
                         guard response.results.map(\.requestDigest) == submission.requestDigests, let last = response.results.last else {
                             throw UpdateError.returnedRequestDigestMismatch
@@ -165,13 +168,15 @@ extension UpdateCoordinator {
                 let heads = try await workingTree.heads()
                 guard let root = heads.acceptedRoot, let update = heads.acceptedUpdate else { await Self.pause(&delay); continue }
                 let base = ProtocolUpdateBase(root: root, update: update)
+                let converted = try await NodeObjectCodec.hasNodeRoot(workingTree.objectBytes(hash: root))
+                var nodeOperations: [ProtocolReadValue] = []
                 var operations: [ProtocolSourceOperation] = []
                 var objects: [String: String] = [:]
                 var current: [String: WorkspaceCollectionRows] = [:]
                 let treeID = await workingTree.treeID()
                 for batch in state.pending {
                     if objects[batch.collection] == nil {
-                        objects[batch.collection] = try await directoryObject(at: batch.collection, in: root)
+                        objects[batch.collection] = converted ? root : try await directoryObject(at: batch.collection, in: root)
                         current[batch.collection] = try? await workingTree.collectionRows(
                             for: try await workingTree.resolve(WorkspaceReference(tree: treeID, path: batch.collection)))
                     }
@@ -185,11 +190,16 @@ extension UpdateCoordinator {
                             collection.rows = rows
                             current[batch.collection] = collection
                         }
+                        if converted {
+                            guard current[batch.collection] != nil else { throw WorkspaceCollectionError.notCollection }
+                            nodeOperations.append(try Self.nodeRowOperation(rowEdit, collection: batch.collection))
+                            continue
+                        }
                         operations.append(try Self.rowOperation(rowEdit, key: "op-\(operations.count)",
                             collection: batch.collection, object: objects[batch.collection]!))
                     }
                 }
-                guard !operations.isEmpty else {
+                guard !operations.isEmpty || !nodeOperations.isEmpty else {
                     // The rows allow none of these edits now; drop their batches, keeping any appended meanwhile.
                     let batches = Set(state.pending.map(\.id))
                     var latest = try rowQueue()
@@ -197,6 +207,22 @@ extension UpdateCoordinator {
                     try writeRowQueue(latest)
                     await workingTree.invalidateDocumentViews()
                     return
+                }
+                if converted {
+                    guard try await workingTree.heads().acceptedUpdate == update else { continue }
+                    let tree = treeID.rawValue
+                    var element: [String: ProtocolReadValue] = [
+                        "authoredAt": .string(ProtocolEntryTime.now()), "operations": .array(nodeOperations)
+                    ]
+                    let ids = try NodeChange.ids(tree: tree, base: update, updates: [element])
+                    element["changeId"] = .string(ids[0])
+                    let body = try sortedKeysJSON(NodeRequestBody(base: update, updates: [element]))
+                    let batches = state.pending.map(\.id)
+                    state = try rowQueue()
+                    state.submission = RowSubmission(tree: tree, batches: batches, base: base, body: body,
+                        contentType: nil, requestDigests: ids, usesNodeRoots: true)
+                    try writeRowQueue(state)
+                    continue
                 }
                 // Sent now: no earlier than any edit's own `at`, which each operation keeps.
                 let element = try ProtocolDerivedUpdate(change: "rows-\(UUID().uuidString)", at: ProtocolEntryTime.now(), frames: [operations])
@@ -221,6 +247,35 @@ extension UpdateCoordinator {
     private static func pause(_ delay: inout Duration) async {
         try? await Task.sleep(for: delay)
         delay = min(delay * 2, .seconds(60))
+    }
+
+    static func nodeRowOperation(_ edit: RowEdit, collection: String) throws -> ProtocolReadValue {
+        guard case let .object(fields) = try JSONDecoder().decode(ProtocolReadValue.self, from: JSONEncoder().encode(edit.json)),
+              let table = fields["table"], let key = fields["row"] else { throw UpdateError.requestEmpty }
+        var at: [String: ProtocolReadValue] = [
+            "path": .array(collection.split(separator: "/").map { .string(String($0)) }),
+            "row": .object(["table": table, "key": key])
+        ]
+        at["field"] = fields["field"]
+        at["member"] = fields["member"]
+        var operation: [String: ProtocolReadValue] = ["at": .object(at)]
+        operation["authoredAt"] = fields["at"]
+        let kind: String
+        switch edit {
+        case .create:
+            kind = "create"
+            operation["value"] = fields["values"]
+        case .delete, .disconnect: kind = "remove"
+        case .set(_, _, _, let before, let value, _):
+            kind = value == .null ? "remove" : before == .null ? "create" : "replace"
+            if kind != "remove" { operation["value"] = fields["value"] }
+        case .connect: kind = "create"
+        case .move:
+            kind = "reorder"
+            operation["after"] = fields["after"]
+        }
+        operation["kind"] = .string(kind)
+        return .object(operation)
     }
 
     /// The directory object at `path` below the accepted `root`.

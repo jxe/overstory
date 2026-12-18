@@ -201,7 +201,7 @@ public struct WorkingTreeProvider: WorkspaceProvider, Sendable {
         guard !readOnly, let coordinator else { throw WorkspaceProviderError.readOnly(reference) }
         try await workingTree.ensureLoaded(reference.path)
         let node = try await workingTree.resolve(reference)
-        guard node.kind == .directory, node.collection != nil else { throw WorkspaceCollectionError.notCollection }
+        guard node.kind == .directory, node.collection != nil || node.nodeTemplate?.schema != nil else { throw WorkspaceCollectionError.notCollection }
         try await coordinator.appendRows(collection: node.path, edits)
     }
 
