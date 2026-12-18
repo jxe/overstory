@@ -1510,6 +1510,30 @@ public actor WorkingTree {
         return WorkspaceDocumentSnapshot(reference: workspaceReference(node), source: source, contentRevision: revision(for: node))
     }
 
+    // A YAML-only edit changes this replica's spelling without changing
+    // the accepted node, its modification time or the publication queue.
+    func retainPageSpelling(_ intent: WorkspaceDocumentIntent) throws {
+        let original = try resolve(intent.basis.reference)
+        guard original.nodeTemplate != nil, let source = completeSource(for: original),
+              let page = ProtocolPage.parse(Data(source.utf8)), page.isHeld(by: Data(intent.source.utf8)),
+              control.pendingRoot == nil, let root = control.acceptedRoot, let update = control.acceptedUpdate,
+              control.materializedRoot == root else { throw WorkingTreeError.pendingLocalChanges }
+        if source.utf8.elementsEqual(intent.source.utf8) { return }
+        guard source.utf8.elementsEqual(intent.basis.source.utf8) else {
+            throw WorkingTreeError.staleRevision(expected: intent.basis.contentRevision, actual: revision(for: original))
+        }
+        try transact(mutation: "page-spelling", pageKey: original.pageID ?? "_tree",
+                     accepted: (root, update, control.acceptedCursor), recordsModificationDates: false) { next in
+            guard let index = next.nodes.firstIndex(where: { $0.path == original.path }) else {
+                throw WorkingTreeError.notFound(intent.basis.reference)
+            }
+            next.nodes[index].source = intent.source
+            next.nodes[index].times?.content = WorkingTreeEntryTimes.content(of: intent.source)
+            let computed = try WorkingTreeProtocolCodec.snapshot(for: next, memo: codecMemo)
+            guard computed.root == root else { throw WorkingTreeError.corruptState("Spelling changed the tree") }
+        }
+    }
+
     @discardableResult
     func writeDocument(_ reference: WorkspaceReference, source: String, baseRevision: String, mutation: String = "write-document") throws -> WorkspaceDocumentSnapshot {
         let original = try resolve(reference)

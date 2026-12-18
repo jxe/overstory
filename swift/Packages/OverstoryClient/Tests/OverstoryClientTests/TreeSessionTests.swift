@@ -271,10 +271,13 @@ func convertedBrowseSession() async throws {
     #expect(edited.source.contains("Café in Berlin"))
     let second = try await persisted.admit(source: edited.source + "After restart\n", baseContentRevision: edited.contentRevision)
     var page = try #require(ProtocolPage.parse(Data(second.source.utf8)))
-    page = page.setting("score", to: .integer(1)).setting("temporary", to: .string("draft"))
+    page = page.setting("score", to: .integer(1)).setting("temporary", to: .string("draft")).setting("category", to: .string("game"))
     let third = try await persisted.admit(source: String(decoding: page.canonicalFile, as: UTF8.self), baseContentRevision: second.contentRevision)
     page = page.setting("score", to: .integer(2)).setting("temporary", to: nil)
-    let fourth = try await persisted.admit(source: String(decoding: page.canonicalFile, as: UTF8.self), baseContentRevision: third.contentRevision)
+    page = page.setting("score", to: nil).setting("score", to: .integer(2))
+    let authored = String(decoding: page.canonicalFile, as: UTF8.self).replacingOccurrences(of: "score: 2", with: "score: 2 # local comment")
+    let fourth = try await persisted.admit(source: authored, baseContentRevision: third.contentRevision)
+    #expect(fourth.source.contains("# local comment"))
     let phrase = try #require(fourth.source.range(of: "After restart"))
     let start = fourth.source[..<phrase.lowerBound].utf8.count
     let fifth = try await persisted.admit(patch: .init(baseContentRevision: fourth.contentRevision,
@@ -396,6 +399,15 @@ func convertedBrowseSession() async throws {
     #expect(try await resumed.workingTree.heads().acceptedUpdate == accepted.update, "\(result)")
     #expect(try await retained.snapshot().source == final.source)
     await publisher.setTransportAvailable(false)
+    let installed = try await retained.snapshot()
+    let spelling = installed.source.replacingOccurrences(of: "# local comment", with: "# revised locally")
+    let recordsBefore = try await publisher.changeLog().retained().map(\.change)
+    let respelled = try await retained.admit(source: spelling, baseContentRevision: installed.contentRevision)
+    #expect(respelled.source.contains("# revised locally"))
+    let recordsAfter = try await publisher.changeLog().retained().map(\.change)
+    #expect(recordsAfter == recordsBefore)
+    #expect(respelled.contentRevision != installed.contentRevision)
+    #expect(try await resumed.workingTree.heads().acceptedRoot == accepted.root)
     try await resumed.provider.appendRowEdits([
         .set(table: "Game", row: #"[["id","g"]]"#, field: "name", before: .string("Shogi"), value: .string("Chess"), at: nil)
     ], to: games)
@@ -406,6 +418,7 @@ func convertedBrowseSession() async throws {
     await resumed.workingTree.close()
     let queued = try await TreeSession.open(tree, client: client, settings: disconnected)
     let rows = try #require(queued.coordinator)
+    #expect(try await rows.sourceSnapshot(reference).source == spelling)
     #expect(await rows.pendingRowEdits(collection: "/games").count == 1)
     #expect(try await client.descriptor(tree: id).tree.update == accepted.update)
     let watchRows = HostWatchRunner(client: client, tree: id, coordinator: rows).start()
@@ -477,6 +490,21 @@ func convertedBrowseSession() async throws {
     try await rows.applyReviewDraft(editedDraft)
     #expect(try await rows.inspectChoices().decisions.isEmpty)
     #expect(try await rows.reviewDrafts().isEmpty)
+    try await exerciseRowChoices(client: client, id: id, rows: rows, queued: queued, games: games)
+    try await exerciseMembership(session: queued, rows: rows, games: games)
+    try await resolvePageAndFile(client: client, id: id, rows: rows, tree: queued.workingTree)
+    watchRows.cancel()
+    await watchRows.value
+    await rows.close()
+    await queued.workingTree.close()
+    await document.close()
+    follow.cancel()
+    await follow.value
+    await session.workingTree.close()
+}
+
+private func exerciseRowChoices(client: ProtocolClient, id: String, rows: UpdateCoordinator, queued: TreeSession,
+                                games: WorkspaceReference) async throws {
     let gameBase = try await client.descriptor(tree: id).tree.update
     try await queued.provider.appendRowEdits([.delete(table: "Game", row: #"[["id","g"]]"#)], to: games)
     for _ in 0..<100 {
@@ -540,16 +568,6 @@ func convertedBrowseSession() async throws {
     #expect(try await rows.previewReviewDraft(repair).changes.count == 2)
     try await rows.applyReviewDraft(repair)
     #expect(try await rows.inspectChoices().decisions.isEmpty)
-    try await exerciseMembership(session: queued, rows: rows, games: games)
-    try await resolvePageAndFile(client: client, id: id, rows: rows, tree: queued.workingTree)
-    watchRows.cancel()
-    await watchRows.value
-    await rows.close()
-    await queued.workingTree.close()
-    await document.close()
-    follow.cancel()
-    await follow.value
-    await session.workingTree.close()
 }
 
 private func exerciseMembership(session: TreeSession, rows: UpdateCoordinator, games: WorkspaceReference) async throws {

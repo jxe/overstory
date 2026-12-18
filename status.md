@@ -27,6 +27,7 @@ the declared field. The migration test checks a refused duplicate name,
 recovery on the next batch, first and last membership and reordering.
 Story shows multiple changes at the same path separately in conflict review.
 
+Swift keeps local YAML spelling with pending page edits and through installation.nA spelling-only edit on a settled page survives restart without a publication.nProperty reordering preserves the longest prefix available in existing order.n
 Swift supports chained cross-document moves and transfers into an empty page.
 Edits inside moved spans follow the text, including lineage. Swift checks bothnrendered bodies before admitting simultaneous changes to either document.
 It translates multi-selection pastes into sequential copies and replacements.

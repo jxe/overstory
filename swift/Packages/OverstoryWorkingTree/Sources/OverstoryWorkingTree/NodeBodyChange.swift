@@ -81,12 +81,23 @@ struct NodeBodyChange: Codable, Equatable, Sendable {
     }
     var fields: [Field] = []
 
-    private enum CodingKeys: CodingKey { case path, edits, fields }
+    // YAML comments and quoting belong to this replica. Never send the
+    // spelling as object data or apply it to different logical properties.
+    var frontMatter: Data?
+
+    func spelling(of source: String) -> String {
+        guard let frontMatter, let page = ProtocolPage.parse(Data(source.utf8)) else { return source }
+        let bytes = frontMatter + page.body
+        return page.isHeld(by: bytes) ? String(decoding: bytes, as: UTF8.self) : source
+    }
+
+    private enum CodingKeys: CodingKey { case path, edits, fields, frontMatter }
 
     init(from decoder: Decoder) throws {
         let record = try decoder.container(keyedBy: CodingKeys.self)
         path = try record.decode([String].self, forKey: .path)
         edits = try record.decode([Edit].self, forKey: .edits)
+        frontMatter = try record.decodeIfPresent(Data.self, forKey: .frontMatter)
         fields = try record.decodeIfPresent([Field].self, forKey: .fields) ?? []
     }
 
@@ -371,22 +382,24 @@ struct NodeBodyChange: Codable, Equatable, Sendable {
                 throw ProtocolValidationError.invalidValue("Cannot change page identity in a plain edit")
             }
             let prefix = original.count - before.body.count
-            if original.prefix(prefix) != target.dropLast(after.body.count) {
-                guard after.canonicalFile == target, before.properties != after.properties else {
-                    throw ProtocolValidationError.invalidValue("Cannot retain front matter spelling")
+            let header = target.dropLast(after.body.count)
+            frontMatter = after.canonicalFile == target ? nil : Data(header)
+            if original.prefix(prefix) != header {
+                guard before.properties != after.properties || before.body != after.body else {
+                    throw ProtocolValidationError.invalidValue("A spelling-only change has no tree operation")
                 }
-                var projected = before
-                for item in before.properties where after[item.name] == nil {
+                // Replacing a field preserves its position. Keep the longest
+                // prefix of the new order already in sequence and append the rest.
+                var keep = Set<String>()
+                for item in before.properties where keep.count < after.properties.count {
+                    if after.properties[keep.count].name == item.name { keep.insert(item.name) }
+                }
+                for item in before.properties where !keep.contains(item.name) {
                     fields.append(Field(name: item.name, kind: "remove", value: .null))
-                    projected = projected.setting(item.name, to: nil)
                 }
-                for item in after.properties where before[item.name] != item.value {
+                for item in after.properties where !keep.contains(item.name) || before[item.name] != item.value {
                     let value = try JSONDecoder().decode(ProtocolReadValue.self, from: JSONEncoder().encode(item.value.json))
-                    fields.append(Field(name: item.name, kind: before[item.name] == nil ? "create" : "replace", value: value))
-                    projected = projected.setting(item.name, to: item.value)
-                }
-                guard projected.properties == after.properties else {
-                    throw ProtocolValidationError.invalidValue("Cannot reorder properties")
+                    fields.append(Field(name: item.name, kind: keep.contains(item.name) ? "replace" : "create", value: value))
                 }
             }
             var body = before.body
@@ -537,6 +550,24 @@ extension UpdateAttempt {
               ids == allRequestDigests, ids.last == digest, contentType == nil,
               zip(request.updates, ids).allSatisfy({ $0["changeId"] == .string($1) }) else {
             throw ProtocolValidationError.invalidValue("Durable node request differs from its change IDs")
+        }
+    }
+}
+
+extension WorkingTreeSystemReplacement {
+    mutating func retainSpelling(from changes: [LocalChange]) {
+        var pages: [String: NodeBodyChange] = [:]
+        for change in changes {
+            guard let body = change.nodeBody, body.transferOrigin == nil else { continue }
+            pages["/" + body.path.joined(separator: "/")] = body
+        }
+        for index in nodes.indices {
+            guard let body = pages[nodes[index].path], body.frontMatter != nil else { continue }
+            switch nodes[index].content {
+            case .directory(let source?): nodes[index].content = .directory(source: body.spelling(of: source))
+            case .markdown(let source): nodes[index].content = .markdown(source: body.spelling(of: source))
+            default: break
+            }
         }
     }
 }

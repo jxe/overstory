@@ -169,6 +169,7 @@ extension UpdateCoordinator {
         var base: ProtocolUpdateBase
         var reference: WorkspaceReference
         var path: String
+        var spelling: String?
     }
 
     public func copyDocument(_ snapshot: WorkspaceDocumentSnapshot) async throws -> WorkspaceCopyDocument {
@@ -339,6 +340,11 @@ extension UpdateCoordinator {
             await tree.close()
         }
         var document = captured.document
+        let path = reference.path.split(separator: "/").map(String.init)
+        if let index = retained.firstIndex(where: { $0.change == record.change }), let body = retained[...index]
+            .last(where: { $0.nodeBody?.path == path && $0.nodeBody?.transferOrigin == nil })?.nodeBody {
+            document.source = body.spelling(of: document.source)
+        }
         document.contentRevision = "source-candidate:" + (try sortedKeysJSON(LocalSourceToken(change: record.change, reference: captured.document.reference))).base64EncodedString()
         return CapturedSourceBasis(document: document, graph: record.candidate, accepted: nil, sourcePath: captured.sourcePath)
     }
@@ -357,7 +363,8 @@ extension UpdateCoordinator {
         // A change can be appended while the accepted basis is captured.
         if let pending = try await pendingSourceSnapshot(reference) { return pending }
         guard let accepted = captured.accepted else { throw ProtocolValidationError.invalidValue("This document has no accepted basis to edit against") }
-        let token = "source-accepted:" + (try sortedKeysJSON(SourceViewToken(base: accepted, reference: captured.document.reference, path: captured.sourcePath))).base64EncodedString()
+        let token = "source-accepted:" + (try sortedKeysJSON(SourceViewToken(base: accepted, reference: captured.document.reference, path: captured.sourcePath,
+            spelling: ProtocolObjectCodec.hash(Data(captured.document.source.utf8))))).base64EncodedString()
         var document = captured.document; document.contentRevision = token
         sourceViews[token] = CapturedSourceBasis(document: document, graph: captured.graph, accepted: accepted, sourcePath: captured.sourcePath)
         return document
@@ -397,7 +404,8 @@ extension UpdateCoordinator {
             throw ProtocolValidationError.invalidValue("The edit's original tree basis is unavailable; its recovery draft is retained")
         }
         let token = try JSONDecoder().decode(SourceViewToken.self, from: data)
-        guard token.reference == intent.basis.reference, token.reference.tree == (await workingTree.treeID()) else {
+        guard token.reference == intent.basis.reference, token.reference.tree == (await workingTree.treeID()),
+              token.spelling == nil || token.spelling == ProtocolObjectCodec.hash(Data(intent.basis.source.utf8)) else {
             throw ProtocolValidationError.invalidValue("Recovered source basis has a different scope")
         }
         let local = try await workingTree.localSnapshot()
@@ -446,6 +454,15 @@ extension UpdateCoordinator {
         try requireOpen()
         try intent.validate()
         let queue = try await changeLog()
+        if intent.generations.isEmpty, intent.patch.moves == nil,
+           intent.patch.edits.allSatisfy({ $0.copies?.isEmpty != false && $0.lineage?.isEmpty != false }),
+           !intent.source.utf8.elementsEqual(intent.basis.source.utf8),
+           let page = ProtocolPage.parse(Data(intent.basis.source.utf8)), page.isHeld(by: Data(intent.source.utf8)),
+           try await pendingLocalChanges().isEmpty,
+           try await workingTree.resolve(intent.basis.reference).nodeTemplate != nil {
+            try await workingTree.retainPageSpelling(intent)
+            return try await sourceSnapshot(intent.basis.reference)
+        }
         let intentBytes = try sortedKeysJSON(intent)
         timer?.mark("prepare-intent")
         // Exact retries reuse the retained identity: the record remembers a

@@ -504,8 +504,10 @@ public actor UpdateCoordinator {
         guard snapshot.root == current.root else { throw UpdateError.returnedSnapshotMismatch }
         try faultInjector.reached(.duringMaterialization)
         started = Date()
-        try await workingTree.replaceFromSystem(SnapshotBridge.replacement(snapshot: snapshot, tree: await workingTree.treeID(),
-            update: current.update, cursor: current.observedThrough, mode: .lazyDirectories))
+        var replacement = try SnapshotBridge.replacement(snapshot: snapshot, tree: await workingTree.treeID(),
+            update: current.update, cursor: current.observedThrough, mode: .lazyDirectories)
+        if projection != nil { replacement.retainSpelling(from: try await changeLog().retained()) }
+        try await workingTree.replaceFromSystem(replacement)
         Self.syncLog.notice("install update=\(current.update, privacy: .public): materialized seconds=\(Date().timeIntervalSince(started), format: .fixed(precision: 1))")
         try faultInjector.reached(.afterMaterialization)
         return installed
