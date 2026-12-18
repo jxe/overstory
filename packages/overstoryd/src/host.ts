@@ -483,7 +483,8 @@ export async function serveHost(options: {
       if (options.nodeRoots) {
         const target = new URL(request.url);
         const path = target.pathname;
-        const session = request.method === "POST" && ["/.overstory/challenges", "/.overstory/device-sessions"].includes(path);
+        const session = (request.method === "POST" && ["/.overstory/challenges", "/.overstory/device-sessions", "/.overstory/pairings"].includes(path)) ||
+          (request.method === "PUT" && path === "/.overstory/pairings/claim");
         const accept = request.headers.get("accept")?.split(";")[0]?.trim().toLowerCase();
         const read = request.method === "GET" && path.startsWith("/@@") && [
           "application/vnd.overstory.snapshot+cbor", "application/vnd.overstory.path+cbor",

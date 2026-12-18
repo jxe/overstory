@@ -61,7 +61,7 @@ import {
   entryTimeOf,
   directoryStamper,
   stampedEntry,
-  hashObject,
+  hashObject, prepareNodeUpdates, treeConfigSources,
   updateRequestDigests,
   type AcceptedTransition,
   type TransitionPayload,
@@ -1265,11 +1265,12 @@ export class HostDaemon implements AsyncDisposable {
       const device = { id: input.deviceID, label: safeLabel, administrator: recovery, key: input.key };
       return { ...values, devices: recovery ? { [input.deviceID]: device } : { ...values.devices, [input.deviceID]: device } };
     }, () => {
-      if (!this.accounts.claimPairing(id, input.deviceID, now)) throw new Error("Pairing is invalid, expired, or already used");
+      if (!this.accounts.enabledAccount(account.id) || pairing.expiresAt <= Date.now() || !this.accounts.claimPairing(id, input.deviceID, now)) throw new Error("Pairing is invalid, expired, or already used");
       if (recovery) this.accounts.revokeAllDevices(pairing.accountID, now);
       this.accounts.insertDevice(input.deviceID, pairing.accountID, safeLabel, input.key, now);
     });
-    this.notifyAccepted(accepted);
+    if (this.nodeRoots) this.publishNode(accepted);
+    else this.notifyAccepted(accepted);
     return { device: this.accounts.device(input.deviceID)!, confirmationCode: pairing.confirmationCode };
   }
 
@@ -1757,6 +1758,27 @@ export class HostDaemon implements AsyncDisposable {
     const kind = this.treeConfigKind(tree);
     const current = await this.configGraphAt(configuration.ref, kind, tree, undefined, true);
     const next = change(current);
+    if (this.nodeRoots) {
+      if (kind !== "person" || !subject.startsWith("pairing:") || from.conflicted) {
+        throw new Error("Pairing requires an unconflicted person configuration");
+      }
+      const bytes = new TextEncoder().encode(treeConfigSources(next)["devices.yaml"]!);
+      const request = prepareNodeUpdates(configuration.id, from.id, [{
+        authoredAt: new Date().toISOString(), onlyIfHeadIs: from.id,
+        operations: [{ kind: "replace", at: { path: ["devices.yaml"] }, value: { file: hashObject(bytes), supply: [{ bytes }] } }],
+      }]);
+      let committed: AcceptedUpdate | undefined;
+      await submitNodes(this.db, this.acceptedStore, this.objects, this.mergeTool, configuration.id, request,
+        subject, () => !!this.accounts.enabledAccount(tree), true, async snapshot => {
+          const values = readTreeConfigGraph(snapshot, kind, tree);
+          return () => {
+            withinTransaction();
+            this.indexTreeConfig(tree, kind, current, values);
+          };
+        }, update => { committed = update; });
+      if (!committed) throw new Error("Device configuration did not advance");
+      return committed;
+    }
     const directory = decodeProtocolDirectory(await this.objects.load(configuration.ref));
     const canonical = snapshotTreeConfig(next, directoryStamper(directory, Date.now()));
     const generated = decodeProtocolDirectory(canonical.objects.get(canonical.root)!);

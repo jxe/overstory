@@ -7,8 +7,8 @@ import { mkdtemp, rm, mkdir, writeFile, readFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { serveHost } from "@ovst/overstoryd";
-import { decodeNodeDirectory, decodeNodeRoot, generateOverstoryID, directoryStamper, snapshotTreeConfig, treeConfigurationID, encodeNodeRoot, hashObject, prepareNodeUpdates } from "@ovst/protocol";
-import { deviceClient, deviceSession, testAccount } from "../../../../tests/helpers/devices.ts";
+import { ProtocolClient, decodeNodeDirectory, decodeNodeRoot, generateOverstoryID, directoryStamper, snapshotTreeConfig, treeConfigurationID, encodeNodeRoot, hashObject, prepareNodeUpdates } from "@ovst/protocol";
+import { deviceClient, deviceSession, testAccount, testDevice } from "../../../../tests/helpers/devices.ts";
 import { convertRoot } from "./convert-root.ts";
 import { rehearseHost } from "./run.ts";
 
@@ -288,6 +288,15 @@ test("a converted profile serves its verified domain without prefixing TreeID re
         expect(await resolveProfileLocator(host.url + "/~owner", host.url)).toBe(profile.id);
         expect(await fetchRootFrontmatter(host.url, profile.id)).toMatchObject({ domains: [assigned] });
         expect((await client.publishedDeviceKeys(profile.id)).devices.length).toBeGreaterThan(0);
+        const offer = await client.createPairing();
+        const phone = testDevice("converted-phone");
+        const enrollment = { id: phone.device, key: phone.key, label: "Phone" };
+        const anonymous = new ProtocolClient(host.url);
+        const claim = await anonymous.claimPairing(offer.code, enrollment);
+        expect(await anonymous.claimPairing(offer.code, enrollment)).toEqual(claim);
+        const phoneClient = await deviceClient(host.url, "converted-phone", { profileTree: profile.id });
+        expect((await phoneClient.account()).account.profileTree).toBe(profile.id);
+        expect((await anonymous.publishedDeviceKeys(profile.id)).devices.map(d => d.id)).toContain(phone.device);
         const url = "http://" + assigned;
         expect((await client.descriptor(profile.id)).tree.canonical?.url).toBe(url + "/");
         const redirect = await fetch(host.url + "/~owner?q=1", { headers: { accept: "text/html" }, redirect: "manual" });
