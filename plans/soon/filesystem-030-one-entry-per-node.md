@@ -166,8 +166,6 @@ flag day, so nothing converts old roots.
    Before resetting tree history, settle or explicitly recover every pending
    publication that depends on that history. Block cutover if any outcome
    remains ambiguous. Include a restart with a still-queued dependent edit.
-   Cover structural swaps too: when both names are occupied, verify the
-   intermediate destination and preserve both entry identities atomically.
    Translate unsent records only after checking their bases, referenced
    identities and dependencies, and retaining an atomic recoverable mapping.
 2. **overstoryd:** acceptance, projections, path reads (the root node, the directories down to

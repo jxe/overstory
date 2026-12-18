@@ -144,6 +144,31 @@ test("reserve, activate and move a mounted tree on a converted host", async () =
         await editRemoteTreeConfig(client, parent, values => ({ ...values, mounts: {} }));
         expect((await children()).other).toBeUndefined();
         expect((await client.descriptor(tree)).tree.canonical).toBeNull();
+        // A swap is one commit. A collision on the third move must roll
+        // back both earlier moves, including the temporary name.
+        const pair = ["left", "right"].map((id, index) => {
+          const bytes = encodeNodeRoot({ id, meta: { created: index, modified: index } });
+          return { kind: "create" as const, at: { path: [id] }, value: { node: hashObject(bytes), supply: [{ bytes }] } };
+        });
+        const beforeSwap = await client.submitNodeUpdates(parent, prepareNodeUpdates(parent, (await client.descriptor(parent)).tree.update,
+          [{ authoredAt: new Date().toISOString(), operations: pair }]));
+        const beforeEntries = await children();
+        const swap = (last: string) => prepareNodeUpdates(parent, beforeSwap.head.commitId, [{
+          authoredAt: new Date().toISOString(), onlyIfHeadIs: beforeSwap.head.commitId,
+          operations: [
+            { kind: "move", from: { path: ["left"] }, to: { path: ["temporary"] } },
+            { kind: "move", from: { path: ["right"] }, to: { path: ["left"] } },
+            { kind: "move", from: { operation: 0 }, to: { path: [last] } },
+          ],
+        }]);
+        await expect(client.submitNodeUpdates(parent, swap("occupied"))).rejects.toThrow();
+        expect((await client.descriptor(parent)).tree.update).toBe(beforeSwap.head.commitId);
+        expect(await children()).toEqual(beforeEntries);
+        const request = swap("right");
+        const swapped = await client.submitNodeUpdates(parent, request);
+        expect(swapped.head.previous?.commitId).toBe(beforeSwap.head.commitId);
+        expect(await children()).toEqual({ ...beforeEntries, left: beforeEntries.right!, right: beforeEntries.left! });
+        expect(await client.submitNodeUpdates(parent, request)).toEqual(swapped);
         if (process.env.STORY_REHEARSE_SWIFT === "1") {
           const snapshot = (root: string, objects: Map<string, Uint8Array>) => JSON.stringify({
             root, objects: Array.from(objects, ([hash, bytes]) => ({ hash, bytes: Buffer.from(bytes).toString("base64") })),

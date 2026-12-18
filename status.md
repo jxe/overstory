@@ -14,6 +14,10 @@ in Joe's Mac and iPhone builds), **deployed** (running on the public host),
 
 ## Filesystem 030 branch — 2026-12-17
 
+A converted-host swap test exchanges two occupied names via a temporary
+slot and the first move’s result. It checks rollback on a third-move
+collision, both entries including IDs and times, and exact retry.
+
 Story Sync child summaries carry the Markdown file location. A filesystem
 test decodes the listing and generates links to sibling and index pages,
 a folder without a page file and a standalone .beetle file. The web editor
