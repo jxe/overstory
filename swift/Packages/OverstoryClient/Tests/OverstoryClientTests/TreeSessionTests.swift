@@ -384,6 +384,7 @@ func convertedBrowseSession() async throws {
     await persisted.close()
     let journal = try await #require(reopened.coordinator).changeLog().retained()
     try #require(journal.count == 14)
+    #expect(throws: (any Error).self) { try ChangeLog.requireSettledBeforeReset(tree: id, stateRoot: home.appending(path: "log")) }
     let last = try #require(journal.last)
     #expect(journal[11].nodeBody?.operations.count == 5)
     #expect(journal[12].nodeBody?.operations.count == 3)
@@ -400,12 +401,14 @@ func convertedBrowseSession() async throws {
     #expect(accepted.root == last.candidate.root)
     #expect(try await reopened.workingTree.heads().acceptedUpdate == response.head.commitId)
     await interrupted.close()
+    #expect(throws: (any Error).self) { try ChangeLog.requireSettledBeforeReset(tree: id, stateRoot: home.appending(path: "log")) }
     await reopened.workingTree.close()
     let resumed = try await TreeSession.open(tree, client: client, settings: settings)
     let publisher = try #require(resumed.coordinator)
     let retained = try await resumed.provider.openDocument(reference)
     #expect(try await retained.snapshot().source == amended)
     let result = try await publisher.syncOnce()
+    try ChangeLog.requireSettledBeforeReset(tree: id, stateRoot: home.appending(path: "log"))
     #expect(try await client.descriptor(tree: id).tree.update == accepted.update)
     #expect(try await resumed.workingTree.heads().acceptedUpdate == accepted.update, "\(result)")
     #expect(try await retained.snapshot().source == amended)
@@ -699,6 +702,19 @@ func convertedLogRecovery() throws {
      "root":"sha256:\(String(repeating: "a", count: 64))","commitId":"1","conflicted":false}
     """
     let descriptor = try JSONDecoder().decode(ProtocolTreeDescriptor.self, from: Data(json.utf8))
+    let sync = root.appending(path: "sync")
+    try manager.createDirectory(at: sync, withIntermediateDirectories: true)
+    let rows = sync.appending(path: "row-changes.json")
+    try Data(#"{"pending":[{"id":"local","collection":"/games","edits":[]}]}"#.utf8).write(to: rows)
+    #expect(throws: (any Error).self) { try storage.prepareChangeLog(for: descriptor) }
+    #expect(manager.fileExists(atPath: rows.path))
+    #expect(!manager.fileExists(atPath: archive.path))
+    try manager.removeItem(at: rows)
+    let control = sync.appending(path: "update-control.json")
+    try Data(#"{"schema":5,"attemptTip":"uncertain","settled":[]}"#.utf8).write(to: control)
+    #expect(throws: (any Error).self) { try storage.prepareChangeLog(for: descriptor) }
+    #expect(!manager.fileExists(atPath: archive.path))
+    try manager.removeItem(at: control)
     try Data("occupied".utf8).write(to: archive)
     #expect(throws: (any Error).self) { try storage.prepareChangeLog(for: descriptor) }
     #expect(try String(contentsOf: marker, encoding: .utf8) == "6")

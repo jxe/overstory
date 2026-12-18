@@ -143,6 +143,7 @@ public struct TreeReplicaStorage: Sendable {
             let recorded = try String(contentsOf: marker, encoding: .utf8)
             if recorded.trimmingCharacters(in: .whitespacesAndNewlines) == expected { return root }
         }
+        if tree.usesNodeRoots { try ChangeLog.requireSettledBeforeReset(tree: tree.id, stateRoot: root) }
         try archiveExisting(changeLog: nil)
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
         try expected.write(to: marker, atomically: true, encoding: .utf8)
@@ -301,6 +302,10 @@ public struct TreeSession: Sendable {
         let snapshot = try await transport.snapshot(tree: tree.id, root: current.tree.root)
         guard !current.tree.update.isEmpty, current.tree.usesNodeRoots == tree.usesNodeRoots else {
             throw UpdateError.replicaIsNotPlaced
+        }
+        if tree.usesNodeRoots {
+            try ChangeLog.requireSettledBeforeReset(tree: tree.id, stateRoot: storage.root)
+            if let changeLog { try ChangeLog.requireSettledBeforeReset(tree: tree.id, stateRoot: changeLog) }
         }
         try storage.archiveExisting(changeLog: changeLog)
         let workingTree = try await WorkingTree.open(at: storage.root, tree: TreeID(rawValue: tree.id), platform: platform)

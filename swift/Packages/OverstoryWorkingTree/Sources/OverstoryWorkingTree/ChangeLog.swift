@@ -967,7 +967,8 @@ public actor ChangeLog {
 
     private func load(settled: Set<String> = []) async throws -> (records: [LocalChange], objects: [String: Data]) {
         guard let data = try files.readChangeLogData() else { appendable = false; return ([], [:]) }
-        let journal = try decodeJournal(data)
+        let journal = try Self.decodeJournal(data)
+        appendable = journal.appendable
         guard journal.tree == tree else {
             throw ProtocolValidationError.invalidValue("Invalid source journal schema or tree")
         }
@@ -1076,10 +1077,39 @@ public actor ChangeLog {
         appendable = true
     }
 
+    /// Check an inactive replica before changing history. Opening the
+    /// coordinator here would compact the journal we want to preserve.
+    public static func requireSettledBeforeReset(tree: String, stateRoot: URL) throws {
+        let folder = stateRoot.appending(path: "sync")
+        func read(_ name: String) throws -> Data? {
+            do { return try Data(contentsOf: folder.appending(path: name)) }
+            catch CocoaError.fileReadNoSuchFile { return nil }
+        }
+        let decoder = JSONDecoder()
+        let control = try read("update-control.json").map { try decoder.decode(UpdateControl.self, from: $0) } ?? UpdateControl()
+        let settled = Set(control.settled)
+        guard control.attempt == nil, control.attemptTip == nil, control.held == nil,
+              control.acceptedConflicted != true, control.publications.allSatisfy({ settled.isSuperset(of: $0.changes) }) else {
+            throw ProtocolValidationError.invalidValue("Finish syncing or resolve held changes before resetting this tree")
+        }
+        if let data = try read("change-log.json") {
+            let journal = try decodeJournal(data)
+            guard journal.tree == tree, journal.records.allSatisfy({ $0.tree == tree && settled.contains($0.change) }) else {
+                throw ProtocolValidationError.invalidValue("This tree has unpublished edits. Sync them before resetting its history.")
+            }
+        }
+        if let data = try read("row-changes.json") {
+            let rows = try decoder.decode(RowQueueState.self, from: data)
+            guard rows.pending.isEmpty, rows.submission == nil else {
+                throw ProtocolValidationError.invalidValue("Finish syncing table edits before resetting this tree")
+            }
+        }
+    }
+
     /// Schema 5 lines, or a schema 4 document. A last line without its
     /// newline was never acknowledged (its fsync had not returned), so it is
     /// dropped, and the next retain rewrites the file without it.
-    private func decodeJournal(_ data: Data) throws -> (tree: String, records: [StoredLocalChange]) {
+    private static func decodeJournal(_ data: Data) throws -> (tree: String, records: [StoredLocalChange], appendable: Bool) {
         let decoder = JSONDecoder()
         var lines = data.split(separator: 0x0A, omittingEmptySubsequences: false)
         // A schema 4 document also has `schema` and `tree` keys, on one line.
@@ -1088,15 +1118,13 @@ public actor ChangeLog {
             let complete = lines.last?.isEmpty == true
             lines.removeFirst(); lines.removeLast()
             let records = try lines.map { try decoder.decode(StoredLocalChange.self, from: Data($0)) }
-            appendable = complete
-            return (header.tree, records)
+            return (header.tree, records, complete)
         }
         let journal = try decoder.decode(ChangeLogJournal.self, from: data)
         guard journal.schema == ChangeLogJournal.version else {
             throw ProtocolValidationError.invalidValue("Invalid source journal schema or tree")
         }
-        appendable = false
-        return (journal.tree, journal.records)
+        return (journal.tree, journal.records, false)
     }
 
     private func stored(_ record: LocalChange) -> StoredLocalChange {
