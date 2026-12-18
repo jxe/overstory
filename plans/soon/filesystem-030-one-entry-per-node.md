@@ -1,213 +1,25 @@
-# Filesystem 030: finish node conversion, client migration and cutover
+# Filesystem 030 logistics and remaining node integration
 
-**Why and when:** Joe wants this "very soon" (2026-11-18, in the spec revisit thread). The spec
-already says it: every node has a page and children, either of which may be empty, held in one
-directory entry with its metadata (`meta: { created, modified, style: { file: "_index" } }` for `x/_index.md`); the
-tree's root is a node object; a new page is `x.md` and nothing moves a page between spellings;
-`_index.md` is recognized wherever it occurs; empty folders are not tree content; and `.beetle`
-files are files, not pages
-([data model §3 and §6](../../docs/overstory-spec/1.1-data-model.md#3-objects),
-[locators §2.1](../../docs/overstory-spec/1.2-urls.md#21-links-written-in-markdown)). The code
-still pairs a `page` entry `x.md` with a `directory` entry `x`, or reads `_index.md` from a
-directory's own entries. This plan moves it over. History is dropped again, as on the Protocol 003
-flag day, so nothing converts old roots.
+Use the [migration procedure](../../packages/overstoryd/migrations/README.md#the-procedure)
+and [batch runbook](../../packages/overstoryd/migrations/next/README.md).
+See [branch evidence](../../status.md#filesystem-030-branch--2026-12-17) for completed checks.
 
 ## Steps
 
-1. **Protocol packages, TypeScript and Swift:** switch remaining filesystem,
-   editor, rendering and write paths to the node graph, including sparse updates. Resolve addresses against
-   the authored state and validate object supply. Regenerate the remaining
-   conformance vectors that encode objects or entries:
-   node bodies, directory documents, protocol objects, pages, path reads, snapshot bundles,
-   protocol graphs and accepted state.
-
-   Implement the [locator forms](../../docs/overstory-spec/1.2-urls.md#ways-to-specify-a-tree-and-its-contents) in the TypeScript and
-   Swift parsers, Markdown writers, public renderer and host. Resolve origin-level TreeIDs, including
-   on served domains, page IDs, retained roots and parent-scoped `@(key-token)` segments.
-   Recognize raw `@(` before decoding, including at the tree root; test literal `%40(` parents
-   followed by keyed children. Test `/@@T` routing before served-domain prefixing, and escape a
-   literal origin-level `@@` as `%40@`. Round-trip hyphens in mount names and ordinary paths,
-   including an immediate `-` directory at the origin root. Verify heading navigation in a browser after moves, including title headings
-   and formatted heading text.
-   Use HTTPS for canonical tree URLs and apply the same selector rules
-   beneath live and pinned TreeID authorities. Test that relative and
-   tree-rooted paths preserve a pinned authority, `/@id` selects a page, and `/%40name` opens
-   a literal root child. Cover live HTTPS mount selectors (`/@id`) and origin-level TreeID selectors
-   (`/@@T~R/@id`), ordinary `/~alice` mounts, nested literal punctuation and parent-scoped keys.
-   Exercise served domains, private nested mounts and overlapping reads and writes.
-   Distinguish account-specific invitation handling. Keep reading existing
-   `#overstory-key=`, `;overstory-key=` and `;overstory-rev=` links, including relative pinned links.
-   Extend shared vectors for ambiguous or wrongly scoped keys, nested mounts, duplicate markers,
-   percent encoding, Markdown healing, queries and fragments. Update locator discovery to carry the
-   selected revision. Test public reads after page renames and tree remounts, temporary redirects,
-   unmounted readable trees, inaccessible and configuration trees, retained versus expired snapshots,
-   direct reads at `/@@T~R/path`, redirects that retain that prefix, and rendered same-tree links that stay pinned.
-
-   Finish [negotiated tree reads](../../docs/overstory-spec/1.3-reading.md).
-   Complete host-to-host pins and served-domain
-   redirects. Audit callers outside the shared clients before removing the
-   legacy routes. Verify served-domain and configuration access boundaries.
-   Exercise negotiated errors, denied and expired roots, and Vary and distinct
-   validators through a shared cache. Check unexpected media types for every
-   negotiated operation.
-   Verify SSE through a proxy with cursor, cancellation, idle timeout,
-   coalescing, payload suppression and resync. Exercise remote administrators during declaration
-   and activation. Support configuration-specific merging, configuration
-   batches, remote locator pins, and mounts in the initial declaration.
-   Check parent updates with open conflicts and racing mount changes.
-   Test JSON/CBOR retries with identical durable bytes after a lost response,
-   partial batch acceptance, and rejection of tree-update submissions to pinned and child URLs.
-   Resolve named page and schema declarations
-   without shadowing. Test a typed node with Markdown content, unnamed
-   fallback, duplicate public names, and direct standalone HTML views.
-   Exercise actions embedded elsewhere and invocation without source-read
-   permission. Migrate remaining action callers and retire the legacy route.
-   Audit explicit protocol types on remaining reads.
-   Extend the converted listing and resolution descriptor (`flags`, `commitId`,
-   `canonical.origin`) to custom-domain tests and persisted
-   placements. Retire client adapters once all local readers have switched.
-   Migrate both clients, host codecs, merge worker, accepted evidence and wire
-   vectors to hash-derived `changeId` (overstory-update/3), `authoredAt`, ordered `operations`, `resolves` and
-   `onlyIfHeadIs`. Keep the watch framing. Encode operation addresses as `at` or `from` and
-   `to`, including `from` in lineage mappings. Migrate legacy operation
-   timestamps to operation-level `authoredAt`; test a coalesced field edit
-   carrying both its address and its original time.
-   Replace the tree-update requestDigest in results and watch frames with the
-   verified changeId. Rename the host-assigned accepted-history ID to `commitId`
-   in accepted records, predecessor and transport references, heads, descriptors,
-   conflict queries, pages, alternative addresses and resolutions, and mutation
-   results. Update the server, TypeScript and Swift codecs, clients, persisted
-   records and cross-language fixtures together. Return the full `Commit` under `commit` in both `UpdateResult`
-   and `TreeUpdateEvent`. Return a full `Commit` under `head` in successful responses
-   and reconciliation rejection details. Check rejection details in each publisher.
-   Map the stored caller identifier to `Commit.submittedBy`,
-   preserving null for commits with no recorded caller. Use `CommitRef` for their shared commit ID and root pair. Keep the SSE event name `tree.update`. Test the same commit ID through the SSE id, watch
-   resume cursor, request base and head guard, including a same-root commit.
-   Preserve watch visibility rules. Check each result against the persisted request position.
-   Verify revoked device and scoped authorization before replay.
-   Persist private queue IDs and operation mappings separately from published
-   hashes. Rebuild unattempted descendants in order after rebasing, preserve
-   frozen attempts across restart, and retain legacy exact-replay decoding.
-   Complete membership-field, historical and conflict targets for the six operations in [Operations](../../docs/overstory-spec/1.4-updates-and-merging.md#operations).
-   Implement the flat address forms with strict selector validation. Translate
-   parent/name and nested descendants into one relative path array; keep
-   result and alternative origins intact. Validate every legacy address hash against its original authored basis before translating
-   unsent work. Leave attempted publications byte-exact. Migrate table/key
-   to row, page/row owner to field, and text destination to edge. Use `{}`
-   for the whole tree. Check the client captures ranges against its retained source version; reject
-   the retired `object` address field in the new codec. Cover concurrent
-   sibling edits and ancestor replacement. Reject mixed origins,
-   incompatible selectors and fields unused by the selected form.
-   Translate legacy text edits to `replace` with a string `value`, retaining
-   lineage and an explicit UTF-8 byte range. Expand omitted whole-text ranges
-   against the authored pre-state. Exercise an entire multibyte file and an
-   empty body. Follow the ranged result with a move of part of the text;
-   replace the whole entry with identical bytes and verify that result
-   addresses the entry. Reject lineage on whole-value replacements.
-   Translate whole observations to root create (activation) or replace (scan).
-   Switch the account-claim validator and remaining callers to the converted
-   declaration and activation codecs. Test batched activation successors.
-   Translate scalar writes using presence in the sequential authored basis;
-   validate old before-values before translating queued work. Test creation,
-   replacement and removal, absent versus null, tagged dates, ordered and
-   duplicate list values, first/last members, edge cleanup and child timestamps.
-   Test source moves and copies across files, both edge biases, entry transfers
-   and Story’s post-copy rewrites that target a copied descendant by result.
-   Preserve replay of legacy address-valued entry replacements. For unsent
-   work, surface any replacement whose original provenance cannot be preserved.
-   Removing the destination and copying into its slot creates a new identity.
-   Test alternatives with identical visible bytes and distinct descendant
-   origins, including a guarded resolution that selects one of them.
-   Cover edits to hidden alternatives, finer text merges, guard failures, subtree replacement with a peer
-   edit to an untouched descendant and concurrent independent creations.
-   Replace legacy verb fixtures only with the matching codecs; retain replay
-   support for already-attempted requests.
-   Encode membership changes with create/remove on a field-and-member target,
-   and translate legacy page and row membership moves to `reorder` with that
-   member at `at` and a required top-level `after`. Reject membership targets
-   on `move` and the old `{ after }` destination in the new address codec. Migrate both
-   publishers and local replay together. Check unordered reorder rejection and
-   publisher parity with the host membership tests.
-   Preserve opposite-end connection identity, operation timestamps, and
-   whole-list replacement for ambiguous duplicate members or null anchors.
-   Replace operation keys with zero-based integer indices in result references,
-   conflict contributions, digest inputs and retained bindings. Count every
-   operation. Map earlier operation results through concurrent merges.
-   Exercise `{ changeId, operation }` after client coalescing. Keep
-   stored conflict contributions fully qualified. Validate bounds, reject
-   forward result references, and retain
-   the distinction between index zero and a null contribution. Persist the
-   local-to-published position mapping across coalescing and pending successors.
-   Exercise a reference to a nonzero remapped position, stale peer conflicts,
-   and exact receipt and contribution replay after reopening the store. Cover
-   host-derived candidates as well as legacy stated-root submissions.
-   Encode whole roots and child nodes as `{ node, supply? }` and files as
-   `{ file, supply? }`. Check exact root metadata on activation, embedding a
-   supplied child node in a directory with the correct entry times, and
-   rejection of a file at the root. Exercise reachable content, full bytes,
-   and deltas for both kinds, including a mismatched result hash. Test that both clients install the accepted
-   `commit.root` after a concurrent merge using only the result and its basis. Encode and decode `supply?: SuppliedObject[]` directly on
-   each update result and watch frame. Remove the result’s reconciliation
-   wrapper. Cover omitted supply on a changed root reachable from the basis. Hash reconstructed bytes
-   and verify the destination graph before installing it. Update transport
-   vectors for a coalesced transition, a delta against a skipped state, a
-   corrupt destination root, and a same-root cursor advance with empty supply.
-   Test `?objects=none` for merged results and completed prefixes, including
-   resolution-only commits and invalid later operations. Update conflict contributions and material references together.
-   In StoryKit and TypeScript, compile captured generations into sequential
-   scripts. Test variable-length disjoint replacements, duplicate paragraphs,
-   UTF-8 offsets, cross-document moves followed by edits, independent copies
-   and both orders of concurrent peer edits. Compare origin and destination
-   identity as well as final bytes. Persist the complete script before
-   acknowledgement. Exercise crash before send, lost response after acceptance,
-   host advancement, restart with a pending successor, and one durable receipt.
-   Verify the frozen Mac inventory against the final Railway backup before
-   retiring the legacy codec. Follow [the migration procedure](../../packages/overstoryd/migrations/README.md#the-procedure).
-2. **overstoryd:** acceptance, projections, path reads (the root node, the directories down to
-   the parent, then the node's properties, children and schema), the merge tool (a node's properties,
-   children, schema and each `meta` member merge independently; rename and move carry them all), and the provenance index, which
-   is keyed by path.
-3. **Story Sync:** mount relocation recovery, SQLite schema changes, creation and removal.
-   Check cross-volume placements before enabling installs on them. Switch the production daemon after
-   settling pending legacy journals.
-   **Typed nodes** (spec 2026-11-18, same flag day): a node's `schema` names its
-   schema file and its `children` then names the head log entry; the directory's `collection`
-   reference, `modelFingerprint` and `version` go (the fingerprint is computed from the schema),
-   and `schema.beetle` stops being a directory entry. Wire renames from rows to typed children: `children`/`childrenHash` in log entries,
-   `ChildChange { table, key, child }`, `TypedChild`, `childCreate`/`childDelete`, child targets
-   `{ node, table, child }`, `child-fields-v1`, `child-steps`/`children-steps`, a path read's
-   `children: [{ table, child }]`, and a `field` decision's `child`. Beetle, views and mutations
-   keep "rows" for a table's contents. Code names (`collection-schema`, `collections.*`) can follow later.
-   **Beetle schemas and callers.** Convert remaining callers and fixtures to
-   `field: Type (inverse Table.field[])` (thread "Unify relation access in .beetle schemas", 2026-12-12).
-   Compare the checked models and stored rows before retiring the previous spelling.
-   Migrate each `connection table` whose only purpose is a pair, plus fields about
-   it, to an n:m connection with indented membership fields; migrate the rest
-   (rows others refer to, three ends) to ordinary tables with their key written
-   explicitly. Preserve key order, explicit key overrides, membership fields and
-   per-parent positions. Convert direct n:m declarations to `ordered` or
-   `unordered`; preserve array ownership and order when converting data files.
-   Migrate placements, examples and conformance vectors to the new connection,
-   storage and page-role spellings. Cover enum storage names and placement overrides.
-   Implement [memberships](../../docs/overstory-spec/2.1-beetle.md#connections)
-   in the checker, evaluators and editable views: `for (g, m) in l.games`, the
-   `l.games(g, …)` fact, membership field columns and their `re` names,
-   and `as array` storage. Fingerprints list the declaring end first. Test
-   both ends, ordered and unordered, required membership fields, and a store
-   whose names come from a `re` block.
-   Exercise required-field validation through the new membership syntax
-   and both directions of assignment, including after a pending delete or
-   reorder. Verify rollback and preserved positions in host transactions.
-   **Node shape** (spec 2026-11-19, same flag day): the page object becomes a properties object
-   (ordered pairs, the body as the property `""`, last); `id` moves to the node entry; times and
-   `style` move into the entry's `meta`; directories are canonical CBOR maps from name to entry;
-   no object carries a `type` tag.
-4. **Story and StoryKit:** Finish the sidebar and `presentPage`. Exercise sparse Browse across reconnects and typed log changes.
-   Remove legacy pairing after migration. Folders show their own times.
-5. **Rehearsal:** check for additional schema dialects and resolve any mixed typed
-   and ordinary children reported by preflight. Exercise remote membership enrollment, profile pin changes and cache
-   rebuilding. Exercise all clients together against a current staged backup and compare manifests with those of the running clients.
-6. **Flag day:** host, Story, Story Sync and npm `@ovst/cli` ship together. Trees restart from
-   their current state with no history, as on 2026-11-16, and each tree's `_index.md` pages keep
-   their spelling through `style`. Joe's go, the release and the deploy go in
-   [Joe's to-do](../joe.md) when the code is ready.
+1. Connect normal host startup and Story Sync to the verified reset. Confirm
+   existing device credentials, enrollment, account claims, remote pins,
+   profile changes, served domains and configuration batches with racing mounts.
+   Check proxy watch cancellation, resume and suppression, cache isolation and
+   authorization on replay. Audit remaining action callers and protocol fixtures
+   before retiring old routes and codecs.
+2. Exercise native sidebar, page presentation, folder times and sparse Browse
+   on reconnect and typed log changes. Check rendered heading navigation after
+   moves and pinned and escaped links across served domains.
+3. Verify nested mount relocation and cross-volume installs, SQLite creation,
+   removal and schema changes. Compare remaining Beetle fixtures and placement
+   schemas with converted models, including inverse membership assignments,
+   required fields, storage overrides, ordering and rollback.
+4. Rehearse the release builds together on copies. Compare client manifests,
+   reset heads, public responses and restored data. Prepare the schema stamp,
+   batch directory rename and coordinated host, CLI, Story Sync and Story
+   release under [Joe's cutover checklist](../joe.md).
