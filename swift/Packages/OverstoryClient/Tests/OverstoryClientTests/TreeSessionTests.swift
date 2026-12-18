@@ -502,6 +502,40 @@ func convertedBrowseSession() async throws {
     try await rows.applyReviewDraft(.init(snapshot: deleted, decision: rowChoice, alternative: restore.id))
     #expect(try await rows.inspectChoices().decisions.isEmpty)
     #expect(try await queued.provider.collectionRows(games).rows.values.flatMap { $0 }.contains { $0["name"] == .string("Baduk") })
+    try await queued.provider.appendRowEdits([
+        .create(table: "Game", row: #"[["id","h"]]"#, values: ["id": .string("h"), "name": .string("Chess")], at: nil)
+    ], to: games)
+    for _ in 0..<100 {
+        if await rows.pendingRowEdits(collection: "/games").isEmpty { break }
+        try await Task.sleep(for: .milliseconds(50))
+    }
+    try #require(await rows.pendingRowEdits(collection: "/games").isEmpty)
+    let uniqueBase = try await client.descriptor(tree: id).tree.update
+    for key in ["h", "g"] {
+        _ = try await client.submitNodeUpdates(tree: id, base: uniqueBase, updates: [[
+            "authoredAt": .string(ProtocolEntryTime.now()),
+            "operations": .array([.object([
+                "kind": .string("replace"),
+                "at": .object(["path": .array([.string("games")]), "field": .string("name"),
+                               "row": .object(["table": .string("Game"), "key": .string(#"[["id","\#(key)"]]"#)])]),
+                "value": .string("Go")
+            ])])
+        ]])
+    }
+    let constraint = try await client.descriptor(tree: id).tree
+    try #require(constraint.conflicted)
+    for _ in 0..<100 {
+        if try await queued.workingTree.heads().acceptedUpdate == constraint.update { break }
+        try await Task.sleep(for: .milliseconds(50))
+    }
+    let options = try await rows.inspectChoices()
+    let unique = try #require(options.decisions.first)
+    #expect(unique.kind == "typed-node")
+    let otherState = try #require(unique.alternatives.first { $0.id != unique.selected })
+    let repair = ConflictReviewDraft(snapshot: options, decision: unique, alternative: otherState.id)
+    #expect(try await rows.previewReviewDraft(repair).changes.count == 2)
+    try await rows.applyReviewDraft(repair)
+    #expect(try await rows.inspectChoices().decisions.isEmpty)
     watchRows.cancel()
     await watchRows.value
     await rows.close()

@@ -358,6 +358,44 @@ extension UpdateCoordinator {
 }
 
 extension ConflictReviewDraft {
+    private static func rowValue(_ decoded: ProtocolReadValue, key: ProtocolReadValue) throws -> ProtocolReadValue {
+        guard case let .object(row) = decoded, row["key"] == key, case let .array(parts) = key,
+              case var .object(fields) = row["fields"] else { throw ConflictReviewError.unsupported }
+        for part in parts {
+            guard case let .array(pair) = part, pair.count == 2, case let .string(name) = pair[0],
+                  fields[name] == nil else { throw ConflictReviewError.unsupported }
+            fields[name] = pair[1]
+        }
+        return .object(fields)
+    }
+
+    private typealias Tables = [String: [String: ProtocolReadValue]]
+
+    private static func tables(_ alternative: ConflictReviewAlternative) throws -> Tables {
+        guard let json = alternative.value.value,
+              case let .object(tables) = try JSONDecoder().decode(ProtocolReadValue.self, from: JSONEncoder().encode(json))
+        else { throw ConflictReviewError.unsupported }
+        var result: Tables = [:]
+        for (name, contents) in tables {
+            guard case let .array(rows) = contents else { throw ConflictReviewError.unsupported }
+            var indexed: [String: ProtocolReadValue] = [:]
+            for row in rows {
+                guard case let .object(record) = row, let key = record["key"] else { throw ConflictReviewError.unsupported }
+                guard case let .array(parts) = try JSONDecoder().decode(JSONValue.self, from: JSONEncoder().encode(key))
+                else { throw ConflictReviewError.unsupported }
+                let id = try schemaKeyText(parts.map { part in
+                    guard case let .array(pair) = part, pair.count == 2, case let .string(name) = pair[0]
+                    else { throw ConflictReviewError.unsupported }
+                    return SchemaKeyPart(name: name, value: pair[1])
+                })
+                guard indexed[id] == nil else { throw ConflictReviewError.unsupported }
+                indexed[id] = try rowValue(row, key: key)
+            }
+            result[name] = indexed
+        }
+        return result
+    }
+
     /// The host derives the new graph, including the typed log. Retain the
     /// inspected basis until the guarded operations have been accepted.
     func nodePreview(_ base: ProtocolSnapshot, files: [String: Data]) throws -> ConflictReviewPreview {
@@ -378,6 +416,24 @@ extension ConflictReviewDraft {
             var value: ProtocolReadValue?
             guard choice.kind == "text" || selection.source == nil else { throw ConflictReviewError.unsupported }
             switch choice.kind {
+            case "typed-node":
+                // A constraint can involve several rows. Submit their differences
+                // together so the host checks the final state in one update.
+                let before = try Self.tables(visible), after = try Self.tables(selected)
+                guard before.keys == after.keys else { throw ConflictReviewError.unsupported }
+                for table in before.keys.sorted() {
+                    guard let old = before[table], let new = after[table] else { throw ConflictReviewError.unsupported }
+                    for key in Set(old.keys).union(new.keys).sorted() where old[key] != new[key] {
+                        address["row"] = .object(["table": .string(table), "key": .string(key)])
+                        kind = new[key] == nil ? "remove" : old[key] == nil ? "create" : "replace"
+                        var operation: [String: ProtocolReadValue] = ["kind": .string(kind), "at": .object(address)]
+                        operation["value"] = new[key]
+                        operations.append(.object(operation))
+                        changes.append(.init(path: path, before: nil, after: nil, beforeMetadata: nil, afterMetadata: nil,
+                                             nodeSummary: kind.capitalized + " " + table + " " + key))
+                    }
+                }
+                continue
             case "text":
                 let length = visible.value.text?.utf8.count ?? 0
                 address["range"] = .array([.number(0), .number(Double(length))])
@@ -397,14 +453,7 @@ extension ConflictReviewDraft {
                         // History carries the logical row and its timestamps.
                         // A write takes just the key columns and stored fields.
                         let key = try JSONDecoder().decode(ProtocolReadValue.self, from: Data(child.key.utf8))
-                        guard case let .object(row) = decoded, row["key"] == key, case let .array(parts) = key,
-                              case var .object(fields) = row["fields"] else { throw ConflictReviewError.unsupported }
-                        for part in parts {
-                            guard case let .array(pair) = part, pair.count == 2, case let .string(name) = pair[0],
-                                  fields[name] == nil else { throw ConflictReviewError.unsupported }
-                            fields[name] = pair[1]
-                        }
-                        value = .object(fields)
+                        value = try Self.rowValue(decoded, key: key)
                     } else { value = decoded }
                 }
             case "file":

@@ -201,7 +201,7 @@ test("converted schema subscriptions follow accepted child changes", async () =>
           expect(source).toContain("Native edit\nNative successor\nEarlier\nLater");
           const rootPage = await fetch(converted.url + base, { headers: { authorization: "Bearer " + token, accept: "text/markdown" } });
           expect(await rootPage.text()).toContain("still here");
-          expect(await (await get("/games?view=Games")).json()).toEqual({ games: [{ name: "Baduk" }] });
+          expect(await (await get("/games?view=Games")).json()).toEqual({ games: [{ name: "Chess" }, { name: "Go" }] });
         }
       } finally {
         controller.abort();
