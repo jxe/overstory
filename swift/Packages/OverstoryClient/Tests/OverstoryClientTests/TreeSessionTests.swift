@@ -316,8 +316,11 @@ func convertedBrowseSession() async throws {
             .init(source: begin..<begin + 7, anchor: .init(document: .destination, range: insertion..<insertion + 6), side: .before),
             .init(source: begin + 7..<begin + 11, anchor: .init(document: .origin, range: begin..<begin + 7), side: .after)
         ],
-        edits: [], originSource: origin.source.replacingOccurrences(of: "Nested note", with: ""),
-        destinationSource: seventh.source + "Nested noteNested note")
+        edits: [.init(document: .origin, edit: .init(utf8Range: begin..<begin + 6, replacement: "Moved!",
+            lineage: [.init(source: begin + 4..<begin + 6, replacement: 3..<5)])),
+                .init(document: .destination, edit: .init(utf8Range: insertion..<insertion + 6, replacement: "Second"))],
+        originSource: origin.source.replacingOccurrences(of: "Nested note", with: ""),
+        destinationSource: seventh.source + "Moved! noteSecond note")
     let moved = try #require(try await other.admit(transfer: move))
     #expect(moved.origin.source == move.originSource)
     let transferred = moved.destination
@@ -325,7 +328,8 @@ func convertedBrowseSession() async throws {
     let back = try WorkspaceDocumentTransfer(origin: transferred, destination: moved.origin,
         moves: [.init(source: insertion + 18..<insertion + 22,
                       anchor: .init(document: .destination, range: empty..<empty), side: .before)],
-        edits: [], originSource: String(transferred.source.dropLast(4)), destinationSource: moved.origin.source + "note")
+        edits: [.init(document: .origin, edit: .init(utf8Range: insertion..<insertion + 6, replacement: "First!"))],
+        originSource: String(transferred.source.dropLast(4)).replacingOccurrences(of: "Moved!", with: "First!"), destinationSource: moved.origin.source + "note")
     let returned = try #require(try await persisted.admit(transfer: back))
     #expect(returned.destination.source == moved.origin.source + "note")
     let copiedBack = try await #require(reopened.coordinator).copyDocument(returned.destination)
@@ -335,7 +339,7 @@ func convertedBrowseSession() async throws {
               copies: [.init(source: empty..<empty + 4, replacement: 0..<4, document: copiedBack)])
     ]))
     let current = try await persisted.snapshot()
-    #expect(current.source == transferred.source)
+    #expect(current.source == transferred.source.replacingOccurrences(of: "Moved!", with: "First!"))
     let anchor = current.source.utf8.count
     let mixed = try await persisted.admit(patch: .init(baseContentRevision: current.contentRevision, edits: [
         .init(utf8Range: anchor..<anchor, replacement: " (restart — note)", copies: [
@@ -344,7 +348,7 @@ func convertedBrowseSession() async throws {
         ])
     ]))
     await other.close()
-    #expect(mixed.source.hasSuffix("restart againNested noteNested note (restart — note)"))
+    #expect(mixed.source.hasSuffix("restart againFirst! noteSecond note (restart — note)"))
     let middle = anchor + 5
     let split = try await persisted.admit(patch: .init(baseContentRevision: mixed.contentRevision, edits: [
         .init(utf8Range: middle..<middle, replacement: "restart!", copies: [
@@ -370,7 +374,7 @@ func convertedBrowseSession() async throws {
     #expect(journal[11].nodeBody?.operations.count == 5)
     #expect(journal[12].nodeBody?.operations.count == 3)
     #expect(last.nodeBody?.operations.count == 4)
-    #expect(journal[8].nodeBody?.operations.count == 2)
+    #expect(journal[8].nodeBody?.operations.count == 4)
     #expect(journal[8].nodeBody?.transferOrigin == ["Archive", "Note"])
     await reopened.coordinator?.close()
     let interrupted = try UpdateCoordinator(workingTree: reopened.workingTree,

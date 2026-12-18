@@ -108,10 +108,10 @@ struct NodeBodyChange: Codable, Equatable, Sendable {
                 return .object(["kind": .string(edit.copy == true ? "copy" : "move"), "from": address(edit.range, origin: edit.origin),
                     "to": address(destination, edge: edit.edge)])
             }
-            var op: [String: ProtocolReadValue] = ["kind": .string("replace"), "value": .string(edit.text), "at": address(edit.range)]
+            var op: [String: ProtocolReadValue] = ["kind": .string("replace"), "value": .string(edit.text), "at": address(edit.range, origin: edit.origin)]
             if let lineage = edit.lineage {
                 op["lineage"] = .array(lineage.map { part in
-                    .object(["from": address(part.source), "range": .array([
+                    .object(["from": address(part.source, origin: edit.origin), "range": .array([
                         .number(Double(part.replacement.lowerBound)), .number(Double(part.replacement.upperBound))])])
                 })
             }
@@ -255,7 +255,7 @@ struct NodeBodyChange: Codable, Equatable, Sendable {
 
     init(transfer: WorkspaceDocumentTransfer, originPath: String) throws {
         let invalid = ProtocolValidationError.invalidValue("Expected moves between page bodies")
-        guard !transfer.moves.isEmpty, transfer.edits.isEmpty else { throw invalid }
+        guard !transfer.moves.isEmpty else { throw invalid }
         let origin = try Origin(.init(path: originPath, source: transfer.origin.source))
         path = transfer.destination.reference.path.split(separator: "/").map(String.init)
         guard origin.path != path, origin.path == transfer.origin.reference.path.split(separator: "/").map(String.init) else { throw invalid }
@@ -300,6 +300,59 @@ struct NodeBodyChange: Codable, Equatable, Sendable {
             }
             edits.append(Edit(range: source, text: "", destination: offset..<offset, edge: .before, copy: false, origin: origin))
         }
+        // A replacement inside moved text follows the text. All other
+        // replacements stay in their original document, shifted by the cuts.
+        func locate(_ span: Range<Int>, in document: WorkspaceDocumentTransfer.Document) throws -> (Origin?, Range<Int>) {
+            var start: Int
+            let original: Range<Int>
+            var retained: Origin?
+            if document == .destination {
+                original = try bodyRange(span, transfer.destination.source, transfer.destinationSource)
+                start = original.lowerBound
+                for (source, position) in landing where position <= original.lowerBound { start += source.count }
+            } else {
+                original = try bodyRange(span, transfer.origin.source, transfer.originSource)
+                if let owner = landing.keys.first(where: { $0.lowerBound <= original.lowerBound && original.upperBound <= $0.upperBound }),
+                   let position = landing[owner], let index = order[owner] {
+                    start = position + original.lowerBound - owner.lowerBound
+                    for (source, rank) in order where rank < index { start += source.count }
+                } else {
+                    retained = origin
+                    start = original.lowerBound
+                    for source in landing.keys where source.upperBound <= original.lowerBound { start -= source.count }
+                }
+            }
+            return (retained, start..<start + original.count)
+        }
+        let replacements = try transfer.edits.map { item -> Edit in
+            let (target, range) = try locate(item.edit.utf8Range, in: item.document)
+            let lineage = try item.edit.lineage?.map { part in
+                let (owner, span) = try locate(part.source, in: item.document)
+                guard owner == target else { throw invalid }
+                return WorkspaceSourceLineage(source: span, replacement: part.replacement)
+            }
+            return Edit(range: range, text: item.edit.replacement, origin: target, lineage: lineage)
+        }
+        edits += replacements.sorted { $0.range.lowerBound < $1.range.lowerBound }.reversed()
+
+        // Compare both rendered bodies before the journal can acknowledge
+        // the transfer. A valid range can still point at the wrong occurrence.
+        guard var left = ProtocolPage.parse(Data(transfer.origin.source.utf8))?.body,
+              var right = ProtocolPage.parse(Data(transfer.destination.source.utf8))?.body else { throw invalid }
+        for edit in edits {
+            if edit.destination != nil {
+                var copy = edit
+                copy.copy = true
+                try copy.apply(to: &right, external: left)
+                try Edit(range: edit.range, text: "").apply(to: &left)
+            } else if edit.origin != nil {
+                try edit.apply(to: &left)
+            } else {
+                try edit.apply(to: &right)
+            }
+        }
+        guard left == ProtocolPage.parse(Data(transfer.originSource.utf8))?.body,
+              right == ProtocolPage.parse(Data(transfer.destinationSource.utf8))?.body else { throw invalid }
     }
 
     var transferOrigin: [String]? {
@@ -370,15 +423,23 @@ struct NodeBodyChange: Codable, Equatable, Sendable {
     func applying(to graph: ProtocolSnapshot, at time: Int, expected: ProtocolPage? = nil) throws -> ProtocolSnapshot {
         // Project both halves locally. Only the original move goes on the wire.
         if let from = transferOrigin {
-            guard fields.isEmpty, from != path, edits.allSatisfy({ $0.copy == false && $0.origin?.path == from }) else {
+            let moves = edits.prefix { $0.copy == false }
+            let replacements = edits.dropFirst(moves.count)
+            guard !moves.isEmpty, fields.isEmpty, from != path, moves.allSatisfy({ $0.origin?.path == from }),
+                  replacements.allSatisfy({ $0.destination == nil && ($0.origin == nil || $0.origin?.path == from) }) else {
                 throw ProtocolValidationError.invalidValue("Invalid document transfer")
             }
             var insertion = self
-            for i in insertion.edits.indices { insertion.edits[i].copy = true }
+            insertion.edits = moves.map { var copy = $0; copy.copy = true; return copy }
+            insertion.edits += replacements.filter { $0.origin == nil }
             let inserted = try insertion.applying(to: graph, at: time, expected: expected)
             var deletion = self
             deletion.path = from
-            deletion.edits = edits.map { Edit(range: $0.range, text: "") }
+            deletion.edits = moves.map { Edit(range: $0.range, text: "") }
+            for var replacement in replacements where replacement.origin != nil {
+                replacement.origin = nil
+                deletion.edits.append(replacement)
+            }
             return try deletion.applying(to: inserted, at: time)
         }
         _ = try NodeObjectCodec.verifyLazyDirectories(graph)
