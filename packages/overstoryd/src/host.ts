@@ -490,7 +490,9 @@ export async function serveHost(options: {
           "application/vnd.overstory.resolution+json", "text/event-stream",
         ].includes(accept ?? "");
         const write = (request.method === "POST" || request.method === "QUERY") && /^\/@@[^/~]+$/.test(path);
-        const list = request.method === "GET" && (path === "/.overstory/health" || path === "/.overstory/integrity" || path === "/.overstory/trees" ||
+        const list = request.method === "GET" && (path === DOMAIN_CHECK_PATH || path === DOMAIN_PROFILE_PATH ||
+          /^\/\.overstory\/peer\/profiles\/tr_[a-z2-7]+\/device-keys$/.test(path) ||
+          path === "/.overstory/health" || path === "/.overstory/integrity" || path === "/.overstory/trees" ||
           path === "/.overstory/account" || path === "/.overstory/account/directory" ||
           /^\/\.overstory\/trees\/[^/]+\/objects\/sha256:[a-f0-9]{64}$/.test(path) || /^\/\.overstory\/trees\/[^/]+\/conflicts$/.test(path));
         const page = request.method === "GET" && !path.startsWith("/.");
@@ -1624,6 +1626,6 @@ export async function serveHost(options: {
   }
   if (dynamicLoopbackOrigin) overstoryd.setCommunityHost(new URL(publicOrigin).host, true);
   // Served domains are checked once the listener answers, then on the pin schedule.
-  if (!options.nodeRoots) void overstoryd.customDomains.refresh().catch((error) => console.error("overstoryd custom domain check failed", error));
+  if (!options.nodeRoots || (options.resetDigest && new URL(publicOrigin).protocol === "https:")) void overstoryd.customDomains.refresh().catch((error) => console.error("overstoryd custom domain check failed", error));
   return { overstoryd, server, url: publicOrigin, beetle };
 }

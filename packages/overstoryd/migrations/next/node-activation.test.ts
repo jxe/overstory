@@ -252,3 +252,54 @@ test("reserve, activate and move a mounted tree on a converted host", async () =
     });
   } finally { await rm(fixture, { recursive: true, force: true }); }
 }, 180_000);
+
+test("a converted profile serves its verified domain without prefixing TreeID reads", async () => {
+  const { editTreeFile } = await import("@ovst/client");
+  const fixture = await mkdtemp(join(tmpdir(), "domain-reset-"));
+  const local = { hostname: "127.0.0.1", port: 0, publicOrigin: "http://127.0.0.1:0" };
+  const owner = testAccount("owner", "domain-reset", { communityWriter: true });
+  try {
+    const initial = await serveHost({ dataRoot: fixture, ...local, accounts: [owner] });
+    const port = Number(new URL(initial.url).port);
+    const domain = "localhost:" + port;
+    try {
+      const client = await deviceClient(initial.url, "domain-reset");
+      await editTreeFile(client, owner.profileTree!, "_index.md", source =>
+        source.replace(/^---\n/, "---\ndomains: [" + domain + "]\n"));
+    } finally {
+      initial.server.stop(true);
+      await initial.overstoryd[Symbol.asyncDispose]();
+    }
+    await rehearseHost(fixture, async dataRoot => {
+      const host = await serveHost({ ...local, dataRoot, nodeRoots: true });
+      try {
+        const { customDomains } = host.overstoryd;
+        const assigned = "localhost:" + new URL(host.url).port;
+        const client = await deviceClient(host.url, "domain-reset");
+        const profile = (await client.descriptor(owner.profileTree!)).tree;
+        await client.submitNodeUpdates(profile.id, prepareNodeUpdates(profile.id, profile.update, [{
+          authoredAt: new Date().toISOString(), operations: [{ kind: "replace", at: { field: "domains" },
+            value: [assigned] }],
+        }]));
+        await customDomains.refresh();
+        expect(customDomains.list()).toEqual([{ domain: assigned, profile: profile.id, prefix: "/~owner" }]);
+        const { fetchRootFrontmatter } = await import("../../src/remote-groups.ts");
+        const { resolveProfileLocator } = await import("../../src/locator-pins.ts");
+        expect(await resolveProfileLocator(host.url + "/~owner", host.url)).toBe(profile.id);
+        expect(await fetchRootFrontmatter(host.url, profile.id)).toMatchObject({ domains: [assigned] });
+        expect((await client.publishedDeviceKeys(profile.id)).devices.length).toBeGreaterThan(0);
+        const url = "http://" + assigned;
+        expect((await client.descriptor(profile.id)).tree.canonical?.url).toBe(url + "/");
+        const redirect = await fetch(host.url + "/~owner?q=1", { headers: { accept: "text/html" }, redirect: "manual" });
+        expect(redirect.headers.get("location")).toBe(url + "/?q=1");
+        const community = (await client.account()).account.community;
+        const response = await fetch(url + "/@@" + community.id, { headers: { accept: "application/vnd.overstory.resolution+json" } });
+        expect(response.status).toBe(200);
+        expect(await response.json()).toMatchObject({ enclosingTree: { id: community.id } });
+      } finally {
+        host.server.stop(true);
+        await host.overstoryd[Symbol.asyncDispose]();
+      }
+    });
+  } finally { await rm(fixture, { recursive: true, force: true }); }
+});

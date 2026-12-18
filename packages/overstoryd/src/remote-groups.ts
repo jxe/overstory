@@ -1,4 +1,4 @@
-import { decodeProtocolDirectory, loadProtocolContent, parseMarkdown, protocolContentObject, type ObjectHash } from "@ovst/protocol";
+import { canonicalPageFile, decodeCBOR, decodeNodeProperties, decodeNodeRoot, decodeProtocolDirectory, loadProtocolContent, parseMarkdown, protocolContentObject, type ObjectHash } from "@ovst/protocol";
 import { otherHost, refusedByHost } from "./other-host.ts";
 import { profileLocatorTree, structuredMembers } from "./profile.ts";
 
@@ -49,7 +49,16 @@ export async function fetchRootFrontmatter(origin: string, tree: string): Promis
   if (!/^sha256:[a-f0-9]{64}$/.test(root)) throw new TransientFailure(`${origin} described ${tree} unreadably`);
   // Every object the descriptor's root reaches is served and matches its hash.
   const load = (hash: ObjectHash): Promise<Uint8Array> => host.object(tree, hash).catch((error: unknown) => { throw transient(error); });
-  const directory = decodeProtocolDirectory(await load(root as ObjectHash));
+  const bytes = await load(root as ObjectHash);
+  // A peer can still serve the earlier directory-root format during rollout.
+  const value = decodeCBOR(bytes);
+  if (value && typeof value === "object" && !("type" in value)) {
+    const node = decodeNodeRoot(bytes);
+    if (!node.properties) return null;
+    const page = decodeNodeProperties(await load(node.properties as ObjectHash), node.id);
+    return parseMarkdown(new TextDecoder().decode(canonicalPageFile(page))).frontmatter;
+  }
+  const directory = decodeProtocolDirectory(bytes);
   if (directory.type !== "directory") return null;
   const index = directory.entries.find((entry) => entry.name === "_index.md");
   if (!protocolContentObject(index)) return null;

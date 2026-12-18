@@ -532,7 +532,7 @@ export class HostDaemon implements AsyncDisposable {
       let listed = this.listedDomains.get(id);
       if (listed?.ref !== tree.ref) {
         try {
-          const read = await readRootProfile(tree.ref as ObjectHash, (hash) => this.object(hash), { avatar: false });
+          const read = await (this.nodeRoots ? readNodeProfile : readRootProfile)(tree.ref as ObjectHash, (hash) => this.object(hash), { avatar: false });
           listed = { ref: tree.ref, domains: read.facts.type === "person" ? read.facts.domains ?? [] : [] };
         } catch {
           continue;
@@ -557,6 +557,11 @@ export class HostDaemon implements AsyncDisposable {
     }
     if (options.nodeRoots) {
       assertHostData(db);
+      if (options.resetDigest && !options.servedOverHTTP) {
+        overstoryd.scheduleDeviceKeyRefresh();
+        overstoryd.scheduleRemoteGroupRefresh();
+        overstoryd.packing.start();
+      }
       return overstoryd;
     }
     await overstoryd.mergeTool.clearStaleJobs();
