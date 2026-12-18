@@ -21,6 +21,16 @@ It starts no listener. Keep the input separate from the running host.
 bun packages/overstoryd/migrations/next/rehearse.ts /path/to/restored-copy
 ```
 
+On December 17, 2026, two runs on a fresh online snapshot of schema 34
+reopened all 28 trees and passed 56 placement and mount checks per run.
+The source contained 8,820 accepted commits. Both inventories hashed to
+`sha256:1be48ff9dc31fca4c4728050400adb9d3b510e2bc684e04151d2f6148471a843`
+and both reset maps to
+`sha256:90df727b7c975ed2d39a65950b04022d95ef4c536a492bb053042277d5d46756`.
+The host database and pack index were read as SQLite snapshots before
+copying the packs. Writers remained active, so take a fresh backup with
+writers stopped at cutover.
+
 On December 13 the November 16 archive passed twice after replaying the
 previous migration with the historical USL converter and schema packages.
 All 28 trees reopened. Both sets of 56 staging checks reproduced every

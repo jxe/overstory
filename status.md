@@ -14,6 +14,11 @@ in Joe's Mac and iPhone builds), **deployed** (running on the public host),
 
 ## Filesystem 030 branch — 2026-12-17
 
+Two conversions of the December 17 online host snapshot reproduced
+the same roots and reset mapping for all 28 trees. Both JSONL and SQLite
+placements round-tripped with their mount bindings. This checks host
+conversion independently of installed clients.
+
 Swift replicas retain page body and canonical front matter edits in the existing change log.
 The coordinator submits field operations and sequential UTF-8 replacements and retries the
 same request after a lost response. The converted host rehearsal checks
