@@ -338,7 +338,13 @@ export class ProtocolClient {
   /** The account descriptor as the host sent it, home or placement. */
   async anyAccount(): Promise<RemoteAccountSnapshot | RemotePlacementAccountSnapshot> {
     const response = await this.checked(await this.request("/.overstory/account", { headers: this.headers() }));
-    return response.json();
+    const snapshot = await response.json() as RemoteAccountSnapshot | RemotePlacementAccountSnapshot;
+    const { account } = snapshot;
+    account.community = normalizeDescriptor(account.community);
+    account.writableProfiles = account.writableProfiles.map(normalizeDescriptor);
+    if ("configuration" in account) account.configuration = normalizeDescriptor(account.configuration);
+    else if (account.placementRoot.tree) account.placementRoot.tree = normalizeDescriptor(account.placementRoot.tree);
+    return snapshot;
   }
 
   async createPairing(): Promise<PairingOffer> {

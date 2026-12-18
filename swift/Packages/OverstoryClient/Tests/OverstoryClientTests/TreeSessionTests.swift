@@ -203,6 +203,10 @@ func convertedBrowseSession() async throws {
     guard let address = env["STORY_REPLICA_URL"] else { return }
     let id = try #require(env["STORY_REPLICA_TREE"])
     let client = ProtocolClient(origin: try #require(URL(string: address)), credential: try #require(env["STORY_REPLICA_TOKEN"]))
+    let account = try await client.account().account
+    #expect(account.configuration.usesNodeRoots)
+    #expect(account.community.id == id)
+    #expect(account.community.usesNodeRoots)
     let tree = try await client.descriptor(tree: id).tree
     #expect(tree.usesNodeRoots)
     let saved = try JSONEncoder().encode(tree)

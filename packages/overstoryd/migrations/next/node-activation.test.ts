@@ -33,7 +33,14 @@ test("reserve, activate and move a mounted tree on a converted host", async () =
           const health = await fetch(url + "/.overstory/health");
           expect(health.status).toBe(200);
           expect(await health.json()).toMatchObject({ status: "ok" });
-          await deviceClient(url, "activation");
+          const localClient = await deviceClient(url, "activation");
+          const { account } = await localClient.account();
+          expect(account.profileURL).toBe(url + "/~owner");
+          expect(account.configuration.kind).toBe("tree-configuration");
+          expect(account.configuration.update).toBe((await localClient.descriptor(account.configuration.id)).tree.update);
+          expect(account.community.canonical?.endpoint).toBe(url + "/@@" + account.community.id);
+          expect((await localClient.directory()).people.length).toBeGreaterThan(0);
+          expect((await fetch(url + "/.overstory/account")).status).toBe(401);
           authenticated = true;
           break;
         }

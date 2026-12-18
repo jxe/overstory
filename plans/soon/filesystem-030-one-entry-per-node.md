@@ -64,7 +64,7 @@ flag day, so nothing converts old roots.
    permission. Migrate remaining action callers and retire the legacy route.
    Exercise wildcard browser requests and use explicit protocol types on reads.
    Extend the converted listing and resolution descriptor (`flags`, `commitId`,
-   `canonical.origin`) to account responses, custom-domain tests, and persisted
+   `canonical.origin`) to custom-domain tests and persisted
    placements. Retire client adapters once all local readers have switched.
    Migrate both clients, host codecs, merge worker, accepted evidence and wire
    vectors to hash-derived `changeId` (overstory-update/3), `authoredAt`, ordered `operations`, `resolves` and

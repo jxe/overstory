@@ -14,6 +14,7 @@ in Joe's Mac and iPhone builds), **deployed** (running on the public host),
 
 ## Filesystem 030 branch — 2026-12-17
 
+The staged host serves authenticated account and directory reads. Nestedntree descriptors use the same commit IDs, flags and origins as discovery.n
 The Story Sync executable now reopens a staged account with both local and
 remote edits pending. The process test triggers synchronization over HTTP,
 reopens the account and checks that both edits survived.

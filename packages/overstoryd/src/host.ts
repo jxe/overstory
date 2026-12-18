@@ -183,7 +183,13 @@ function nodeLocation(origin: string, tree: HostTree, domains?: CustomDomains) {
 }
 
 function nodeDescriptor(origin: string, daemon: HostDaemon, tree: HostTree, level: ReadWriteAccess) {
-  const { update, kind, ...rest } = descriptorWithUpdate(origin, daemon, tree, level);
+  return nodeTreeDescriptor(origin, daemon, descriptorWithUpdate(origin, daemon, tree, level));
+}
+
+function nodeTreeDescriptor(origin: string, daemon: HostDaemon, descriptor: RemoteTreeDescriptor) {
+  const { update, kind, ...rest } = descriptor;
+  const tree = daemon.get(descriptor.id);
+  if (!tree) throw new ServerFaultError("Missing descriptor tree");
   return {
     ...rest, flags: kind === "ordinary" ? [] : ["configuration"], commitId: update,
     canonical: nodeLocation(origin, tree, daemon.customDomains),
@@ -483,6 +489,7 @@ export async function serveHost(options: {
         ].includes(accept ?? "");
         const write = (request.method === "POST" || request.method === "QUERY") && /^\/@@[^/~]+$/.test(path);
         const list = request.method === "GET" && (path === "/.overstory/health" || path === "/.overstory/trees" ||
+          path === "/.overstory/account" || path === "/.overstory/account/directory" ||
           /^\/\.overstory\/trees\/[^/]+\/objects\/sha256:[a-f0-9]{64}$/.test(path) || /^\/\.overstory\/trees\/[^/]+\/conflicts$/.test(path));
         const page = request.method === "GET" && !path.startsWith("/.") &&
           (acceptsNodeContent(accept) || target.searchParams.has("view") || path.endsWith("/schema.beetle"));
@@ -729,9 +736,21 @@ export async function serveHost(options: {
         if (request.method === "GET" && url.pathname === "/.overstory/account") {
           const authenticated = requireAccount(authentication);
           const currentDevice = overstoryd.devices(authenticated).find((device) => device.id === authentication!.device);
+          const account = accountDescriptor(publicOrigin, overstoryd, authenticated);
+          const describe = (tree: RemoteTreeDescriptor) => nodeTreeDescriptor(publicOrigin, overstoryd, tree);
+          const profile = account.profileTree && overstoryd.get(account.profileTree);
+          const location = profile ? nodeLocation(publicOrigin, profile, overstoryd.customDomains) : null;
           return json({
             account: {
-              ...accountDescriptor(publicOrigin, overstoryd, authenticated),
+              ...account,
+              ...(overstoryd.nodeRoots ? {
+                profileURL: location ? location.url ?? publicOrigin + location.path : null,
+                community: describe(account.community),
+                writableProfiles: account.writableProfiles.map(describe),
+                ...("configuration" in account ? { configuration: describe(account.configuration) }
+                  : { placementRoot: { ...account.placementRoot,
+                    tree: account.placementRoot.tree && describe(account.placementRoot.tree) } }),
+              } : {}),
               ...(currentDevice ? { device: { id: currentDevice.id, label: currentDevice.label } } : {}),
             },
           });
