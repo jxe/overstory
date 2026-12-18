@@ -386,14 +386,26 @@ extension ConflictReviewDraft {
             case "property", "field":
                 if let child = choice.child {
                     address["row"] = .object(["table": .string(child.table), "key": .string(child.key)])
-                    guard let field = child.field else { throw ConflictReviewError.unsupported }
-                    address["field"] = .string(field)
+                    if let field = child.field { address["field"] = .string(field) }
                 } else if let property = choice.property {
                     address["field"] = .string(property)
                 } else { throw ConflictReviewError.unsupported }
                 if !absent {
                     guard let json = selected.value.value else { throw ConflictReviewError.unsupported }
-                    value = try JSONDecoder().decode(ProtocolReadValue.self, from: JSONEncoder().encode(json))
+                    let decoded = try JSONDecoder().decode(ProtocolReadValue.self, from: JSONEncoder().encode(json))
+                    if let child = choice.child, child.field == nil {
+                        // History carries the logical row and its timestamps.
+                        // A write takes just the key columns and stored fields.
+                        let key = try JSONDecoder().decode(ProtocolReadValue.self, from: Data(child.key.utf8))
+                        guard case let .object(row) = decoded, row["key"] == key, case let .array(parts) = key,
+                              case var .object(fields) = row["fields"] else { throw ConflictReviewError.unsupported }
+                        for part in parts {
+                            guard case let .array(pair) = part, pair.count == 2, case let .string(name) = pair[0],
+                                  fields[name] == nil else { throw ConflictReviewError.unsupported }
+                            fields[name] = pair[1]
+                        }
+                        value = .object(fields)
+                    } else { value = decoded }
                 }
             case "file":
                 if !absent {

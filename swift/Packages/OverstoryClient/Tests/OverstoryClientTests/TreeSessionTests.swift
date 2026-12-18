@@ -473,6 +473,35 @@ func convertedBrowseSession() async throws {
     try await rows.applyReviewDraft(editedDraft)
     #expect(try await rows.inspectChoices().decisions.isEmpty)
     #expect(try await rows.reviewDrafts().isEmpty)
+    let gameBase = try await client.descriptor(tree: id).tree.update
+    try await queued.provider.appendRowEdits([.delete(table: "Game", row: #"[["id","g"]]"#)], to: games)
+    for _ in 0..<100 {
+        if await rows.pendingRowEdits(collection: "/games").isEmpty { break }
+        try await Task.sleep(for: .milliseconds(50))
+    }
+    try #require(await rows.pendingRowEdits(collection: "/games").isEmpty)
+    let againstDeletion = try await client.submitNodeUpdates(tree: id, base: gameBase, updates: [[
+        "authoredAt": .string(ProtocolEntryTime.now()),
+        "operations": .array([.object([
+            "kind": .string("replace"),
+            "at": .object(["path": .array([.string("games")]), "field": .string("name"),
+                           "row": .object(["table": .string("Game"), "key": .string(#"[["id","g"]]"#)])]),
+            "value": .string("Baduk")
+        ])])
+    ]])
+    try #require(againstDeletion.head.conflicted)
+    for _ in 0..<100 {
+        if try await queued.workingTree.heads().acceptedUpdate == againstDeletion.head.commitId { break }
+        try await Task.sleep(for: .milliseconds(50))
+    }
+    let deleted = try await rows.inspectChoices()
+    let rowChoice = try #require(deleted.decisions.first)
+    #expect(rowChoice.child?.table == "Game")
+    #expect(rowChoice.child?.field == nil)
+    let restore = try #require(rowChoice.alternatives.first { $0.id != rowChoice.selected })
+    try await rows.applyReviewDraft(.init(snapshot: deleted, decision: rowChoice, alternative: restore.id))
+    #expect(try await rows.inspectChoices().decisions.isEmpty)
+    #expect(try await queued.provider.collectionRows(games).rows.values.flatMap { $0 }.contains { $0["name"] == .string("Baduk") })
     watchRows.cancel()
     await watchRows.value
     await rows.close()
