@@ -482,7 +482,7 @@ export async function serveHost(options: {
           "application/vnd.overstory.resolution+json", "text/event-stream",
         ].includes(accept ?? "");
         const write = (request.method === "POST" || request.method === "QUERY") && /^\/@@[^/~]+$/.test(path);
-        const list = request.method === "GET" && (path === "/.overstory/trees" ||
+        const list = request.method === "GET" && (path === "/.overstory/health" || path === "/.overstory/trees" ||
           /^\/\.overstory\/trees\/[^/]+\/objects\/sha256:[a-f0-9]{64}$/.test(path) || /^\/\.overstory\/trees\/[^/]+\/conflicts$/.test(path));
         const page = request.method === "GET" && !path.startsWith("/.") &&
           (acceptsNodeContent(accept) || target.searchParams.has("view") || path.endsWith("/schema.beetle"));

@@ -19,6 +19,30 @@ test("reserve, activate and move a mounted tree on a converted host", async () =
     initial.server.stop(true);
     await initial.overstoryd[Symbol.asyncDispose]();
     await rehearseHost(fixture, async dataRoot => {
+      // Exercise the executable on the same staged database the API opens below.
+      const processHost = Bun.spawn([process.execPath, join(import.meta.dir, "../../src/cli.ts"), "serve", "--staged", dataRoot],
+        { stdout: "pipe", stderr: "inherit" });
+      const timeout = setTimeout(() => processHost.kill(), 15000);
+      try {
+        let output = "";
+        let authenticated = false;
+        for await (const bytes of processHost.stdout) {
+          output += new TextDecoder().decode(bytes);
+          const url = output.match(/http:\/\/127\.0\.0\.1:\d+(?=\s)/)?.[0];
+          if (!url) continue;
+          const health = await fetch(url + "/.overstory/health");
+          expect(health.status).toBe(200);
+          expect(await health.json()).toMatchObject({ status: "ok" });
+          await deviceClient(url, "activation");
+          authenticated = true;
+          break;
+        }
+        expect(authenticated).toBe(true);
+      } finally {
+        clearTimeout(timeout);
+        processHost.kill();
+        await processHost.exited;
+      }
       const host = await serveHost({ dataRoot, ...local, nodeRoots: true });
       try {
         const client = await deviceClient(host.url, "activation");

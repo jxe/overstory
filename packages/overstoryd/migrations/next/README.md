@@ -67,6 +67,11 @@ profile checkout and a peer edit made after conversion.
 
 ## Steps
 
+Run `bun run overstoryd serve --staged <bundle>/host` to open the converted
+copy on an ephemeral loopback port. The command prints the URL. Check
+`GET /.overstory/health` there before connecting local clients. This mode
+requires an existing converted database and refuses Railway deployments.
+
 The live schema is 34. Step 035 is available for rehearsal only.
 
 | Step | Effect on the copy |

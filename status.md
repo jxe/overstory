@@ -14,6 +14,11 @@ in Joe's Mac and iPhone builds), **deployed** (running on the public host),
 
 ## Filesystem 030 branch — 2026-12-17
 
+The overstoryd executable opens an existing converted copy with
+`serve --staged <directory>` on an ephemeral loopback port. The activation
+test checks health and device authentication through that process before
+reopening the copy. Public converted serving remains disabled.
+
 Two conversions of the December 17 online host snapshot reproduced
 the same roots and reset mapping for all 28 trees. Both JSONL and SQLite
 placements round-tripped with their mount bindings. This checks host

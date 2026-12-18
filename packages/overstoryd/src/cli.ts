@@ -10,6 +10,7 @@ import { hardenResponse } from "./response-policy.ts";
 const USAGE = `Usage:
   overstoryd init <community> --founder <handle>=<TreeID> [--data <directory>]
   overstoryd [serve] [<directory>] [--url <canonical-url>] [--port <number>] [--hostname <host>]
+  overstoryd serve --staged <converted-directory>
   overstoryd recover <handle> [--data <directory>] [--url <canonical-url>]
   overstoryd report [--data <directory>] [--json]
 
@@ -165,23 +166,28 @@ export async function initCommunity(args: string[]): Promise<void> {
 /** `overstoryd [serve] [<directory>] [--url ...] [--port ...] [--hostname ...]` */
 export async function serveCommunity(args: string[]): Promise<void> {
   const valued = ["--url", "--port", "--hostname"];
-  rejectUnknown(args, valued);
+  const staged = args.includes("--staged");
+  rejectUnknown(args, staged ? ["--staged"] : valued);
   const positional = positionals(args, valued);
   if (positional.length > 1) usage();
-
-  const requestedPort = parsePort(args);
-  if (process.env.OVERSTORYD_MAINTENANCE?.trim()) return maintainUntilStopped(requestedPort, hostnameOption(args));
+  if (staged && (positional.length !== 1 || !await hasCommunity(resolve(positional[0]!)))) {
+    throw new Error("--staged requires an existing converted host directory");
+  }
+  const hostname = staged ? "127.0.0.1" : hostnameOption(args);
+  const requestedPort = staged ? 0 : parsePort(args);
+  if (process.env.OVERSTORYD_MAINTENANCE?.trim()) return maintainUntilStopped(requestedPort, hostname);
   const onRailway = Boolean(process.env.RAILWAY_PROJECT_ID || process.env.RAILWAY_ENVIRONMENT_ID);
   const railwayDomain = process.env.RAILWAY_PUBLIC_DOMAIN;
   const hostDomain = process.env.OVERSTORYD_DOMAIN;
   const configuredPublicOrigin = option(args, "--url") ?? (hostDomain ? `https://${hostDomain}` : undefined);
+  if (onRailway && staged) throw new Error("Staged hosts run locally only");
   if (onRailway && !configuredPublicOrigin && !railwayDomain) {
     throw new Error("Railway needs a public domain before first start. Generate one, set OVERSTORYD_DOMAIN, or pass --url, then redeploy.");
   }
   if (onRailway && !process.env.RAILWAY_VOLUME_MOUNT_PATH) {
     throw new Error("Railway needs a persistent volume attached before start; mount it at /data.");
   }
-  const publicOrigin = configuredPublicOrigin
+  const publicOrigin = staged ? "http://127.0.0.1:0" : configuredPublicOrigin
     ?? (railwayDomain ? (/^https?:\/\//.test(railwayDomain) ? railwayDomain : `https://${railwayDomain}`) : undefined)
     ?? `http://127.0.0.1:${requestedPort}`;
   const dataRoot = resolve(positional[0] ?? process.env.OVERSTORYD_DATA ?? process.env.RAILWAY_VOLUME_MOUNT_PATH ?? ".overstoryd");
@@ -228,7 +234,8 @@ export async function serveCommunity(args: string[]): Promise<void> {
       community: { handle: communityHandle, name: communityHandle, ...(firstWriter ? { firstWriter } : {}) },
       accounts,
       port: requestedPort,
-      hostname: hostnameOption(args),
+      hostname,
+      nodeRoots: staged,
       rateLimits: process.env.OVERSTORYD_RATE_LIMITS === "1",
       // `OVERSTORYD_PROVENANCE_FILL=0` leaves missing provenance indexes uncomputed.
       provenanceFill: process.env.OVERSTORYD_PROVENANCE_FILL?.trim() !== "0",
@@ -239,15 +246,15 @@ export async function serveCommunity(args: string[]): Promise<void> {
     // A data root whose schema this build does not serve is not served and
     // not touched; the process stays up in maintenance mode so an operator can
     // run the migration in place, then restart.
-    if (error instanceof SchemaMismatchError) {
+    if (!staged && error instanceof SchemaMismatchError) {
       console.error(error.message);
-      return maintainUntilStopped(requestedPort, hostnameOption(args));
+      return maintainUntilStopped(requestedPort, hostname);
     }
     throw error;
   }
   console.log(`${existingHost ? "Serving" : "Created and serving"} ${running.overstoryd.communityHandle()} at ${running.url}`);
   console.log(`Data: ${dataRoot}`);
-  const unclaimed = running.overstoryd.unclaimedFounderHandle();
+  const unclaimed = staged ? undefined : running.overstoryd.unclaimedFounderHandle();
   if (unclaimed) {
     if (new URL(publicOrigin).port === "0") {
       throw new Error("A community whose founder account is still unclaimed needs a stable nonzero --port or an explicit --url");
