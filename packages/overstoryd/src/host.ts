@@ -583,7 +583,8 @@ export async function serveHost(options: {
         };
         const unsupported = !acceptsNodeContent(accept) && accept !== "application/vnd.overstory.resolution+json" &&
           !(treeURL && ["application/vnd.overstory.snapshot+cbor", "application/vnd.overstory.path+cbor", "text/event-stream"].includes(accept!));
-        const resolveNode = accept === "application/vnd.overstory.resolution+json" && (!treeURL || treeURL[3] !== undefined);
+        const configLookup = !treeURL && url.pathname.endsWith(CONFIGURATION_SUFFIX);
+        const resolveNode = !configLookup && accept === "application/vnd.overstory.resolution+json" && (!treeURL || treeURL[3] !== undefined);
         if (overstoryd.nodeRoots && !url.pathname.startsWith("/.") && (mutation || (request.method === "GET" &&
             (unsupported || resolveNode || acceptsNodeContent(accept) || url.searchParams.has("view") || url.pathname.endsWith("/schema.beetle"))))) {
           let tree: HostTree;
@@ -953,7 +954,7 @@ export async function serveHost(options: {
           }, answerEncoding(request), 201);
         }
         const resolving = request.method === "GET" && accept === "application/vnd.overstory.resolution+json";
-        const resolution = (value: LocatorResolution, revision: ObjectHash | null = null) =>
+        const resolution = (value: { ref: LocatorResolution["ref"]; enclosingTree: LocatorResolution["enclosingTree"] | ReturnType<typeof nodeDescriptor> }, revision: ObjectHash | null = null) =>
           resolving ? json({ ...value, revision }, 200, {
             "content-type": "application/vnd.overstory.resolution+json",
             "cache-control": "no-cache",
@@ -988,8 +989,9 @@ export async function serveHost(options: {
           if (!configuration || !level) return notFound();
           return resolution({
             ref: { tree: configuration.id, path: "/", stableKey: null },
-            enclosingTree: descriptorWithUpdate(publicOrigin, overstoryd, configuration, level),
-          } satisfies LocatorResolution);
+            enclosingTree: overstoryd.nodeRoots ? nodeDescriptor(publicOrigin, overstoryd, configuration, level)
+              : descriptorWithUpdate(publicOrigin, overstoryd, configuration, level),
+          });
         }
         if (wellKnown !== null && request.method === "GET") {
           const resolved = overstoryd.resolve(wellKnown);

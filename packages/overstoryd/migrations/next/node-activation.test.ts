@@ -1,3 +1,4 @@
+import { declareConfiguredTree, editRemoteTreeConfig } from "../../../cli/src/tree-config.ts";
 import { Database } from "bun:sqlite";
 import { runSwiftClient } from "./swift-rehearsal.ts";
 import { expect, test } from "bun:test";
@@ -55,6 +56,12 @@ test("reserve, activate and move a mounted tree on a converted host", async () =
       try {
         const client = await deviceClient(host.url, "activation");
         const other = await deviceClient(host.url, "unrelated");
+        const profile = (await client.account()).account.profileTree;
+        const resolved = await client.resolveConfiguration("/~owner");
+        expect(resolved.ref.tree).toBe(treeConfigurationID(profile!));
+        expect(resolved.enclosingTree?.kind).toBe("tree-configuration");
+        await expect(other.resolveConfiguration("/~owner")).rejects.toThrow();
+        await expect(client.resolveConfiguration("/~owner/missing")).rejects.toThrow();
         const tree = generateOverstoryID("tr");
         const config = treeConfigurationID(tree);
         const route = tree + ";overstory-config";
@@ -134,7 +141,7 @@ test("reserve, activate and move a mounted tree on a converted host", async () =
         expect((await client.descriptor(parentConfig)).tree).toEqual(preserved);
         expect((await children()).occupied).toMatchObject({ file: hashObject(file) });
         expect((await children()).other).toEqual({ tree });
-        await mount("");
+        await editRemoteTreeConfig(client, parent, values => ({ ...values, mounts: {} }));
         expect((await children()).other).toBeUndefined();
         expect((await client.descriptor(tree)).tree.canonical).toBeNull();
         if (process.env.STORY_REHEARSE_SWIFT === "1") {
@@ -165,7 +172,7 @@ test("reserve, activate and move a mounted tree on a converted host", async () =
         expect((await client.descriptor(tree)).tree.root).toBe(changed.head.root);
 
         const fresh = generateOverstoryID("tr");
-        await client.submitNodeUpdates(fresh + ";overstory-config", create(treeConfigurationID(fresh), graph.root, graph.objects));
+        await declareConfiguredTree(client, parent, fresh, { access: [{ who: { profile: parent }, allow: ["admin"] }], mounts: {} });
         const folder = join(dataRoot, "placement");
         await mkdir(folder);
         await writeFile(join(folder, "start.md"), "Original");

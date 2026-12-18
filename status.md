@@ -14,6 +14,11 @@ in Joe's Mac and iPhone builds), **deployed** (running on the public host),
 
 ## Filesystem 030 branch — 2026-12-17
 
+Administrator lookups resolve converted configuration roots. The CLI can
+declare trees, edit access and mounts with a head guard, and project node
+configuration snapshots for agent checkouts. A disposable host exercises
+CLI declaration followed by Story Sync activation and a CLI mount removal.
+
 The staged integrity audit checks retained commit chains, current heads,
 retry records and typed constraints on accepted and authored roots. A
 disposable host test breaks a predecessor link and checks rejection.

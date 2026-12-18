@@ -1,5 +1,6 @@
 #!/usr/bin/env bun
-import { HANDLE_PATH, decodeRunRequest, type RunRequest, agentBundleID, agentDevice, buildAgentLink, generateAgentCode, openDeviceSessionByDevice, parseAgentLink, decodeCandidateUpdateJSON, describeTransitionPayload, canonicalOverstoryLocator, canonicalHTTPURL, deviceKeyFromSeed, generateOverstoryID, generateDeviceKeySeed, openDeviceSession, resourceRuleKey, configurationCheckoutPath, editProfileConfigurationFile, HostAccountStore, HostPlacementStore, readStorySyncAccess, storyDataRoot, loadProfileConfigurations, parseAccountDevicesConfiguration, parseMountsYAML, readTreeConfigGraph, saveCurrentAccountDeviceID, snapshotTreeConfig, directoryStamper, decodeProtocolDirectory, entryTimeOf, type AccessRule, type HostPlacementRecord, type ProfileConfigurationSnapshot, type ObjectHash, type ResourceAccessRule, type TreeConfigKind, type TreeConfigValues, ProtocolClient, setProtocolClientName } from "@ovst/protocol";
+import { declareConfiguredTree, editRemoteTreeConfig } from "./tree-config.ts";
+import { HANDLE_PATH, decodeRunRequest, type RunRequest, agentBundleID, agentDevice, buildAgentLink, generateAgentCode, openDeviceSessionByDevice, parseAgentLink, decodeCandidateUpdateJSON, describeTransitionPayload, canonicalOverstoryLocator, canonicalHTTPURL, deviceKeyFromSeed, generateOverstoryID, generateDeviceKeySeed, openDeviceSession, resourceRuleKey, configurationCheckoutPath, editProfileConfigurationFile, HostAccountStore, HostPlacementStore, readStorySyncAccess, storyDataRoot, loadProfileConfigurations, parseAccountDevicesConfiguration, parseMountsYAML, hasNodeRoot, saveCurrentAccountDeviceID, type AccessRule, type HostPlacementRecord, type ProfileConfigurationSnapshot, type ObjectHash, type ResourceAccessRule, ProtocolClient, setProtocolClientName } from "@ovst/protocol";
 import { lstat, mkdir, readFile, readdir, realpath, rm, stat, writeFile } from "node:fs/promises";
 import { basename, dirname, join, resolve } from "node:path";
 import { constants as osConstants } from "node:os";
@@ -7,7 +8,7 @@ import { resolveUserPath, STORY_VERSION } from "@ovst/story-sync";
 import { runStorySyncDaemon } from "@ovst/story-sync/cli";
 import { StorySyncRESTClient, type AgentRunView, type DeclinedChanges } from "./daemon-client.ts";
 import { agentLabel, hasClaudeCode, hookReport, installAgentPresence, textReport, uninstallAgentPresence } from "./agent-presence.ts";
-import { basisDirectories, loadIgnorePolicy, materializeTree, membershipSkip, snapshotDirectory, trackedEntries } from "@ovst/fs";
+import { basisDirectories, loadIgnorePolicy, materializeTree, writeNodePlacement, membershipSkip, snapshotDirectory, trackedEntries } from "@ovst/fs";
 import { listLocalAccounts } from "@ovst/story-sync/state";
 import { accountProtocolClient, addLocalPlacement, cancelInvitation, createInvitation, pendingInvitations, renewInvitation, backupIsEncrypted, connectPlacementAccount, loadLocalPlacements, ProfileIdentityStore } from "@ovst/client";
 import type { Document } from "yaml";
@@ -669,20 +670,6 @@ async function editMounts(
   await editRemoteTreeConfig(wire, parent, (values) => ({ ...values, mounts: change({ ...values.mounts }) }));
 }
 
-/** Edit a configuration the host holds, as one of its tree's administrators. */
-async function editRemoteTreeConfig(wire: ProtocolClient, tree: string, change: (values: TreeConfigValues) => TreeConfigValues): Promise<void> {
-  const { tree: descriptor, snapshot } = await wire.treeConfiguration(tree);
-  // The host knows the tree's kind; the files a configuration holds show it.
-  let current: TreeConfigValues | undefined;
-  for (const kind of ["tree", "group", "person"] satisfies TreeConfigKind[]) {
-    try { const { sources: _sources, ...values } = readTreeConfigGraph(snapshot, kind, tree); current = values; break; } catch { /* another kind */ }
-  }
-  if (!current) throw new Error(`The configuration of ${tree} is not readable`);
-  const at = new Date().toISOString();
-  const stamp = directoryStamper(decodeProtocolDirectory(snapshot.objects.get(snapshot.root)!), entryTimeOf(at));
-  await wire.submitUpdate(descriptor.id, descriptor.update, snapshotTreeConfig(change(current), stamp), { ifCurrent: descriptor.update, at });
-}
-
 /** A whole-tree grant as an `access.yaml` rule. */
 function resourceRule(rule: AccessRule): ResourceAccessRule {
   const who = rule.subject.kind === "everyone" ? "everyone" as const
@@ -849,10 +836,10 @@ async function placeLocal(
       const { parent, name } = await mountPoint(wire, target.canonicalPath);
       // Declare the tree with its configuration, mount it where the URL says,
       // then let Story Sync activate it with the folder's content.
-      await wire.declareTree(tree, snapshotTreeConfig({
+      await declareConfiguredTree(wire, parent, tree, {
         access: [{ who: { profile: config.profile }, allow: ["admin"] }, ...rules.map(resourceRule)],
         mounts: {},
-      }, directoryStamper(undefined, Date.now())));
+      });
       await editMounts(client, selected, wire, parent, (mounts) => {
         if (mounts[name]) throw new Error(`${target.supplied} is already mounted`);
         return { ...mounts, [name]: tree! };
@@ -1239,7 +1226,10 @@ async function prepareCloudDataHome(payload: CloudBundlePayload, session: CloudS
     const configuration = (await wire.descriptor(payload.configurationTree)).tree;
     const snapshot = await wire.snapshot(payload.configurationTree, configuration.root);
     const checkout = configurationCheckoutPath(payload.configurationTree);
-    await materializeTree(checkout, snapshot.root, (hash) => {
+    if (hasNodeRoot(snapshot.root, snapshot.objects)) {
+      await mkdir(dirname(checkout), { recursive: true });
+      await writeNodePlacement(checkout, snapshot);
+    } else await materializeTree(checkout, snapshot.root, (hash) => {
       const bytes = snapshot.objects.get(hash);
       if (!bytes) throw new Error(`Account configuration snapshot is missing ${hash}`);
       return Promise.resolve(bytes);
