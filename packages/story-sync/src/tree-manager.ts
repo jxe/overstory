@@ -290,8 +290,17 @@ export class TreeManager implements AsyncDisposable {
     this.recordDiagnostics = [...snapshot.diagnostics];
   }
 
+  // A watcher can read the previous cursor while a publication is saving
+  // the next one, then overwrite the accepted placement with that old read.
+  // Serialize both manual refreshes and saves with watcher reloads.
+  private withRegistry<T>(work: () => Promise<T>): Promise<T> {
+    const result = this.reloadTail.then(work);
+    this.reloadTail = result.then(() => {}, () => {});
+    return result;
+  }
+
   async refreshConfiguration(): Promise<void> {
-    await this.reloadFromDisk();
+    await this.withRegistry(() => this.reloadFromDisk());
   }
 
   /**
@@ -719,6 +728,10 @@ export class TreeManager implements AsyncDisposable {
   }
 
   async updateSyncMetadata(placement: SharedTreePlacement): Promise<LocalTreeDescriptor> {
+    return this.withRegistry(() => this.saveSyncMetadata(placement));
+  }
+
+  private async saveSyncMetadata(placement: SharedTreePlacement): Promise<LocalTreeDescriptor> {
     const root = this.known.get(placement.tree);
     if (!root?.placement || root.placement.path !== placement.path) throw new Error(`Unknown configured placement: ${placement.tree}`);
     const canonicalPath = placement.canonicalPath;
