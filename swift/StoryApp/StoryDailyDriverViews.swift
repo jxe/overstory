@@ -200,6 +200,7 @@ struct StorySidebarControlClickMenu: NSViewRepresentable {
     let open: () -> Void
     let openInNewTab: ((Bool) -> Void)?
     let openInNewWindow: (() -> Void)?
+    var copyLink: (() -> Void)? = nil
     let movePage: (() -> Void)?
 
     func makeNSView(context: Context) -> MenuView { MenuView() }
@@ -208,6 +209,7 @@ struct StorySidebarControlClickMenu: NSViewRepresentable {
         view.open = open
         view.openInNewTab = openInNewTab
         view.openInNewWindow = openInNewWindow
+        view.copyLink = copyLink
         view.movePage = movePage
     }
 
@@ -216,6 +218,7 @@ struct StorySidebarControlClickMenu: NSViewRepresentable {
         view.open = nil
         view.openInNewTab = nil
         view.openInNewWindow = nil
+        view.copyLink = nil
         view.movePage = nil
     }
 
@@ -223,6 +226,7 @@ struct StorySidebarControlClickMenu: NSViewRepresentable {
         var open: (() -> Void)?
         var openInNewTab: ((Bool) -> Void)?
         var openInNewWindow: (() -> Void)?
+        var copyLink: (() -> Void)?
         var movePage: (() -> Void)?
         private var monitor: Any?
 
@@ -273,8 +277,13 @@ struct StorySidebarControlClickMenu: NSViewRepresentable {
             if openInNewWindow != nil {
                 menu.addItem(withTitle: "Open in New Window", action: #selector(openWindow), keyEquivalent: "").target = self
             }
-            if movePage != nil {
+            if copyLink != nil || movePage != nil {
                 menu.addItem(.separator())
+            }
+            if copyLink != nil {
+                menu.addItem(withTitle: "Copy Link to Page", action: #selector(copyPageLink), keyEquivalent: "").target = self
+            }
+            if movePage != nil {
                 let moveItem = menu.addItem(withTitle: "Move Page…", action: #selector(move), keyEquivalent: "")
                 moveItem.target = self
             }
@@ -284,6 +293,7 @@ struct StorySidebarControlClickMenu: NSViewRepresentable {
         @objc private func openPage() { open?() }
         @objc private func openTab() { openInNewTab?(true) }
         @objc private func openWindow() { openInNewWindow?() }
+        @objc private func copyPageLink() { copyLink?() }
         @objc private func move() { movePage?() }
     }
 }
@@ -297,6 +307,8 @@ struct StorySidebarSearchRow: View {
     var isSelected = false
     var acceptsBlockDrop = true
     var movePage: (() -> Void)?
+    /// Copies the page's public link; nil when its tree has none.
+    var copyLink: (() -> Void)?
     /// Opens the page in a new tab, selected or behind this one.
     var openInNewTab: ((_ selecting: Bool) -> Void)?
     var openInNewWindow: (() -> Void)?
@@ -320,7 +332,8 @@ struct StorySidebarSearchRow: View {
         if opensThroughListSelection {
             rowContent
                 .background(StorySidebarControlClickMenu(open: open, openInNewTab: openInNewTab,
-                                                         openInNewWindow: openInNewWindow, movePage: movePage))
+                                                         openInNewWindow: openInNewWindow, copyLink: copyLink,
+                                                         movePage: movePage))
         } else {
             rowContent.contextMenu { contextMenuActions }
         }
@@ -372,8 +385,13 @@ struct StorySidebarSearchRow: View {
         if let openInNewWindow {
             Button("Open in New Window", systemImage: "macwindow.badge.plus", action: openInNewWindow)
         }
-        if let movePage {
+        if copyLink != nil || movePage != nil {
             Divider()
+        }
+        if let copyLink {
+            Button("Copy Link to Page", systemImage: "link", action: copyLink)
+        }
+        if let movePage {
             Button("Move Page…", systemImage: "folder", action: movePage)
         }
     }
