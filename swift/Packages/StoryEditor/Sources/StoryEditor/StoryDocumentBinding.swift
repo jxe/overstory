@@ -307,17 +307,27 @@ public final class StoryDocumentBinding {
                         relink: (from: String, to: String)? = nil) async throws -> WorkspaceDocumentTransferResult? {
         await flush()
         if let failure = lastError { throw failure }
-        guard source.isSettled, !holdsTransferred, ledger.source.utf8.elementsEqual(source.basis.source.utf8),
-              mountedSource.utf8.elementsEqual(source.latestSource.utf8) else { return nil }
+        // Each refusal is traced by name (no page text), so a move that
+        // reports it could not be stated says which condition stopped it.
+        func refuse(_ reason: String) -> WorkspaceDocumentTransferResult? {
+            trace("transfer refused: \(reason)")
+            return nil
+        }
+        guard source.isSettled else { return refuse("unsaved generations") }
+        guard !holdsTransferred else { return refuse("an earlier transfer is still in the editor") }
+        guard ledger.source.utf8.elementsEqual(source.basis.source.utf8) else { return refuse("ledger is not the accepted source") }
+        guard mountedSource.utf8.elementsEqual(source.latestSource.utf8) else { return refuse("editor tree is ahead of its source") }
         let basis = source.basis
         let target = try await destination.snapshot()
         let opened = StoryMarkdownCodec.open(source: target.source, revision: target.contentRevision,
                                               identitySeed: String(describing: target.reference.identity))
         // The editor may have moved on while the destination was read.
-        guard source.isSettled, basis == source.basis, mountedSource.utf8.elementsEqual(source.latestSource.utf8) else { return nil }
+        guard source.isSettled, basis == source.basis, mountedSource.utf8.elementsEqual(source.latestSource.utf8) else {
+            return refuse("the page changed while the destination was read")
+        }
         let planned: StoryMarkdownCodec.PlannedTransfer?
         if let landing {
-            guard landing.ledger.source.utf8.elementsEqual(target.source.utf8) else { return nil }
+            guard landing.ledger.source.utf8.elementsEqual(target.source.utf8) else { return refuse("the destination changed under the drop") }
             planned = StoryMarkdownCodec.transfer(roots, from: document.children, ledger: ledger, into: landing.ledger,
                                                   landing: landing.blocks, relink: relink)
         } else {
@@ -328,7 +338,7 @@ public final class StoryDocumentBinding {
                                                   landing: StoryMarkdownCodec.landingAtTop(roots, of: opened.blocks), relink: relink)
                 ?? StoryMarkdownCodec.transfer(roots, from: document.children, ledger: ledger, into: opened, relink: relink)
         }
-        guard let planned else { return nil }
+        guard let planned else { return refuse("no exact source plan for \(roots.count) roots") }
         let transfer = try WorkspaceDocumentTransfer(origin: basis, destination: target, moves: planned.moves, edits: planned.edits,
                                                      originSource: planned.originSource, destinationSource: planned.destinationSource)
         func ids(_ blocks: [Block]) -> [BlockID] { blocks.flatMap { [$0.id] + ids($0.children) } }
@@ -336,7 +346,7 @@ public final class StoryDocumentBinding {
         let result: WorkspaceDocumentTransferResult?
         do { result = try await source.session.admit(transfer: transfer) }
         catch { transferred.removeAll(); throw error }
-        guard let result else { transferred.removeAll(); return nil }
+        guard let result else { transferred.removeAll(); return refuse("the session does not admit transfers") }
         var next = planned.originLedger
         next.revision = result.origin.contentRevision
         ledger = next
