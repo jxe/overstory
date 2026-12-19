@@ -1,6 +1,6 @@
 {
   "name": "overstory",
-  "version": "0.1.0",
+  "version": "0.3.0",
   "private": true,
   "description": "Overstory: a shared tree protocol, its reference host overstoryd, and Story, the device tools and apps.",
   "type": "module",

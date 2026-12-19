@@ -1,6 +1,6 @@
 {
   "name": "@ovst/story-sync",
-  "version": "0.1.0",
+  "version": "0.3.0",
   "description": "Story Sync, the local daemon: workspace, tree manager, loopback HTTP service, events, daemon-local state, and the story-sync command.",
   "type": "module",
   "exports": {

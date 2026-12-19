@@ -1,6 +1,6 @@
 {
   "name": "@ovst/overstoryd-merge",
-  "version": "0.1.0",
+  "version": "0.3.0",
   "description": "overstoryd's merge sidecar: authored-operation evaluation, format rules, retained state and replay, checkpoints, and the overstoryd-merge command.",
   "type": "module",
   "exports": {

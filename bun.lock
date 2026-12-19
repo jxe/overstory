@@ -44,7 +44,7 @@
     },
     "packages/cli": {
       "name": "@ovst/cli",
-      "version": "0.2.0",
+      "version": "0.3.0",
       "bin": {
         "story": "./src/index.ts",
       },
@@ -100,7 +100,7 @@
     },
     "packages/overstoryd": {
       "name": "@ovst/overstoryd",
-      "version": "0.1.0",
+      "version": "0.3.0",
       "dependencies": {
         "@ovst/beetle": "workspace:*",
         "@ovst/collection-schema": "workspace:*",
@@ -112,7 +112,7 @@
     },
     "packages/overstoryd-merge": {
       "name": "@ovst/overstoryd-merge",
-      "version": "0.1.0",
+      "version": "0.3.0",
       "dependencies": {
         "@ovst/beetle": "workspace:*",
         "@ovst/collection-schema": "workspace:*",
@@ -137,7 +137,7 @@
     },
     "packages/story-sync": {
       "name": "@ovst/story-sync",
-      "version": "0.1.0",
+      "version": "0.3.0",
       "dependencies": {
         "@ovst/beetle": "workspace:*",
         "@ovst/client": "workspace:*",
