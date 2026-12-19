@@ -2343,6 +2343,15 @@ struct StoryRootView: View {
                 movePage: {
                     Task { _ = await model.editorHost?.moveDocument(result.reference) }
                 },
+                copyLink: pageLink(for: result.reference).map { link in
+                    {
+#if os(macOS)
+                        storyCopyLink(link, title: storySidebarTitleParts(result.title).text)
+#else
+                        storyCopyToPasteboard(link.absoluteString)
+#endif
+                    }
+                },
                 openInNewTab: macOpenInNewTab(.reference(result.reference)),
                 openInNewWindow: { model.openInNewWindow(.reference(result.reference)) }
             ) {
@@ -2739,11 +2748,15 @@ struct StoryRootView: View {
     /// path within it, with the page's ID so it survives renames within the tree.
     /// Nil for a tree with no canonical location.
     private var pageLink: URL? {
-        guard let node = model.node, let canonical = workspace.currentTreeCanonical,
-              node.reference.tree == workspace.home.tree else { return nil }
-        let page = node.reference.path == "/" ? "" : node.reference.path
+        model.node.flatMap { pageLink(for: $0.reference) }
+    }
+
+    private func pageLink(for reference: WorkspaceReference) -> URL? {
+        guard let canonical = workspace.currentTreeCanonical,
+              reference.tree == workspace.home.tree else { return nil }
+        let page = reference.path == "/" ? "" : reference.path
         let address = canonical.canonicalURL(below: page)
-        return URL(string: buildNetworkLocator(rawPath: address, stableKey: node.reference.stableKey) ?? address)
+        return URL(string: buildNetworkLocator(rawPath: address, stableKey: reference.stableKey) ?? address)
     }
 
     private var voiceRecordingCommandLabel: String {

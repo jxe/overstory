@@ -82,9 +82,17 @@ public struct StoryEditorSurface<Footer: View>: View {
         // hooks in @State for the document it first appeared with. A new
         // binding at the same place in the view tree (a page reloaded in place
         // over a replaced provider) must get a fresh editor, never inherit one
-        // still attached to the closed document.
-        .id(ObjectIdentifier(binding))
+        // still attached to the closed document. Its commands and key monitor
+        // also hold the host it appeared with, and a reload can bring a new
+        // host over the same binding (the page stayed leased elsewhere), so a
+        // new host gets a fresh editor too.
+        .id(EditorIdentity(binding: ObjectIdentifier(binding), host: ObjectIdentifier(host)))
     }
+}
+
+private struct EditorIdentity: Hashable {
+    let binding: ObjectIdentifier
+    let host: ObjectIdentifier
 }
 
 public extension StoryEditorSurface where Footer == EmptyView {

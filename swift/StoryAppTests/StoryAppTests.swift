@@ -79,7 +79,9 @@ struct StoryAppTests {
         let menuView = StorySidebarControlClickMenu.MenuView(frame: NSRect(x: 16, y: 0, width: 288, height: 40))
         var opened = 0
         var moved = 0
+        var copied = 0
         menuView.open = { opened += 1 }
+        menuView.copyLink = { copied += 1 }
         menuView.movePage = { moved += 1 }
         row.addSubview(menuView)
         defer { menuView.stopMonitoring() }
@@ -99,10 +101,11 @@ struct StoryAppTests {
         #expect(opened == 0 && moved == 0)
         #expect(!row.isSelected)
         let menu = menuView.makeMenu()
-        #expect(menu.items.map(\.title) == ["Open", "", "Move Page…"])
+        #expect(menu.items.map(\.title) == ["Open", "", "Copy Link to Page", "Move Page…"])
         menu.performActionForItem(at: 0)
         menu.performActionForItem(at: 2)
-        #expect(opened == 1 && moved == 1)
+        menu.performActionForItem(at: 3)
+        #expect(opened == 1 && copied == 1 && moved == 1)
         row.isHidden = true
         #expect(!menuView.handles(try click(NSPoint(x: 150, y: 30))))
         StorySidebarControlClickMenu.dismantleNSView(menuView, coordinator: ())

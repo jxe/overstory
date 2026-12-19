@@ -1522,6 +1522,55 @@ class Engine {
     }
     return local.filter(e => !repeated.has(e));
   }
+  /** `local` with each whole-line insertion whose anchor current deleted
+   * moved to just before current's edit there: where the deleted lines were,
+   * before the nearest line that survives. Null when there is nothing to
+   * move, or when an incoming edit would still overlap current's.
+   *
+   * An insertion qualifies when it is whole lines once read from its line's
+   * start (an editor that types a new item after the next item's marker
+   * inserts "text\n\n- ", the same bytes as "- text\n\n" at the line start),
+   * it falls inside one current edit that starts a line, and every base byte
+   * between that start and it is gone from current, so the move passes over
+   * nothing that survives. The caller still checks the result by format. */
+  async relocatedOrphans<E extends PieceEdit>(base: Piece[], local: E[], remote: PieceEdit[], now: Piece[]): Promise<E[] | null> {
+    const text = Buffer.from(await this.bytes(base));
+    const newline = 0x0a;
+    let moved = false;
+    const out: E[] = [];
+    for (const edit of local) {
+      const p = edit.range[0];
+      const host = edit.range[1] === p && edit.pieces.length
+        ? remote.find((r) => r.range[0] <= p && p < r.range[1]) : undefined;
+      if (!host) { out.push(edit); continue; }
+      const [s] = host.range;
+      if (s > 0 && text[s - 1] !== newline) return null;
+      const lineStart = p === 0 ? 0 : text.lastIndexOf(newline, p - 1) + 1;
+      if (lineStart < s) return null;
+      const added = Buffer.from(await this.bytes(edit.pieces)), lead = text.subarray(lineStart, p);
+      if (added.length <= lead.length || !added.subarray(added.length - lead.length).equals(lead)) return null;
+      const split = added.length - lead.length;
+      if (added[split - 1] !== newline) return null;
+      // No line between the new place and the old survives in current. A
+      // line rewritten in place keeps its marker and the bytes the old and
+      // new text share at the start ("- Thanks" → "- Tell": "- T"), so a line
+      // survives only when most of its text past its marker does.
+      for (let line = s; line < lineStart;) {
+        const end = Math.min(lineStart, text.indexOf(newline, line) + 1 || lineStart);
+        const marker = /^[ \t]*(?:[-*+]|\d+[.)])?(?:[ \t]+\[[ xX]\])?[ \t]*/.exec(text.toString("latin1", line, end))![0].length;
+        const content = slice(base, line + marker, end);
+        const total = length(content), kept = content.reduce((n, q) =>
+          n + now.reduce((m, p) => { const shared = intersect(p, q); return m + (shared ? shared[1] - shared[0] : 0); }, 0), 0);
+        if (total > 1 && kept * 2 > total) return null;
+        line = end;
+      }
+      out.push({ ...edit, range: [s, s], attachment: true,
+        pieces: [...slice(edit.pieces, split, added.length), ...slice(edit.pieces, 0, split)] });
+      moved = true;
+    }
+    if (!moved || out.some((a) => remote.some((c) => overlap(a, c)))) return null;
+    return out;
+  }
   /** The choices a format refusal requires. Each group of edits the refusal
    * concerns (every group holding an incoming edit, or, when the refusal names
    * blocks, the groups in those blocks and any group where both sides' edits
@@ -2838,6 +2887,31 @@ class Engine {
                 (!blocks || competing || linkBound.has(basePath(id)));
               // The blocks a refusal names; without them it couples every incoming edit.
               let scope: Array<[number, number]> | undefined;
+              // Lines added after lines current deleted try their nearest
+              // surviving place first; any refusal leaves them where written.
+              const relocated = !transferred && (blocks || format === "text")
+                ? await this.relocatedOrphans(b.pieces, localEdits, remoteEdits, remote.pieces) : null;
+              if (relocated) {
+                const proposal = normalize(applyPieceEdits(b.pieces, [...relocated, ...remoteEdits]));
+                const path = basePath(id);
+                const moved = normalize(applyPieceEdits(b.pieces, relocated));
+                const { scope: _refused, ...evidence } = await evaluateFormat(
+                  path,
+                  await baseBytes(),
+                  await this.bytes(remote.pieces),
+                  await this.bytes(moved),
+                  await this.bytes(proposal),
+                  remoteEdits,
+                  relocated,
+                  config,
+                  blocks ? [b.pieces, remote.pieces, moved, proposal] : undefined
+                );
+                if (evidence.outcome === "resolved") {
+                  this.formatEvidence.push({ ...evidence, reason: `${evidence.reason}; lines added where current deleted their neighbors land before the next surviving line` });
+                  this.assign(merged, remote, "pieces", proposal);
+                  continue;
+                }
+              }
               if (
                 !transferred &&
                 !localEdits.some((a) => remoteEdits.some((c) => overlap(a, c)))
@@ -3691,11 +3765,23 @@ export async function checkpointIntent(
       textual(value.kind) &&
       state.nodes[next]!.pieces &&
       !kept
-    )
-      engine.assign(state, state.nodes[next]!, "pieces", state.nodes[next]!.pieces!.map((p) => ({
+    ) {
+      const pieces = state.nodes[next]!.pieces!.map((p) => ({
         ...p,
         origin: `snapshot:${request.change}:${local(p.origin)}`,
-      })));
+      }));
+      // Bytes before and after the changed run keep their old identity, so
+      // open choices placed in the file, and lineage, still find them
+      // (2026-12-18: one line saved into a page with an open passage choice
+      // re-originated the page and withheld the snapshot as a whole-tree choice).
+      if (textual(old?.kind) && old!.kind === value.kind && old!.pieces?.length) {
+        const before = Buffer.from(await engine.bytes(old!.pieces)), after = Buffer.from(await engine.bytes(pieces));
+        const kept: Piece[] = [];
+        for (const run of unchangedRuns(before, after))
+          kept.push(...(run.same ? slice(old!.pieces, run.old[0], run.old[1]) : slice(pieces, run.new[0], run.new[1])));
+        engine.assign(state, state.nodes[next]!, "pieces", normalize(kept));
+      } else engine.assign(state, state.nodes[next]!, "pieces", pieces);
+    }
     for (const child of engine.children(fresh, id, freshChildren)) {
       const prior = old ? priorChild(old.id, child.name) : undefined;
       await rebind(child.id, next, prior?.id);
@@ -3801,6 +3887,41 @@ export async function checkpointIntent(
           };
           selected.state = (await engine.record(state)).state;
           continue;
+        }
+        // A current-basis snapshot that edits inside the shown passage edits
+        // that alternative, as a traced edit would.
+        const shown = decision.alternatives[decision.selected]!;
+        const shownNode = shown.node ? state.nodes[shown.node] : undefined;
+        if (request.continueSelected !== false && !request.decisions.length &&
+            decision.placement.pieces.length && shownNode?.pieces && shownNode.parent === null) {
+          // The run from the passage's first surviving byte to its last, if
+          // all it holds besides the passage is this snapshot's new text.
+          let at: [number, number] | undefined, offset = 0;
+          const fresh = `snapshot:${request.change}:`;
+          const runs: Array<{ start: number; end: number; kind: "passage" | "new" | "other" }> = [];
+          for (const p of node.pieces) {
+            const shared = decision.placement.pieces.map((q) => intersect(q, p)).filter((s) => !!s) as Array<[number, number]>;
+            if (shared.length)
+              for (const [s, e] of shared) runs.push({ start: offset + s - p.start, end: offset + e - p.start, kind: "passage" });
+            else runs.push({ start: offset, end: offset + p.length, kind: p.origin.startsWith(fresh) ? "new" : "other" });
+            offset += p.length;
+          }
+          runs.sort((a, b) => a.start - b.start);
+          const first = runs.findIndex((r) => r.kind === "passage"), last = runs.findLastIndex((r) => r.kind === "passage");
+          if (first >= 0 &&
+              runs.slice(first, last + 1).every((r, i, all) => r.kind !== "other" && (i === 0 || all[i - 1]!.end === r.start)))
+            at = [runs[first]!.start, runs[last]!.end];
+          if (at && at[1] > at[0]) {
+            const span = at, placed = node;
+            continuations.push({ decision, apply: async () => {
+              const pieces = clone(slice(placed.pieces!, ...span));
+              engine.assign(state, shownNode, "pieces", pieces);
+              shown.object = await engine.project(state, shownNode.id);
+              shown.contributions.push({ change: request.change, operation: null });
+              decision.placement = { node: placed.id, pieces: clone(pieces), anchor: span[0] };
+            } });
+            continue;
+          }
         }
       }
     } else if (request.current.object === request.projection) continue;
@@ -4150,6 +4271,65 @@ export async function checkpointIntent(
 }
 
 /** Edits in order, grouped where they overlap. */
+/** How `after` differs from `before`, as runs of byte ranges: lines both hold
+ * in order (a line diff), and within each changed stretch the bytes it starts
+ * and ends with unchanged. `same` runs name equal bytes in both. A diff too
+ * large for the budget keeps only the common start and end. */
+export function unchangedRuns(before: Uint8Array, after: Uint8Array): Array<{ same: boolean; old: [number, number]; new: [number, number] }> {
+  const runs: Array<{ same: boolean; old: [number, number]; new: [number, number] }> = [];
+  const push = (same: boolean, o: [number, number], n: [number, number]) => {
+    if (o[0] === o[1] && n[0] === n[1]) return;
+    const last = runs.at(-1);
+    if (last && last.same === same && last.old[1] === o[0] && last.new[1] === n[0]) { last.old[1] = o[1]; last.new[1] = n[1]; }
+    else runs.push({ same, old: [...o], new: [...n] });
+  };
+  // A changed stretch: its common first and last bytes are unchanged.
+  const stretch = (o: [number, number], n: [number, number]) => {
+    let head = 0, tail = 0;
+    while (o[0] + head < o[1] && n[0] + head < n[1] && before[o[0] + head] === after[n[0] + head]) head++;
+    while (o[1] - tail > o[0] + head && n[1] - tail > n[0] + head && before[o[1] - 1 - tail] === after[n[1] - 1 - tail]) tail++;
+    push(true, [o[0], o[0] + head], [n[0], n[0] + head]);
+    push(false, [o[0] + head, o[1] - tail], [n[0] + head, n[1] - tail]);
+    push(true, [o[1] - tail, o[1]], [n[1] - tail, n[1]]);
+  };
+  const lines = (bytes: Uint8Array) => {
+    const starts = [0];
+    for (let i = 0; i < bytes.length; i++) if (bytes[i] === 0x0a && i + 1 < bytes.length) starts.push(i + 1);
+    const text = Buffer.from(bytes);
+    return starts.map((s, i) => ({ start: s, end: starts[i + 1] ?? bytes.length, key: text.toString("latin1", s, starts[i + 1] ?? bytes.length) }));
+  };
+  const a = before.length ? lines(before) : [], b = after.length ? lines(after) : [];
+  let lo = 0, hiA = a.length, hiB = b.length;
+  while (lo < hiA && lo < hiB && a[lo]!.key === b[lo]!.key) lo++;
+  while (hiA > lo && hiB > lo && a[hiA - 1]!.key === b[hiB - 1]!.key) { hiA--; hiB--; }
+  const at = (list: typeof a, i: number, bytes: Uint8Array) => i < list.length ? list[i]!.start : bytes.length;
+  push(true, [0, at(a, lo, before)], [0, at(b, lo, after)]);
+  const m = hiA - lo, n = hiB - lo;
+  if (m * n > 4_000_000) stretch([at(a, lo, before), at(a, hiA, before)], [at(b, lo, after), at(b, hiB, after)]);
+  else {
+    // Longest common subsequence of the middle lines.
+    const table = new Uint32Array((m + 1) * (n + 1));
+    for (let i = m - 1; i >= 0; i--)
+      for (let j = n - 1; j >= 0; j--)
+        table[i * (n + 1) + j] = a[lo + i]!.key === b[lo + j]!.key
+          ? table[(i + 1) * (n + 1) + j + 1]! + 1
+          : Math.max(table[(i + 1) * (n + 1) + j]!, table[i * (n + 1) + j + 1]!);
+    let i = 0, j = 0, fromA = at(a, lo, before), fromB = at(b, lo, after);
+    while (i < m || j < n) {
+      if (i < m && j < n && a[lo + i]!.key === b[lo + j]!.key) {
+        const [oa, ob] = [a[lo + i]!, b[lo + j]!];
+        stretch([fromA, oa.start], [fromB, ob.start]);
+        push(true, [oa.start, oa.end], [ob.start, ob.end]);
+        fromA = oa.end; fromB = ob.end; i++; j++;
+      } else if (j < n && (i === m || table[i * (n + 1) + j + 1]! >= table[(i + 1) * (n + 1) + j]!)) j++;
+      else i++;
+    }
+    stretch([fromA, at(a, hiA, before)], [fromB, at(b, hiB, after)]);
+  }
+  push(true, [at(a, hiA, before), before.length], [at(b, hiB, after), after.length]);
+  return runs;
+}
+
 function overlapGroups<E extends PieceEdit>(edits: E[]): E[][] {
   const groups: E[][] = [];
   for (const edit of [...edits].sort((a, c) => a.range[0] - c.range[0])) {
