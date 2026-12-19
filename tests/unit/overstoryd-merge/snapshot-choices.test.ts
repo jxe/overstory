@@ -165,3 +165,40 @@ test("a traced removal of a folder with an open folder choice encloses the choic
   expect(next.decisions.find((d) => d.key === "folder")!.context).toBeDefined();
   expect(next.decisions.some((d) => d.dependencies.includes("folder"))).toBe(true);
 });
+
+/** A choice about one passage of a page: both sides rewrote one line differently. */
+async function passageChoice(f: Fixture) {
+  const text = "# Notes\n\n- one\n\n- two words here\n\n- three\n";
+  const base = f.tree({ "n.md": text }), at = text.indexOf("words");
+  const remote = await f.run(f.request(base, f.tree({ "n.md": text.replace("words", "WORDS") }),
+    [{ key: "edit", kind: "editSource", source: f.ref("/n.md", text, [at, at + 5]), text: "WORDS" }], "remote"));
+  const open = await f.run(f.request(base, f.tree({ "n.md": text.replace("words", "terms") }),
+    [{ key: "edit", kind: "editSource", source: f.ref("/n.md", text, [at, at + 5]), text: "terms" }], "local", remote.result));
+  expect(open.decisions.length).toBe(1);
+  expect(open.decisions[0]!.placement).toBeDefined();
+  return { open, shown: f.content(open.result.object, "n.md") };
+}
+
+test("a snapshot that edits a page outside an open passage choice keeps that choice as it is", async () => {
+  // 2026-12-18: a line saved into the synced folder of a page with an open
+  // passage choice became a choice about the whole tree.
+  const f = new Fixture(), { open, shown } = await passageChoice(f);
+  const edited = shown.replace("- three\n", "- three\n\n- four\n").replace("one", "ONE");
+  const next = await snapshot(f, open.result, { "n.md": edited }, "snapshot");
+  expect(next.decisions.map((d) => d.key)).toEqual([open.decisions[0]!.key]);
+  expect(next.decisions[0]!.context).toBeUndefined();
+  expect(next.object).toBe(f.tree({ "n.md": edited }));
+});
+
+test("a snapshot that edits inside the shown passage continues that alternative", async () => {
+  const f = new Fixture(), { open, shown } = await passageChoice(f);
+  const decision = open.decisions[0]!, before = decision.alternatives[decision.selected]!;
+  const edited = shown.replace("terms", "ter-ms");
+  const next = await snapshot(f, open.result, { "n.md": edited }, "snapshot");
+  expect(next.decisions.map((d) => d.key)).toEqual([decision.key]);
+  const continued = next.decisions[0]!;
+  expect(continued.context).toBeUndefined();
+  expect(continued.alternatives[continued.selected]!.object).not.toBe(before.object);
+  expect(continued.alternatives[continued.selected]!.contributions.map((c) => c.change)).toContain("snapshot");
+  expect(next.object).toBe(f.tree({ "n.md": edited }));
+});

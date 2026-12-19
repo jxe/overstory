@@ -57,3 +57,28 @@ test("an edit inside text the other side deleted is still a choice", async () =>
   const result = await f.run(f.request(tree, f.tree({ "n.md": base.replace("normal", "dark") }), [edit], "phone", current.result));
   expect(result.decisions.length).toBe(1);
 });
+
+test("it lands when the other side rewrote the anchor line in place, keeping its marker and first letter", async () => {
+  // Live 28579: the Mac turned "- Thanks, Rochelle" into "- Tell Alanna …",
+  // so "- T" kept its identity though the line was gone.
+  const f = new Fixture(), tree = f.tree({ "n.md": base });
+  const t = base.indexOf("Thanks") + 1, eol = base.indexOf("\n", t);
+  const rewritten = base.slice(0, t) + "ell Alanna I'd like to hang out" + base.slice(eol);
+  const first = await f.run(f.request(tree, f.tree({ "n.md": rewritten }),
+    [{ key: "rewrite", kind: "editSource", source: f.ref("/n.md", base, [t, eol]), text: "ell Alanna I'd like to hang out" }], "mac1"));
+  const from = rewritten.indexOf("- Run"), to = rewritten.indexOf("- Inform");
+  const cleared = rewritten.slice(0, from) + rewritten.slice(to);
+  const second = await f.run(f.request({ object: first.result.object, state: first.result.state }, f.tree({ "n.md": cleared }),
+    [{ key: "clear", kind: "editSource", source: f.ref("/n.md", rewritten, [from, to]), text: "" }], "mac2", first.result));
+  // Then Aylin's items move to the top, so the Mac's change from the base is
+  // one reordered region that starts at the old first item.
+  const tell = cleared.indexOf("- Tell"), aylin = [cleared.indexOf("- Inform"), cleared.indexOf("# Tomorrow")] as [number, number];
+  const moved = cleared.slice(0, tell) + cleared.slice(...aylin) + cleared.slice(tell, aylin[0]) + cleared.slice(aylin[1]);
+  const third = await f.run(f.request({ object: second.result.object, state: second.result.state }, f.tree({ "n.md": moved }),
+    [{ key: "move", kind: "moveSource", source: f.ref("/n.md", cleared, aylin), at: f.ref("/n.md", cleared, [tell, tell + 1]), side: "before" }], "mac3", second.result));
+  expect(f.content(third.result.object, "n.md")).toBe(moved);
+  const insert: SourceOperation = { key: "insert", kind: "editSource", source: f.ref("/n.md", base, [at, at]), text: added };
+  const result = await f.run(f.request(tree, f.tree({ "n.md": base.slice(0, at) + added + base.slice(at) }), [insert], "phone", third.result));
+  expect(result.decisions).toEqual([]);
+  expect(f.content(result.result.object, "n.md")).toBe(moved.slice(0, tell) + "- Forward voice note to Eric\n\n" + moved.slice(tell));
+});
