@@ -5,7 +5,7 @@ import { Database } from "bun:sqlite";
 import { UpdateCoordinator, prepareNodeScan, verifyAttempt, encodeNodeAttempt, nodeAttemptRequest } from "@ovst/working-tree";
 import { ChangeLog, FileControlStore } from "@ovst/working-tree/node";
 import { scanNodePlacement } from "@ovst/fs";
-import { decodeTreeSnapshotJSON, decodeCanonicalCBOR, decodeNodeResponse, decodeNodeUpdateRequest, encodeCanonicalCBOR,
+import { walkNodeObjects, decodeTreeSnapshotJSON, decodeCanonicalCBOR, decodeNodeResponse, decodeNodeUpdateRequest, encodeCanonicalCBOR,
   type ProtocolNode, type NodeState, encodeNodeDirectory, decodeNodeDirectory, decodeNodeRoot, encodeNodeRoot, hashObject, prepareNodeUpdates, resolveNodeSupply, type NodeCommit, type ProtocolClient, type TreeSnapshot } from "@ovst/protocol";
 import type { SharedTreePlacement, RemoteTreeDescriptor, Hash } from "@ovst/protocol";
 import type { CollectionProjections } from "./providers/collection-projection.ts";
@@ -164,6 +164,24 @@ export class NodePublication {
     return;
   }
 
+  // The placement names the accepted root even across restarts. Only use
+  // its local graph if every referenced object verifies, including children.
+  private async acceptedBasis(client: ProtocolClient, tree: string, root: string): Promise<TreeSnapshot> {
+    const missing = new Error("Incomplete accepted graph");
+    try {
+      const objects = await walkNodeObjects(root, async hash => {
+        const bytes = this.acceptedBytes(hash);
+        if (!bytes) throw missing;
+        return bytes;
+      });
+      return { root, objects };
+    } catch (error) {
+      if (error !== missing) throw error;
+      this.cachedRoot = undefined;
+      return client.snapshot(tree, root);
+    }
+  }
+
   private previewed?: { root: string; update: string; directory: string; at: number; candidate: string };
 
   private async scanForPublication(directory: string, basis: TreeSnapshot, update: string, projections: CollectionProjections) {
@@ -266,7 +284,7 @@ export class NodePublication {
           }
         } finally { await events.return(undefined); }
       }
-      const basis = await client.snapshot(tree, reset.root);
+      const basis = await this.acceptedBasis(client, tree, reset.root);
       checkNested(basis, nested);
       const previous = behind?.snapshot ?? basis;
       checkNested(previous, nested);
@@ -318,7 +336,7 @@ export class NodePublication {
     const activating = !remote || pending?.root === "";
     let basis: Base | Initial;
     if (ref && update) {
-      basis = { ...await client.snapshot(tree, ref), tree, root: ref as Hash, commitId: update };
+      basis = { ...await this.acceptedBasis(client, tree, ref), tree, root: ref as Hash, commitId: update };
       checkNested(basis, nested);
     } else {
       if (activating && nested.size) throw new Error("Activate the parent before placing nested trees");

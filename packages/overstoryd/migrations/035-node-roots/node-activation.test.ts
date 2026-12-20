@@ -231,6 +231,13 @@ test("reserve, activate and move a mounted tree on a converted host", async () =
           expect(installed.update).not.toBe(activated.update);
           expect(installed.ref).toBe((await client.descriptor(fresh)).tree.root);
           const prior = (await client.descriptor(fresh)).tree;
+          journal.close();
+          journal = new NodePublication(path);
+          const snapshot = client.snapshot;
+          try {
+            client.snapshot = async () => { throw new Error("Redownloaded an installed graph"); };
+            await journal.synchronize(client, installed, prior, folder, new CollectionProjections(), save);
+          } finally { client.snapshot = snapshot; }
           await writeFile(join(folder, "start.md"), "Accepted before interruption");
           await expect(journal.synchronize(client, installed, prior, folder, new CollectionProjections(),
             async () => { throw new Error("Stopped during coordinator install"); })).rejects.toThrow();
