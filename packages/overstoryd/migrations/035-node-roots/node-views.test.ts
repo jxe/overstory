@@ -236,6 +236,42 @@ test("converted schema subscriptions follow accepted child changes", async () =>
           expect(await rootPage.text()).toContain("still here");
           expect(await (await get("/games?view=Games")).json()).toEqual({ games: [{ name: "Chess" }, { name: "Go" }] });
         }
+        // The reply to the first offline edit is lost. Retry the prefix
+        // with another keystroke after a host restart. Both A's have the
+        // same bytes, but only the first moved to the end.
+        const authoredAt = new Date().toISOString();
+        const pagePath = ["Today"];
+        const seed = (await restarted.descriptor(community)).tree.update;
+        await restarted.submitNodeUpdates(community, prepareNodeUpdates(community, seed, [{
+          authoredAt, operations: [{ kind: "replace", at: { path: pagePath, range: [0, 0] }, value: "AAB\n" }],
+        }]));
+        const common = (await restarted.descriptor(community)).tree.update;
+        await restarted.submitNodeUpdates(community, prepareNodeUpdates(community, common, [{
+          authoredAt, operations: [{ kind: "move", from: { path: pagePath, range: [0, 1] },
+            to: { path: pagePath, range: [2, 3], edge: "after" } }],
+        }]));
+        const offline = prepareNodeUpdates(community, common, [
+          { authoredAt, operations: [{ kind: "replace", at: { path: pagePath, range: [0, 1] }, value: "X" }] },
+          { authoredAt, operations: [{ kind: "replace", at: { path: pagePath, range: [0, 1] }, value: "YZ" }] },
+        ]);
+        await restarted.submitNodeUpdates(community, { ...offline, updates: offline.updates.slice(0, 1) });
+        const partial = (await restarted.descriptor(community)).tree;
+        expect(partial.conflicted).toBe(false);
+        converted.server.stop(true);
+        await converted.overstoryd[Symbol.asyncDispose]();
+        converted = await open();
+        token = await deviceSession(converted.url, "migration-test");
+        const recovered = await deviceClient(converted.url, "migration-test");
+        await recovered.submitNodeUpdates(community, offline);
+        const settled = (await recovered.descriptor(community)).tree;
+        expect(settled.conflicted).toBe(false);
+        expect(settled.update).not.toBe(partial.update);
+        const mergedPage = await fetch(converted.url + base + "/Today", {
+          headers: { authorization: "Bearer " + token, accept: "text/markdown" },
+        });
+        expect(await mergedPage.text()).toContain("ABYZ\n");
+        await recovered.submitNodeUpdates(community, offline);
+        expect((await recovered.descriptor(community)).tree.update).toBe(settled.update);
         const audit = await get("/.overstory/integrity");
         expect(audit.status).toBe(200);
         expect(await audit.json()).toMatchObject({ status: "ok" });
