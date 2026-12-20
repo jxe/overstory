@@ -176,7 +176,14 @@ export async function submitNodes(db: Database, store: AcceptedUpdateStore, vaul
       const scope = decision.kind === "file" ? { path, file: true as const }
         : decision.kind === "text" ? { path, property: "" } : decision.property ? { path, property: decision.property } : { path, child: decision.child ?? null };
       const visible = await decisionValue(candidate.root, scope, async hash => candidate.objects.get(hash)!);
-      if (canonicalCBORHash(visible) !== canonicalCBORHash(decision.alternatives[0]!.value)) return reject("Unreviewed decision");
+      const selected = decision.alternatives.find(a => a.id === decision.selected)!;
+      if (canonicalCBORHash(visible) === canonicalCBORHash(selected.value)) continue;
+      // A writer editing the current projection continues the selected text.
+      // A stale basis, even with identical root bytes, cannot establish that.
+      if (decision.kind !== "text" || !("text" in visible) || basisCommit !== head.id ||
+        basis !== head.root || drafts.has(JSON.stringify(path))) return reject("Unreviewed decision");
+      continueDraft(selected, path, update, visible);
+      decision.affected[0].range = [0, new TextEncoder().encode(visible.text).length];
     }
     const changed = candidate.root !== head.root || canonicalCBORHash(decisions) !== canonicalCBORHash(prior.decisions);
     const outcome = changed ? "accepted" : "unchanged";

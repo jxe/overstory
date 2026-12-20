@@ -931,6 +931,17 @@ private func exerciseTwoReplicas(client: ProtocolClient, id: String) async throw
     let reviewer = try #require(back.coordinator)
     _ = try await reviewer.syncOnce()
     #expect(try await reviewer.sourceSnapshot(note).source.hasSuffix("Hi 🌱"))
+    _ = try await online.recoverWatchGap()
+    let conflicted = try await client.descriptor(tree: id).tree
+    let visible = try await live.snapshot()
+    let end = visible.source.utf8.count
+    _ = try await live.admit(patch: .init(baseContentRevision: visible.contentRevision,
+        edits: [.init(utf8Range: end..<end, replacement: "!")]))
+    _ = try await online.syncOnce()
+    let continued = try await client.descriptor(tree: id).tree
+    try #require(continued.conflicted && continued.update != conflicted.update)
+    _ = try await reviewer.recoverWatchGap()
+    #expect(try await reviewer.sourceSnapshot(note).source == visible.source + "!")
     let snapshot = try await reviewer.inspectChoices()
     try #require(snapshot.decisions.count == 1)
     let choice = try #require(snapshot.decisions.first)
