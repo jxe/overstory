@@ -302,15 +302,28 @@ public enum StoryMarkdownCodec {
         func append(_ block: Block, depth: Int, containerDepth: Int) {
             let emptyParagraph = isEmptyParagraph(block)
             if !emptyParagraph { remainingNonemptyBlocks -= 1 }
+            // An empty paragraph written as a blank line is one only between
+            // authored blocks (see `open`): at either end of the page it
+            // needs its explicit marker, so its recorded line is not kept.
+            let keepsBlankLine = emittedAuthoredBlock && remainingNonemptyBlocks > 0
             var raw: String
             var copied: SourceRecord?
             if let record = ledger.records[block.id] ?? copiedRecord(block.id),
                sameSource(record.block, block),
                (record.depth == depth || foreignCopies[block.id] != nil),
-               record.indent == containerDepth {
+               record.indent == containerDepth,
+               !emptyParagraph || keepsBlankLine || !isBlankLineSource(record.raw) {
                 raw = record.raw
                 if ledger.records[block.id] == nil { copied = record }
-                else if containerDepth == 0, previousEmitted != nil, previousEmitted == originallyLast {
+                else if containerDepth == 0, emittedAuthoredBlock, !emptyParagraph, raw.first?.isNewline == true {
+                    // Only a separator written when this block was emitted
+                    // (see `separator`) starts a block's source with a line
+                    // break past the first block. It is restated for the block
+                    // now before it: kept after one that ends in its own blank
+                    // line, it would read as an empty paragraph.
+                    raw = String(raw.drop(while: \.isNewline))
+                    raw = separator(before: raw, containerDepth: containerDepth) + raw
+                } else if containerDepth == 0, previousEmitted != nil, previousEmitted == originallyLast {
                     raw = separator(before: raw, containerDepth: containerDepth) + raw
                 }
             } else {
@@ -324,6 +337,21 @@ public enum StoryMarkdownCodec {
                     explicitEmptyMarker: needsExplicitEmptyMarker
                 )
                 raw = separator(before: raw, containerDepth: containerDepth) + raw
+            }
+            // That blank line follows the one that separates blocks. When the
+            // block before it was written tight against a block now gone, the
+            // separating line is added to that block, as `open` records it.
+            if emptyParagraph, isBlankLineSource(raw), let previous = previousEmitted, let before = chunks.last,
+               !isBlankLineSource(before), !endsInBlankLine(before) {
+                let separation = before.last?.isNewline == true ? ledger.newline : ledger.newline + ledger.newline
+                chunks[chunks.count - 1] += separation
+                if var record = nextRecords[previous] {
+                    record.raw += separation
+                    record.range = record.range.lowerBound..<(position + separation.utf8.count)
+                    nextRecords[previous] = record
+                }
+                position += separation.utf8.count
+                emittedTail = String((emittedTail + separation).suffix(max(2, ledger.newline.count * 2)))
             }
             if let copied {
                 let prefix = separator(before: raw, containerDepth: containerDepth)
@@ -1538,6 +1566,20 @@ public enum StoryMarkdownCodec {
 
     private static func isBlankLine(_ value: String) -> Bool {
         value.allSatisfy { $0 == " " || $0 == "\t" || $0 == "\r" }
+    }
+
+    /// Source that is one blank line: how an empty paragraph between authored
+    /// blocks is written.
+    private static func isBlankLineSource(_ raw: String) -> Bool {
+        raw.last?.isNewline == true && raw.filter(\.isNewline).count == 1 && raw.allSatisfy { $0 == " " || $0 == "\t" || $0.isNewline }
+    }
+
+    /// Source whose last line is blank and follows a line of its own.
+    private static func endsInBlankLine(_ raw: String) -> Bool {
+        guard raw.last?.isNewline == true else { return false }
+        let body = raw.dropLast()
+        guard let lineBreak = body.lastIndex(where: \.isNewline) else { return false }
+        return body[body.index(after: lineBreak)...].allSatisfy { $0 == " " || $0 == "\t" }
     }
 
     private static func isEmptyParagraph(_ block: Block) -> Bool {

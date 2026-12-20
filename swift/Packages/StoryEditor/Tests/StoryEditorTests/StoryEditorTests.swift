@@ -2499,6 +2499,57 @@ struct TransferPlanTests {
     }
 }
 
+@Suite("Captured source reopens as the editor's tree, blank lines included")
+struct BlankLineCaptureTests {
+    func same(_ a: [Block], _ b: [Block]) -> Bool {
+        a.count == b.count && zip(a, b).allSatisfy { StoryMarkdownCodec.sameSource($0, $1) && same($0.children, $1.children) }
+    }
+
+    /// Capture each change as its own generation, as the editor does, and
+    /// check every captured source reopens as the tree that was captured.
+    func capture(_ source: String, _ changes: [(inout [Block]) -> Void]) -> (blocks: [Block], ledger: StorySourceLedger) {
+        let opened = StoryMarkdownCodec.open(source: source, revision: "r", identitySeed: "blank")
+        var blocks = opened.blocks, ledger = opened.ledger
+        for change in changes {
+            change(&blocks)
+            ledger = StoryMarkdownCodec.admission(blocks: blocks, ledger: ledger).1
+            #expect(same(StoryMarkdownCodec.open(source: ledger.source, revision: "r2", identitySeed: "reopen").blocks, blocks),
+                    "captured source \(ledger.source.debugDescription) reads as a different tree")
+        }
+        return (blocks, ledger)
+    }
+
+    func edit(_ text: String) -> (inout Block) -> Void {
+        { $0.kind = .bullet(text: AttributedString(text)) }
+    }
+
+    @Test("Editing two neighbouring items of a mixed tight and loose list adds no empty paragraph")
+    func editedNeighbours() throws {
+        let source = "## Section\n\n- One.\n\n- Two.\n- Three.\n\n## Next\n\nText.\n"
+        let captured = capture(source, [
+            { blocks in self.edit("Three, edited.")(&blocks[0].children[2]) },
+            { blocks in self.edit("Two, edited.")(&blocks[0].children[1]) },
+        ])
+        #expect(!captured.ledger.source.contains("\n\n\n"))
+        // The section still moves to another page as exact source.
+        let destination = StoryMarkdownCodec.open(source: "Target\n\n", revision: "d", identitySeed: "destination")
+        #expect(StoryMarkdownCodec.transfer([captured.blocks[0]], from: captured.blocks, ledger: captured.ledger, into: destination) != nil)
+    }
+
+    @Test("An empty paragraph outlives the item before it that held the separating blank line")
+    func removedBeforeEmptyParagraph() throws {
+        let source = "## Section\n\n- One.\n- Two.\n\n\n## Next\n\nText.\n"
+        #expect(StoryMarkdownCodec.open(source: source, revision: "r", identitySeed: "blank").blocks[0].children.count == 3)
+        let captured = capture(source, [{ blocks in blocks[0].children.remove(at: 1) }])
+        #expect(captured.ledger.source == "## Section\n\n- One.\n\n\n## Next\n\nText.\n")
+    }
+
+    @Test("An empty paragraph left last on the page keeps its explicit marker")
+    func emptyParagraphLeftLast() throws {
+        _ = capture("Para\n\n\nLast\n", [{ blocks in blocks.removeLast() }])
+    }
+}
+
 @MainActor @Suite("A drop from another window lands where it was dropped, as one exact transfer")
 struct PositionalTransferPlanTests {
     /// Move `pick(origin)` to `path` of the destination's tree (`parent` picks
