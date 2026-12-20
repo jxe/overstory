@@ -23,6 +23,6 @@ test("an early history boundary releases the SQLite cursor for the next submissi
       return history.question(new Set(), record);
     }
     expect(read("1")).toBeUndefined();
-    expect(read("2")?.bodies[0]?.peer).toEqual([{ start: 0, end: 3, offset: 4 }]);
+    expect(read("2")?.bodies[0]?.peer).toEqual([{ start: 0, end: 3, offset: 4, to: path, order: 1 }]);
   } finally { db.close(); }
 });

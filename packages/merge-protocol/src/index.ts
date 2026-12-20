@@ -210,10 +210,13 @@ const askedSchema = z
 // Resolved byte coordinates from the node executor. Each range addresses
 // the result of the preceding operation. A move lands after cutting.
 const position = z.number().int().nonnegative();
-const bodyEdits = z.array(z.union([
-  z.object({ start: position, end: position, size: position, copy: z.literal(true).optional() }).strict(),
-  z.object({ start: position, end: position, offset: position }).strict(),
-])).max(1024);
+const bodyEdit = z.union([
+  z.object({ order: position.optional(), start: position, end: position, size: position, copy: z.literal(true).optional() }).strict(),
+  z.object({ order: position.optional(), start: position, end: position, offset: position, to: z.array(name).optional() }).strict(),
+]);
+const bodyEdits = z.array(bodyEdit).max(1024);
+const projection = z.array(z.object({ path: z.array(name), edit: bodyEdit }).strict());
+export type NodeProjection = z.infer<typeof projection>;
 const nodeIntent = z.object({
   base: hash, peer: hash,
   bodies: z.array(z.object({ path: z.array(name), peer: bodyEdits, prefix: bodyEdits, incoming: bodyEdits }).strict()),
@@ -221,7 +224,7 @@ const nodeIntent = z.object({
 export type NodeIntent = z.infer<typeof nodeIntent>;
 
 export const hiddenBodyPaths = z.array(z.array(z.string())).optional();
-export const nodeMergeRules = { id: "node-properties", revision: 6 } as const;
+export const nodeMergeRules = { id: "node-properties", revision: 7 } as const;
 export interface MergeRules { id: string; revision: number; config?: unknown }
 
 /** The one question overstoryd asks. `base` is the entry the candidate was
@@ -269,6 +272,7 @@ export function parseQuestion(raw: unknown): MergeQuestion {
 
 export type NodeChildScope = { path: string[]; child: { table: string; key: string; field: string | null } | null };
 export interface MergeAnswer {
+  projection?: NodeProjection;
   nodeFiles?: { path: string[]; file: true }[];
   nodeChildren?: NodeChildScope[];
   nodeProperties?: { path: string[]; property: string }[];
@@ -286,7 +290,7 @@ export interface MergeAnswer {
   provenance?: ObjectHash;
 }
 const answerSchema = z
-  .object({ root: hash, objects: z.array(hash), decisions: logDecisions,
+  .object({ root: hash, objects: z.array(hash), decisions: logDecisions, projection: projection.optional(),
     nodeFiles: z.array(z.object({ path: z.array(name).min(1), file: z.literal(true) }).strict()).optional(),
     nodeChildren: z.array(z.object({ path: z.array(name), child: z.object({
       table: modelName, key: z.string().min(1), field: modelName.nullable(),

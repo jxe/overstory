@@ -1,4 +1,4 @@
-import { NodeIntentHistory } from "./node-intent.ts";
+import { NodeIntentHistory, projectedBindings } from "./node-intent.ts";
 import type { MergeTool } from "../merge-tool.ts";
 import { MergeRefusal, nodeMergeRules } from "@ovst/merge-protocol";
 import { childEditor, validateChildren } from "./node-rows.ts";
@@ -136,7 +136,7 @@ export async function submitNodes(db: Database, store: AcceptedUpdateStore, vaul
       return reject("Invalid or unsupported operation");
     }
     const record = bindings.finish(changeId);
-    const resultsAtRoot = encodeCanonicalCBOR(record);
+    let resultsAtRoot = encodeCanonicalCBOR(record);
     const authored = candidate;
     const drafts = hiddenDrafts(decisions, prefix);
     for (const [key, { path, draft }] of drafts) {
@@ -160,6 +160,9 @@ export async function submitNodes(db: Database, store: AcceptedUpdateStore, vaul
           candidate: { root: authored.root, change: changeId, at: Date.parse(update.authoredAt), trace: null, resolves: [] },
           rules: drafts.size ? { ...nodeMergeRules, config: [...drafts.values()].map(d => d.path) } : nodeMergeRules,
         }, authored.objects);
+        if (!drafts.size && !merged.answer.nodeProperties?.length && !merged.answer.nodeFiles?.length) {
+          resultsAtRoot = encodeCanonicalCBOR(projectedBindings(record, intent, merged.answer.projection));
+        }
         const root = merged.answer.root;
         const graph = await walkNodeObjects(root, async hash =>
           merged.objects.get(hash) ?? authored.objects.get(hash) ?? vault.read(hash));

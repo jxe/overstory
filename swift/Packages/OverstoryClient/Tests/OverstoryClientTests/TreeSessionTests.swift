@@ -958,12 +958,14 @@ private func exerciseTwoReplicas(client: ProtocolClient, id: String) async throw
     // Identical starting bytes and offline scripts, opposite delivery orders.
     let header = String(decoding: edited.source.utf8.prefix(offset), as: UTF8.self)
     enum Scenario: CaseIterable {
-        case independent, overlapping, move, deleteBlock, deleteAll, repeated, moveTwin, copy
+        case independent, overlapping, move, deleteBlock, deleteAll, repeated, moveTwin, copy, transfer, transferAfterMerge, copyAcross
     }
     func rehearse(_ order: [String], _ scenario: Scenario) async throws {
         let block = "- Tea\n- Train\n"
         let last = scenario == .repeated ? block : "- Home\n"
-        let extra = scenario == .moveTwin ? block : ""
+        let moving = scenario == .transfer || scenario == .transferAfterMerge
+        let across = moving || scenario == .copyAcross
+        let extra = scenario == .moveTwin || across ? block : ""
         let bullets = "- Start\n" + block + extra + "- Work\n" + last
         let seed: String
         let macEdits: [(String, String)]
@@ -978,17 +980,17 @@ private func exerciseTwoReplicas(client: ProtocolClient, id: String) async throw
             phoneEdits = [("Middle", "Middle ☕"), ("Middle ☕", "Middle ☕ tea"), ("tea", "coffee")]
             macBody = scenario == .overlapping ? "Top\nMiddle 🍵 green tea\nBottom\n" : "Top ABC\nMiddle\nBottom B\n"
             phoneBody = "Top\nMiddle ☕ coffee\nBottom\n"
-        case .move, .deleteBlock, .deleteAll, .repeated, .moveTwin, .copy:
+        case .move, .deleteBlock, .deleteAll, .repeated, .moveTwin, .copy, .transfer, .transferAfterMerge, .copyAcross:
             seed = bullets
             if scenario == .copy {
                 phoneEdits = [("- Tea", "- Tea ☕"), ("Train", "Train 🚆"), ("🚆", "🚆 home")]
-                phoneBody = "- Start\n- Tea ☕\n- Train 🚆 home\n- Work\n" + last
+                phoneBody = "- Start\n- Tea ☕\n- Train 🚆 home\n" + extra + "- Work\n" + last
             } else if scenario == .moveTwin {
                 phoneEdits = [("Tea", "Tea ☕")]
                 phoneBody = "- Start\n- Tea ☕\n- Train\n" + block + "- Work\n" + last
             } else {
                 phoneEdits = [("Tea", "Tea ☕"), ("Train", "Train 🚆"), ("🚆", "🚆 home")]
-                phoneBody = "- Start\n- Tea ☕\n- Train 🚆 home\n- Work\n" + last
+                phoneBody = "- Start\n- Tea ☕\n- Train 🚆 home\n" + extra + "- Work\n" + last
             }
             if scenario == .move || scenario == .moveTwin {
                 macEdits = []
@@ -996,6 +998,9 @@ private func exerciseTwoReplicas(client: ProtocolClient, id: String) async throw
             } else if scenario == .copy {
                 macEdits = []
                 macBody = "- Start\n" + block + block + "- Work\n" + last
+            } else if across {
+                macEdits = []
+                macBody = moving ? "- Start\n" + extra + "- Work\n" + last : seed
             } else if scenario == .deleteAll {
                 macEdits = [(seed, "")]
                 macBody = ""
@@ -1019,11 +1024,35 @@ private func exerciseTwoReplicas(client: ProtocolClient, id: String) async throw
         _ = try await reader.coordinator?.recoverWatchGap()
         await close(reader)
 
+        var targetSource = ""
         for name in ["mac", "phone"] {
             let session = try await open(name, offline: true)
             let doc = try await session.provider.openDocument(note)
             var state = try await doc.snapshot()
             try #require(state.source == header + seed)
+            if name == "mac" && across {
+                let target = try await session.provider.openDocument(page)
+                let targetState = try await target.snapshot()
+                let start = offset + "- Start\n".utf8.count
+                let range = start..<(start + block.utf8.count)
+                let end = targetState.source.utf8.count
+                targetSource = targetState.source
+                if moving {
+                    let transfer = try WorkspaceDocumentTransfer(origin: state, destination: targetState,
+                        moves: [.init(source: range, anchor: .init(document: .destination, range: end..<end), side: .before)],
+                        edits: [], originSource: draft(name), destinationSource: targetSource + block)
+                    let admitted = try #require(try await doc.admit(transfer: transfer))
+                    state = admitted.origin
+                } else {
+                    let copy = try await #require(session.coordinator).copyDocument(state)
+                    _ = try await target.admit(patch: .init(baseContentRevision: targetState.contentRevision, edits: [
+                        .init(utf8Range: end..<end, replacement: block, copies: [
+                            .init(source: range, replacement: 0..<block.utf8.count, document: copy)
+                        ])
+                    ]))
+                }
+                await target.close()
+            }
             if name == "mac" && (scenario == .move || scenario == .moveTwin) {
                 let start = offset + "- Start\n".utf8.count
                 let end = state.source.utf8.count
@@ -1048,6 +1077,18 @@ private func exerciseTwoReplicas(client: ProtocolClient, id: String) async throw
             await doc.close()
             await close(session)
         }
+        let peerPrefix = scenario == .transferAfterMerge ? "Earlier\n" : ""
+        if !peerPrefix.isEmpty {
+            let basis = try await client.descriptor(tree: id).tree
+            let decoded = try #require(ProtocolPage.parse(Data((header + seed).utf8)))
+            let start = Double(decoded.body.count - seed.utf8.count)
+            _ = try await client.submitNodeUpdates(tree: id, base: basis.update, updates: [[
+                "authoredAt": .string(ProtocolEntryTime.now()), "operations": .array([.object([
+                    "kind": .string("replace"), "at": .object(["path": .array([.string("Published")]),
+                        "range": .array([.number(start), .number(start)])]), "value": .string(peerPrefix)
+                ])])
+            ]])
+        }
         let first = try await open(order[0])
         _ = try await first.coordinator?.syncOnce()
         let second = try await open(order[1])
@@ -1056,9 +1097,11 @@ private func exerciseTwoReplicas(client: ProtocolClient, id: String) async throw
         var expectedText = header + "Top ABC\nMiddle ☕ coffee\nBottom B\n"
         switch scenario {
         case .independent: break
+        case .transfer, .transferAfterMerge: expectedText = header + peerPrefix + macBody
+        case .copyAcross: expectedText = header + phoneBody
         case .move: expectedText = header + "- Start\n- Work\n- Home\n- Tea ☕\n- Train 🚆 home\n"
         case .moveTwin: expectedText = header + "- Start\n" + block + "- Work\n- Home\n- Tea ☕\n- Train\n"
-        case .copy: expectedText = header + "- Start\n" + block + "- Tea ☕\n- Train 🚆 home\n- Work\n" + last
+        case .copy: expectedText = header + "- Start\n" + block + "- Tea ☕\n- Train 🚆 home\n" + extra + "- Work\n" + last
         case .deleteBlock, .deleteAll, .repeated, .overlapping:
             let reviewing = try #require(first.coordinator)
             let choices = try await reviewing.inspectChoices()
@@ -1075,7 +1118,15 @@ private func exerciseTwoReplicas(client: ProtocolClient, id: String) async throw
         try #require(!final.conflicted, "\(scenario), first writer \(order[0])")
         let persisted = try await first.coordinator?.reviewCurrentText(at: "/Published", root: final.root)
         #expect(persisted == Data(expectedText.utf8))
+        let targetText = targetSource + (moving ? "- Tea ☕\n- Train 🚆 home\n" : block)
+        if across {
+            let remote = try await first.coordinator?.reviewCurrentText(at: "/", root: final.root)
+            #expect(remote == Data(targetText.utf8), "\(scenario), first writer \(order[0])")
+        }
         for replica in [first, second] {
+            if across {
+                #expect(try await replica.coordinator?.sourceSnapshot(page).source == targetText)
+            }
             #expect(try await replica.coordinator?.sourceSnapshot(note).source == expectedText)
             #expect(try await replica.workingTree.heads().acceptedUpdate == final.update)
             #expect(try await replica.workingTree.heads().acceptedRoot == final.root)

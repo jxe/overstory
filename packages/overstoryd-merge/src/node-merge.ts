@@ -1,4 +1,4 @@
-import { mergeBodyIntent } from "./node-intent.ts";
+import { mergePageIntent } from "./node-intent.ts";
 import { mergeChildren } from "./node-children.ts";
 import type { NodeChildScope, NodeIntent } from "@ovst/merge-protocol";
 import { canonicalCBORHash, decodeNodeDirectory, decodeNodeProperties, decodeNodeRoot, encodeNodeDirectory,
@@ -122,13 +122,9 @@ export async function mergeNodeRoots(base: string, current: string, candidate: s
   // unchanged ancestors so the usual hash shortcuts cannot expose later edits.
   const hiddenBodies = new Set(hiddenPaths.map(path => JSON.stringify(path)));
   const histories = new Map(intent?.bodies.map(body => [JSON.stringify(body.path), body]));
-  const transfers = new Set<string>();
   const ancestors = new Set<string>();
-  for (const [key, body] of histories) {
-    if ([...body.peer, ...body.prefix, ...body.incoming].some(edit => "offset" in edit)) {
-      transfers.add(key);
-      for (let i = 0; i <= body.path.length; i++) ancestors.add(JSON.stringify(body.path.slice(0, i)));
-    }
+  for (const { path } of histories.values()) {
+    for (let i = 0; i <= path.length; i++) ancestors.add(JSON.stringify(path.slice(0, i)));
   }
   for (const path of hiddenPaths) {
     for (let i = 0; i < path.length; i++) ancestors.add(JSON.stringify(path.slice(0, i)));
@@ -155,9 +151,16 @@ export async function mergeNodeRoots(base: string, current: string, candidate: s
     }
     return (await page(node.properties)).body;
   }
+  const resolved = intent && !intent.bodies.some(body => hiddenBodies.has(JSON.stringify(body.path)))
+    ? await mergePageIntent(intent, base, current, candidate, bodyAt) : undefined;
+  // A transfer is atomic. If we cannot place its edits, never expose only
+  // a cut or only a paste in the projected tree.
+  const crossPage = intent?.bodies.some(body => [...body.peer, ...body.prefix, ...body.incoming]
+    .some(edit => "offset" in edit && edit.to && JSON.stringify(edit.to) !== JSON.stringify(body.path)));
+  if (crossPage && !resolved) return conflict();
   async function properties(path: string[], b?: string, l?: string, r?: string) {
     const key = JSON.stringify(path);
-    if (!transfers.has(key) && (b === r || l === r || (b === l && !hiddenBodies.has(key)))) return scalar(b, l, r);
+    if (!histories.has(key) && (b === r || l === r || (b === l && !hiddenBodies.has(key)))) return scalar(b, l, r);
     const [before, left, right] = await Promise.all([page(b), page(l), page(r)]);
     const old = new Map(before.properties), a = new Map(left.properties), c = new Map(right.properties);
     const properties: PageProperty[] = [];
@@ -169,19 +172,10 @@ export async function mergeNodeRoots(base: string, current: string, candidate: s
       if (value !== undefined) properties.push([key, value]);
     }
     const competing = !same(before.body, left.body) && !same(before.body, right.body) && !same(left.body, right.body);
-    const history = histories.get(key);
-    async function follow() {
-      if (!history || !intent) return;
-      const original = await bodyAt(intent.base, path), peer = await bodyAt(intent.peer, path);
-      if (!original || !peer) return;
-      // Never overwrite intervening work with a recomputed prefix.
-      const prior = mergeBodyIntent(original, peer, before.body, history.peer, history.prefix);
-      if (!prior || !same(prior, left.body)) return;
-      return mergeBodyIntent(original, peer, right.body, history.peer, [...history.prefix, ...history.incoming]);
-    }
     // Editing a retained draft must never leak individual lines into the visible version.
     const combined = hiddenBodies.has(JSON.stringify(path)) ? left.body
-      : history && (competing || (transfers.has(key) && !same(left.body, right.body))) ? await follow()
+      : resolved?.bytes.has(key) ? resolved.bytes.get(key)
+      : histories.has(key) && competing ? undefined
       : competing ? independentLines(before.body, left.body, right.body) ?? interleavedLines(before.body, left.body, right.body)
       : scalar(before.body, left.body, right.body);
     if (!combined) nodeProperties.push({ path, property: "" });
@@ -240,5 +234,5 @@ export async function mergeNodeRoots(base: string, current: string, candidate: s
   const merged = await merge([], decodeNodeRoot(await read(base)), decodeNodeRoot(await read(current)), decodeNodeRoot(await read(candidate)));
   if (!merged || "tree" in merged || "file" in merged) return conflict();
   const root = put(encodeNodeRoot(merged));
-  return { root, objects, nodeProperties, nodeChildren, nodeFiles };
+  return { root, objects, nodeProperties, nodeChildren, nodeFiles, projection: resolved?.projection };
 }
