@@ -3,6 +3,21 @@ import Overstory
 import OverstoryWorkspace
 
 extension SnapshotBridge {
+    /// A page's identity and contents are independent of its children and
+    /// directory placement. Use the same projection as the document provider.
+    static func page(in graph: ProtocolSnapshot, matching reference: WorkspaceReference) throws -> ProtocolNode? {
+        let projection = try nodeReplacement(graph, update: "local-candidate", cursor: nil, acceptedAt: nil, lazy: true)
+        let matches = projection.nodes.filter { node in
+            WorkspaceReference(tree: reference.tree, path: node.path,
+                               stableKey: node.pageID.map(markdownStableKey)).identity == reference.identity
+        }
+        guard matches.count == 1, let node = matches.first else { return nil }
+        switch node.content {
+        case .directory, .markdown: return node.nodeTemplate
+        case .boundary, .file: return nil
+        }
+    }
+
     /// A complete node graph has one entry per path. Only the filesystem
     /// projection needs to distinguish a sibling page from an index file.
     static func nodeReplacement(_ snapshot: ProtocolSnapshot, update: String, cursor: String?, acceptedAt: Date?, lazy: Bool) throws -> WorkingTreeSystemReplacement {

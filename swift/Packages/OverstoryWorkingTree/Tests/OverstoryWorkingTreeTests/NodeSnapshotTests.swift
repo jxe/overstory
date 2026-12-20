@@ -327,3 +327,58 @@ func nodeSparseSidebar() async throws {
     await queue.close()
     await tree.close()
 }
+
+@Test("An open editor keeps typing across sidebar changes", arguments: ["/", "/Note"])
+func nodeEditingAcrossSidebar(path: String) async throws {
+    let home = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: home) }
+    let id = TreeID(rawValue: "tr_aaaaaaaaaaaaaaaaaaaaaaaaaa")
+    let meta = NodeMeta(created: 1, modified: 2)
+    let bytes = try #require(try ProtocolPage(body: Data("Today\n".utf8)).encodedNodeProperties())
+    let props = ProtocolObjectCodec.hash(bytes)
+    let note = ProtocolNode(meta: meta, id: "note", properties: props)
+    let listing = try NodeObjectCodec.encodeDirectory(["Note": .node(note)])
+    let root = try NodeObjectCodec.encodeRoot(.init(meta: meta, properties: props, children: ProtocolObjectCodec.hash(listing)))
+    let graph = ProtocolSnapshot(root: ProtocolObjectCodec.hash(root), objects: [root, listing, bytes].map {
+        .init(hash: ProtocolObjectCodec.hash($0), bytes: $0)
+    })
+    let tree = try await WorkingTree.inMemory(tree: id)
+    try await tree.initializeFromSystem(SnapshotBridge.replacement(snapshot: graph, tree: id, update: "7"))
+    let transport = ProtocolReplicaTransport(client: ProtocolClient(origin: URL(string: "http://127.0.0.1:9")!))
+    let queue = try UpdateCoordinator(workingTree: tree, transport: transport, stateRoot: home, transportAvailable: false)
+    let provider = WorkingTreeProvider(workingTree: tree, coordinator: queue)
+    let doc = try await provider.openDocument(.init(tree: id, path: path))
+    var current = try await doc.snapshot()
+    let original = current.source
+    for (index, text) in ["- ", "Caf", "é", " 🌱", "\n"].enumerated() {
+        if index == 1 {
+            _ = try await provider.perform(.createMarkdown(parent: .init(tree: id, path: "/"), name: "Other", source: "Unrelated"))
+        }
+        if index == 2 && path != "/" {
+            _ = try await provider.perform(.rename(reference: current.reference, name: "Renamed"))
+        }
+        let end = current.source.utf8.count
+        current = try await doc.admit(patch: .init(baseContentRevision: current.contentRevision,
+            edits: [.init(utf8Range: end..<end, replacement: text)]))
+    }
+    let changes = try await queue.changeLog().retained()
+    let reference = WorkspaceReference(tree: id, path: path, stableKey: path == "/" ? nil : markdownStableKey("note"))
+    for change in changes {
+        #expect(try change.leaves(reference, at: path) == (change.document == nil))
+    }
+    if path != "/" {
+        let rename = changes[3]
+        #expect(try !rename.leaves(.init(tree: id, path: path), at: path))
+        #expect(try !rename.leaves(.init(tree: id, path: path, stableKey: markdownStableKey("gone")), at: path))
+    }
+    let expected = original + "- Café 🌱\n"
+    #expect(try await doc.snapshot().source == expected)
+    await doc.close()
+    await queue.close()
+    let restarted = try UpdateCoordinator(workingTree: tree, transport: transport, stateRoot: home, transportAvailable: false)
+    let recovered = try await restarted.sourceSnapshot(.init(tree: id, path: path == "/" ? "/" : "/Renamed"))
+    #expect(recovered.source == expected)
+    #expect(try await restarted.sourceSnapshot(.init(tree: id, path: "/Other")).source.hasSuffix("Unrelated"))
+    await restarted.close()
+    await tree.close()
+}

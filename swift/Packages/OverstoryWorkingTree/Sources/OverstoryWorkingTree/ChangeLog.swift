@@ -1250,6 +1250,12 @@ extension LocalChange {
     func leaves(_ reference: WorkspaceReference, at path: String) throws -> Bool {
         if documentReferences.contains(where: { $0.identity == reference.identity }) { return false }
         if document != nil { return true }
+        if isNodeChange {
+            guard reference.tree.rawValue == tree,
+                  let before = try SnapshotBridge.page(in: graph, matching: reference),
+                  let after = try SnapshotBridge.page(in: candidate, matching: reference) else { return false }
+            return before.properties == after.properties
+        }
         guard let before = try Self.file(at: path, in: graph), let after = try Self.file(at: path, in: candidate) else { return false }
         return before == after
     }
