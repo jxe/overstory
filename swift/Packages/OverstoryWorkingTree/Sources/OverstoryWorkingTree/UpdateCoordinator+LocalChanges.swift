@@ -467,6 +467,32 @@ extension UpdateCoordinator {
         }
     }
 
+    /// A paste can refer to pages opened after the destination. Their views
+    /// supply objects only: the destination root decides reachability, and
+    /// replay checks the clipboard source against the page at that root.
+    private func prepareSource(_ intent: WorkspaceDocumentIntent, on view: CapturedSourceBasis,
+                               predecessor: String?) throws -> LocalChange {
+        let patches = intent.generations.isEmpty ? [intent.patch] : intent.generations.map(\.patch)
+        let copies = Set(patches.flatMap(\.edits).flatMap { $0.copies ?? [] }.compactMap(\.document))
+        guard !copies.isEmpty, let root = view.graph.objects.first(where: { $0.hash == view.graph.root }),
+              try NodeObjectCodec.hasNodeRoot(root.bytes) else {
+            return try view.prepare(intent: intent, predecessor: predecessor)
+        }
+        // Typing after copying changes the root. Match the captured source,
+        // then let reachability discard anything outside the edit basis.
+        var remaining = copies
+        let paths = Set(copies.map(\.path))
+        var origins: [ProtocolSnapshot] = []
+        for source in sourceViews.values where paths.contains(source.sourcePath) {
+            let document = WorkspaceCopyDocument(path: source.sourcePath, source: source.document.source)
+            if remaining.remove(document) != nil { origins.append(source.graph) }
+            if remaining.isEmpty { break }
+        }
+        let graph = try ProtocolGraph.expanding(view.graph, with: origins)
+        let expanded = CapturedSourceBasis(document: view.document, graph: graph, accepted: view.accepted, sourcePath: view.sourcePath)
+        return try expanded.prepare(intent: intent, predecessor: predecessor)
+    }
+
     private func retainSourceIntent(_ intent: WorkspaceDocumentIntent, timer: PhaseTimer? = nil) async throws -> WorkspaceDocumentSnapshot {
         timer?.mark("wait")
         try requireOpen()
@@ -508,7 +534,7 @@ extension UpdateCoordinator {
                let onTip = try await rebased(intent, view: view, parent: parent, onto: tip) {
                 record = onTip
             } else {
-                record = try view.prepare(intent: intent, predecessor: parent)
+                record = try prepareSource(intent, on: view, predecessor: parent)
             }
             timer?.mark("prepare-record")
             preparedSourceIntents[intentBytes] = record
@@ -543,7 +569,7 @@ extension UpdateCoordinator {
         }
         let rebasedIntent = try WorkspaceDocumentIntent(basis: onTip.document, patch: moved(intent.patch), source: intent.source,
             generations: intent.generations.map { .init(patch: moved($0.patch), source: $0.source) })
-        var record = try onTip.prepare(intent: rebasedIntent, predecessor: tip.change)
+        var record = try prepareSource(rebasedIntent, on: onTip, predecessor: tip.change)
         record.document?.intentDigest = LocalChange.intentDigest(intent)
         return record
     }

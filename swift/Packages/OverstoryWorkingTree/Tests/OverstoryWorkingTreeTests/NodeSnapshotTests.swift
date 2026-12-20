@@ -436,3 +436,46 @@ func nodeEditingTransfer(fromRoot: Bool, state: String) async throws {
     await queue.close()
     await tree.close()
 }
+
+@Test("Pasting from a later opened page uses the same revision in either direction",
+      arguments: [false, true], ["accepted", "beforeCopy", "afterCopy"])
+func nodeEditingPaste(fromRoot: Bool, typing: String) async throws {
+    let home = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: home) }
+    let id = TreeID(rawValue: "tr_aaaaaaaaaaaaaaaaaaaaaaaaaa")
+    let tree = try await editingTree(id)
+    let transport = ProtocolReplicaTransport(client: ProtocolClient(origin: URL(string: "http://127.0.0.1:9")!))
+    let queue = try UpdateCoordinator(workingTree: tree, transport: transport, stateRoot: home, transportAvailable: false)
+    let provider = WorkingTreeProvider(workingTree: tree, coordinator: queue)
+    let destination = try await provider.openDocument(.init(tree: id, path: fromRoot ? "/Folder/Note" : "/"))
+    var basis = try await destination.snapshot()
+    if typing == "beforeCopy" {
+        basis = try await destination.admit(source: basis.source + "- ", baseContentRevision: basis.contentRevision)
+    }
+    let source = try await provider.openDocument(.init(tree: id, path: fromRoot ? "/" : "/Folder/Note"))
+    let copy = try #require(try await source.copyDocument())
+    if typing == "afterCopy" {
+        basis = try await destination.admit(source: basis.source + "- ", baseContentRevision: basis.contentRevision)
+    }
+    let start = copy.source.utf8.count - "Today\n".utf8.count
+    let end = basis.source.utf8.count
+    func paste(_ document: WorkspaceCopyDocument) -> WorkspaceDocumentPatch {
+        .init(baseContentRevision: basis.contentRevision, edits: [
+            .init(utf8Range: end..<end, replacement: "Today",
+                  copies: [.init(source: start..<(start + 5), replacement: 0..<5, document: document)])
+        ])
+    }
+    var stale = copy
+    stale.source += "obsolete"
+    do {
+        _ = try await destination.admit(patch: paste(stale))
+        Issue.record("A stale clipboard origin was accepted")
+    } catch is ProtocolValidationError {}
+    let result = try await destination.admit(patch: paste(copy))
+    #expect(result.source == basis.source + "Today")
+    #expect(try await source.snapshot().source == copy.source)
+    await source.close()
+    await destination.close()
+    await queue.close()
+    await tree.close()
+}
