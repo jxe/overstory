@@ -75,6 +75,11 @@ func nodeSnapshotRoundTrip() async throws {
     #expect(saved.root == hash)
     #expect(try NodeObjectCodec.verifyBundle(saved, path: nil).objects.count == objects.count)
     let provider = WorkingTreeProvider(workingTree: reopened)
+    // The old path may be occupied by a different page after a peer edit.
+    let stale = WorkspaceReference(tree: tree, path: "/page", stableKey: markdownStableKey("deleted"))
+    await #expect(throws: WorkingTreeError.self) { try await provider.openDocument(stale) }
+    let moved = WorkspaceReference(tree: tree, path: "/blank", stableKey: markdownStableKey("x7"))
+    #expect(try await provider.resolve(moved).reference.path == "/page")
     let session = try await provider.openDocument(.init(tree: tree, path: "/page"))
     let base = try await session.snapshot()
     _ = try await session.admit(source: base.source + "Changed", baseContentRevision: base.contentRevision)

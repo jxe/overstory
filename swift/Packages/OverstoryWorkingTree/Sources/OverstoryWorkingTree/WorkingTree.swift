@@ -1009,6 +1009,9 @@ public actor WorkingTree {
             let live = owners.filter { !Self.isTrashed($0.path) }
             if live.count > 1 { throw WorkingTreeError.duplicatePageID(paths: live.map(\.path)) }
             if let node = live.first ?? owners.first { return node }
+            // A peer may have moved this page and reused the old path.
+            // The provider can still search unopened folders for the ID.
+            throw WorkingTreeError.notFound(reference)
         }
         guard let node = state.nodes.first(where: { $0.path == path }) else { throw WorkingTreeError.notFound(reference) }
         return node

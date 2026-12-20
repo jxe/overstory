@@ -1444,7 +1444,7 @@ struct UpdateCoordinatorPhase3Tests {
 /// A session on `/note` whose edits are local changes published by `coordinator`.
 private func noteSession(_ workingTree: WorkingTree, _ coordinator: UpdateCoordinator, tree: String) async throws -> any WorkspaceDocumentSession {
     try await WorkingTreeProvider(workingTree: workingTree, coordinator: coordinator)
-        .openDocument(.init(tree: TreeID(rawValue: tree), path: "/note", stableKey: markdownStableKey("pg_note")))
+        .openDocument(.init(tree: TreeID(rawValue: tree), path: "/note"))
 }
 
 /// Append `text` to the document as one editor generation.
