@@ -265,7 +265,7 @@ public actor WorkingTree {
     }
 
     /// The current graph as far as this tree's own bytes go: every object the
-    /// state carries inline plus every referenced object the overlay holds.
+    /// state carries inline plus loaded objects the overlay holds.
     /// Platform-served files are omitted, so the result validates in
     /// `.lazyDirectories`; nothing is fetched. Candidate bodies and durable heads
     /// are cut from this, never from the platform store.
@@ -273,10 +273,13 @@ public actor WorkingTree {
         let sparse = try currentSnapshot()
         var objects: [ProtocolObjectEnvelope] = []
         objects.reserveCapacity(sparse.objects.count)
+        // A cached listing does not imply its children's properties are loaded.
+        // Keep unopened directories opaque unless another path encoded them inline.
+        let unopened = Set(state.nodes.compactMap(\.subtree))
         for object in sparse.objects {
             if let inline = object.bytes {
                 objects.append(ProtocolObjectEnvelope(hash: object.hash, bytes: inline))
-            } else if let held = try overlay.storedBytes(object.hash) {
+            } else if !unopened.contains(object.hash), let held = try overlay.storedBytes(object.hash) {
                 objects.append(ProtocolObjectEnvelope(hash: object.hash, bytes: held))
             }
         }

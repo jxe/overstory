@@ -19,7 +19,10 @@ func nodeSnapshotRoundTrip() async throws {
     let source = ProtocolPage(body: Data("Hello\n".utf8))
     let properties = put(try #require(try source.encodedNodeProperties()))
     let file = put(Data([1, 2, 3]))
-    let nested = put(try NodeObjectCodec.encodeDirectory(["code.beetle": .file(file, meta)]))
+    let hidden = put(try #require(try ProtocolPage(body: Data("Nested".utf8)).encodedNodeProperties()))
+    let nested = put(try NodeObjectCodec.encodeDirectory([
+        "code.beetle": .file(file, meta), "note": .node(ProtocolNode(meta: meta, properties: hidden))
+    ]))
     let schema = put(Data("main table Game:\n  name: Text\n".utf8))
     let directory = put(try NodeObjectCodec.encodeDirectory([
         "page": .node(ProtocolNode(meta: meta, id: "x7", properties: properties, children: nested)),
@@ -46,6 +49,11 @@ func nodeSnapshotRoundTrip() async throws {
     #expect(await browse.hasUnloadedDirectories())
     #expect(try await browse.currentSnapshot().root == hash)
     try await browse.hold([nested: try #require(objects[nested])])
+    // A cached directory alone cannot expand the edit basis without its pages.
+    let localBasis = try await browse.localSnapshot()
+    _ = try NodeObjectCodec.verifyLazyDirectories(localBasis)
+    #expect(!localBasis.objects.contains { $0.hash == nested })
+    try await browse.hold([hidden: try #require(objects[hidden])])
     try await browse.ensureLoaded("/page/code.beetle")
     #expect(!(await browse.hasUnloadedDirectories()))
     #expect(try await browse.currentSnapshot().root == hash)
@@ -168,4 +176,39 @@ func convertedReplicaEdit() async throws {
     #expect(try await final.heads().pendingRoot == nil)
     #expect(try await final.currentSnapshot().root == last.commit.root)
     await final.close()
+}
+
+@Test("Root edits omit path and a rejected empty-path chain rebuilds from the same local records")
+func rootEditAddresses() throws {
+    let tree = "tr_aaaaaaaaaaaaaaaaaaaaaaaaaa"
+    let source = "# Home\n"
+    let properties = try #require(try ProtocolPage(body: Data(source.utf8)).encodedNodeProperties())
+    let hash = ProtocolObjectCodec.hash(properties)
+    let root = try NodeObjectCodec.encodeRoot(ProtocolNode(
+        meta: NodeMeta(created: 100, modified: 200), properties: hash))
+    let graph = ProtocolSnapshot(root: ProtocolObjectCodec.hash(root), objects: [
+        .init(hash: hash, bytes: properties), .init(hash: ProtocolObjectCodec.hash(root), bytes: root)
+    ])
+    let base = ProtocolUpdateBase(root: graph.root, update: "7")
+    func insert(_ text: String, after source: String, parent: LocalChange?) throws -> LocalChange {
+        let basis = WorkspaceDocumentSnapshot(reference: .init(tree: TreeID(rawValue: tree), path: "/"),
+                                              source: source, contentRevision: "r1")
+        let end = source.utf8.count
+        let patch = WorkspaceDocumentPatch(baseContentRevision: "r1", edits: [.init(utf8Range: end..<end, replacement: text)])
+        return try LocalChange(tree: tree, basis: parent.map { .authored(change: $0.change) } ?? .accepted(base),
+                               graph: parent?.candidate ?? graph, sourcePath: "/_index.md",
+                               intent: WorkspaceDocumentIntent(basis: basis, patch: patch, source: source + text))
+    }
+    let first = try insert("- ", after: source, parent: nil)
+    let second = try insert("Example", after: source + "- ", parent: first)
+    let records = [first, second]
+    let old = try UpdateAttempt.nodeChain(tree: tree, base: base, records: records, legacyRootPaths: true)
+    let current = try old.checkedNodeAttempt(tree: tree, retained: records)
+    try current.verifyNodeChain(tip: second.change)
+    #expect(current.candidate == old.candidate)
+    #expect(current.nodeChanges == old.nodeChanges)
+    #expect(zip(old.allRequestDigests, current.allRequestDigests).allSatisfy { $0 != $1 })
+    #expect(!String(decoding: current.body, as: UTF8.self).contains("\"path\""))
+    #expect(try current.checkedNodeAttempt(tree: tree, retained: records) == current)
+    #expect(throws: (any Error).self) { try old.checkedNodeAttempt(tree: tree, retained: [first]) }
 }

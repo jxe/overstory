@@ -253,9 +253,10 @@ extension UpdateCoordinator {
         guard case let .object(fields) = try JSONDecoder().decode(ProtocolReadValue.self, from: JSONEncoder().encode(edit.json)),
               let table = fields["table"], let key = fields["row"] else { throw UpdateError.requestEmpty }
         var at: [String: ProtocolReadValue] = [
-            "path": .array(collection.split(separator: "/").map { .string(String($0)) }),
             "row": .object(["table": table, "key": key])
         ]
+        let path = collection.split(separator: "/")
+        if !path.isEmpty { at["path"] = .array(path.map { .string(String($0)) }) }
         at["field"] = fields["field"]
         at["member"] = fields["member"]
         var operation: [String: ProtocolReadValue] = ["at": .object(at)]

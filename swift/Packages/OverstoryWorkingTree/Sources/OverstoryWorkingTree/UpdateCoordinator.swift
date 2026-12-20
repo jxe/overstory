@@ -140,6 +140,24 @@ public actor UpdateCoordinator {
         guard let heads = try? await workingTree.heads(),
               let root = heads.acceptedRoot,
               let update = heads.acceptedUpdate else { return }
+        // A decoder rejection precedes acceptance of any element. Only
+        // replace that rejected request, never an uncertain transmission.
+        if let attempt = control.attempt, attempt.nodeChanges != nil,
+           control.held == HeldRecord(reason: .rejected, detail: "Invalid node update"),
+           let retained = try? await changeLog().retained(),
+           let corrected = try? attempt.checkedNodeAttempt(tree: await workingTree.treeID().rawValue, retained: retained),
+           corrected != attempt, case .unplaced = machine.phase, !closed,
+           control.attempt == attempt {
+            var repaired = control
+            repaired.attempt = corrected
+            repaired.held = nil
+            do {
+                try files.write(repaired, phase: machine.kind)
+                control = repaired
+            } catch {
+                Self.syncLog.error("Could not persist corrected root address: \(String(describing: error), privacy: .public)")
+            }
+        }
         guard case .unplaced = machine.phase else { return }
         dispatch(.bootstrapInstalled(root: root, update: update, cursor: heads.acceptedCursor, conflicted: control.acceptedConflicted))
         recomposeMiscomposedRequest()
@@ -351,15 +369,8 @@ public actor UpdateCoordinator {
     /// Recheck the private ID mapping against the log before replay. The request
     /// itself still comes from the immutable body persisted before the first POST.
     private func send(_ attempt: UpdateAttempt) async throws -> ProtocolUpdateResponse {
-        if let ids = attempt.nodeChanges {
-            let retained = try await changeLog().retained()
-            let byID = Dictionary(uniqueKeysWithValues: retained.map { ($0.change, $0) })
-            let chain = try ids.map { id in
-                guard let record = byID[id] else { throw UpdateError.requestEmpty }
-                return record
-            }
-            let expected = try UpdateAttempt.nodeChain(tree: await workingTree.treeID().rawValue, base: attempt.base, records: chain)
-            guard expected == attempt else { throw UpdateError.returnedRequestDigestMismatch }
+        if attempt.nodeChanges != nil {
+            _ = try await attempt.checkedNodeAttempt(tree: workingTree.treeID().rawValue, retained: changeLog().retained())
         }
         return try await transport.submit(attempt.prepared)
     }

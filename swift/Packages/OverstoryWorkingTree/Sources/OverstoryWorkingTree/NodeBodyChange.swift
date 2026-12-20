@@ -101,16 +101,24 @@ struct NodeBodyChange: Codable, Equatable, Sendable {
         fields = try record.decodeIfPresent([Field].self, forKey: .fields) ?? []
     }
 
-    var operations: [ProtocolReadValue] {
+    var operations: [ProtocolReadValue] { operations(legacyRootPaths: false) }
+
+    // The old spelling is only for matching a request frozen by a previous build.
+    func operations(legacyRootPaths: Bool) -> [ProtocolReadValue] {
+        func location(_ names: [String]) -> [String: ProtocolReadValue] {
+            if names.isEmpty && !legacyRootPaths { return [:] }
+            return ["path": .array(names.map(ProtocolReadValue.string))]
+        }
         let properties: [ProtocolReadValue] = fields.map { field in
-            var op: [String: ProtocolReadValue] = ["kind": .string(field.kind),
-                "at": .object(["path": .array(path.map(ProtocolReadValue.string)), "field": .string(field.name)])]
+            var at = location(path)
+            at["field"] = .string(field.name)
+            var op: [String: ProtocolReadValue] = ["kind": .string(field.kind), "at": .object(at)]
             if field.kind != "remove" { op["value"] = field.value }
             return .object(op)
         }
         func address(_ range: Range<Int>, origin: Origin? = nil, edge: WorkspaceSourceMove.Side? = nil) -> ProtocolReadValue {
-            var at: [String: ProtocolReadValue] = ["path": .array((origin?.path ?? path).map(ProtocolReadValue.string)),
-                "range": .array([.number(Double(range.lowerBound)), .number(Double(range.upperBound))])]
+            var at = location(origin?.path ?? path)
+            at["range"] = .array([.number(Double(range.lowerBound)), .number(Double(range.upperBound))])
             if let edge { at["edge"] = .string(edge.rawValue) }
             return .object(at)
         }
@@ -517,7 +525,7 @@ struct NodeRequestBody: Codable {
 }
 
 extension UpdateAttempt {
-    static func nodeChain(tree: String, base: ProtocolUpdateBase, records: [LocalChange]) throws -> UpdateAttempt {
+    static func nodeChain(tree: String, base: ProtocolUpdateBase, records: [LocalChange], legacyRootPaths: Bool = false) throws -> UpdateAttempt {
         guard let last = records.last else { throw UpdateError.requestEmpty }
         var expected = LocalChangeBasis.accepted(base)
         let elements = try records.map { record -> [String: ProtocolReadValue] in
@@ -532,7 +540,7 @@ extension UpdateAttempt {
                         "resolves": .array(declarations), "onlyIfHeadIs": .string(base.update)]
             }
             guard let body = record.nodeBody else { throw UpdateError.requestEmpty }
-            return ["authoredAt": .string(record.update.at), "operations": .array(body.operations)]
+            return ["authoredAt": .string(record.update.at), "operations": .array(body.operations(legacyRootPaths: legacyRootPaths))]
         }
         var updates = elements
         let ids = try NodeChange.ids(tree: tree, base: base.update, updates: elements)
@@ -540,6 +548,23 @@ extension UpdateAttempt {
         let data = try sortedKeysJSON(NodeRequestBody(base: base.update, updates: updates))
         return UpdateAttempt(tree: tree, base: base, candidate: last.candidate.root, generation: 0,
             body: data, requestDigests: ids, digest: ids.last!, nodeChanges: records.map(\.change))
+    }
+
+    /// Rebuild only from the original local records. A retained request must
+    /// match them byte for byte in either the current or previous spelling.
+    func checkedNodeAttempt(tree: String, retained: [LocalChange]) throws -> UpdateAttempt {
+        guard let nodeChanges else { throw UpdateError.requestEmpty }
+        let byID = Dictionary(uniqueKeysWithValues: retained.map { ($0.change, $0) })
+        let chain = try nodeChanges.map { id in
+            guard let record = byID[id] else { throw UpdateError.requestEmpty }
+            return record
+        }
+        let current = try Self.nodeChain(tree: tree, base: base, records: chain)
+        if current != self {
+            let previous = try Self.nodeChain(tree: tree, base: base, records: chain, legacyRootPaths: true)
+            guard previous == self else { throw UpdateError.returnedRequestDigestMismatch }
+        }
+        return current
     }
 
     func verifyNodeChain(tip: String?) throws {
