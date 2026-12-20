@@ -208,7 +208,7 @@ const askedSchema = z
   .strict();
 
 export const hiddenBodyPaths = z.array(z.array(z.string())).optional();
-export const nodeMergeRules = { id: "node-properties", revision: 3 } as const;
+export const nodeMergeRules = { id: "node-properties", revision: 4 } as const;
 export interface MergeRules { id: string; revision: number; config?: unknown }
 
 /** The one question overstoryd asks. `base` is the entry the candidate was

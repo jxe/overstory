@@ -37,6 +37,46 @@ function changedSpan(base: Uint8Array, edited: Uint8Array) {
   return { edited, start: Math.min(prefix, limit - suffix), end: base.length - Math.min(suffix, limit - prefix) };
 }
 
+/** Several edits can bracket another writer's change. Only align lines by
+ * position if each changed line still has a distinguishing prefix across
+ * all three versions. A moved or repeated prefix cannot identify a line. */
+function interleavedLines(base: Uint8Array, left: Uint8Array, right: Uint8Array) {
+  const decoder = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
+  // Bound the extra allocation for highly fragmented pages.
+  const limit = 16384;
+  const versions = [base, left, right].map(bytes => decoder.decode(bytes).split("\n", limit + 1));
+  const [before, a, b] = versions;
+  if (before.length > limit || before.length !== a.length || before.length !== b.length) return;
+  const prefixes = new Set<string>();
+  const output: string[] = [];
+  for (let i = 0; i < before.length; i++) {
+    const line = before[i], x = a[i], y = b[i];
+    if (x !== line && y !== line && x !== y) return;
+    output.push(x === line ? y : x);
+    if (x === line && y === line) continue;
+    let n = 0;
+    while (n < line.length && line[n] === x[n] && line[n] === y[n]) n++;
+    if (n && /[\uD800-\uDBFF]/.test(line[n - 1])) n--;
+    const prefix = line.slice(0, n);
+    if (!prefix.trim() || prefixes.has(prefix)) return;
+    prefixes.add(prefix);
+  }
+  // Sorted neighbours suffice to detect any other line with the prefix.
+  for (const lines of versions) {
+    const sorted = lines.slice().sort();
+    for (const prefix of prefixes) {
+      let low = 0, high = sorted.length;
+      while (low < high) {
+        const mid = (low + high) >>> 1;
+        if (sorted[mid] < prefix) low = mid + 1;
+        else high = mid;
+      }
+      if (sorted[low + 1]?.startsWith(prefix)) return;
+    }
+  }
+  return new TextEncoder().encode(output.join("\n"));
+}
+
 /** Join the two versions only at a newline guaranteed unchanged on both
  * sides. No decoding, line ending conversion or choice of repeated occurrence. */
 function independentLines(base: Uint8Array, left: Uint8Array, right: Uint8Array): Uint8Array | undefined {
@@ -91,7 +131,8 @@ export async function mergeNodeRoots(base: string, current: string, candidate: s
     const competing = !same(before.body, left.body) && !same(before.body, right.body) && !same(left.body, right.body);
     // Editing a retained draft must never leak individual lines into the visible version.
     const combined = hiddenBodies.has(JSON.stringify(path)) ? left.body
-      : competing ? independentLines(before.body, left.body, right.body) : scalar(before.body, left.body, right.body);
+      : competing ? independentLines(before.body, left.body, right.body) ?? interleavedLines(before.body, left.body, right.body)
+      : scalar(before.body, left.body, right.body);
     if (!combined) nodeProperties.push({ path, property: "" });
     const body = combined ?? left.body;
     const bytes = encodeNodeProperties({ type: "page", properties, body });

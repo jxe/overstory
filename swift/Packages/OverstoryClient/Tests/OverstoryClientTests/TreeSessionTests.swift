@@ -954,4 +954,57 @@ private func exerciseTwoReplicas(client: ProtocolClient, id: String) async throw
     await live.close()
     await close(back)
     await close(mac)
+
+    // Identical starting bytes and offline scripts, opposite delivery orders.
+    let seed = "Top\nMiddle\nBottom\n"
+    let header = String(decoding: edited.source.utf8.prefix(offset), as: UTF8.self)
+    for order in [["phone", "mac"], ["mac", "phone"]] {
+        let writer = try await open("mac")
+        let coordinator = try #require(writer.coordinator)
+        _ = try await coordinator.recoverWatchGap()
+        let document = try await writer.provider.openDocument(note)
+        let old = try await document.snapshot()
+        _ = try await document.admit(patch: .init(baseContentRevision: old.contentRevision,
+            edits: [.init(utf8Range: offset..<old.source.utf8.count, replacement: seed)]))
+        _ = try await coordinator.syncOnce()
+        await document.close()
+        await close(writer)
+        let reader = try await open("phone")
+        _ = try await reader.coordinator?.recoverWatchGap()
+        await close(reader)
+
+        for name in ["mac", "phone"] {
+            let session = try await open(name, offline: true)
+            let doc = try await session.provider.openDocument(note)
+            var state = try await doc.snapshot()
+            try #require(state.source == header + seed)
+            let edits = name == "mac" ? [("Top", "Top A"), ("Bottom", "Bottom B"), ("Top A", "Top ABC")]
+                : [("Middle", "Middle ☕"), ("Middle ☕", "Middle ☕ tea"), ("tea", "coffee")]
+            for (find, replacement) in edits {
+                let range = try #require(state.source.range(of: find, options: .backwards))
+                let start = state.source[..<range.lowerBound].utf8.count
+                state = try await doc.admit(patch: .init(baseContentRevision: state.contentRevision,
+                    edits: [.init(utf8Range: start..<(start + find.utf8.count), replacement: replacement)]))
+            }
+            await doc.close()
+            await close(session)
+        }
+        let first = try await open(order[0])
+        _ = try await first.coordinator?.syncOnce()
+        let second = try await open(order[1])
+        _ = try await second.coordinator?.syncOnce()
+        _ = try await first.coordinator?.recoverWatchGap()
+        let final = try await client.descriptor(tree: id).tree
+        try #require(!final.conflicted, "first writer \(order[0])")
+        let expectedText = header + "Top ABC\nMiddle ☕ coffee\nBottom B\n"
+        for replica in [first, second] {
+            #expect(try await replica.coordinator?.sourceSnapshot(note).source == expectedText)
+            #expect(try await replica.workingTree.heads().acceptedUpdate == final.update)
+            #expect(try await replica.workingTree.heads().acceptedRoot == final.root)
+            await close(replica)
+        }
+        for name in order {
+            try ChangeLog.requireSettledBeforeReset(tree: id, stateRoot: home.appending(path: name).appending(path: "log"))
+        }
+    }
 }

@@ -26,7 +26,7 @@ function fixture() {
     const child = entries.page!;
     if (!("properties" in child)) throw new Error("Missing properties");
     const { properties, body } = decodeNodeProperties(objects.get(child.properties!)!);
-    return { entries, decisions: result.nodeProperties, properties, text: new TextDecoder().decode(body) };
+    return { entries, decisions: result.nodeProperties, properties, text: new TextDecoder("utf-8", { ignoreBOM: true }).decode(body) };
   }
   return { page, merge };
 }
@@ -90,4 +90,29 @@ test("a hidden body stays hidden through equal roots while sibling and property 
   expect(result.properties).toEqual([["title", "Changed"]]);
   expect(result.entries.sibling).toEqual(next.sibling);
   expect(result.decisions).toEqual([]);
+});
+
+test("independent typing commutes for every partition of five lines between writers", async () => {
+  const { page, merge } = fixture();
+  const lines = ["\uFEFFAlpha", "Beta", "Café", "Delta", "Echo"];
+  const version = (mask: number) => lines.map((line, i) => line + (mask & (1 << i) ? " ☕" : "")).join("\r\n");
+  const all = (1 << lines.length) - 1;
+  for (let mask = 1; mask < all; mask++) {
+    const result = await merge({ page: page([], 1, version(0)) }, { page: page([], 2, version(mask)) },
+      { page: page([], 3, version(all ^ mask)) });
+    expect(result.text).toBe(version(all));
+    expect(result.decisions).toEqual([]);
+  }
+});
+
+test("interleaved edits with ambiguous line identity stay in review", async () => {
+  const { page, merge } = fixture();
+  for (const [base, left, right] of [
+    ["Tea\nCoffee\nTea", "Tea A\nCoffee\nTea B", "Tea\nCoffee C\nTea"],
+    ["Top\nMiddle\nBottom", "Bottom\nMiddle\nTop", "Top\nMiddle C\nBottom"],
+    ["Top\nMiddle\nBottom", "Top A\nMiddle A\nBottom A", "Top\nMiddle B\nBottom"],
+  ] as const) {
+    const result = await merge({ page: page([], 1, base) }, { page: page([], 2, left) }, { page: page([], 3, right) });
+    expect(result.decisions).toEqual([{ path: ["page"], property: "" }]);
+  }
 });
