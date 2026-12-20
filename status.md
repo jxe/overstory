@@ -17,12 +17,22 @@ in Joe's Mac and iPhone builds), **deployed** (running on the public host),
 A two-update configuration request can replay its accepted prefix.
 A stale successor fails before it can overwrite newer policy. A loopback
 proxy test resumed a watch without objects and observed cancellation.
-The Mac and iOS Release builds produced unsigned arm64 apps using local
-Quagmire. The CLI built for macOS and Linux on arm64 and x64. Its local
-package suite passed 14 tests. Both the packaged Mac CLI and a development-
-signed copy of the bundled Story Sync helper completed the isolated recovery
-test. The ad hoc helper could not load the native watcher until both had the
-same signing team. Distribution signing and physical device tests are pending.
+
+On December 19 the branch incorporated main through `dc39882d`. Story,
+Story Sync, the CLI and host packages moved to 0.3.0. Story and StoryEditor
+pin Quagmire 0.18.0 (`f3f2fc4`). All four CLI packages built, the package
+suite passed 14 tests and the packaged arm64 Mac CLI recovered an uncertain
+publication across the history reset in isolation.
+
+The full affected gate passed at `b3bc5ad2` (2,477 product tests, 21
+migration tests, 447 TypeScript protocol tests, Swift suites, build,
+performance, links and whitespace). Both Story archives resolved the
+published Quagmire commit. Build 2285 passed signature checks on the
+Developer ID Mac app and disk image and the Apple Development iOS app.
+The disk image checksum verified. The signed Mac helper passed all 43
+recovery assertions in isolation. These local builds have not been
+notarized, uploaded or installed. The live host and clients remain on
+their existing versions.
 
 The December 18 Railway snapshot and four copied Mac folders plus the
 configuration matched at all five recorded heads. The private journals were

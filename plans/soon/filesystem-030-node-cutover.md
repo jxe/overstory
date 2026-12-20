@@ -6,14 +6,13 @@ Use the [migration procedure](../../packages/overstoryd/migrations/README.md#the
 with the [batch commands](../../packages/overstoryd/migrations/next/README.md#cutover).
 See [branch evidence](../../status.md#filesystem-030-branch--2026-12-18).
 
-## Release preparation
+## Coordinated cutover
 
 - Recheck the frozen Mac inventory, journals and copied placements against
   the final host archive. Compare the expected manifest after schema conversion.
 - Prepare the schema stamp and batch rename together with the host startup
-  switch. Synchronize the release versions and pin the Quagmire release
-  containing the tested changes through `68dbe20` in both manifests and the
-  editor lock. Recheck the packaged helper after distribution signing.
+  switch. If the release rebuilds the clients, repeat signature checks and
+  the packaged helper recovery test on the binaries that will ship.
 - Verify the deployed proxy and shared caches preserve negotiated responses
   and watch cursors. Check heading navigation after moves on served domains.
 
