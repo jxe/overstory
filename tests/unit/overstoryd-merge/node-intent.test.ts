@@ -94,3 +94,30 @@ test("a second move does not turn a competing deletion into permission to resurr
   both("ABCDE", ["ACDEB", [{ start: 1, end: 2, offset: 4 }]],
     ["DACE", [{ start: 3, end: 4, offset: 0 }, { start: 2, end: 3, size: 0 }]]);
 });
+
+test("all single-bullet move pairs on five lines agree with an exhaustive ordering oracle", () => {
+  const base = "ABCDE";
+  const moves: { item: string; branch: Branch }[] = [];
+  for (let start = 0; start < base.length; start++) {
+    for (let offset = 0; offset < base.length; offset++) {
+      if (start === offset) continue;
+      const lines = [...base];
+      const item = lines.splice(start, 1)[0]!;
+      lines.splice(offset, 0, item);
+      moves.push({ item, branch: [lines.join(""), [{ start, end: start + 1, offset }]] });
+    }
+  }
+  function permutations(lines: string): string[] {
+    return lines ? [...lines].flatMap(item => permutations(lines.replace(item, "")).map(rest => item + rest)) : [""];
+  }
+  // Enumerate possible outputs independently of the piece algorithm.
+  // Each writer's order must survive except for the other writer's cut.
+  const orders = permutations(base);
+  for (const [i, a] of moves.entries()) for (const b of moves.slice(i)) {
+    const valid = orders.filter(order => a.item === b.item
+      ? order === a.branch[0] && order === b.branch[0]
+      : order.replace(b.item, "") === a.branch[0].replace(b.item, "") &&
+        order.replace(a.item, "") === b.branch[0].replace(a.item, ""));
+    both(base, a.branch, b.branch, valid.length === 1 ? valid[0] : undefined);
+  }
+});
