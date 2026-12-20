@@ -75,7 +75,6 @@
 		287F638B398B35FFB4041DD4 /* StorySyncAccountService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = StorySyncAccountService.swift; sourceTree = "<group>"; };
 		28B12A0A099353DC70B96556 /* StoryOnboarding.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = StoryOnboarding.swift; sourceTree = "<group>"; };
 		3AA4F8BE45D7AEDC923DE7AF /* OverstoryWorkingTree */ = {isa = PBXFileReference; lastKnownFileType = folder; name = OverstoryWorkingTree; path = Packages/OverstoryWorkingTree; sourceTree = SOURCE_ROOT; };
-		424024AA24CF8BB8FF279D58 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist; path = Info.plist; sourceTree = "<group>"; };
 		44DCE9BA85E5A6914ED7A28A /* StoryAppTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = StoryAppTests.swift; sourceTree = "<group>"; };
 		4552C62CC6C5F2CF1B71CA52 /* OverstoryObjectStore */ = {isa = PBXFileReference; lastKnownFileType = folder; name = OverstoryObjectStore; path = Packages/OverstoryObjectStore; sourceTree = SOURCE_ROOT; };
 		50109D993611D59CF73FE0A4 /* StoryNetworkLogView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = StoryNetworkLogView.swift; sourceTree = "<group>"; };
@@ -172,7 +171,6 @@
 				5E6022070C3F3F46BAD35E4B /* StorySync */,
 				0F57E1CDD14CFF64B73C4196 /* Assets.xcassets */,
 				5CA3B5A57DFF35B1C2881F8B /* HostAccountService.swift */,
-				424024AA24CF8BB8FF279D58 /* Info.plist */,
 				1EBBD6708255637AC1839184 /* PrivacyInfo.xcprivacy */,
 				A3E2D99AB488FDB2DD0FDB76 /* story-sync.entitlements */,
 				08DF6DD4D68F12688B37CB50 /* Story.entitlements */,
@@ -230,10 +228,10 @@
 			buildConfigurationList = 7D47DA68F9A0788DC7F1F88D /* Build configuration list for PBXNativeTarget "Story" */;
 			buildPhases = (
 				4BEA01F20D44999D2C862B81 /* Build story-sync helper */,
+				D9798A2409DE7B25D7B5EA4D /* Prepare Story Info.plist */,
 				FC0EA8D723FFD5FF70E5D992 /* Sources */,
 				587DEAEAE43FCB01D94A97AD /* Resources */,
 				5DA93DDBCB1D72B5A6843B70 /* Frameworks */,
-				735B490F93BC8F8305E02624 /* Stamp development version */,
 			);
 			buildRules = (
 			);
@@ -344,12 +342,13 @@
 			outputFileListPaths = (
 			);
 			outputPaths = (
+				"$(STORY_SYNC_OUTPUT)",
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 			shellPath = /bin/sh;
-			shellScript = "if [[ \"$PLATFORM_NAME\" != \"macosx\" ]]; then\n  exit 0\nfi\nBUN_PATH=\"${BUN_EXECUTABLE:-$(command -v bun)}\"\nif [[ -z \"$BUN_PATH\" || ! -x \"$BUN_PATH\" ]]; then\n  echo \"error: Bun is required to build the bundled story-sync helper\"\n  exit 1\nfi\nHELPER_PATH=\"$TARGET_BUILD_DIR/$EXECUTABLE_FOLDER_PATH/story-sync\"\nSERVICE_PATH=\"$TARGET_BUILD_DIR/$EXECUTABLE_FOLDER_PATH/story-sync-service\"\nHELPER_RESOURCES=\"$TARGET_BUILD_DIR/$UNLOCALIZED_RESOURCES_FOLDER_PATH/story-sync\"\nAGENT_DIRECTORY=\"$TARGET_BUILD_DIR/$CONTENTS_FOLDER_PATH/Library/LaunchAgents\"\nMODULES_PATH=\"$HELPER_RESOURCES/node_modules/@parcel\"\nmkdir -p \"$(dirname \"$HELPER_PATH\")\" \"$MODULES_PATH\" \"$AGENT_DIRECTORY\"\n/usr/bin/ditto \"$BUN_PATH\" \"$HELPER_PATH\"\n# The helper reports the app build it shipped in, so an updated app can tell a stale one.\n\"$BUN_PATH\" build --target=bun --external @parcel/watcher \\\n  --define \"STORY_PACKAGE_VERSION=\\\"$MARKETING_VERSION+$CURRENT_PROJECT_VERSION\\\"\" \\\n  \"$SRCROOT/../packages/story-sync/src/cli.ts\" \\\n  --outfile \"$HELPER_RESOURCES/story-sync.js\"\n# The story command, run by the same Bun; its launcher is what Install Command Line Tool links.\n\"$BUN_PATH\" build --target=bun --external @parcel/watcher \\\n  --define \"STORY_PACKAGE_VERSION=\\\"$MARKETING_VERSION+$CURRENT_PROJECT_VERSION\\\"\" \\\n  \"$SRCROOT/../packages/cli/src/index.ts\" \\\n  --outfile \"$HELPER_RESOURCES/story.js\"\n/usr/bin/ditto \"$SRCROOT/StoryApp/story-command.sh\" \"$HELPER_RESOURCES/story\"\n/bin/chmod 755 \"$HELPER_RESOURCES/story\"\nWATCHER_JS_SOURCE=\"$(cd \"$SRCROOT/../packages/fs/node_modules/@parcel/watcher\" && pwd -P)\"\n/usr/bin/ditto \"$WATCHER_JS_SOURCE\" \"$MODULES_PATH/watcher\"\n\"$BUN_PATH\" build --target=bun --format=cjs \\\n  \"$WATCHER_JS_SOURCE/wrapper.js\" \\\n  --outfile \"$MODULES_PATH/watcher/wrapper.js\"\nHELPER_ARCH=\"$CURRENT_ARCH\"\nif [[ -z \"$HELPER_ARCH\" || \"$HELPER_ARCH\" == \"undefined_arch\" ]]; then\n  HELPER_ARCH=\"$(uname -m)\"\nfi\ncase \"$HELPER_ARCH\" in\n  arm64) WATCHER_PACKAGE=\"watcher-darwin-arm64\" ;;\n  x86_64) WATCHER_PACKAGE=\"watcher-darwin-x64\" ;;\n  *) echo \"error: Unsupported story-sync helper architecture: $HELPER_ARCH\"; exit 1 ;;\nesac\nWATCHER_NATIVE_SOURCE=\"$(find \"$SRCROOT/../node_modules/.bun\" -type d -path \"*/node_modules/@parcel/$WATCHER_PACKAGE\" -print -quit)\"\nif [[ -z \"$WATCHER_NATIVE_SOURCE\" ]]; then\n  echo \"error: Missing @parcel/$WATCHER_PACKAGE; run bun install\"\n  exit 1\nfi\n/usr/bin/ditto \"$WATCHER_NATIVE_SOURCE\" \"$MODULES_PATH/$WATCHER_PACKAGE\"\n/usr/bin/xcrun --sdk macosx clang -Os -arch \"$HELPER_ARCH\" \\\n  -mmacosx-version-min=\"$MACOSX_DEPLOYMENT_TARGET\" \\\n  \"$SRCROOT/StoryApp/story-sync-service.c\" -o \"$SERVICE_PATH\"\n/usr/bin/ditto \"$SRCROOT/StoryApp/org.nxhx.story.sync.plist\" \\\n  \"$AGENT_DIRECTORY/org.nxhx.story.sync.plist\"\n# Hardened runtime on every nested binary, as notarization requires.\n# swift/scripts/release-mac.sh signs them again with Developer ID and a timestamp.\nSIGN_IDENTITY=\"${EXPANDED_CODE_SIGN_IDENTITY:--}\"\n/usr/bin/codesign --force --sign \"$SIGN_IDENTITY\" --options runtime --timestamp=none \\\n  \"$MODULES_PATH/$WATCHER_PACKAGE/watcher.node\"\n/usr/bin/codesign --force --sign \"$SIGN_IDENTITY\" --options runtime --timestamp=none \\\n  --entitlements \"$SRCROOT/StoryApp/story-sync.entitlements\" \\\n  \"$HELPER_PATH\"\n/usr/bin/codesign --force --sign \"$SIGN_IDENTITY\" --options runtime --timestamp=none \"$SERVICE_PATH\"\n";
+			shellScript = "if [[ \"$PLATFORM_NAME\" != \"macosx\" ]]; then\n  touch \"$SCRIPT_OUTPUT_FILE_0\"\n  exit 0\nfi\nBUN_PATH=\"${BUN_EXECUTABLE:-$(command -v bun)}\"\nif [[ -z \"$BUN_PATH\" || ! -x \"$BUN_PATH\" ]]; then\n  echo \"error: Bun is required to build the bundled story-sync helper\"\n  exit 1\nfi\nHELPER_PATH=\"$TARGET_BUILD_DIR/$EXECUTABLE_FOLDER_PATH/story-sync\"\nSERVICE_PATH=\"$TARGET_BUILD_DIR/$EXECUTABLE_FOLDER_PATH/story-sync-service\"\nHELPER_RESOURCES=\"$TARGET_BUILD_DIR/$UNLOCALIZED_RESOURCES_FOLDER_PATH/story-sync\"\nAGENT_DIRECTORY=\"$TARGET_BUILD_DIR/$CONTENTS_FOLDER_PATH/Library/LaunchAgents\"\nMODULES_PATH=\"$HELPER_RESOURCES/node_modules/@parcel\"\nmkdir -p \"$(dirname \"$HELPER_PATH\")\" \"$MODULES_PATH\" \"$AGENT_DIRECTORY\"\n/usr/bin/ditto \"$BUN_PATH\" \"$HELPER_PATH\"\n# The helper reports the app build it shipped in, so an updated app can tell a stale one.\n\"$BUN_PATH\" build --target=bun --external @parcel/watcher \\\n  --define \"STORY_PACKAGE_VERSION=\\\"$MARKETING_VERSION+$CURRENT_PROJECT_VERSION\\\"\" \\\n  \"$SRCROOT/../packages/story-sync/src/cli.ts\" \\\n  --outfile \"$HELPER_RESOURCES/story-sync.js\"\n# The story command, run by the same Bun; its launcher is what Install Command Line Tool links.\n\"$BUN_PATH\" build --target=bun --external @parcel/watcher \\\n  --define \"STORY_PACKAGE_VERSION=\\\"$MARKETING_VERSION+$CURRENT_PROJECT_VERSION\\\"\" \\\n  \"$SRCROOT/../packages/cli/src/index.ts\" \\\n  --outfile \"$HELPER_RESOURCES/story.js\"\n/usr/bin/ditto \"$SRCROOT/StoryApp/story-command.sh\" \"$HELPER_RESOURCES/story\"\n/bin/chmod 755 \"$HELPER_RESOURCES/story\"\nWATCHER_JS_SOURCE=\"$(cd \"$SRCROOT/../packages/fs/node_modules/@parcel/watcher\" && pwd -P)\"\n/usr/bin/ditto \"$WATCHER_JS_SOURCE\" \"$MODULES_PATH/watcher\"\n\"$BUN_PATH\" build --target=bun --format=cjs \\\n  \"$WATCHER_JS_SOURCE/wrapper.js\" \\\n  --outfile \"$MODULES_PATH/watcher/wrapper.js\"\nHELPER_ARCH=\"$CURRENT_ARCH\"\nif [[ -z \"$HELPER_ARCH\" || \"$HELPER_ARCH\" == \"undefined_arch\" ]]; then\n  HELPER_ARCH=\"$(uname -m)\"\nfi\ncase \"$HELPER_ARCH\" in\n  arm64) WATCHER_PACKAGE=\"watcher-darwin-arm64\" ;;\n  x86_64) WATCHER_PACKAGE=\"watcher-darwin-x64\" ;;\n  *) echo \"error: Unsupported story-sync helper architecture: $HELPER_ARCH\"; exit 1 ;;\nesac\nWATCHER_NATIVE_SOURCE=\"$(find \"$SRCROOT/../node_modules/.bun\" -type d -path \"*/node_modules/@parcel/$WATCHER_PACKAGE\" -print -quit)\"\nif [[ -z \"$WATCHER_NATIVE_SOURCE\" ]]; then\n  echo \"error: Missing @parcel/$WATCHER_PACKAGE; run bun install\"\n  exit 1\nfi\n/usr/bin/ditto \"$WATCHER_NATIVE_SOURCE\" \"$MODULES_PATH/$WATCHER_PACKAGE\"\n/usr/bin/xcrun --sdk macosx clang -Os -arch \"$HELPER_ARCH\" \\\n  -mmacosx-version-min=\"$MACOSX_DEPLOYMENT_TARGET\" \\\n  \"$SRCROOT/StoryApp/story-sync-service.c\" -o \"$SERVICE_PATH\"\n/usr/bin/ditto \"$SRCROOT/StoryApp/org.nxhx.story.sync.plist\" \\\n  \"$AGENT_DIRECTORY/org.nxhx.story.sync.plist\"\n# Hardened runtime on every nested binary, as notarization requires.\n# swift/scripts/release-mac.sh signs them again with Developer ID and a timestamp.\nSIGN_IDENTITY=\"${EXPANDED_CODE_SIGN_IDENTITY:--}\"\n/usr/bin/codesign --force --sign \"$SIGN_IDENTITY\" --options runtime --timestamp=none \\\n  \"$MODULES_PATH/$WATCHER_PACKAGE/watcher.node\"\n/usr/bin/codesign --force --sign \"$SIGN_IDENTITY\" --options runtime --timestamp=none \\\n  --entitlements \"$SRCROOT/StoryApp/story-sync.entitlements\" \\\n  \"$HELPER_PATH\"\n/usr/bin/codesign --force --sign \"$SIGN_IDENTITY\" --options runtime --timestamp=none \"$SERVICE_PATH\"\n";
 		};
-		735B490F93BC8F8305E02624 /* Stamp development version */ = {
+		D9798A2409DE7B25D7B5EA4D /* Prepare Story Info.plist */ = {
 			isa = PBXShellScriptBuildPhase;
 			alwaysOutOfDate = 1;
 			buildActionMask = 2147483647;
@@ -358,15 +357,17 @@
 			inputFileListPaths = (
 			);
 			inputPaths = (
+				"$(SRCROOT)/StoryApp/Info.plist",
 			);
-			name = "Stamp development version";
+			name = "Prepare Story Info.plist";
 			outputFileListPaths = (
 			);
 			outputPaths = (
+				"$(DERIVED_FILE_DIR)/Story-Info.plist",
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 			shellPath = /bin/sh;
-			shellScript = "# The release scripts set the version and build number. Any other build\n# records the latest release's version and its commit, for the About panel.\n# CFBundleShortVersionString stays as built: the bundled helper reports it,\n# and a mismatch would restart Story Sync at every launch.\nif [[ \"$CURRENT_PROJECT_VERSION\" != \"1\" ]]; then\n  exit 0\nfi\ncd \"$SRCROOT\"\nTAG=\"$(/usr/bin/git describe --tags --abbrev=0 --match 'v[0-9]*' 2>/dev/null)\" || exit 0\nCOMMIT=\"$(/usr/bin/git rev-parse --short HEAD)\"\n/usr/bin/git diff --quiet HEAD 2>/dev/null || COMMIT=\"$COMMIT, modified\"\nPLIST=\"$TARGET_BUILD_DIR/$INFOPLIST_PATH\"\nfor KEY in StoryDevelopmentVersion StoryDevelopmentBuild; do\n  /usr/libexec/PlistBuddy -c \"Delete :$KEY\" \"$PLIST\" 2>/dev/null || true\ndone\n/usr/libexec/PlistBuddy -c \"Add :StoryDevelopmentVersion string ${TAG#v}\" \"$PLIST\"\n/usr/libexec/PlistBuddy -c \"Add :StoryDevelopmentBuild string $COMMIT\" \"$PLIST\"\n";
+			shellScript = "# Stamp a build input so Xcode processes the plist before signing.\nset -e\nPLIST=\"$SCRIPT_OUTPUT_FILE_0\"\n/bin/cp \"$SCRIPT_INPUT_FILE_0\" \"$PLIST\"\n# The release scripts set the version and build number. Any other build\n# records the latest release's version and its commit, for the About panel.\n# CFBundleShortVersionString stays as built: the bundled helper reports it,\n# and a mismatch would restart Story Sync at every launch.\nif [[ \"$CURRENT_PROJECT_VERSION\" != \"1\" ]]; then\n  exit 0\nfi\ncd \"$SRCROOT\"\nTAG=\"$(/usr/bin/git describe --tags --abbrev=0 --match 'v[0-9]*' 2>/dev/null)\" || exit 0\nCOMMIT=\"$(/usr/bin/git rev-parse --short HEAD)\"\n/usr/bin/git diff --quiet HEAD 2>/dev/null || COMMIT=\"$COMMIT, modified\"\nfor KEY in StoryDevelopmentVersion StoryDevelopmentBuild; do\n  /usr/libexec/PlistBuddy -c \"Delete :$KEY\" \"$PLIST\" 2>/dev/null || true\ndone\n/usr/libexec/PlistBuddy -c \"Add :StoryDevelopmentVersion string ${TAG#v}\" \"$PLIST\"\n/usr/libexec/PlistBuddy -c \"Add :StoryDevelopmentBuild string $COMMIT\" \"$PLIST\"\n";
 		};
 /* End PBXShellScriptBuildPhase section */
 
@@ -463,7 +464,7 @@
 				DEVELOPMENT_TEAM = B7P78ULCXS;
 				"ENABLE_HARDENED_RUNTIME[sdk=macosx*]" = YES;
 				ENABLE_PREVIEWS = YES;
-				INFOPLIST_FILE = StoryApp/Info.plist;
+				INFOPLIST_FILE = "$(DERIVED_FILE_DIR)/Story-Info.plist";
 				LD_RUNPATH_SEARCH_PATHS = (
 					"$(inherited)",
 					"@executable_path/Frameworks",
@@ -472,6 +473,8 @@
 				PRODUCT_BUNDLE_IDENTIFIER = org.nxhx.Arbor;
 				PRODUCT_MODULE_NAME = StoryApp;
 				SDKROOT = auto;
+				STORY_SYNC_OUTPUT = "$(DERIVED_FILE_DIR)/story-sync-unused";
+				"STORY_SYNC_OUTPUT[sdk=macosx*]" = "$(TARGET_BUILD_DIR)/$(UNLOCALIZED_RESOURCES_FOLDER_PATH)/story-sync/node_modules/@parcel/watcher-darwin-$(NATIVE_ARCH_ACTUAL)/watcher.node";
 				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator macosx";
 				SUPPORTS_MACCATALYST = NO;
 				SUPPORTS_MAC_DESIGNED_FOR_IPHONE_IPAD = NO;
@@ -640,7 +643,7 @@
 				CODE_SIGN_STYLE = Automatic;
 				DEVELOPMENT_TEAM = B7P78ULCXS;
 				ENABLE_PREVIEWS = YES;
-				INFOPLIST_FILE = StoryApp/Info.plist;
+				INFOPLIST_FILE = "$(DERIVED_FILE_DIR)/Story-Info.plist";
 				LD_RUNPATH_SEARCH_PATHS = (
 					"$(inherited)",
 					"@executable_path/Frameworks",
@@ -649,6 +652,8 @@
 				PRODUCT_BUNDLE_IDENTIFIER = org.nxhx.Arbor;
 				PRODUCT_MODULE_NAME = StoryApp;
 				SDKROOT = auto;
+				STORY_SYNC_OUTPUT = "$(DERIVED_FILE_DIR)/story-sync-unused";
+				"STORY_SYNC_OUTPUT[sdk=macosx*]" = "$(TARGET_BUILD_DIR)/$(UNLOCALIZED_RESOURCES_FOLDER_PATH)/story-sync/node_modules/@parcel/watcher-darwin-$(NATIVE_ARCH_ACTUAL)/watcher.node";
 				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator macosx";
 				SUPPORTS_MACCATALYST = NO;
 				SUPPORTS_MAC_DESIGNED_FOR_IPHONE_IPAD = NO;
