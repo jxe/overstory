@@ -116,3 +116,43 @@ test("interleaved edits with ambiguous line identity stay in review", async () =
     expect(result.decisions).toEqual([{ path: ["page"], property: "" }]);
   }
 });
+
+test("moving the first of two identical blocks cannot leave edits on its twin", async () => {
+  const { page, merge } = fixture();
+  const block = "- Tea\n- Train\n";
+  const tail = "- Work\n- Home\n";
+  const base = block + block + tail;
+  const moved = block + tail + block;
+  const edited = "- Tea ☕\n- Train\n" + block + tail;
+  for (const [left, right] of [[moved, edited], [edited, moved]] as const) {
+    const result = await merge({ page: page([], 1, base) }, { page: page([], 2, left) }, { page: page([], 3, right) });
+    expect(result.decisions).toEqual([{ path: ["page"], property: "" }]);
+  }
+});
+
+test("edits to any member of a relocated or deleted block require review in either order", async () => {
+  const { page, merge } = fixture();
+  const block = ["- Tea", "- Train", "- Walk"];
+  for (const separator of ["\n", "\r\n"]) {
+    const render = (lines: string[]) => lines.join(separator) + separator;
+    for (const repeated of [false, true]) {
+      const lines = ["- Start", ...block, ...(repeated ? block : []), "- Work", "- Home"];
+      for (const start of repeated ? [1, 4] : [1]) {
+        const rest = lines.slice();
+        rest.splice(start, block.length);
+        for (const changed of [rest, [...block, ...rest], [...rest, ...block]]) {
+          for (let i = start; i < start + block.length; i++) {
+            const edited = lines.slice();
+            edited[i] += " 🚆";
+            for (const [a, b] of [[changed, edited], [edited, changed]] as const) {
+              const result = await merge({ page: page([], 1, render(lines)) },
+                { page: page([], 2, render(a)) }, { page: page([], 3, render(b)) });
+              expect(result.decisions).toEqual([{ path: ["page"], property: "" }]);
+              expect(result.text).toBe(render(a));
+            }
+          }
+        }
+      }
+    }
+  }
+});

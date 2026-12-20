@@ -77,6 +77,26 @@ function interleavedLines(base: Uint8Array, left: Uint8Array, right: Uint8Array)
   return new TextEncoder().encode(output.join("\n"));
 }
 
+// A longest common prefix can silently substitute an identical neighbour
+// for a moved block. Compare whole base lines even for an insertion inside
+// a line (zero deleted bytes). A shared line cannot prove two occurrences.
+function shareBaseLine(base: Uint8Array, a: { start: number; end: number }, b: typeof a) {
+  const decoder = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
+  function* lines({ start, end }: typeof a) {
+    let pos = start ? base.lastIndexOf(10, start - 1) + 1 : 0;
+    do {
+      const newline = base.indexOf(10, pos);
+      const stop = newline < 0 ? base.length : newline;
+      if (stop > pos) yield decoder.decode(base.subarray(pos, stop));
+      pos = stop + 1;
+    } while (pos < end);
+  }
+  const [small, large] = a.end - a.start <= b.end - b.start ? [a, b] : [b, a];
+  const seen = new Set(lines(small));
+  for (const line of lines(large)) if (seen.has(line)) return true;
+  return false;
+}
+
 /** Join the two versions only at a newline guaranteed unchanged on both
  * sides. No decoding, line ending conversion or choice of repeated occurrence. */
 function independentLines(base: Uint8Array, left: Uint8Array, right: Uint8Array): Uint8Array | undefined {
@@ -84,7 +104,7 @@ function independentLines(base: Uint8Array, left: Uint8Array, right: Uint8Array)
   const [first, last] = a.start < b.start ? [a, b] : [b, a];
   if (first.end >= last.start) return;
   const newline = base.indexOf(10, first.end);
-  if (newline < 0 || newline >= last.start) return;
+  if (newline < 0 || newline >= last.start || shareBaseLine(base, first, last)) return;
   const split = newline + 1;
   const front = first.edited.subarray(0, split + first.edited.length - base.length);
   const back = last.edited.subarray(split);

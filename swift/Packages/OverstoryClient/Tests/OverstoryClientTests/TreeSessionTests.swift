@@ -958,12 +958,13 @@ private func exerciseTwoReplicas(client: ProtocolClient, id: String) async throw
     // Identical starting bytes and offline scripts, opposite delivery orders.
     let header = String(decoding: edited.source.utf8.prefix(offset), as: UTF8.self)
     enum Scenario: CaseIterable {
-        case independent, overlapping, move, deleteBlock, deleteAll, repeated
+        case independent, overlapping, move, deleteBlock, deleteAll, repeated, moveTwin
     }
     func rehearse(_ order: [String], _ scenario: Scenario) async throws {
         let block = "- Tea\n- Train\n"
         let last = scenario == .repeated ? block : "- Home\n"
-        let bullets = "- Start\n" + block + "- Work\n" + last
+        let extra = scenario == .moveTwin ? block : ""
+        let bullets = "- Start\n" + block + extra + "- Work\n" + last
         let seed: String
         let macEdits: [(String, String)]
         let phoneEdits: [(String, String)]
@@ -977,13 +978,18 @@ private func exerciseTwoReplicas(client: ProtocolClient, id: String) async throw
             phoneEdits = [("Middle", "Middle ☕"), ("Middle ☕", "Middle ☕ tea"), ("tea", "coffee")]
             macBody = scenario == .overlapping ? "Top\nMiddle 🍵 green tea\nBottom\n" : "Top ABC\nMiddle\nBottom B\n"
             phoneBody = "Top\nMiddle ☕ coffee\nBottom\n"
-        case .move, .deleteBlock, .deleteAll, .repeated:
+        case .move, .deleteBlock, .deleteAll, .repeated, .moveTwin:
             seed = bullets
-            phoneEdits = [("Tea", "Tea ☕"), ("Train", "Train 🚆"), ("🚆", "🚆 home")]
-            phoneBody = "- Start\n- Tea ☕\n- Train 🚆 home\n- Work\n" + last
-            if scenario == .move {
+            if scenario == .moveTwin {
+                phoneEdits = [("Tea", "Tea ☕")]
+                phoneBody = "- Start\n- Tea ☕\n- Train\n" + block + "- Work\n" + last
+            } else {
+                phoneEdits = [("Tea", "Tea ☕"), ("Train", "Train 🚆"), ("🚆", "🚆 home")]
+                phoneBody = "- Start\n- Tea ☕\n- Train 🚆 home\n- Work\n" + last
+            }
+            if scenario == .move || scenario == .moveTwin {
                 macEdits = []
-                macBody = "- Start\n- Work\n" + last + block
+                macBody = "- Start\n" + extra + "- Work\n" + last + block
             } else if scenario == .deleteAll {
                 macEdits = [(seed, "")]
                 macBody = ""
@@ -1012,7 +1018,7 @@ private func exerciseTwoReplicas(client: ProtocolClient, id: String) async throw
             let doc = try await session.provider.openDocument(note)
             var state = try await doc.snapshot()
             try #require(state.source == header + seed)
-            if name == "mac" && scenario == .move {
+            if name == "mac" && (scenario == .move || scenario == .moveTwin) {
                 let start = offset + "- Start\n".utf8.count
                 let end = state.source.utf8.count
                 state = try await doc.admit(patch: .init(baseContentRevision: state.contentRevision, edits: [],
