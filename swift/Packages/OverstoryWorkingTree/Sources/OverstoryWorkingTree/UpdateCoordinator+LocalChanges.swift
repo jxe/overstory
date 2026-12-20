@@ -341,8 +341,7 @@ extension UpdateCoordinator {
                 try await tree.ensureLoaded(reference.path)
                 let expanded = try await tree.captureSourceBasis(reference)
                 guard expanded.graph.root == graph.root else { throw UpdateError.returnedSnapshotMismatch }
-                let known = Set(graph.objects.map(\.hash))
-                graph = ProtocolSnapshot(root: graph.root, objects: graph.objects + expanded.graph.objects.filter { !known.contains($0.hash) })
+                graph = try ProtocolGraph.expanding(graph, with: [expanded.graph])
                 return (expanded.document, expanded.sourcePath)
             }
             return try await tree.captureSourceDocument(reference)
@@ -613,8 +612,15 @@ extension UpdateCoordinator {
                       Data(onTip.destination.document.source.utf8) == Data(transfer.destination.source.utf8) else {
                     throw WorkspaceTransferError.basesDiverged
                 }
-                record = try LocalChange(tree: transfer.origin.reference.tree.rawValue, basis: .authored(change: tip.change), graph: tip.candidate,
-                                         originPath: onTip.origin.sourcePath, destinationPath: onTip.destination.sourcePath, transfer: transfer)
+                // Use both documents as located on the same tip. A stable ID
+                // follows a rename, while the original digest still identifies retries.
+                let located = try WorkspaceDocumentTransfer(origin: onTip.origin.document, destination: onTip.destination.document,
+                    moves: transfer.moves, edits: transfer.edits, originSource: transfer.originSource, destinationSource: transfer.destinationSource)
+                let graph = try ProtocolGraph.expanding(tip.candidate, with: [onTip.origin.graph, onTip.destination.graph])
+                var moved = try LocalChange(tree: transfer.origin.reference.tree.rawValue, basis: .authored(change: tip.change), graph: graph,
+                                            originPath: onTip.origin.sourcePath, destinationPath: onTip.destination.sourcePath, transfer: located)
+                moved.document?.intentDigest = digest
+                record = moved
             } else {
                 // Work on the chain changed a document since the editor read it:
                 // the editor publishes that work and moves on the accepted view.
@@ -687,9 +693,6 @@ extension UpdateCoordinator {
             guard holds(b, ancestor: nil, otherBase: origin.accepted, other: origin.document.reference) else { return nil }
             basis = .authored(change: b); graph = destination.graph
         }
-        // Both files must be present; each view's graph holds its own file.
-        var bytes = Dictionary(origin.graph.objects.map { ($0.hash, $0.bytes) }, uniquingKeysWith: { first, _ in first })
-        for object in destination.graph.objects + graph.objects { bytes[object.hash] = object.bytes }
-        return (basis, try ProtocolGraph.reachable(from: graph.root, in: bytes))
+        return (basis, try ProtocolGraph.expanding(graph, with: [origin.graph, destination.graph]))
     }
 }

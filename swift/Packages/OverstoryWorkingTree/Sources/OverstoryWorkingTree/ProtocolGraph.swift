@@ -2,6 +2,23 @@ import Overstory
 import Foundation
 
 enum ProtocolGraph {
+    /// Combine independently loaded parts without changing the authored root.
+    /// A hash can add detail to this view only when reachable from that root.
+    static func expanding(_ graph: ProtocolSnapshot, with views: [ProtocolSnapshot]) throws -> ProtocolSnapshot {
+        var objects = Dictionary(uniqueKeysWithValues: graph.objects.map { ($0.hash, $0.bytes) })
+        for view in views {
+            for object in view.objects where objects[object.hash] == nil { objects[object.hash] = object.bytes }
+        }
+        if let root = objects[graph.root], try NodeObjectCodec.hasNodeRoot(root) {
+            let combined = ProtocolSnapshot(root: graph.root, objects: objects.map {
+                ProtocolObjectEnvelope(hash: $0.key, bytes: $0.value)
+            }.sorted { $0.hash < $1.hash })
+            let additional = Set(objects.keys).subtracting(graph.objects.map(\.hash))
+            return try NodeObjectCodec.verifyLazyDirectories(combined, replacing: additional)
+        }
+        return try reachable(from: graph.root, in: objects)
+    }
+
     /// The graph reachable from `root` through the directory objects in
     /// `objects`, in hash order. Nested trees are boundaries and are not
     /// entered. An object absent from `objects` is reported to `missing`, which

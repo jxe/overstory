@@ -328,22 +328,31 @@ func nodeSparseSidebar() async throws {
     await tree.close()
 }
 
-@Test("An open editor keeps typing across sidebar changes", arguments: ["/", "/Note"])
-func nodeEditingAcrossSidebar(path: String) async throws {
-    let home = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
-    defer { try? FileManager.default.removeItem(at: home) }
-    let id = TreeID(rawValue: "tr_aaaaaaaaaaaaaaaaaaaaaaaaaa")
+private func editingTree(_ id: TreeID) async throws -> WorkingTree {
     let meta = NodeMeta(created: 1, modified: 2)
     let bytes = try #require(try ProtocolPage(body: Data("Today\n".utf8)).encodedNodeProperties())
     let props = ProtocolObjectCodec.hash(bytes)
     let note = ProtocolNode(meta: meta, id: "note", properties: props)
-    let listing = try NodeObjectCodec.encodeDirectory(["Note": .node(note)])
+    let nested = try NodeObjectCodec.encodeDirectory(["Note": .node(note)])
+    let listing = try NodeObjectCodec.encodeDirectory(["Folder": .node(.init(meta: meta, children: ProtocolObjectCodec.hash(nested)))])
     let root = try NodeObjectCodec.encodeRoot(.init(meta: meta, properties: props, children: ProtocolObjectCodec.hash(listing)))
-    let graph = ProtocolSnapshot(root: ProtocolObjectCodec.hash(root), objects: [root, listing, bytes].map {
+    let graph = ProtocolSnapshot(root: ProtocolObjectCodec.hash(root), objects: [root, listing, nested, bytes].map {
         .init(hash: ProtocolObjectCodec.hash($0), bytes: $0)
     })
     let tree = try await WorkingTree.inMemory(tree: id)
-    try await tree.initializeFromSystem(SnapshotBridge.replacement(snapshot: graph, tree: id, update: "7"))
+    await tree.loadDirectoriesLazily()
+    try await tree.hold(Dictionary(uniqueKeysWithValues: graph.objects.map { ($0.hash, $0.bytes) }))
+    let initial = try await tree.browseNodeGraph(root: graph.root)
+    try await tree.initializeFromSystem(SnapshotBridge.replacement(snapshot: initial, tree: id, update: "7", mode: .lazyDirectories))
+    return tree
+}
+
+@Test("An open editor keeps typing across sidebar changes", arguments: ["/", "/Folder/Note"])
+func nodeEditingAcrossSidebar(path: String) async throws {
+    let home = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: home) }
+    let id = TreeID(rawValue: "tr_aaaaaaaaaaaaaaaaaaaaaaaaaa")
+    let tree = try await editingTree(id)
     let transport = ProtocolReplicaTransport(client: ProtocolClient(origin: URL(string: "http://127.0.0.1:9")!))
     let queue = try UpdateCoordinator(workingTree: tree, transport: transport, stateRoot: home, transportAvailable: false)
     let provider = WorkingTreeProvider(workingTree: tree, coordinator: queue)
@@ -376,9 +385,54 @@ func nodeEditingAcrossSidebar(path: String) async throws {
     await doc.close()
     await queue.close()
     let restarted = try UpdateCoordinator(workingTree: tree, transport: transport, stateRoot: home, transportAvailable: false)
-    let recovered = try await restarted.sourceSnapshot(.init(tree: id, path: path == "/" ? "/" : "/Renamed"))
+    let recovered = try await restarted.sourceSnapshot(.init(tree: id, path: path == "/" ? "/" : "/Folder/Renamed"))
     #expect(recovered.source == expected)
     #expect(try await restarted.sourceSnapshot(.init(tree: id, path: "/Other")).source.hasSuffix("Unrelated"))
     await restarted.close()
+    await tree.close()
+}
+
+@Test("Move text between open pages before and after sidebar changes",
+      arguments: [false, true], ["accepted", "pending", "renamed"])
+func nodeEditingTransfer(fromRoot: Bool, state: String) async throws {
+    let home = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: home) }
+    let id = TreeID(rawValue: "tr_aaaaaaaaaaaaaaaaaaaaaaaaaa")
+    let tree = try await editingTree(id)
+    let transport = ProtocolReplicaTransport(client: ProtocolClient(origin: URL(string: "http://127.0.0.1:9")!))
+    let queue = try UpdateCoordinator(workingTree: tree, transport: transport, stateRoot: home, transportAvailable: false)
+    let provider = WorkingTreeProvider(workingTree: tree, coordinator: queue)
+    let root = try await provider.openDocument(.init(tree: id, path: "/"))
+    var first = try await root.snapshot()
+    if state == "pending" {
+        first = try await root.admit(source: first.source + "Tomorrow", baseContentRevision: first.contentRevision)
+    }
+    let note = try await provider.openDocument(.init(tree: id, path: "/Folder/Note"))
+    let second = try await note.snapshot()
+    if state == "renamed" {
+        _ = try await provider.perform(.rename(reference: second.reference, name: "Renamed"))
+    }
+    let (origin, destination) = fromRoot ? (first, second) : (second, first)
+    let start = fromRoot ? 0 : origin.source.utf8.count - "Today\n".utf8.count
+    let end = destination.source.utf8.count
+    let transfer = try WorkspaceDocumentTransfer(origin: origin, destination: destination, moves: [
+        .init(source: start..<(start + 5), anchor: .init(document: .destination, range: (end - 1)..<end), side: .after)
+    ], edits: [], originSource: origin.source.replacingOccurrences(of: "Today", with: ""),
+       destinationSource: destination.source + "Today")
+    let result = try await queue.appendSourceTransfer(transfer)
+    #expect(result.origin.source == transfer.originSource)
+    #expect(result.destination.source == transfer.destinationSource)
+    #expect(try await root.snapshot().source == (fromRoot ? transfer.originSource : transfer.destinationSource))
+    #expect(try await note.snapshot().source == (fromRoot ? transfer.destinationSource : transfer.originSource))
+    let retained = try await queue.changeLog().retained()
+    let retry = try await queue.appendSourceTransfer(transfer)
+    #expect(retry.destination == result.destination)
+    #expect(try await queue.changeLog().retained() == retained)
+    let last = try #require(retained.last)
+    let expanded = try ProtocolGraph.expanding(last.graph, with: [last.candidate, last.graph])
+    #expect(expanded == last.graph)
+    await root.close()
+    await note.close()
+    await queue.close()
     await tree.close()
 }
