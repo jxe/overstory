@@ -1206,7 +1206,12 @@ public actor ChangeLog {
             case let .accepted(base):
                 guard !base.update.isEmpty, base.root == record.graph.root else { throw ProtocolValidationError.invalidValue("Accepted basis does not match graph") }
             case let .authored(change):
-                guard let parent = prior[change], parent.candidate == record.graph else { throw ProtocolValidationError.invalidValue("Missing or altered authored basis") }
+                // Node replay above verifies every object's hash and reachability.
+                // A later edit can expand an unopened directory under the same root.
+                guard let parent = prior[change], graphValidated || (
+                    record.nodeBody != nil && parent.candidate.root == record.graph.root &&
+                    Set(parent.candidate.objects.map(\.hash)).isSubset(of: record.graph.objects.map(\.hash))
+                ) else { throw ProtocolValidationError.invalidValue("Missing or altered authored basis") }
             }
             prior[record.change] = record
         }

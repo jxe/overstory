@@ -235,3 +235,52 @@ func nodeMixedPageEdits() throws {
     try check("Hello", [.init(utf8Range: 0..<0, replacement: changed + "Hi ")], "Hi ")
     try check(header + "Hello", [.init(utf8Range: 0..<(end + 1), replacement: "h")], "h")
 }
+
+@Test("Editing a newly opened folder while an offline root edit is queued survives restart")
+func nodeSparseOffline() async throws {
+    let home = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: home) }
+    let id = TreeID(rawValue: "tr_aaaaaaaaaaaaaaaaaaaaaaaaaa")
+    let meta = NodeMeta(created: 1, modified: 2)
+    var objects: [String: Data] = [:]
+    func put(_ bytes: Data) -> String {
+        let hash = ProtocolObjectCodec.hash(bytes)
+        objects[hash] = bytes
+        return hash
+    }
+    let props = put(try #require(try ProtocolPage(body: Data("Note".utf8)).encodedNodeProperties()))
+    let nested = put(try NodeObjectCodec.encodeDirectory(["Note": .node(.init(meta: meta, properties: props))]))
+    let listing = put(try NodeObjectCodec.encodeDirectory(["Folder": .node(.init(meta: meta, children: nested))]))
+    let root = put(try NodeObjectCodec.encodeRoot(.init(meta: meta, properties: props, children: listing)))
+    let tree = try await WorkingTree.inMemory(tree: id)
+    await tree.loadDirectoriesLazily()
+    try await tree.hold(objects)
+    let graph = try await tree.browseNodeGraph(root: root)
+    try await tree.initializeFromSystem(SnapshotBridge.replacement(snapshot: graph, tree: id, update: "7", mode: .lazyDirectories))
+    let transport = ProtocolReplicaTransport(client: ProtocolClient(origin: URL(string: "http://127.0.0.1:9")!))
+    let queue = try UpdateCoordinator(workingTree: tree, transport: transport, stateRoot: home, transportAvailable: false)
+    let provider = WorkingTreeProvider(workingTree: tree, coordinator: queue)
+    for path in ["/", "/Folder/Note"] {
+        let doc = try await provider.openDocument(.init(tree: id, path: path))
+        let before = try await doc.snapshot()
+        _ = try await doc.admit(source: before.source + path, baseContentRevision: before.contentRevision)
+        await doc.close()
+    }
+    await queue.close()
+    await tree.close()
+    let fresh = try await WorkingTree.inMemory(tree: id)
+    await fresh.loadDirectoriesLazily()
+    try await fresh.hold(objects)
+    try await fresh.initializeFromSystem(SnapshotBridge.replacement(snapshot: graph, tree: id, update: "7", mode: .lazyDirectories))
+    let reopened = try UpdateCoordinator(workingTree: fresh, transport: transport, stateRoot: home, transportAvailable: false)
+    let records = try await reopened.changeLog().retained()
+    #expect(records.count == 2)
+    let request = try UpdateAttempt.nodeChain(tree: id.rawValue, base: .init(root: root, update: "7"), records: records)
+    try request.verifyNodeChain(tip: records.last?.change)
+    for path in ["/", "/Folder/Note"] {
+        let snapshot = try await reopened.sourceSnapshot(.init(tree: id, path: path))
+        #expect(snapshot.source == "Note" + path)
+    }
+    await reopened.close()
+    await fresh.close()
+}

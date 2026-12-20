@@ -328,15 +328,28 @@ extension UpdateCoordinator {
         let retained = try await changeLog().retained()
         timer?.mark("view-retained")
         let base = try await currentLocalView(retained, timer: timer) ?? workingTree
-        // The graph is the record's candidate, so only the document is read.
+        // A folder opened after the previous edit may be absent from its
+        // sparse candidate. Read it at that candidate root, never at a newer head.
+        var graph = record.candidate
+        func capture(_ tree: WorkingTree) async throws -> (WorkspaceDocumentSnapshot, String) {
+            if record.nodeBody != nil, reference.path != record.document?.reference.path {
+                try await tree.ensureLoaded(reference.path)
+                let expanded = try await tree.captureSourceBasis(reference)
+                guard expanded.graph.root == graph.root else { throw UpdateError.returnedSnapshotMismatch }
+                let known = Set(graph.objects.map(\.hash))
+                graph = ProtocolSnapshot(root: graph.root, objects: graph.objects + expanded.graph.objects.filter { !known.contains($0.hash) })
+                return (expanded.document, expanded.sourcePath)
+            }
+            return try await tree.captureSourceDocument(reference)
+        }
         let captured: (document: WorkspaceDocumentSnapshot, sourcePath: String)
         if try await base.heads().materializedRoot == record.candidate.root {
-            captured = try await base.captureSourceDocument(reference)
+            captured = try await capture(base)
             timer?.mark("view-capture")
         } else {
             timer?.mark("view-other-fork")
             let tree = try await projectedTree(record.candidate, from: base, includeTrash: false)
-            do { captured = try await tree.captureSourceDocument(reference) }
+            do { captured = try await capture(tree) }
             catch { await tree.close(); throw error }
             await tree.close()
         }
@@ -347,7 +360,7 @@ extension UpdateCoordinator {
             document.source = body.spelling(of: document.source)
         }
         document.contentRevision = "source-candidate:" + (try sortedKeysJSON(LocalSourceToken(spelling: ProtocolObjectCodec.hash(Data(document.source.utf8)), change: record.change, reference: captured.document.reference))).base64EncodedString()
-        return CapturedSourceBasis(document: document, graph: record.candidate, accepted: nil, sourcePath: captured.sourcePath)
+        return CapturedSourceBasis(document: document, graph: graph, accepted: nil, sourcePath: captured.sourcePath)
     }
 
     public func sourceSnapshot(_ reference: WorkspaceReference) async throws -> WorkspaceDocumentSnapshot {
