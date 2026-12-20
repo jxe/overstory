@@ -38,8 +38,7 @@ public enum SnapshotBridge {
         mode: ProtocolObjectGraph.ValidationMode = .complete,
         acceptedAt: Date? = nil
     ) throws -> WorkingTreeSystemReplacement {
-        if let root = snapshot.objects.first(where: { $0.hash == snapshot.root }),
-           try NodeObjectCodec.hasNodeRoot(root.bytes) {
+        if try snapshot.hasNodeRoot {
             return try nodeReplacement(snapshot, update: update, cursor: cursor, acceptedAt: acceptedAt, lazy: mode == .lazyDirectories)
         }
         let sparse = mode != .complete

@@ -231,7 +231,7 @@ extension UpdateCoordinator {
         // New editor changes can arrive while material loads.
         guard !(try await hasLocalChanges()), control.attempt == nil else { throw ConflictReviewError.publicationPending }
         let known = Set(base.objects.map(\.hash))
-        let nodeRoot = try base.objects.first(where: { $0.hash == base.root }).map { try NodeObjectCodec.hasNodeRoot($0.bytes) } ?? false
+        let nodeRoot = try base.hasNodeRoot
         let candidate = try nodeRoot ? accepted.graph :
             Self.spine(of: preview.candidate, keeping: Set(preview.candidate.objects.map(\.hash)).subtracting(known))
         let basis = Set(accepted.graph.objects.map(\.hash))
@@ -275,7 +275,7 @@ extension UpdateCoordinator {
             return (base, try ConflictReviewCompiler.compile(draft, base: base, material: [:], allDecisions: current.decisions, at: at))
         }
         guard draft.obligations.isEmpty else { throw ConflictReviewProposalError(draft.obligations.joined(separator: "\n")) }
-        if let root = base.objects.first(where: { $0.hash == base.root }), try NodeObjectCodec.hasNodeRoot(root.bytes) {
+        if try base.hasNodeRoot {
             var files: [String: Data] = [:]
             for choice in draft.decisions where choice.kind == "file" {
                 guard let selection = draft.selection(for: choice.id), selection.alternative != choice.selected,

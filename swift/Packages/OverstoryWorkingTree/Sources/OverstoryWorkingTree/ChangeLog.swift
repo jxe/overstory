@@ -65,13 +65,13 @@ public struct LocalChange: Codable, Equatable, Sendable {
     public var documentReferences: [WorkspaceReference] { [document?.reference, transfer?.reference].compactMap { $0 } }
     var localTrash: WorkingTreeLocalTrash?
     var nodeBody: NodeBodyChange?
+    var localHeaders: [WorkspaceIdentity: Data]?
     var nodeResolutions: [ProtocolResolutionDeclaration]?
     var resolutionOperations: [ProtocolReadValue]?
 
     var isNodeChange: Bool {
         if nodeBody != nil || nodeResolutions != nil { return true }
-        guard let root = graph.objects.first(where: { $0.hash == graph.root }) else { return false }
-        return (try? NodeObjectCodec.hasNodeRoot(root.bytes)) == true
+        return (try? graph.hasNodeRoot) == true
     }
 
     /// Structural changes on node trees name the staged root. Only objects
@@ -147,7 +147,7 @@ public struct LocalChange: Codable, Equatable, Sendable {
               parts.allSatisfy(ProtocolGraph.isPathComponent),
               !generations.isEmpty else { throw Self.invalid("Invalid source path or empty intent") }
         guard Set(graph.objects.map(\.hash)).count == graph.objects.count else { throw Self.invalid("Duplicate basis object") }
-        if let root = graph.objects.first(where: { $0.hash == graph.root }), try NodeObjectCodec.hasNodeRoot(root.bytes) {
+        if try graph.hasNodeRoot {
             let body = try NodeBodyChange(intent: intent, generations: generations)
             let candidate = try body.applying(to: graph, at: stamp, expected: ProtocolPage.parse(Data(intent.basis.source.utf8)))
             let known = Set(graph.objects.map(\.hash))
@@ -549,9 +549,10 @@ public struct LocalChange: Codable, Equatable, Sendable {
     /// so nothing is re-derived from document sources on load.
     init(change: String, tree: String, basis: LocalChangeBasis, graph: ProtocolSnapshot, candidate: ProtocolSnapshot, update: ProtocolCandidateUpdate,
          sourcePath: String?, document: SourceDocumentCapture?, entryTransfer: EntryTransfer?, entryActions: EntryActions?, creation: SourcePageCreation?, localTrash: WorkingTreeLocalTrash?,
-         transfer: SourceTransferCapture? = nil, nodeBody: NodeBodyChange? = nil, nodeResolutions: [ProtocolResolutionDeclaration]? = nil, resolutionOperations: [ProtocolReadValue]? = nil) throws {
+         transfer: SourceTransferCapture? = nil, nodeBody: NodeBodyChange? = nil, localHeaders: [WorkspaceIdentity: Data]? = nil, nodeResolutions: [ProtocolResolutionDeclaration]? = nil, resolutionOperations: [ProtocolReadValue]? = nil) throws {
         self.resolutionOperations = resolutionOperations
         self.nodeResolutions = nodeResolutions
+        self.localHeaders = localHeaders
         self.nodeBody = nodeBody
         self.change = change; self.tree = tree; self.basis = basis
         self.graph = ProtocolSnapshot(root: graph.root, objects: graph.objects.sorted { $0.hash < $1.hash })
@@ -739,6 +740,7 @@ private struct StoredLocalChange: Codable {
     var creation: SourcePageCreation?
     var transfer: SourceTransferCapture?
     var nodeBody: NodeBodyChange?
+    var localHeaders: [WorkspaceIdentity: Data]?
     var nodeResolutions: [ProtocolResolutionDeclaration]?
     var resolutionOperations: [ProtocolReadValue]?
 }
@@ -805,19 +807,19 @@ public actor ChangeLog {
         return records
     }
 
-    /// Amend only the local header on the last edit to this page. Comparing
-    /// the entire journal also detects a concurrent change to an earlier header.
+    /// Formatting belongs to the document, independently of which page
+    /// the pending update edits. Persist it alongside the current local view.
     func retainSpelling(_ intent: WorkspaceDocumentIntent, expected: [LocalChange]) async throws {
         try await reloadIfChanged()
-        let path = intent.basis.reference.path.split(separator: "/").map(String.init)
         let bytes = Data(intent.source.utf8)
-        guard records == expected, let index = records.lastIndex(where: {
-            $0.nodeBody?.path == path && $0.nodeBody?.transferOrigin == nil
-        }), let page = ProtocolPage.parse(bytes), bytes.suffix(page.body.count) == page.body else {
+        guard records == expected, let index = records.indices.last, records[index].isNodeChange,
+              let page = ProtocolPage.parse(bytes), bytes.suffix(page.body.count) == page.body else {
             throw WorkingTreeError.pendingLocalChanges
         }
         var next = records
-        next[index].nodeBody?.frontMatter = Data(bytes.dropLast(page.body.count))
+        var headers = next[index].localHeaders ?? [:]
+        headers[intent.basis.reference.identity] = Data(bytes.dropLast(page.body.count))
+        next[index].localHeaders = headers
         try persist(next)
     }
 
@@ -1168,7 +1170,7 @@ public actor ChangeLog {
             updateObjects: updateObjects,
             localTrash: record.localTrash.map { .init(nodes: $0.nodes, objects: $0.objects.map(\.hash).sorted()) },
             entryTransfer: record.entryTransfer, entryActions: record.entryActions, creation: record.creation,
-            transfer: record.transfer, nodeBody: record.nodeBody, nodeResolutions: record.nodeResolutions, resolutionOperations: record.resolutionOperations
+            transfer: record.transfer, nodeBody: record.nodeBody, localHeaders: record.localHeaders, nodeResolutions: record.nodeResolutions, resolutionOperations: record.resolutionOperations
         )
     }
 
@@ -1193,7 +1195,7 @@ public actor ChangeLog {
         return try LocalChange(change: record.change, tree: record.tree, basis: record.basis, graph: try snapshot(record.graph),
             candidate: try snapshot(record.candidate), update: update, sourcePath: record.sourcePath, document: record.document,
             entryTransfer: record.entryTransfer, entryActions: record.entryActions, creation: record.creation, localTrash: trash,
-            transfer: record.transfer, nodeBody: record.nodeBody, nodeResolutions: record.nodeResolutions, resolutionOperations: record.resolutionOperations)
+            transfer: record.transfer, nodeBody: record.nodeBody, localHeaders: record.localHeaders, nodeResolutions: record.nodeResolutions, resolutionOperations: record.resolutionOperations)
     }
 
     private func currentFingerprint() throws -> ChangeLogFingerprint? {

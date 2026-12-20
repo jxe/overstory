@@ -479,3 +479,39 @@ func nodeEditingPaste(fromRoot: Bool, typing: String) async throws {
     await queue.close()
     await tree.close()
 }
+
+@Test("A local YAML comment follows its page independently of queued body edits",
+      arguments: ["same", "different", "new"])
+func nodeEditingSpelling(pending: String) async throws {
+    let home = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: home) }
+    let id = TreeID(rawValue: "tr_aaaaaaaaaaaaaaaaaaaaaaaaaa")
+    let tree = try await editingTree(id)
+    let transport = ProtocolReplicaTransport(client: ProtocolClient(origin: URL(string: "http://127.0.0.1:9")!))
+    let queue = try UpdateCoordinator(workingTree: tree, transport: transport, stateRoot: home, transportAvailable: false)
+    let provider = WorkingTreeProvider(workingTree: tree, coordinator: queue)
+    let root = WorkspaceReference(tree: id, path: "/")
+    var reference = WorkspaceReference(tree: id, path: "/Folder/Note")
+    if pending == "new" {
+        reference = try #require(try await provider.perform(.createMarkdown(parent: root, name: "New", source: "Today\n"))).reference
+    } else {
+        let other = try await provider.openDocument(pending == "same" ? reference : root)
+        let before = try await other.snapshot()
+        _ = try await other.admit(source: before.source + "!", baseContentRevision: before.contentRevision)
+        await other.close()
+    }
+    let doc = try await provider.openDocument(reference)
+    let basis = try await doc.snapshot()
+    try #require(basis.source.hasPrefix("---\n"))
+    let source = "---\n# private note\n" + basis.source.dropFirst(4)
+    let prior = try await queue.changeLog().retained()
+    let revised = try await doc.admit(source: source, baseContentRevision: basis.contentRevision)
+    #expect(revised.source == source)
+    #expect(try await queue.changeLog().retained().map(\.update) == prior.map(\.update))
+    await doc.close()
+    await queue.close()
+    let recovered = try UpdateCoordinator(workingTree: tree, transport: transport, stateRoot: home, transportAvailable: false)
+    #expect(try await recovered.sourceSnapshot(revised.reference).source == source)
+    await recovered.close()
+    await tree.close()
+}

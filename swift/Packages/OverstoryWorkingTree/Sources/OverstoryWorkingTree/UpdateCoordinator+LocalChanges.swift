@@ -93,7 +93,7 @@ extension UpdateCoordinator {
                 }
                 let candidate = try await staging.localSnapshot()
                 var record: LocalChange
-                if let root = graph.objects.first(where: { $0.hash == graph.root }), try NodeObjectCodec.hasNodeRoot(root.bytes) {
+                if try graph.hasNodeRoot {
                     record = try LocalChange.nodeSnapshot(tree: await workingTree.treeID().rawValue, basis: basis,
                                                          graph: graph, candidate: candidate, at: at)
                 } else {
@@ -358,10 +358,8 @@ extension UpdateCoordinator {
             await tree.close()
         }
         var document = captured.document
-        let path = reference.path.split(separator: "/").map(String.init)
-        if let index = retained.firstIndex(where: { $0.change == record.change }), let body = retained[...index]
-            .last(where: { $0.nodeBody?.path == path && $0.nodeBody?.transferOrigin == nil })?.nodeBody {
-            document.source = body.spelling(of: document.source)
+        if let index = retained.firstIndex(where: { $0.change == record.change }) {
+            document.source = LocalPageSpellings(retained[...index]).source(document.source, for: document.reference)
         }
         document.contentRevision = "source-candidate:" + (try sortedKeysJSON(LocalSourceToken(spelling: ProtocolObjectCodec.hash(Data(document.source.utf8)), change: record.change, reference: captured.document.reference))).base64EncodedString()
         return CapturedSourceBasis(document: document, graph: graph, accepted: nil, sourcePath: captured.sourcePath)
@@ -474,8 +472,7 @@ extension UpdateCoordinator {
                                predecessor: String?) throws -> LocalChange {
         let patches = intent.generations.isEmpty ? [intent.patch] : intent.generations.map(\.patch)
         let copies = Set(patches.flatMap(\.edits).flatMap { $0.copies ?? [] }.compactMap(\.document))
-        guard !copies.isEmpty, let root = view.graph.objects.first(where: { $0.hash == view.graph.root }),
-              try NodeObjectCodec.hasNodeRoot(root.bytes) else {
+        guard !copies.isEmpty, try view.graph.hasNodeRoot else {
             return try view.prepare(intent: intent, predecessor: predecessor)
         }
         // Typing after copying changes the root. Match the captured source,
@@ -502,7 +499,7 @@ extension UpdateCoordinator {
            intent.patch.edits.allSatisfy({ $0.copies?.isEmpty != false && $0.lineage?.isEmpty != false }),
            !intent.source.utf8.elementsEqual(intent.basis.source.utf8),
            let page = ProtocolPage.parse(Data(intent.basis.source.utf8)), page.isHeld(by: Data(intent.source.utf8)),
-           try await workingTree.resolve(intent.basis.reference).nodeTemplate != nil {
+           try await sourceView(for: intent).graph.hasNodeRoot {
             let expected = try await queue.retained()
             if let tip = try await chainTip(expected) {
                 let current = try await localSourceView(tip, reference: intent.basis.reference).document

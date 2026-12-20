@@ -20,7 +20,7 @@ extension LocalChange {
         guard transfer.origin.reference.tree.rawValue == tree else { throw ProtocolValidationError.invalidValue("Wrong tree") }
         guard originPath != destinationPath else { throw ProtocolValidationError.invalidValue("A transfer names two documents") }
         guard Set(graph.objects.map(\.hash)).count == graph.objects.count else { throw ProtocolValidationError.invalidValue("Duplicate basis object") }
-        if let root = graph.objects.first(where: { $0.hash == graph.root }), try NodeObjectCodec.hasNodeRoot(root.bytes) {
+        if try graph.hasNodeRoot {
             let body = try NodeBodyChange(transfer: transfer, originPath: originPath)
             guard let expected = ProtocolPage.parse(Data(transfer.destination.source.utf8)) else {
                 throw ProtocolValidationError.invalidValue("Invalid destination page")

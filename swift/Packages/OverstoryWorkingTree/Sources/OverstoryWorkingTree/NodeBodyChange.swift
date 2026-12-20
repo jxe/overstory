@@ -85,12 +85,6 @@ struct NodeBodyChange: Codable, Equatable, Sendable {
     // spelling as object data or apply it to different logical properties.
     var frontMatter: Data?
 
-    func spelling(of source: String) -> String {
-        guard let frontMatter, let page = ProtocolPage.parse(Data(source.utf8)) else { return source }
-        let bytes = frontMatter + page.body
-        return page.isHeld(by: bytes) ? String(decoding: bytes, as: UTF8.self) : source
-    }
-
     private enum CodingKeys: CodingKey { case path, edits, fields, frontMatter }
 
     init(from decoder: Decoder) throws {
@@ -588,18 +582,37 @@ extension UpdateAttempt {
     }
 }
 
+/// Read local presentation in journal order. A later authoring can return
+/// to canonical spelling. Neither spelling affects a change ID or its replay.
+struct LocalPageSpellings {
+    private var headers: [WorkspaceIdentity: Data] = [:]
+
+    init(_ changes: some Sequence<LocalChange>) {
+        for change in changes {
+            if let body = change.nodeBody, body.transferOrigin == nil, let document = change.document {
+                headers[document.reference.identity] = body.frontMatter
+            }
+            if let local = change.localHeaders { headers.merge(local) { _, latest in latest } }
+        }
+    }
+
+    func source(_ source: String, for reference: WorkspaceReference) -> String {
+        guard let header = headers[reference.identity], let page = ProtocolPage.parse(Data(source.utf8)) else { return source }
+        let bytes = header + page.body
+        return page.isHeld(by: bytes) ? String(decoding: bytes, as: UTF8.self) : source
+    }
+}
+
 extension WorkingTreeSystemReplacement {
     mutating func retainSpelling(from changes: [LocalChange]) {
-        var pages: [String: NodeBodyChange] = [:]
-        for change in changes {
-            guard let body = change.nodeBody, body.transferOrigin == nil else { continue }
-            pages["/" + body.path.joined(separator: "/")] = body
-        }
+        guard let tree = changes.last?.tree else { return }
+        let spelling = LocalPageSpellings(changes)
         for index in nodes.indices {
-            guard let body = pages[nodes[index].path], body.frontMatter != nil else { continue }
+            let ref = WorkspaceReference(tree: TreeID(rawValue: tree), path: nodes[index].path,
+                                         stableKey: nodes[index].pageID.map(markdownStableKey))
             switch nodes[index].content {
-            case .directory(let source?): nodes[index].content = .directory(source: body.spelling(of: source))
-            case .markdown(let source): nodes[index].content = .markdown(source: body.spelling(of: source))
+            case .directory(let source?): nodes[index].content = .directory(source: spelling.source(source, for: ref))
+            case .markdown(let source): nodes[index].content = .markdown(source: spelling.source(source, for: ref))
             default: break
             }
         }

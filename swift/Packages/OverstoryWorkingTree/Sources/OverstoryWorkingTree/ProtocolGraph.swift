@@ -1,6 +1,16 @@
 import Overstory
 import Foundation
 
+extension ProtocolSnapshot {
+    /// Both graph formats can be sparse. Only the root determines the codec.
+    var hasNodeRoot: Bool {
+        get throws {
+            guard let object = objects.first(where: { $0.hash == root }) else { return false }
+            return try NodeObjectCodec.hasNodeRoot(object.bytes)
+        }
+    }
+}
+
 enum ProtocolGraph {
     /// Combine independently loaded parts without changing the authored root.
     /// A hash can add detail to this view only when reachable from that root.
