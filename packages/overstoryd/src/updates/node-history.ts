@@ -103,3 +103,28 @@ export async function nodeDecision(vault: ObjectStore, current: Entry, scope: Sc
   return { id, ...target, affected: [affected],
     selected: selected.id, alternatives: [selected, alternative(proposed, update, 1)], dependencies: [] };
 }
+
+// A batch advances through authored roots, even after a conflict. Only the
+// latest contributor can establish lineage. Replaying an older prefix must
+// never overwrite an alternative that another branch has since extended.
+export function hiddenDrafts(decisions: NodeDecision[], prefix: ReadonlySet<string>) {
+  const drafts = new Map<string, { path: string[]; draft: NodeDecision["alternatives"][number] }>();
+  for (const decision of decisions) {
+    if (decision.kind !== "text") continue;
+    for (const alternative of decision.alternatives) {
+      const last = alternative.contributions.at(-1);
+      if (alternative.id !== decision.selected && last && prefix.has(last.changeId)) {
+        const path = decision.affected[0].path ?? [];
+        drafts.set(JSON.stringify(path), { path, draft: alternative });
+      }
+    }
+  }
+  return drafts;
+}
+
+export function continueDraft(draft: NodeDecision["alternatives"][number], path: string[],
+  update: SubmittedNodeUpdate, value: Value) {
+  draft.value = value;
+  draft.contributions.push(source(update, { path, property: "" }));
+  draft.revision = canonicalCBORHash([value, draft.contributions, {}]);
+}

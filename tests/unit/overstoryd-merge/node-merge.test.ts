@@ -18,8 +18,8 @@ function fixture() {
   function tree(entries: NodeDirectory) {
     return put(encodeNodeRoot({ meta, children: put(encodeNodeDirectory(entries)) }));
   }
-  async function merge(base: NodeDirectory, left: NodeDirectory, right: NodeDirectory) {
-    const result = await mergeNodeRoots(tree(base), tree(left), tree(right), async h => objects.get(h)!);
+  async function merge(base: NodeDirectory, left: NodeDirectory, right: NodeDirectory, hidden: string[][] = []) {
+    const result = await mergeNodeRoots(tree(base), tree(left), tree(right), async h => objects.get(h)!, hidden);
     for (const [key, bytes] of result.objects) objects.set(key, bytes);
     const root = decodeNodeRoot(objects.get(result.root)!);
     const entries = decodeNodeDirectory(objects.get(root.children!)!);
@@ -79,4 +79,15 @@ test("ambiguous repeated lines, overlapping replacements and competing insertion
     expect(result.text).toBe(left);
     expect(result.decisions).toEqual([{ path: ["page"], property: "" }]);
   }
+});
+
+test("a hidden body stays hidden through equal roots while sibling and property edits merge", async () => {
+  const { page, merge } = fixture();
+  const base = { page: page([], 2, "Hi") };
+  const next = { page: page([["title", "Changed"]], 3, "Hi again"), sibling: page([], 4, "New") };
+  const result = await merge(base, base, next, [["page"]]);
+  expect(result.text).toBe("Hi");
+  expect(result.properties).toEqual([["title", "Changed"]]);
+  expect(result.entries.sibling).toEqual(next.sibling);
+  expect(result.decisions).toEqual([]);
 });

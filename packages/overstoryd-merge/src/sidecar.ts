@@ -4,7 +4,7 @@ import { replayCollectionRows } from "@ovst/collection-schema";
 import {
   decodeLogEntry,
   MergeRefusal,
-  nodeMergeRules,
+  hiddenBodyPaths, nodeMergeRules,
   parseQuestion,
   rawAlternatives,
   type Candidate,
@@ -170,7 +170,8 @@ export class Sidecar {
           question.prefix || question.candidate.trace || question.candidate.resolves.length || question.candidate.alternatives) {
         throw new MergeRefusal("invalid", "Unsupported node question");
       }
-      const { root, objects, nodeProperties, nodeChildren, nodeFiles } = await mergeNodeRoots(question.base, question.head, question.candidate.root, this.objects.read);
+      const { root, objects, nodeProperties, nodeChildren, nodeFiles } = await mergeNodeRoots(question.base, question.head, question.candidate.root, this.objects.read,
+        hiddenBodyPaths.parse(question.rules.config));
       const generated = [...objects].map(([hash, bytes]) => ({ hash, bytes }));
       await this.stores.staging.stage(generated);
       return { root, objects: [...objects.keys()], nodeProperties, nodeChildren, nodeFiles, decisions: [], evidence: question.rules };

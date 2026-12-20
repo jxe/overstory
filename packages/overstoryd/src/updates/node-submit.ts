@@ -3,7 +3,7 @@ import { MergeRefusal, nodeMergeRules } from "@ovst/merge-protocol";
 import { childEditor, validateChildren } from "./node-rows.ts";
 import type { Database } from "bun:sqlite";
 import type { ObjectStore } from "@ovst/object-store";
-import { encodeNodeEntry, nodeDecision, decisionValue, readNodeEntry } from "./node-history.ts";
+import { hiddenDrafts, continueDraft, encodeNodeEntry, nodeDecision, decisionValue, readNodeEntry } from "./node-history.ts";
 import { NodeBindings, type BindingRecord, decodeCanonicalCBOR, canonicalCBORHash, encodeBase64, executeNodeUpdate, nodeAuthoredOperation, hashObject, walkNodeObjects, encodeCanonicalCBOR, type TreeSnapshot, type AcceptedUpdate, type NodeUpdateRequest } from "@ovst/protocol";
 import type { AcceptedUpdateStore } from "./store.ts";
 
@@ -45,6 +45,7 @@ export async function submitNodes(db: Database, store: AcceptedUpdateStore, vaul
   prepare: (snapshot: TreeSnapshot) => Promise<() => void>, notify: (update: AcceptedUpdate) => void,
   requireCurrentBasis = false) {
   const results: Result[] = [];
+  const prefix = new Set<string>();
   const start = request.base === null ? null : store.get(request.base);
   if (request.base !== null && start?.tree !== tree) return null;
   const bindings = retainedBindings(db, tree, request);
@@ -63,6 +64,7 @@ export async function submitNodes(db: Database, store: AcceptedUpdateStore, vaul
       if (supply.length) result.supply = supply;
     }
     results.push(result);
+    prefix.add(changeId);
     transport = update.root;
   };
   const reject = (reason: string) => ({ rejected: true as const, details: {
@@ -118,7 +120,7 @@ export async function submitNodes(db: Database, store: AcceptedUpdateStore, vaul
       if (!match || canonicalCBORHash(match) !== canonicalCBORHash(decision)) return reject("Stale resolution");
       open.delete(decision.id);
     }
-    const decisions = [...open.values()];
+    const decisions = structuredClone([...open.values()]);
     const objects = await walkNodeObjects(basis, hash => vault.read(hash));
     let candidate;
     let applyProfile: () => void;
@@ -131,18 +133,31 @@ export async function submitNodes(db: Database, store: AcceptedUpdateStore, vaul
     }
     const resultsAtRoot = encodeCanonicalCBOR(bindings.finish(changeId));
     const authored = candidate;
-    if (basis !== head.root) {
+    const drafts = hiddenDrafts(decisions, prefix);
+    for (const [key, { path, draft }] of drafts) {
+      const scope = { path, property: "" };
+      const before = await decisionValue(basis, scope, async hash => objects.get(hash)!);
+      if (canonicalCBORHash(before) !== canonicalCBORHash(draft.value)) {
+        drafts.delete(key);
+        continue;
+      }
+      const next = await decisionValue(authored.root, scope, async hash => authored.objects.get(hash)!);
+      if (!("text" in next)) return reject("Requires retained alternatives");
+      if (canonicalCBORHash(next) !== canonicalCBORHash(before)) continueDraft(draft, path, update, next);
+    }
+    if (basis !== head.root || drafts.size) {
       try {
         const merged = await worker.ask({
           nodeRoots: true, base: basis, head: head.root,
           candidate: { root: authored.root, change: changeId, at: Date.parse(update.authoredAt), trace: null, resolves: [] },
-          rules: nodeMergeRules,
+          rules: drafts.size ? { ...nodeMergeRules, config: [...drafts.values()].map(d => d.path) } : nodeMergeRules,
         }, authored.objects);
         const root = merged.answer.root;
         const graph = await walkNodeObjects(root, async hash =>
           merged.objects.get(hash) ?? authored.objects.get(hash) ?? vault.read(hash));
         candidate = { root, objects: graph };
         for (const scope of [...merged.answer.nodeProperties ?? [], ...merged.answer.nodeChildren ?? [], ...merged.answer.nodeFiles ?? []]) {
+          if ("property" in scope && scope.property === "" && drafts.has(JSON.stringify(scope.path))) continue;
           const value = await decisionValue(authored.root, scope, async hash => authored.objects.get(hash)!);
           decisions.push(await nodeDecision(vault, prior, scope, update, value));
         }

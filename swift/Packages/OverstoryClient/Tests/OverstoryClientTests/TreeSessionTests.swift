@@ -905,6 +905,42 @@ private func exerciseTwoReplicas(client: ProtocolClient, id: String) async throw
         try ChangeLog.requireSettledBeforeReset(tree: id, stateRoot: home.appending(path: name).appending(path: "log"))
     }
     await desktop.close()
-    await close(mac)
     await close(phone)
+
+    // Both writers replace the same word. Review should offer the complete
+    // offline draft once, even when it was retained over several keystrokes.
+    let note = WorkspaceReference(tree: page.tree, path: "/Published")
+    let away = try await open("phone", offline: true)
+    let draft = try await away.provider.openDocument(note)
+    let live = try await mac.provider.openDocument(note)
+    let original = try await live.snapshot()
+    try #require(original.source.hasSuffix("Hello 🌱"))
+    let offset = original.source.utf8.count - "Hello 🌱".utf8.count
+    var edited = try await draft.snapshot()
+    for word in ["Good", "Hi", "Good evening", "Good evening!"] {
+        let limit = edited.source.utf8.count - " 🌱".utf8.count
+        edited = try await draft.admit(patch: .init(baseContentRevision: edited.contentRevision,
+            edits: [.init(utf8Range: offset..<limit, replacement: word)]))
+    }
+    await draft.close()
+    await close(away)
+    _ = try await live.admit(patch: .init(baseContentRevision: original.contentRevision,
+        edits: [.init(utf8Range: offset..<(offset + 5), replacement: "Hi")]))
+    _ = try await online.syncOnce()
+    let back = try await open("phone")
+    let reviewer = try #require(back.coordinator)
+    _ = try await reviewer.syncOnce()
+    #expect(try await reviewer.sourceSnapshot(note).source.hasSuffix("Hi 🌱"))
+    let snapshot = try await reviewer.inspectChoices()
+    try #require(snapshot.decisions.count == 1)
+    let choice = try #require(snapshot.decisions.first)
+    let version = try #require(choice.alternatives.first { $0.id != choice.selected })
+    try await reviewer.applyReviewDraft(.init(snapshot: snapshot, decision: choice, alternative: version.id))
+    _ = try await online.recoverWatchGap()
+    #expect(try await live.snapshot().source == edited.source)
+    #expect(try await reviewer.sourceSnapshot(note).source == edited.source)
+    #expect(try await reviewer.inspectChoices().decisions.isEmpty)
+    await live.close()
+    await close(back)
+    await close(mac)
 }

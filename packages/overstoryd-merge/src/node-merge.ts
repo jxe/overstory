@@ -56,7 +56,14 @@ function independentLines(base: Uint8Array, left: Uint8Array, right: Uint8Array)
 
 /** Three-way comparison of already validated authored snapshots. */
 export async function mergeNodeRoots(base: string, current: string, candidate: string,
-  read: (hash: string) => Promise<Uint8Array>) {
+  read: (hash: string) => Promise<Uint8Array>, hiddenPaths: string[][] = []) {
+  // Equal visible and hidden bytes do not settle a decision. Descend through
+  // unchanged ancestors so the usual hash shortcuts cannot expose later edits.
+  const hiddenBodies = new Set(hiddenPaths.map(path => JSON.stringify(path)));
+  const ancestors = new Set<string>();
+  for (const path of hiddenPaths) {
+    for (let i = 0; i < path.length; i++) ancestors.add(JSON.stringify(path.slice(0, i)));
+  }
   const nodeFiles: { path: string[]; file: true }[] = [];
   const nodeChildren: NodeChildScope[] = [];
   const nodeProperties: { path: string[]; property: string }[] = [];
@@ -70,7 +77,7 @@ export async function mergeNodeRoots(base: string, current: string, candidate: s
     return hash ? decodeNodeProperties(await read(hash)) : { properties: [], body: new Uint8Array() };
   }
   async function properties(path: string[], b?: string, l?: string, r?: string) {
-    if (b === l || b === r || l === r) return scalar(b, l, r);
+    if (b === r || l === r || (b === l && !hiddenBodies.has(JSON.stringify(path)))) return scalar(b, l, r);
     const [before, left, right] = await Promise.all([page(b), page(l), page(r)]);
     const old = new Map(before.properties), a = new Map(left.properties), c = new Map(right.properties);
     const properties: PageProperty[] = [];
@@ -82,7 +89,9 @@ export async function mergeNodeRoots(base: string, current: string, candidate: s
       if (value !== undefined) properties.push([key, value]);
     }
     const competing = !same(before.body, left.body) && !same(before.body, right.body) && !same(left.body, right.body);
-    const combined = competing ? independentLines(before.body, left.body, right.body) : scalar(before.body, left.body, right.body);
+    // Editing a retained draft must never leak individual lines into the visible version.
+    const combined = hiddenBodies.has(JSON.stringify(path)) ? left.body
+      : competing ? independentLines(before.body, left.body, right.body) : scalar(before.body, left.body, right.body);
     if (!combined) nodeProperties.push({ path, property: "" });
     const body = combined ?? left.body;
     const bytes = encodeNodeProperties({ type: "page", properties, body });
@@ -92,7 +101,7 @@ export async function mergeNodeRoots(base: string, current: string, candidate: s
     return hash ? decodeNodeDirectory(await read(hash)) : Object.create(null);
   }
   async function children(path: string[], b?: string, l?: string, r?: string): Promise<string | undefined> {
-    if (b === l || b === r || l === r) return scalar(b, l, r);
+    if (b === r || l === r || (b === l && !ancestors.has(JSON.stringify(path)))) return scalar(b, l, r);
     const [before, left, right] = await Promise.all([directory(b), directory(l), directory(r)]);
     const entries: NodeDirectory = Object.create(null);
     const get = (map: NodeDirectory, key: string) => Object.hasOwn(map, key) ? map[key] : undefined;
@@ -104,7 +113,7 @@ export async function mergeNodeRoots(base: string, current: string, candidate: s
   }
   async function merge(path: string[], b?: ProtocolEntry, l?: ProtocolEntry, r?: ProtocolEntry): Promise<ProtocolEntry | undefined> {
     if (same(b, r) || same(l, r)) return l;
-    if (same(b, l)) return r;
+    if (same(b, l) && !ancestors.has(JSON.stringify(path)) && !hiddenBodies.has(JSON.stringify(path))) return r;
     if ((!b || "file" in b) && (!l || "file" in l) && (!r || "file" in r) &&
         l?.file !== r?.file && l?.file !== b?.file && r?.file !== b?.file) {
       nodeFiles.push({ path, file: true });
