@@ -12,6 +12,24 @@ States used below: **implemented** (built and tested), **installed** (running
 in Joe's Mac and iPhone builds), **deployed** (running on the public host),
 **verified** (exercised by hand against live data).
 
+## Filesystem 030 production cutover
+
+On December 20, 2026 UTC, Railway deployed `20eb4cb3` in maintenance mode.
+All 28 frozen heads matched the backup. The live schema 35 conversion
+matched both the reset digest and the complete rehearsed report. The
+[batch record](packages/overstoryd/migrations/035-node-roots/README.md#production)
+lists verification and rollback evidence. Seven public roots and five Mac
+placements verified. A temporary page in shared appeared at commit 29249
+and disappeared at 29250. All 177 files still matched the original manifest.
+
+Story Sync uses the packaged CLI and verifies the accepted graph from
+local objects on restart and polling. Missing objects trigger a snapshot
+read. The Mac cache was populated with verified objects from the exact
+rehearsal before adoption. The directory-root collector refuses schema 35.
+The notarized Mac app 0.3.0 (2288) passed packaged recovery and was installed.
+Story 0.3.0 for iPhone (2285) was submitted for beta review. Physical
+verification is pending.
+
 ## Filesystem 030 branch — 2026-12-18
 
 A two-update configuration request can replay its accepted prefix.
@@ -460,7 +478,7 @@ produced identical converted roots. The rehearsal verified a reset, reopening
 the new object store, rejecting stale plans and rolling back a failed check.
 The reset still uses the current internal merge record. Both clients read
 the converted fixture over HTTP, including present and absent typed children.
-Converted-tree writes are pending.
+See the production cutover above for the subsequent write check.
 
 The remaining compatibility checks are in the [plan](plans/soon/filesystem-030-node-cutover.md).
 

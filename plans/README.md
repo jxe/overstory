@@ -152,9 +152,8 @@ Story reads `.beetle` files and draws views and small apps embedded in pages thr
 SwiftUI (no web view, no React), with state owned by the app, the page or the reader, and draws collections from their views.
 Absorbs Apps 001, 003 and 019; an HTML renderer comes later.
 
-**[Filesystem 030 node cutover and remaining compatibility checks](soon/filesystem-030-node-cutover.md).**
-Joe wants one entry per node across Railway, Story Sync and native Story.
-Ship the clients together because the new roots start fresh history.
+**[Filesystem 030 compatibility checks after cutover](soon/filesystem-030-node-cutover.md).**
+Check additional configurations and node object collection.
 
 ## Later
 

@@ -2,6 +2,19 @@
 
 Use the [migration procedure](../README.md#the-procedure) and the [batch commands](#cutover).
 
+## Production
+
+The December 20, 2026 UTC archive `20261220T000822Z` contains 9,600
+prior commits. All 17 table counts matched. The downloaded archive matched
+SHA-256 `2d418423fba578ac37b982fee0e2d01b1ba50f382fb6292bb9a91daab1e46e7a`.
+Two conversions agreed across 28 trees, 232 files and five schemas.
+The offline audit checked 448 packs. Two schemas changed on the host,
+none in the five placements. The live report matched the rehearsal exactly.
+Keep the private rollback set through January 3, 2027.
+
+- Previous Railway deployment `961dd1a4-bfa8-4a92-8f0e-08e89325b20d`
+- Reset `sha256:0f2b4532c1305989d56cf225b35fd3fab8f8bd4b13dbe2fc3e4dd1d455cd38fa`
+
 ## December 18 rehearsal
 
 The second read-only Railway capture included 8,841 commits in 28 trees.

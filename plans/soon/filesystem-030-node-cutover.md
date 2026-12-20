@@ -1,18 +1,10 @@
-# Filesystem 030 node cutover and remaining compatibility checks
+# Filesystem 030 compatibility checks after cutover
 
-Joe wants one entry per node across Railway, Story Sync and native Story.
-Ship the clients together because the new roots start fresh history.
-Use the [migration procedure](../../packages/overstoryd/migrations/README.md#the-procedure)
-with the [batch commands](../../packages/overstoryd/migrations/035-node-roots/README.md#cutover).
-See [branch evidence](../../status.md#filesystem-030-branch--2026-12-18).
+See the [production verification](../../status.md#filesystem-030-production-cutover).
+Keep the local rollback archive and batch through January 3, 2027.
 
-## Coordinated cutover
-
-- Recheck the frozen Mac inventory, journals and copied placements against
-  the final host archive. Compare the expected manifest after schema conversion.
-- Prepare the schema stamp and batch rename together with the host startup
-  switch. If the release rebuilds the clients, repeat signature checks and
-  the packaged helper recovery test on the binaries that will ship.
+- Teach object collection to trace node roots, typed logs and retained
+  alternatives and test interrupted collection before enabling it on schema 35.
 - Verify the deployed proxy and shared caches preserve negotiated responses
   and watch cursors. Check heading navigation after moves on served domains.
 

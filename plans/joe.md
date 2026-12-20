@@ -12,13 +12,13 @@ when it was a gate for something.
 
 ## Hand checks
 
-### Filesystem 030 cutover
+### Filesystem 030 device check and backup retention
 
-When the upgrade is scheduled, check that your latest iPhone edits reached
-the Mac and Story has no pending work. Quit Story on the iPhone and leave it
-closed until the upgrade is complete. Give the go-ahead for the final
-backup, coordinated deployment, live migration and matching signed releases.
-After upgrading the phone, check the Mac edit on it. See [the migration procedure](../packages/overstoryd/migrations/README.md#the-procedure).
+Install Story 0.3.0 (2285) through TestFlight before reopening the iPhone
+app. Check that a new Mac edit appears. Preserve the replica and journal if
+Story reports older pending work. After January 3, 2027, remove the Railway
+volume backup `/data/backups/20261220T000822Z` once rollback is no longer
+needed. See [the migration procedure](../packages/overstoryd/migrations/README.md#the-procedure).
 
 ### Beetle views on the host (Apps 015 and 012)
 
