@@ -539,6 +539,7 @@ func convertedBrowseSession() async throws {
     await watchRows.value
     try await exerciseSidebar(session: queued, rows: rows, client: client, id: id, settings: disconnected)
     try await exerciseLostBurst(client: client, id: id)
+    try await exerciseTwoReplicas(client: client, id: id)
     await document.close()
     follow.cancel()
     await follow.value
@@ -844,4 +845,66 @@ private func exerciseLostBurst(client: ProtocolClient, id: String) async throws 
     try ChangeLog.requireSettledBeforeReset(tree: id, stateRoot: log)
     await recovered.close()
     await fresh.close()
+}
+
+private func exerciseTwoReplicas(client: ProtocolClient, id: String) async throws {
+    let home = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: home) }
+    let initial = try await client.descriptor(tree: id).tree
+    func open(_ name: String, offline: Bool = false) async throws -> TreeSession {
+        let dir = home.appending(path: name)
+        let storage = TreeReplicaStorage(root: dir.appending(path: "tree"), format: "6",
+            recoveryArchive: { dir.appending(path: "archive") }, recoveryName: "Tree", changeLogRecoveryName: "Sync")
+        var settings = TreeSessionSettings.replica(storage, changeLog: dir.appending(path: "log"))
+        settings.transportAvailable = !offline
+        return try await TreeSession.open(initial, client: offline ? ProtocolClient(origin: URL(string: "http://127.0.0.1:9")!) : client, settings: settings)
+    }
+    func close(_ session: TreeSession) async {
+        await session.coordinator?.close()
+        await session.workingTree.close()
+    }
+    let page = WorkspaceReference(tree: TreeID(rawValue: id), path: "/")
+    let mac = try await open("mac")
+    let online = try #require(mac.coordinator)
+    let desktop = try await mac.provider.openDocument(page)
+    let base = try await desktop.snapshot()
+    await close(try await open("phone"))
+    let disconnected = try await open("phone", offline: true)
+    let mobile = try await disconnected.provider.openDocument(page)
+    var local = try await mobile.snapshot()
+    for text in ["- ", "Offline", " 🚆\n"] {
+        let end = local.source.utf8.count
+        local = try await mobile.admit(patch: .init(baseContentRevision: local.contentRevision,
+            edits: [.init(utf8Range: end..<end, replacement: text)]))
+    }
+    let prefix = "Morning\n"
+    let pageBody = try #require(ProtocolPage.parse(Data(base.source.utf8)))
+    let start = base.source.utf8.count - pageBody.body.count
+    _ = try await desktop.admit(patch: .init(baseContentRevision: base.contentRevision,
+        edits: [.init(utf8Range: start..<start, replacement: prefix)]))
+    _ = try await online.syncOnce()
+    #expect(try await mobile.snapshot().source == base.source + "- Offline 🚆\n")
+    await mobile.close()
+    await close(disconnected)
+    let phone = try await open("phone")
+    let reconnected = try #require(phone.coordinator)
+    _ = try await reconnected.syncOnce()
+    _ = try await online.recoverWatchGap()
+    let head = try await client.descriptor(tree: id).tree
+    let expected = String(decoding: base.source.utf8.prefix(start), as: UTF8.self) + prefix +
+        String(decoding: pageBody.body, as: UTF8.self) + "- Offline 🚆\n"
+    #expect(!head.conflicted)
+    #expect(try await desktop.snapshot().source == expected)
+    #expect(try await reconnected.sourceSnapshot(page).source == expected)
+    #expect(try await online.reviewCurrentText(at: "/", root: head.root) == Data(expected.utf8))
+    for session in [mac, phone] {
+        #expect(try await session.workingTree.heads().acceptedUpdate == head.update)
+        #expect(try await session.workingTree.heads().acceptedRoot == head.root)
+    }
+    for name in ["mac", "phone"] {
+        try ChangeLog.requireSettledBeforeReset(tree: id, stateRoot: home.appending(path: name).appending(path: "log"))
+    }
+    await desktop.close()
+    await close(mac)
+    await close(phone)
 }

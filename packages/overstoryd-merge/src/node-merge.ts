@@ -15,8 +15,46 @@ function scalar<T>(base: T, current: T, candidate: T): T {
   return conflict();
 }
 
-/** Three-way comparison of already validated authored snapshots. Refuse
- * ambiguous edits until the worker can retain their alternative origins. */
+/** Bound one contiguous change in base coordinates. When repeated bytes
+ * permit several placements, include all of them in the changed interval. */
+function changedSpan(base: Uint8Array, edited: Uint8Array) {
+  const limit = Math.min(base.length, edited.length);
+  let prefix = 0, suffix = 0;
+  while (prefix < limit && base[prefix] === edited[prefix]) prefix++;
+  while (suffix < limit && base[base.length - 1 - suffix] === edited[edited.length - 1 - suffix]) suffix++;
+  // A whole-line insertion or deletion shares the newline on either side.
+  // Prefer complete lines if they account for the entire shorter version.
+  if (prefix + suffix > limit) {
+    const linesBefore = base.lastIndexOf(10, prefix - 1) + 1;
+    let linesAfter = suffix;
+    const atLineStart = (bytes: Uint8Array) => bytes.length === linesAfter || bytes[bytes.length - linesAfter - 1] === 10;
+    while (linesAfter && !(atLineStart(base) && atLineStart(edited))) linesAfter--;
+    if (linesBefore + linesAfter >= limit) {
+      prefix = linesBefore;
+      suffix = linesAfter;
+    }
+  }
+  return { edited, start: Math.min(prefix, limit - suffix), end: base.length - Math.min(suffix, limit - prefix) };
+}
+
+/** Join the two versions only at a newline guaranteed unchanged on both
+ * sides. No decoding, line ending conversion or choice of repeated occurrence. */
+function independentLines(base: Uint8Array, left: Uint8Array, right: Uint8Array): Uint8Array | undefined {
+  const a = changedSpan(base, left), b = changedSpan(base, right);
+  const [first, last] = a.start < b.start ? [a, b] : [b, a];
+  if (first.end >= last.start) return;
+  const newline = base.indexOf(10, first.end);
+  if (newline < 0 || newline >= last.start) return;
+  const split = newline + 1;
+  const front = first.edited.subarray(0, split + first.edited.length - base.length);
+  const back = last.edited.subarray(split);
+  const result = new Uint8Array(front.length + back.length);
+  result.set(front);
+  result.set(back, front.length);
+  return result;
+}
+
+/** Three-way comparison of already validated authored snapshots. */
 export async function mergeNodeRoots(base: string, current: string, candidate: string,
   read: (hash: string) => Promise<Uint8Array>) {
   const nodeFiles: { path: string[]; file: true }[] = [];
@@ -44,8 +82,9 @@ export async function mergeNodeRoots(base: string, current: string, candidate: s
       if (value !== undefined) properties.push([key, value]);
     }
     const competing = !same(before.body, left.body) && !same(before.body, right.body) && !same(left.body, right.body);
-    if (competing) nodeProperties.push({ path, property: "" });
-    const body = competing ? left.body : scalar(before.body, left.body, right.body);
+    const combined = competing ? independentLines(before.body, left.body, right.body) : scalar(before.body, left.body, right.body);
+    if (!combined) nodeProperties.push({ path, property: "" });
+    const body = combined ?? left.body;
     const bytes = encodeNodeProperties({ type: "page", properties, body });
     return bytes && put(bytes);
   }

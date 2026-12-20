@@ -11,8 +11,8 @@ function fixture() {
     return hash;
   }
   const meta = { created: 1, modified: 2 };
-  function page(properties: PageProperty[], modified: number) {
-    return { properties: put(encodeNodeProperties({ type: "page", properties, body: new Uint8Array() })!),
+  function page(properties: PageProperty[], modified: number, text = "") {
+    return { properties: put(encodeNodeProperties({ type: "page", properties, body: new TextEncoder().encode(text) })!),
       meta: { ...meta, modified } };
   }
   function tree(entries: NodeDirectory) {
@@ -25,7 +25,8 @@ function fixture() {
     const entries = decodeNodeDirectory(objects.get(root.children!)!);
     const child = entries.page!;
     if (!("properties" in child)) throw new Error("Missing properties");
-    return { entries, decisions: result.nodeProperties, properties: decodeNodeProperties(objects.get(child.properties!)!).properties };
+    const { properties, body } = decodeNodeProperties(objects.get(child.properties!)!);
+    return { entries, decisions: result.nodeProperties, properties, text: new TextDecoder().decode(body) };
   }
   return { page, merge };
 }
@@ -47,4 +48,35 @@ test("an edit racing deletion cannot silently discard a page", async () => {
   const { page, merge } = fixture();
   const base = { page: page([["title", "Draft"]], 2) };
   await expect(merge(base, { other: base.page }, { page: page([["title", "New"]], 3) })).rejects.toThrow("retained decision");
+});
+
+test("independent page edits merge in either arrival order without changing the original bytes", async () => {
+  const { page, merge } = fixture();
+  for (const [base, first, second, expected] of [
+    ["One\nTwo\n", "Morning\nOne\nTwo\n", "One\nTwo\n- Tea ☕\n", "Morning\nOne\nTwo\n- Tea ☕\n"],
+    ["café\r\nβeta", "café\r\nβeta", "café\r\nζeta", "café\r\nζeta"],
+    ["a\nkeep\nb\n", "keep\nb\n", "a\nkeep\n", "keep\n"],
+  ] as const) {
+    for (const [left, right] of [[first, second], [second, first]] as const) {
+      const result = await merge({ page: page([], 1, base) }, { page: page([["score", 1]], 2, left) },
+        { page: page([], 3, right) });
+      expect(result.text).toBe(expected);
+      expect(result.properties).toEqual([["score", 1]]);
+      expect(result.decisions).toEqual([]);
+    }
+  }
+});
+
+test("ambiguous repeated lines, overlapping replacements and competing insertions retain alternatives", async () => {
+  const { page, merge } = fixture();
+  for (const [base, left, right] of [
+    ["same\nsame\n", "same\n", "same\nchanged\n"],
+    ["same\nsame\n", "same\n", "changed\nsame\n"],
+    ["draft\n", "one\n", "two\n"],
+    ["one\n", "one\nfirst\n", "one\nsecond\n"],
+  ] as const) {
+    const result = await merge({ page: page([], 1, base) }, { page: page([], 2, left) }, { page: page([], 3, right) });
+    expect(result.text).toBe(left);
+    expect(result.decisions).toEqual([{ path: ["page"], property: "" }]);
+  }
 });

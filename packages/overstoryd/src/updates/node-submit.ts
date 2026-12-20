@@ -1,5 +1,5 @@
 import type { MergeTool } from "../merge-tool.ts";
-import { MergeRefusal } from "@ovst/merge-protocol";
+import { MergeRefusal, nodeMergeRules } from "@ovst/merge-protocol";
 import { childEditor, validateChildren } from "./node-rows.ts";
 import type { Database } from "bun:sqlite";
 import type { ObjectStore } from "@ovst/object-store";
@@ -136,7 +136,7 @@ export async function submitNodes(db: Database, store: AcceptedUpdateStore, vaul
         const merged = await worker.ask({
           nodeRoots: true, base: basis, head: head.root,
           candidate: { root: authored.root, change: changeId, at: Date.parse(update.authoredAt), trace: null, resolves: [] },
-          rules: { id: "node-properties", revision: 1 },
+          rules: nodeMergeRules,
         }, authored.objects);
         const root = merged.answer.root;
         const graph = await walkNodeObjects(root, async hash =>

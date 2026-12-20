@@ -4,6 +4,7 @@ import { replayCollectionRows } from "@ovst/collection-schema";
 import {
   decodeLogEntry,
   MergeRefusal,
+  nodeMergeRules,
   parseQuestion,
   rawAlternatives,
   type Candidate,
@@ -165,7 +166,7 @@ export class Sidecar {
   async answer(raw: unknown): Promise<MergeAnswer> {
     const question = parseQuestion(raw);
     if (question.nodeRoots) {
-      if (question.rules.id !== "node-properties" || question.rules.revision !== 1 || question.validate ||
+      if (question.rules.id !== nodeMergeRules.id || question.rules.revision !== nodeMergeRules.revision || question.validate ||
           question.prefix || question.candidate.trace || question.candidate.resolves.length || question.candidate.alternatives) {
         throw new MergeRefusal("invalid", "Unsupported node question");
       }
