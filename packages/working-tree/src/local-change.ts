@@ -139,11 +139,7 @@ export function prepareSourceChange(input: {
   const { tree, sourcePath, intent, graph } = input;
   const at = input.at ?? new Date().toISOString(), atMs = entryTimeOf(at);
   const decoder = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
-  if (intent.basis.tree !== tree || typeof intent.basis.revision !== "string" || !intent.basis.revision ||
-      typeof intent.basis.path !== "string" || !validText(intent.basis.source, decoder) || typeof intent.source !== "string" ||
-      !validEdits(intent.edits, decoder) || !(intent.edits.length || intent.moves?.length) ||
-      applySourceChange(intent.basis.source, intent.edits, intent.moves) !== intent.source ||
-      (intent.generations !== undefined && (!Array.isArray(intent.generations) || intent.generations.some(g => !validEdits(g.edits, decoder) || typeof g.source !== "string")))) throw new Error("Invalid source intent");
+  if (intent.basis.tree !== tree) throw Error("Wrong source tree");
   validateSourceIntent(intent);
   // A generation that changed nothing states nothing; the rest chain exactly.
   let generations: SourceGeneration[] = (intent.generations ?? [{ edits: intent.edits, ...(intent.moves ? { moves: intent.moves } : {}), source: intent.source }]).filter(g => g.edits.length || g.moves?.length);
@@ -325,7 +321,13 @@ export function prepareSourceChange(input: {
 /** `edits` must take the basis to `source`; each generation must reproduce
  * the next exactly and the chain must end at `source`. */
 export function validateSourceIntent(intent: SourceIntent): void {
-  if (applySourceChange(intent.basis.source, intent.edits, intent.moves) !== intent.source) throw Error("Invalid source intent");
+  const decoder = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
+  if (typeof intent.basis.revision !== "string" || !intent.basis.revision ||
+      typeof intent.basis.path !== "string" || !validText(intent.basis.source, decoder) || !validText(intent.source, decoder) ||
+      !validEdits(intent.edits, decoder) || !(intent.edits.length || intent.moves?.length) ||
+      (intent.generations !== undefined && (!Array.isArray(intent.generations) ||
+        intent.generations.some(g => !validEdits(g.edits, decoder) || !validText(g.source, decoder)))) ||
+      applySourceChange(intent.basis.source, intent.edits, intent.moves) !== intent.source) throw Error("Invalid source intent");
   let previous = intent.basis.source;
   for (const generation of intent.generations ?? []) {
     if (applySourceChange(previous, generation.edits, generation.moves) !== generation.source) throw Error("Invalid source generation");

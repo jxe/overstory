@@ -46,10 +46,14 @@ export async function prepareNodeSourceChange(input: {
     if (!file && (!before || !after || before.id !== after.id)) throw Error("Invalid page or changed page ID");
     const prefix = before ? utf8.encode(source).length - before.body.length : 0;
     const old = new Map(before?.properties), next = new Map(after?.properties);
-    for (const field of old.keys()) if (!next.has(field)) operations.push({ kind: "remove", at: { ...address, field } });
+    // A replacement keeps its position. Retain the longest prefix of the
+    // desired order already in sequence, then append the remaining fields.
+    const order = [...next.keys()], keep = new Set<string>();
+    for (const field of old.keys()) if (order[keep.size] === field) keep.add(field);
+    for (const field of old.keys()) if (!keep.has(field)) operations.push({ kind: "remove", at: { ...address, field } });
     for (const [field, value] of next) {
-      if (!old.has(field) || canonicalCBORHash(old.get(field)) !== canonicalCBORHash(value))
-        operations.push({ kind: old.has(field) ? "replace" : "create", at: { ...address, field }, value });
+      if (!keep.has(field) || canonicalCBORHash(old.get(field)) !== canonicalCBORHash(value))
+        operations.push({ kind: keep.has(field) ? "replace" : "create", at: { ...address, field }, value });
     }
 
     // Each cut and insertion remaps the remaining basis selections.

@@ -12,6 +12,19 @@ States used below: **implemented** (built and tested), **installed** (running
 in Joe's Mac and iPhone builds), **deployed** (running on the public host),
 **verified** (exercised by hand against live data).
 
+## Editor publication on node roots
+
+**Implemented locally.** TypeScript editors can pass UTF-8 captures to
+`prepareNodeSourceChange` or sequential operations to `prepareNodeEditorChange`,
+retain the resulting change in `ChangeLog` and publish it with `UpdateCoordinator`.
+Folder scans still publish snapshots. No TypeScript editor UI is connected.
+
+Swift and TypeScript both run the [offline editor cases](docs/overstory-spec/conformance/editor-publication.json)
+against a disposable host. They move different bullets, move the same bullet
+to matching or competing destinations, and edit one occurrence while a peer
+moves or copies a block. Each case runs in both reconnect orders. TypeScript
+also loses the replies and reopens the journal to check exact resubmission.
+
 ## Filesystem 030 production cutover
 
 On December 20, 2026 UTC, Railway deployed `20eb4cb3` in maintenance mode.

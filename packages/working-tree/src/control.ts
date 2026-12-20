@@ -1,4 +1,4 @@
-import { decodeNodeUpdateRequest, prepareNodeUpdates, hashObject, decodeBase64, decodeWireBody, encodeBase64, encodeUpdateRequestJSON, encodeWireBody, updateRequestDigests, decodeUpdateRequestJSON,
+import { decodeCanonicalCBOR, decodeNodeUpdateRequest, prepareNodeUpdates, hashObject, decodeBase64, decodeWireBody, encodeBase64, encodeUpdateRequestJSON, encodeWireBody, updateRequestDigests, decodeUpdateRequestJSON,
   type UpdateRequest, type WireEncoding } from "@ovst/protocol";
 import type { ChangePublication } from "./publication.ts";
 import { nodeEditorOperations, wireUpdate, type LocalUpdate } from "./local-change.ts";
@@ -162,7 +162,7 @@ export function nodeAttemptRequest(attempt: UpdateAttempt) {
   if (!nodeChanges || attempt.contentType !== "application/cbor") {
     throw new UpdateStateError("Damaged node attempt");
   }
-  const request = decodeNodeUpdateRequest(tree, decodeWireBody(body, "cbor"), "cbor");
+  const request = decodeNodeUpdateRequest(tree, decodeCanonicalCBOR(body, { tags: [0, 1004] }), "cbor");
   const last = request.updates.at(-1)?.operations[0];
   // Older attempts encoded only root replacements and bound the candidate inside the body.
   const legacySnapshot = last?.kind === "replace" && (last.value as { node?: string })?.node === candidate &&
