@@ -538,6 +538,7 @@ func convertedBrowseSession() async throws {
     watchRows.cancel()
     await watchRows.value
     try await exerciseSidebar(session: queued, rows: rows, client: client, id: id, settings: disconnected)
+    try await exerciseLostBurst(client: client, id: id)
     await document.close()
     follow.cancel()
     await follow.value
@@ -790,4 +791,57 @@ private func exerciseSidebar(session: TreeSession, rows: UpdateCoordinator, clie
     #expect(try await publisher.reviewCurrentText(at: "/Draft", root: head.root) == nil)
     await publisher.close()
     await restarted.workingTree.close()
+}
+
+private struct LoseAcceptedResponse: UpdateFaultInjector {
+    func reached(_ point: UpdateFailurePoint) throws {
+        if point == .afterServerAcceptance { throw URLError(.networkConnectionLost) }
+    }
+}
+
+private func exerciseLostBurst(client: ProtocolClient, id: String) async throws {
+    let home = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: home) }
+    let treeID = TreeID(rawValue: id)
+    let base = try await client.descriptor(tree: id).tree
+    let snapshot = try await client.snapshot(tree: id, root: base.root)
+    let storage = home.appending(path: "tree")
+    let log = home.appending(path: "queue")
+    let tree = try await WorkingTree.open(at: storage, tree: treeID)
+    try await tree.initializeFromSystem(SnapshotBridge.replacement(snapshot: snapshot, tree: treeID, update: base.update))
+    let transport = ProtocolReplicaTransport(client: client)
+    let queue = try UpdateCoordinator(workingTree: tree, transport: transport, stateRoot: log,
+        faultInjector: LoseAcceptedResponse(), publicationDelay: .seconds(3600), publicationMaxDelay: .seconds(3600))
+    let provider = WorkingTreeProvider(workingTree: tree, coordinator: queue)
+    let page = WorkspaceReference(tree: treeID, path: "/")
+    let doc = try await provider.openDocument(page)
+    var current = try await doc.snapshot()
+    let start = current.source
+    let parts = ["\n- ", "Tea", " ☕", "\n- ", "Train", "\n"]
+    for part in parts {
+        let end = current.source.utf8.count
+        current = try await doc.admit(patch: .init(baseContentRevision: current.contentRevision,
+            edits: [.init(utf8Range: end..<end, replacement: part)]))
+    }
+    _ = try await queue.syncOnce()
+    let committed = try await client.descriptor(tree: id).tree
+    try #require(committed.update != base.update)
+    #expect(try await tree.heads().acceptedUpdate == base.update)
+    await doc.close()
+    await queue.close()
+    await tree.close()
+
+    let fresh = try await WorkingTree.open(at: storage, tree: treeID)
+    let recovered = try UpdateCoordinator(workingTree: fresh, transport: transport, stateRoot: log)
+    let expected = start + parts.joined()
+    #expect(try await recovered.sourceSnapshot(page).source == expected)
+    let result = try await recovered.syncOnce()
+    #expect(try await fresh.heads().acceptedUpdate == committed.update, "\(result)")
+    #expect(try await client.descriptor(tree: id).tree.update == committed.update)
+    #expect(try await recovered.sourceSnapshot(page).source == expected)
+    let remote = try #require(try await recovered.reviewCurrentText(at: "/", root: committed.root))
+    #expect(remote == Data(expected.utf8))
+    try ChangeLog.requireSettledBeforeReset(tree: id, stateRoot: log)
+    await recovered.close()
+    await fresh.close()
 }
