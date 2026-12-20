@@ -5,3 +5,4 @@ export * from "./control.ts";
 export * from "./coordinator.ts";
 export * from "./node-index.ts";
 export * from "./tree-session.ts";
+export * from "./node-source.ts";

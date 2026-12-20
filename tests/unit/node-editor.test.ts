@@ -35,3 +35,35 @@ test("same-byte moves retain exact intent through the file journal and frozen no
     await expect(validateLocalChange({ ...change, update: { ...change.update, nodeEditor: { ...change.update.nodeEditor!, checksum: "bad" } } })).rejects.toThrow();
   } finally { await rm(dir, { recursive: true, force: true }); }
 });
+
+import { prepareNodeSourceChange, type SourceIntent } from "@ovst/working-tree";
+
+async function publish(source: string, patch: Omit<SourceIntent, "basis">) {
+  const input = fixture(source);
+  const record = await prepareNodeSourceChange({ ...input, intent: { basis: { tree, path: "/", revision: "r", source }, ...patch } });
+  await validateLocalChange(record);
+  return nodeAttemptRequest(encodeNodeAttempt(tree, { root: input.graph.root, update: "1" }, [record.update])).updates[0]!.operations;
+}
+
+test("coalescing preserves the moved occurrence and later UTF-8 edit", async () => {
+  const moves = [{ source: [0, 1] as [number,number], anchor: [1, 4] as [number,number], side: "after" as const }];
+  const ops = await publish("A☕", { source: "☕B", edits: [{ offset: 0, length: 4, replacement: "☕B" }],
+    generations: [{ source: "☕A", moves, edits: [] }, { source: "☕B", edits: [{ offset: 3, length: 1, expected: "A", replacement: "B" }] }] });
+  expect(ops).toEqual([{ kind: "move", from: { range: [0,1] }, to: { range: [1,4], edge: "after" } },
+    { kind: "replace", at: { range: [3,4] }, value: "B" }]);
+});
+
+test("paste reads original selections before deleting them", async () => {
+  const ops = await publish("abc", { source: "c!ba", edits: [
+    { offset: 0, length: 1, replacement: "c!", copies: [{ source: [2,3], replacement: [0,1] }] },
+    { offset: 2, length: 1, replacement: "a", copies: [{ source: [0,1], replacement: [0,1] }] },
+  ] });
+  expect(ops.filter(o => o.kind === "copy")).toHaveLength(2);
+});
+
+test("lineage survives publication and stale edits fail closed", async () => {
+  const ops = await publish("abc", { source: "AbC", edits: [
+    { offset: 0, length: 3, replacement: "AbC", lineage: [{ source: [1,2], replacement: [1,2] }] }] });
+  expect(ops[0]).toMatchObject({ lineage: [{ from: { range: [1,2] }, range: [1,2] }] });
+  await expect(publish("abc", { source: "Abc", edits: [{ offset: 0, length: 1, expected: "z", replacement: "A" }] })).rejects.toThrow();
+});
