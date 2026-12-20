@@ -177,7 +177,10 @@ file, and adds the gates the change touches: typecheck for TypeScript, the
 build for the CLI's closure, a migration's own suite, the performance
 benchmark for its closure, and `check:links` for Markdown. `test:protocol`
 runs for the wire models, the portable vectors, the reference fixtures, the
-Swift packages it tests, and the Mac app's daemon client. A StoryEditor
+Swift packages it tests, and the Mac app's daemon client. Changes to Swift
+replica packages, the protocol, host update processing or the merge worker
+also run two Swift replicas against a disposable converted host. This checks
+offline typing, restart, convergence and conflict review. A StoryEditor
 change runs that package's full suite; any other app change runs the
 `StoryAppTests` bundle through `swift/scripts/test-story-app.sh`. Quit a
 running debug Story first, or the bundle cannot launch. A

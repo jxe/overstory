@@ -170,6 +170,14 @@ for (const path of changed) {
   }
 }
 
+// These Swift tests need a converted host. A normal swift test invocation
+// skips their live scenarios because it has no fixture URL or credentials.
+const replicaRehearsal = [
+  /^swift\/Packages\/(OverstoryClient|OverstoryWorkingTree|OverstoryObjectStore|Overstory)\/.*\.swift$/,
+  /^packages\/(overstoryd-merge|merge-protocol|protocol)\/src\/.*\.ts$/,
+  /^packages\/overstoryd\/src\/updates\/.*\.ts$/,
+  /^packages\/overstoryd\/migrations\/035-node-roots\/node-views\.test\.ts$/,
+];
 const steps: Array<{ label: string; command: string[] }> = [];
 if (typecheck) steps.push({ label: "typecheck", command: ["bun", "run", "typecheck"] });
 if (fullSuite) steps.push({ label: "product suite (full)", command: ["bun", "run", "test"] });
@@ -181,6 +189,12 @@ for (const directory of migrations) {
 }
 if (build) steps.push({ label: "build", command: ["bun", "run", "build"] });
 if (protocol) steps.push({ label: "protocol gate (TypeScript + Swift)", command: ["bun", "run", "test:protocol"] });
+if (changed.some(path => replicaRehearsal.some(pattern => pattern.test(path)))) {
+  steps.push({ label: "offline Swift replicas against a converted host", command: [
+    "env", "STORY_REHEARSE_SWIFT=1", "bun", "run", "test:migration",
+    "./packages/overstoryd/migrations/035-node-roots/node-views.test.ts",
+  ] });
+}
 if (editorSuite) steps.push({ label: "StoryEditor", command: ["swift/scripts/test-story-editor-local.sh"] });
 // The gate already builds the app and runs its daemon-client suites.
 if (appSuite && !protocol) steps.push({ label: "StoryAppTests", command: ["swift/scripts/test-story-app.sh"] });
