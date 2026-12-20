@@ -61,5 +61,17 @@ test("two transfers through an intermediate page preserve the edited twin and pa
       Buffer.from(snapshots[root]![paths.findIndex(p => p[0] === path[0])]!));
     expect(result?.projection).toBeDefined();
     expect(paths.map(path => result?.bytes.get(JSON.stringify(path))?.toString())).toEqual(["+abc", "middle", "lastaBc!"]);
+    // A writer starting at the first accepted branch sees the merged
+    // transition in that branch's coordinates, never the other author's.
+    const projection = result!.projection!;
+    snapshots.merged = ["+abc", "middle", "lastaBc!"];
+    snapshots.later = moveFirst ? ["abc", "middle", "lastabZ"] : ["+aBZabc", "middle", "last!"];
+    const again = await mergePageIntent({ base: "peer", peer: "merged", bodies: paths.map((path, i) => ({
+      path, prefix: [],
+      peer: projection.flatMap((op, order) => op.path[0] === path[0] ? [{ ...op.edit, order }] : []),
+      incoming: i === (moveFirst ? 2 : 0) ? [{ start: moveFirst ? 6 : 3, end: moveFirst ? 7 : 4, size: 1 }] : [],
+    })) }, "peer", "merged", "later", async (root, path) =>
+      Buffer.from(snapshots[root]![paths.findIndex(p => p[0] === path[0])]!));
+    expect(paths.map(path => again?.bytes.get(JSON.stringify(path))?.toString())).toEqual(["+abc", "middle", "lastaBZ!"]);
   }
 });
