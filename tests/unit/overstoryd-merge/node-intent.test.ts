@@ -75,3 +75,22 @@ test("two transfers through an intermediate page preserve the edited twin and pa
     expect(paths.map(path => again?.bytes.get(JSON.stringify(path))?.toString())).toEqual(["+abc", "middle", "lastaBZ!"]);
   }
 });
+
+test("independent cuts commute, matching cuts collapse and competing placements stay in review", () => {
+  const tea: Branch = ["ACDEB", [{ start: 1, end: 2, offset: 4 }]];
+  both("ABCDE", tea, ["DABCE", [{ start: 3, end: 4, offset: 0 }]], "DACEB");
+  both("ABCDE", tea, tea, "ACDEB");
+  both("ABCDE", tea, ["BACDE", [{ start: 1, end: 2, offset: 0 }]]);
+  // Two different items landing in the same gap have no unique order.
+  both("ABCDE", tea, ["ABCED", [{ start: 3, end: 4, offset: 4 }]]);
+});
+
+test("different copies of the same text can move independently", () => {
+  both("AXCXD", ["ACXDX", [{ start: 1, end: 2, offset: 4 }]],
+    ["XAXCD", [{ start: 3, end: 4, offset: 0 }]], "XACDX");
+});
+
+test("a second move does not turn a competing deletion into permission to resurrect a bullet", () => {
+  both("ABCDE", ["ACDEB", [{ start: 1, end: 2, offset: 4 }]],
+    ["DACE", [{ start: 3, end: 4, offset: 0 }, { start: 2, end: 3, size: 0 }]]);
+});

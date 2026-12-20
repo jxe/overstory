@@ -958,7 +958,7 @@ private func exerciseTwoReplicas(client: ProtocolClient, id: String) async throw
     // Identical starting bytes and offline scripts, opposite delivery orders.
     let header = String(decoding: edited.source.utf8.prefix(offset), as: UTF8.self)
     enum Scenario: CaseIterable {
-        case independent, overlapping, move, deleteBlock, deleteAll, repeated, moveTwin, copy, transfer, transferAfterMerge, copyAcross
+        case independent, overlapping, move, deleteBlock, deleteAll, repeated, moveTwin, copy, transfer, transferAfterMerge, copyAcross, separateMoves, competingMoves, matchingMoves
     }
     func rehearse(_ order: [String], _ scenario: Scenario) async throws {
         let block = "- Tea\n- Train\n"
@@ -973,6 +973,16 @@ private func exerciseTwoReplicas(client: ProtocolClient, id: String) async throw
         let macBody: String
         let phoneBody: String
         switch scenario {
+        case .separateMoves, .competingMoves, .matchingMoves:
+            seed = bullets
+            macEdits = []
+            phoneEdits = []
+            macBody = "- Start\n- Train\n- Work\n- Home\n- Tea\n"
+            switch scenario {
+            case .separateMoves: phoneBody = "- Work\n- Start\n- Tea\n- Train\n- Home\n"
+            case .competingMoves: phoneBody = "- Tea\n- Start\n- Train\n- Work\n- Home\n"
+            default: phoneBody = macBody
+            }
         case .independent, .overlapping:
             seed = "Top\nMiddle\nBottom\n"
             macEdits = scenario == .overlapping ? [("Middle", "Middle 🍵"), ("🍵", "🍵 green"), ("green", "green tea")]
@@ -1030,6 +1040,16 @@ private func exerciseTwoReplicas(client: ProtocolClient, id: String) async throw
             let doc = try await session.provider.openDocument(note)
             var state = try await doc.snapshot()
             try #require(state.source == header + seed)
+            if [.separateMoves, .competingMoves, .matchingMoves].contains(scenario) {
+                let toEnd = name == "mac" || scenario == .matchingMoves
+                let item = name == "phone" && scenario == .separateMoves ? "- Work\n" : "- Tea\n"
+                let range = try #require(state.source.range(of: item))
+                let start = state.source[..<range.lowerBound].utf8.count
+                let end = state.source.utf8.count
+                let anchor = toEnd ? (end - last.utf8.count)..<end : offset..<(offset + "- Start\n".utf8.count)
+                state = try await doc.admit(patch: .init(baseContentRevision: state.contentRevision, edits: [],
+                    moves: [.init(source: start..<(start + item.utf8.count), anchor: anchor, side: toEnd ? .after : .before)]))
+            }
             if name == "mac" && across {
                 let target = try await session.provider.openDocument(page)
                 let targetState = try await target.snapshot()
@@ -1097,16 +1117,21 @@ private func exerciseTwoReplicas(client: ProtocolClient, id: String) async throw
         var expectedText = header + "Top ABC\nMiddle ☕ coffee\nBottom B\n"
         switch scenario {
         case .independent: break
+        case .separateMoves: expectedText = header + "- Work\n- Start\n- Train\n- Home\n- Tea\n"
+        case .matchingMoves: expectedText = header + macBody
         case .transfer, .transferAfterMerge: expectedText = header + peerPrefix + macBody
         case .copyAcross: expectedText = header + phoneBody
         case .move: expectedText = header + "- Start\n- Work\n- Home\n- Tea ☕\n- Train 🚆 home\n"
         case .moveTwin: expectedText = header + "- Start\n" + block + "- Work\n- Home\n- Tea ☕\n- Train\n"
         case .copy: expectedText = header + "- Start\n" + block + "- Tea ☕\n- Train 🚆 home\n" + extra + "- Work\n" + last
-        case .deleteBlock, .deleteAll, .repeated, .overlapping:
+        case .deleteBlock, .deleteAll, .repeated, .overlapping, .competingMoves:
             let reviewing = try #require(first.coordinator)
             let choices = try await reviewing.inspectChoices()
             try #require(choices.decisions.count == 1, "\(scenario), first writer \(order[0])")
             let decision = try #require(choices.decisions.first)
+            let peerChoices = try await second.coordinator?.inspectChoices()
+            #expect(peerChoices?.decisions.map(\.id) == [decision.id])
+            #expect(try await second.coordinator?.sourceSnapshot(note).source == draft(order[0]))
             try #require(decision.alternatives.count == 2)
             #expect(try await reviewing.sourceSnapshot(note).source == draft(order[0]))
             let other = try #require(decision.alternatives.first { $0.id != decision.selected })

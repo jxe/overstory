@@ -224,7 +224,7 @@ const nodeIntent = z.object({
 export type NodeIntent = z.infer<typeof nodeIntent>;
 
 export const hiddenBodyPaths = z.array(z.array(z.string())).optional();
-export const nodeMergeRules = { id: "node-properties", revision: 7 } as const;
+export const nodeMergeRules = { id: "node-properties", revision: 8 } as const;
 export interface MergeRules { id: string; revision: number; config?: unknown }
 
 /** The one question overstoryd asks. `base` is the entry the candidate was

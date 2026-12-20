@@ -1,7 +1,7 @@
 import type { NodeIntent, NodeProjection } from "@ovst/merge-protocol";
 import { locatePieces, ProvenanceRefusal } from "@ovst/protocol";
 import type { Piece } from "./intent-model.ts";
-import { applyPieceEdits, intersect, overlap, pieceEdits, pieceLength, pieceSlice, replacePieces, type PieceEdit } from "./pieces.ts";
+import { applyPieceEdits, intersect, overlap, pieceEdits, pieceLength, pieceSlice, replacePieces, subtractPieces, type PieceEdit } from "./pieces.ts";
 
 type Body = NodeIntent["bodies"][number];
 type Edits = Body["peer"];
@@ -19,12 +19,18 @@ function sequence(bodies: Body[], branch: "peer" | "prefix" | "incoming") {
 // insertions (including copies) have fresh identities, even for equal bytes.
 function replay(base: Pages, edits: NodeProjection, bytes: Bytes, side: string, sources: Bytes) {
   const pages = new Map(base);
+  const moved: Piece[] = [];
   for (const [i, { path, edit }] of edits.entries()) {
     const key = JSON.stringify(path), pieces = pages.get(key);
     const { start, end } = edit;
     if (!pieces || end < start || end > pieceLength(pieces)) return;
     if ("offset" in edit) {
       const carried = pieceSlice(pieces, start, end);
+      if (JSON.stringify(edit.to ?? path) !== key || edit.offset !== start) {
+        // A sequence may move the same occurrence repeatedly. Keep the
+        // union of cut ranges, not a new copy for every intermediate move.
+        moved.push(...subtractPieces(carried, moved));
+      }
       pages.set(key, replacePieces(pieces, start, end));
       const to = JSON.stringify(edit.to ?? path), target = pages.get(to);
       if (!target || edit.offset > pieceLength(target)) return;
@@ -53,7 +59,7 @@ function replay(base: Pages, edits: NodeProjection, bytes: Bytes, side: string, 
       return located;
     }));
   }
-  return pages;
+  return { pages, moved };
 }
 
 // A replacement must still be contiguous and ordered. An insertion needs
@@ -86,10 +92,34 @@ function locate(pages: Pages, source: string, base: Piece[], edit: PieceEdit) {
   }
 }
 
-function combine(base: Pages, peer: Pages, authored: Pages, peerMoves: boolean, authorMoves: boolean) {
-  if (peerMoves && authorMoves) return;
+// Remove the other writer's cuts before comparing placements. What remains
+// in both lists must agree by occurrence, including anything BOTH moved.
+// Each exclusive move is now an insertion between those shared anchors.
+function combineMoves(peer: Pages, authored: Pages, left: Piece[], right: Piece[]) {
+  const aOnly = subtractPieces(left, right), bOnly = subtractPieces(right, left);
+  // Before removing the opposite cuts, verify that their original
+  // occurrences actually survived. Otherwise subtraction would mask a
+  // concurrent deletion or replacement and silently restore the cut text.
+  const missing = (cuts: Piece[], pages: Pages) =>
+    subtractPieces(cuts.filter(p => p.origin.startsWith("base")), [...pages.values()].flat()).length > 0;
+  if (missing(aOnly, authored) || missing(bOnly, peer)) return;
+  const result: Pages = new Map();
+  for (const [key, pieces] of peer) {
+    const a = subtractPieces(pieces, bOnly);
+    const b = subtractPieces(authored.get(key)!, aOnly);
+    const anchors = subtractPieces(a, aOnly);
+    if (pieceEdits(anchors, subtractPieces(b, bOnly)).length) return;
+    const x = pieceEdits(anchors, a), y = pieceEdits(anchors, b);
+    if (x.some(item => y.some(other => overlap(item, other)))) return;
+    result.set(key, applyPieceEdits(anchors, [...x, ...y]));
+  }
+  return result;
+}
+
+function combine(base: Pages, peer: Pages, authored: Pages, peerMoves: Piece[], authorMoves: Piece[]) {
+  if (peerMoves.length && authorMoves.length) return combineMoves(peer, authored, peerMoves, authorMoves);
   const result = new Map<string, Piece[]>();
-  if (!peerMoves && !authorMoves) {
+  if (!peerMoves.length && !authorMoves.length) {
     for (const [key, original] of base) {
       const a = pieceEdits(original, peer.get(key)!), b = pieceEdits(original, authored.get(key)!);
       for (const edit of [...a, ...b]) {
@@ -100,7 +130,7 @@ function combine(base: Pages, peer: Pages, authored: Pages, peerMoves: boolean, 
     }
     return result;
   }
-  const [arranged, edited] = peerMoves ? [peer, authored] : [authored, peer];
+  const [arranged, edited] = peerMoves.length ? [peer, authored] : [authored, peer];
   const pending = new Map<string, PieceEdit[]>();
   for (const [key, original] of base) {
     for (const edit of pieceEdits(original, edited.get(key)!)) {
@@ -124,8 +154,7 @@ function evaluate(original: Bytes, peer: Bytes, authored: Bytes, left: NodeProje
   const a = replay(base, left, peer, "left", sources);
   const b = replay(base, right, authored, "right", sources);
   if (!a || !b) return;
-  const moved = (edits: NodeProjection) => edits.some(({ edit }) => "offset" in edit);
-  const pages = combine(base, a, b, moved(left), moved(right));
+  const pages = combine(base, a.pages, b.pages, a.moved, b.moved);
   if (!pages) return;
   const bytes: Bytes = new Map();
   for (const [key, pieces] of pages) bytes.set(key, Buffer.concat(pieces.map(p =>
