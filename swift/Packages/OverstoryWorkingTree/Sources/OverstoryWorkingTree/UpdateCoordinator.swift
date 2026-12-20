@@ -202,7 +202,7 @@ public actor UpdateCoordinator {
             if machine.phase.tip == nil, machine.phase.request?.tip == tip.change { return }
             let requiresAcceptance = try await changeLog().retained().contains {
                 !control.settled.contains($0.change) &&
-                ($0.nodeBody != nil || $0.update.trace != nil || !$0.update.resolves.isEmpty || $0.update.ifCurrent != nil)
+                ($0.isNodeChange || $0.update.trace != nil || !$0.update.resolves.isEmpty || $0.update.ifCurrent != nil)
             }
             dispatch(.localChange(change: tip.change, root: tip.candidate.root, settleIfUnchanged: !requiresAcceptance))
         } catch {
@@ -331,7 +331,7 @@ public actor UpdateCoordinator {
             let attempt: UpdateAttempt
             let tree = await workingTree.treeID().rawValue
             let records = try await changeLog().retained()
-            if records.contains(where: { $0.change == tip.change && ($0.nodeBody != nil || $0.isNodeResolution) }) {
+            if records.contains(where: { $0.change == tip.change && $0.isNodeChange }) {
                 let byID = Dictionary(uniqueKeysWithValues: records.map { ($0.change, $0) })
                 let chain = try prepared.request.updates.map { update in
                     guard let record = byID[update.change] else { throw UpdateError.requestEmpty }

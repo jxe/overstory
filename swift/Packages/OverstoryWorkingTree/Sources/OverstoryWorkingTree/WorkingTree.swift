@@ -1437,6 +1437,11 @@ public actor WorkingTree {
         guard node.path.hasPrefix("/Trash/"), let destination = node.trashedFrom else { throw WorkingTreeError.invalidPath(node.path) }
         var result: WorkingTreeNode!
         try transact(mutation: "restore", pageKey: node.pageID ?? "_tree") { next in
+            // After its last child left, a node may project as a page again.
+            if let path = WorkingTreeSemantics.parent(of: destination),
+               let parent = next.nodes.first(where: { $0.path == path }), parent.nodeTemplate != nil {
+                try prepareParentForChildren(parent, in: &next)
+            }
             try refuseCollision(destination, in: next)
             // A page moved back to this tree while its old copy stayed in Trash holds the ID now.
             let restoring = next.nodes.filter { $0.path == node.path || WorkingTreeSemantics.isDescendant($0.path, of: node.path) }

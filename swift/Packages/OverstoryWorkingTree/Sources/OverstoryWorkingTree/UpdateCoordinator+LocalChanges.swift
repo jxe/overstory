@@ -92,64 +92,69 @@ extension UpdateCoordinator {
                     node = try await provider.importFile(name: name, bytes: bytes, mediaType: mediaType, in: parent)
                 }
                 let candidate = try await staging.localSnapshot()
-                // Directories loaded since `graph` was cut are read into it, so
-                // the change is computed between two graphs that both hold them.
-                graph = try await workingTree.hydrating(graph, toward: candidate)
-                var actions: EntryActions?
-                if let old = transferred, old.kind != .boundary {
-                    let moved = try await staging.resolve(node.reference)
-                    func path(_ n: WorkingTreeNode) -> String { n.kind == .markdown ? n.path + ".md" : n.path }
-                    var paths = [(path(old), path(moved))]
-                    if old.directoryBodyPlacement == .siblingMarkdown || old.shadowedSiblingMarkdownSource != nil {
-                        paths.append((old.path + ".md", moved.path + ".md"))
-                    }
-                    if isTrash {
-                        actions = EntryActions(removals: paths.map { $0.0 })
-                    } else {
-                        let transferGraph = try EntryActions(promotedParent: promotedParent).preparingParent(graph: graph).graph
-                        let transfers = try paths.map { source, destination in
-                            let parts = destination.split(separator:"/").map(String.init)
-                            let transfer = EntryTransfer(kind:transferKind,source:source,parent:parts.count == 1 ? "/" : "/"+parts.dropLast().joined(separator:"/"),name:parts.last!)
-                            return try transferKind == .copyEntry ? transfer.capturingRewrites(graph:transferGraph,candidate:candidate, at: ProtocolEntryTime.milliseconds(at)!) : transfer
-                        }
-                        actions = EntryActions(transfers:transfers, promotedParent: promotedParent)
-                    }
-                }
-                // A creation adds the first branch it introduced (`addEntry`).
-                // A promoted Markdown parent's sibling body stays exactly where it was.
-                func introducedBranch(_ path: String) throws -> String? {
-                    let parts = path.dropFirst().split(separator: "/").map(String.init)
-                    let objects = try ProtocolObjectGraph.validate(graph, mode: .lazyDirectories)
-                    var hash = graph.root, prefix: [String] = []
-                    for part in parts {
-                        prefix.append(part)
-                        guard case let .directory(entries, _)? = objects[hash] else { throw ProtocolValidationError.invalidValue("Invalid creation parent") }
-                        guard let entry = entries.first(where: { $0.name == part }) else { return "/" + prefix.joined(separator: "/") }
-                        guard let next = entry.directory else { throw ProtocolValidationError.invalidValue("Creation overwrote an existing entry") }
-                        hash = next
-                    }
-                    return nil
-                }
-                var creation: SourcePageCreation?
-                var sidebarCreation = false
-                switch structural {
-                case let .pageCreation(_, _, _, _, document):
-                    creation = .init(document: document, removals: [try introducedBranch(node.reference.path + ".md") ?? node.reference.path + ".md"])
-                case .action(.createMarkdown), .action(.createDirectory):
-                    // The sidebar's creations, traced the same way; the created node stands for the document.
-                    let created = try await staging.resolve(node.reference)
-                    if let branch = try introducedBranch(created.kind == .markdown ? created.path + ".md" : created.path) {
-                        creation = .init(document: node.reference, removals: [branch]); sidebarCreation = true
-                    }
-                default: break
-                }
-                let tree = try await workingTree.treeID().rawValue
                 var record: LocalChange
-                do {
-                    record = try LocalChange(tree: tree, basis: basis, graph: graph, candidate:candidate, entryActions:actions, creation:creation, at: at)
-                } catch where sidebarCreation {
-                    // A sidebar creation that changed more than its new branch publishes as a snapshot.
-                    record = try LocalChange(tree: tree, basis: basis, graph: graph, candidate:candidate, entryActions:actions, at: at)
+                if let root = graph.objects.first(where: { $0.hash == graph.root }), try NodeObjectCodec.hasNodeRoot(root.bytes) {
+                    record = try LocalChange.nodeSnapshot(tree: await workingTree.treeID().rawValue, basis: basis,
+                                                         graph: graph, candidate: candidate, at: at)
+                } else {
+                    // Directories loaded since `graph` was cut are read into it, so
+                    // the change is computed between two graphs that both hold them.
+                    graph = try await workingTree.hydrating(graph, toward: candidate)
+                    var actions: EntryActions?
+                    if let old = transferred, old.kind != .boundary {
+                        let moved = try await staging.resolve(node.reference)
+                        func path(_ n: WorkingTreeNode) -> String { n.kind == .markdown ? n.path + ".md" : n.path }
+                        var paths = [(path(old), path(moved))]
+                        if old.directoryBodyPlacement == .siblingMarkdown || old.shadowedSiblingMarkdownSource != nil {
+                            paths.append((old.path + ".md", moved.path + ".md"))
+                        }
+                        if isTrash {
+                            actions = EntryActions(removals: paths.map { $0.0 })
+                        } else {
+                            let transferGraph = try EntryActions(promotedParent: promotedParent).preparingParent(graph: graph).graph
+                            let transfers = try paths.map { source, destination in
+                                let parts = destination.split(separator:"/").map(String.init)
+                                let transfer = EntryTransfer(kind:transferKind,source:source,parent:parts.count == 1 ? "/" : "/"+parts.dropLast().joined(separator:"/"),name:parts.last!)
+                                return try transferKind == .copyEntry ? transfer.capturingRewrites(graph:transferGraph,candidate:candidate, at: ProtocolEntryTime.milliseconds(at)!) : transfer
+                            }
+                            actions = EntryActions(transfers:transfers, promotedParent: promotedParent)
+                        }
+                    }
+                    // A creation adds the first branch it introduced (`addEntry`).
+                    // A promoted Markdown parent's sibling body stays exactly where it was.
+                    func introducedBranch(_ path: String) throws -> String? {
+                        let parts = path.dropFirst().split(separator: "/").map(String.init)
+                        let objects = try ProtocolObjectGraph.validate(graph, mode: .lazyDirectories)
+                        var hash = graph.root, prefix: [String] = []
+                        for part in parts {
+                            prefix.append(part)
+                            guard case let .directory(entries, _)? = objects[hash] else { throw ProtocolValidationError.invalidValue("Invalid creation parent") }
+                            guard let entry = entries.first(where: { $0.name == part }) else { return "/" + prefix.joined(separator: "/") }
+                            guard let next = entry.directory else { throw ProtocolValidationError.invalidValue("Creation overwrote an existing entry") }
+                            hash = next
+                        }
+                        return nil
+                    }
+                    var creation: SourcePageCreation?
+                    var sidebarCreation = false
+                    switch structural {
+                    case let .pageCreation(_, _, _, _, document):
+                        creation = .init(document: document, removals: [try introducedBranch(node.reference.path + ".md") ?? node.reference.path + ".md"])
+                    case .action(.createMarkdown), .action(.createDirectory):
+                        // The sidebar's creations, traced the same way; the created node stands for the document.
+                        let created = try await staging.resolve(node.reference)
+                        if let branch = try introducedBranch(created.kind == .markdown ? created.path + ".md" : created.path) {
+                            creation = .init(document: node.reference, removals: [branch]); sidebarCreation = true
+                        }
+                    default: break
+                    }
+                    let tree = try await workingTree.treeID().rawValue
+                    do {
+                        record = try LocalChange(tree: tree, basis: basis, graph: graph, candidate:candidate, entryActions:actions, creation:creation, at: at)
+                    } catch where sidebarCreation {
+                        // A sidebar creation that changed more than its new branch publishes as a snapshot.
+                        record = try LocalChange(tree: tree, basis: basis, graph: graph, candidate:candidate, entryActions:actions, at: at)
+                    }
                 }
                 record.localTrash = try await staging.captureLocalTrash()
                 prepared = (record, node)
@@ -332,7 +337,7 @@ extension UpdateCoordinator {
         // sparse candidate. Read it at that candidate root, never at a newer head.
         var graph = record.candidate
         func capture(_ tree: WorkingTree) async throws -> (WorkspaceDocumentSnapshot, String) {
-            if record.nodeBody != nil, reference.path != record.document?.reference.path {
+            if record.isNodeChange, reference.path != record.document?.reference.path {
                 try await tree.ensureLoaded(reference.path)
                 let expanded = try await tree.captureSourceBasis(reference)
                 guard expanded.graph.root == graph.root else { throw UpdateError.returnedSnapshotMismatch }

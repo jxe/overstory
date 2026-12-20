@@ -537,8 +537,7 @@ func convertedBrowseSession() async throws {
     try await resolvePageAndFile(client: client, id: id, rows: rows, tree: queued.workingTree)
     watchRows.cancel()
     await watchRows.value
-    await rows.close()
-    await queued.workingTree.close()
+    try await exerciseSidebar(session: queued, rows: rows, client: client, id: id, settings: disconnected)
     await document.close()
     follow.cancel()
     await follow.value
@@ -754,4 +753,41 @@ func convertedLogRecovery() throws {
     try Data("new edit".utf8).write(to: pending)
     _ = try storage.prepareChangeLog(for: descriptor)
     #expect(try String(contentsOf: pending, encoding: .utf8) == "new edit")
+}
+
+private func exerciseSidebar(session: TreeSession, rows: UpdateCoordinator, client: ProtocolClient, id: String,
+                             settings: TreeSessionSettings) async throws {
+    await rows.setTransportAvailable(false)
+    let base = try await client.descriptor(tree: id).tree
+    let root = WorkspaceReference(tree: TreeID(rawValue: id), path: "/")
+    let first = try #require(try await session.provider.perform(.createMarkdown(parent: root, name: "Draft", source: "Hello")))
+    let second = try #require(try await session.provider.perform(.rename(reference: first.reference, name: "Published")))
+    let doc = try await session.provider.openDocument(second.reference)
+    let before = try await doc.snapshot()
+    _ = try await doc.admit(source: before.source + " 🌱", baseContentRevision: before.contentRevision)
+    await doc.close()
+    await rows.close()
+    await session.workingTree.close()
+    let restarted = try await TreeSession.open(base, client: client, settings: settings)
+    let publisher = try #require(restarted.coordinator)
+    #expect(try await publisher.sourceSnapshot(second.reference).source.hasSuffix("Hello 🌱"))
+    // Another device changes the root page while this client is offline.
+    _ = try await client.submitNodeUpdates(tree: id, base: base.update, updates: [[
+        "authoredAt": .string(ProtocolEntryTime.now()), "operations": .array([.object([
+            "kind": .string("replace"), "at": .object(["range": .array([.number(0), .number(0)])]),
+            "value": .string("Peer edit\n")
+        ])])
+    ]])
+    await publisher.setTransportAvailable(true)
+    let result = try await publisher.syncOnce()
+    let head = try await client.descriptor(tree: id).tree
+    #expect(!head.conflicted)
+    #expect(try await restarted.workingTree.heads().acceptedRoot == head.root, "\(result)")
+    let peer = try #require(try await publisher.reviewCurrentText(at: "/", root: head.root))
+    #expect(String(decoding: peer, as: UTF8.self).contains("Peer edit"))
+    let created = try #require(try await publisher.reviewCurrentText(at: "/Published", root: head.root))
+    #expect(String(decoding: created, as: UTF8.self).contains("Hello 🌱"))
+    #expect(try await publisher.reviewCurrentText(at: "/Draft", root: head.root) == nil)
+    await publisher.close()
+    await restarted.workingTree.close()
 }

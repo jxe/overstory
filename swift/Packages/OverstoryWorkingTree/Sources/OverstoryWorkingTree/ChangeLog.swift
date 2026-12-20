@@ -68,7 +68,23 @@ public struct LocalChange: Codable, Equatable, Sendable {
     var nodeResolutions: [ProtocolResolutionDeclaration]?
     var resolutionOperations: [ProtocolReadValue]?
 
-    var isNodeResolution: Bool { nodeResolutions != nil }
+    var isNodeChange: Bool {
+        if nodeBody != nil || nodeResolutions != nil { return true }
+        guard let root = graph.objects.first(where: { $0.hash == graph.root }) else { return false }
+        return (try? NodeObjectCodec.hasNodeRoot(root.bytes)) == true
+    }
+
+    /// Structural changes on node trees name the staged root. Only objects
+    /// outside the previous graph need to travel with that snapshot.
+    static func nodeSnapshot(tree: String, basis: LocalChangeBasis, graph: ProtocolSnapshot,
+                             candidate: ProtocolSnapshot, at: String) throws -> LocalChange {
+        let known = Set(graph.objects.map(\.hash))
+        let change = UUID().uuidString
+        let update = ProtocolCandidateUpdate(candidate: candidate.root, change: change, at: at, trace: nil,
+            objects: candidate.objects.filter { !known.contains($0.hash) }.sorted { $0.hash < $1.hash })
+        return try LocalChange(change: change, tree: tree, basis: basis, graph: graph, candidate: candidate,
+            update: update, sourcePath: nil, document: nil, entryTransfer: nil, entryActions: nil, creation: nil, localTrash: nil)
+    }
 
     /// Digest of a captured intent, for exact-retry recognition without sources.
     public static func intentDigest(_ intent: WorkspaceDocumentIntent) -> String {
@@ -574,6 +590,15 @@ public struct LocalChange: Codable, Equatable, Sendable {
                 throw Self.invalid("Invalid guarded resolution")
             }
             _ = try NodeObjectCodec.verifyLazyDirectories(graph)
+        } else if isNodeChange {
+            _ = try NodeObjectCodec.verifyLazyDirectories(graph)
+            _ = try NodeObjectCodec.verifyLazyDirectories(candidate)
+            let known = Set(graph.objects.map(\.hash))
+            guard document == nil, creation == nil, entryActions == nil, entryTransfer == nil,
+                  update.trace == nil, update.resolves.isEmpty, update.ifCurrent == nil, update.deltas.isEmpty,
+                  update.objects == candidate.objects.filter({ !known.contains($0.hash) }) else {
+                throw Self.invalid("Invalid node snapshot change")
+            }
         } else {
             if !graphValidated { _ = try ProtocolObjectGraph.validate(graph, mode: .lazyDirectories) }
             _ = try ProtocolObjectGraph.validate(candidate, mode: .lazyDirectories)
@@ -1209,7 +1234,7 @@ public actor ChangeLog {
                 // Node replay above verifies every object's hash and reachability.
                 // A later edit can expand an unopened directory under the same root.
                 guard let parent = prior[change], graphValidated || (
-                    record.nodeBody != nil && parent.candidate.root == record.graph.root &&
+                    record.isNodeChange && parent.candidate.root == record.graph.root &&
                     Set(parent.candidate.objects.map(\.hash)).isSubset(of: record.graph.objects.map(\.hash))
                 ) else { throw ProtocolValidationError.invalidValue("Missing or altered authored basis") }
             }

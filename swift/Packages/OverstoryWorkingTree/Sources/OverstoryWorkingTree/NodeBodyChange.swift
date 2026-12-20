@@ -541,7 +541,14 @@ extension UpdateAttempt {
                 return ["authoredAt": .string(record.update.at), "operations": .array(record.resolutionOperations ?? []),
                         "resolves": .array(declarations), "onlyIfHeadIs": .string(base.update)]
             }
-            guard let body = record.nodeBody else { throw UpdateError.requestEmpty }
+            guard let body = record.nodeBody else {
+                guard record.isNodeChange else { throw UpdateError.requestEmpty }
+                let supply = record.update.objects.map { ProtocolReadValue.object(["bytes": .string($0.bytes.base64EncodedString())]) }
+                return ["authoredAt": .string(record.update.at), "operations": .array([.object([
+                    "kind": .string("replace"), "at": .object([:]),
+                    "value": .object(["node": .string(record.candidate.root), "supply": .array(supply)])
+                ])])]
+            }
             return ["authoredAt": .string(record.update.at), "operations": .array(body.operations(legacyRootPaths: legacyRootPaths))]
         }
         var updates = elements
