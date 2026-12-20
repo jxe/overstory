@@ -212,3 +212,26 @@ func rootEditAddresses() throws {
     #expect(try current.checkedNodeAttempt(tree: tree, retained: records) == current)
     #expect(throws: (any Error).self) { try old.checkedNodeAttempt(tree: tree, retained: [first]) }
 }
+
+@Test("Front matter and body edits use their respective byte offsets")
+func nodeMixedPageEdits() throws {
+    let header = "---\nscore: 1\n---\n"
+    let changed = "---\nscore: 20\n---\n"
+    let end = header.utf8.count
+    func check(_ source: String, _ edits: [WorkspaceSourceEdit], _ expected: String) throws {
+        let basis = WorkspaceDocumentSnapshot(reference: .init(tree: TreeID(rawValue: "tr_aaaaaaaaaaaaaaaaaaaaaaaaaa"), path: "/"),
+                                              source: source, contentRevision: "r1")
+        let patch = WorkspaceDocumentPatch(baseContentRevision: "r1", edits: edits)
+        let target = try patch.applying(to: source)
+        let intent = try WorkspaceDocumentIntent(basis: basis, patch: patch, source: target)
+        let body = try NodeBodyChange(intent: intent, generations: [.init(patch: patch, source: target)])
+        #expect(body.fields.count == 1)
+        #expect(body.edits.count == 1)
+        #expect(body.edits.first?.text == expected)
+        #expect(body.edits.first?.range.lowerBound == 0)
+    }
+    try check(header + "Hello", [.init(utf8Range: 11..<12, replacement: "20"),
+        .init(utf8Range: end..<end, replacement: "🌱")], "🌱")
+    try check("Hello", [.init(utf8Range: 0..<0, replacement: changed + "Hi ")], "Hi ")
+    try check(header + "Hello", [.init(utf8Range: 0..<(end + 1), replacement: "h")], "h")
+}

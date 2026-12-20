@@ -419,20 +419,22 @@ struct NodeBodyChange: Codable, Equatable, Sendable {
             }
             // Disjoint ranges in one editor generation all refer to the same source.
             // Applying them right to left leaves earlier offsets intact.
+            var delta = target.count - original.count
             for edit in generation.patch.edits.reversed() {
                 let range = edit.utf8Range
-                let step: Edit
-                if range == 0..<original.count && generation.patch.edits.count == 1 {
-                    if before.body == after.body { continue }
-                    step = Edit(range: 0..<body.count, text: String(decoding: after.body, as: UTF8.self))
-                } else if range.upperBound <= prefix && before.properties != after.properties {
-                    continue
-                } else {
-                    guard range.lowerBound >= prefix else {
-                        throw ProtocolValidationError.invalidValue("Body edit overlaps front matter")
-                    }
-                    step = Edit(range: (range.lowerBound - prefix)..<(range.upperBound - prefix), text: edit.replacement)
+                let replacement = Data(edit.replacement.utf8)
+                delta -= replacement.count - range.count
+                // The old and new headers may have different lengths. Clip each
+                // side independently, including a paste spanning the delimiter.
+                let start = max(0, range.lowerBound - prefix)
+                let end = max(0, range.upperBound - prefix)
+                let skip = max(0, header.count - (range.lowerBound + delta))
+                guard let text = String(data: replacement.dropFirst(skip), encoding: .utf8) else {
+                    throw ProtocolValidationError.invalidValue("Invalid body boundary")
                 }
+                if start == end && text.isEmpty { continue }
+                if before.body == after.body && generation.patch.edits.count == 1 { continue }
+                let step = Edit(range: start..<end, text: text)
                 try step.apply(to: &body)
                 edits.append(step)
             }
