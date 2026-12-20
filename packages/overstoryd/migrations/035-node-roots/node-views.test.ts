@@ -272,6 +272,30 @@ test("converted schema subscriptions follow accepted child changes", async () =>
         expect(await mergedPage.text()).toContain("ABYZ\n");
         await recovered.submitNodeUpdates(community, offline);
         expect((await recovered.descriptor(community)).tree.update).toBe(settled.update);
+        // Swapping adjacent identical occurrences changes their identity
+        // order without changing the projected text at all.
+        for (const moveFirst of [true, false]) {
+          const previous = (await recovered.descriptor(community)).tree;
+          await recovered.submitNodeUpdates(community, prepareNodeUpdates(community, previous.update, [{
+            authoredAt, operations: [{ kind: "replace", at: { path: pagePath, range: [0, 0] }, value: "AA\n" }],
+          }]));
+          const baseId = (await recovered.descriptor(community)).tree.update;
+          const swap = prepareNodeUpdates(community, baseId, [{
+            authoredAt, operations: [{ kind: "move", from: { path: pagePath, range: [0, 1] },
+              to: { path: pagePath, range: [1, 2], edge: "after" } }],
+          }]);
+          const edit = prepareNodeUpdates(community, baseId, [{
+            authoredAt, operations: [{ kind: "replace", at: { path: pagePath, range: [0, 1] }, value: "Z" }],
+          }]);
+          for (const request of moveFirst ? [swap, edit] : [edit, swap]) {
+            await recovered.submitNodeUpdates(community, request);
+          }
+          const result = await fetch(converted.url + base + "/Today", {
+            headers: { authorization: "Bearer " + token, accept: "text/markdown" },
+          });
+          expect((await result.text()).split("---\n").at(-1)?.startsWith("AZ\n")).toBe(true);
+          expect((await recovered.descriptor(community)).tree.conflicted).toBe(false);
+        }
         const audit = await get("/.overstory/integrity");
         expect(audit.status).toBe(200);
         expect(await audit.json()).toMatchObject({ status: "ok" });

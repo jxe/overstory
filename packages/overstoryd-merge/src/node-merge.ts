@@ -121,7 +121,15 @@ export async function mergeNodeRoots(base: string, current: string, candidate: s
   // Equal visible and hidden bytes do not settle a decision. Descend through
   // unchanged ancestors so the usual hash shortcuts cannot expose later edits.
   const hiddenBodies = new Set(hiddenPaths.map(path => JSON.stringify(path)));
+  const histories = new Map(intent?.bodies.map(body => [JSON.stringify(body.path), body]));
+  const transfers = new Set<string>();
   const ancestors = new Set<string>();
+  for (const [key, body] of histories) {
+    if ([...body.peer, ...body.prefix, ...body.incoming].some(edit => "offset" in edit)) {
+      transfers.add(key);
+      for (let i = 0; i <= body.path.length; i++) ancestors.add(JSON.stringify(body.path.slice(0, i)));
+    }
+  }
   for (const path of hiddenPaths) {
     for (let i = 0; i < path.length; i++) ancestors.add(JSON.stringify(path.slice(0, i)));
   }
@@ -148,7 +156,8 @@ export async function mergeNodeRoots(base: string, current: string, candidate: s
     return (await page(node.properties)).body;
   }
   async function properties(path: string[], b?: string, l?: string, r?: string) {
-    if (b === r || l === r || (b === l && !hiddenBodies.has(JSON.stringify(path)))) return scalar(b, l, r);
+    const key = JSON.stringify(path);
+    if (!transfers.has(key) && (b === r || l === r || (b === l && !hiddenBodies.has(key)))) return scalar(b, l, r);
     const [before, left, right] = await Promise.all([page(b), page(l), page(r)]);
     const old = new Map(before.properties), a = new Map(left.properties), c = new Map(right.properties);
     const properties: PageProperty[] = [];
@@ -160,7 +169,7 @@ export async function mergeNodeRoots(base: string, current: string, candidate: s
       if (value !== undefined) properties.push([key, value]);
     }
     const competing = !same(before.body, left.body) && !same(before.body, right.body) && !same(left.body, right.body);
-    const history = intent?.bodies.find(body => JSON.stringify(body.path) === JSON.stringify(path));
+    const history = histories.get(key);
     async function follow() {
       if (!history || !intent) return;
       const original = await bodyAt(intent.base, path), peer = await bodyAt(intent.peer, path);
@@ -172,7 +181,7 @@ export async function mergeNodeRoots(base: string, current: string, candidate: s
     }
     // Editing a retained draft must never leak individual lines into the visible version.
     const combined = hiddenBodies.has(JSON.stringify(path)) ? left.body
-      : competing && history ? await follow()
+      : history && (competing || (transfers.has(key) && !same(left.body, right.body))) ? await follow()
       : competing ? independentLines(before.body, left.body, right.body) ?? interleavedLines(before.body, left.body, right.body)
       : scalar(before.body, left.body, right.body);
     if (!combined) nodeProperties.push({ path, property: "" });
@@ -184,7 +193,7 @@ export async function mergeNodeRoots(base: string, current: string, candidate: s
     return hash ? decodeNodeDirectory(await read(hash)) : Object.create(null);
   }
   async function children(path: string[], b?: string, l?: string, r?: string): Promise<string | undefined> {
-    if (b === r || l === r || (b === l && !ancestors.has(JSON.stringify(path)))) return scalar(b, l, r);
+    if (!ancestors.has(JSON.stringify(path)) && (b === r || l === r || b === l)) return scalar(b, l, r);
     const [before, left, right] = await Promise.all([directory(b), directory(l), directory(r)]);
     const entries: NodeDirectory = Object.create(null);
     const get = (map: NodeDirectory, key: string) => Object.hasOwn(map, key) ? map[key] : undefined;
@@ -195,7 +204,7 @@ export async function mergeNodeRoots(base: string, current: string, candidate: s
     return Object.keys(entries).length ? put(encodeNodeDirectory(entries)) : undefined;
   }
   async function merge(path: string[], b?: ProtocolEntry, l?: ProtocolEntry, r?: ProtocolEntry): Promise<ProtocolEntry | undefined> {
-    if (same(b, r) || same(l, r)) return l;
+    if (!ancestors.has(JSON.stringify(path)) && (same(b, r) || same(l, r))) return l;
     if (same(b, l) && !ancestors.has(JSON.stringify(path)) && !hiddenBodies.has(JSON.stringify(path))) return r;
     if ((!b || "file" in b) && (!l || "file" in l) && (!r || "file" in r) &&
         l?.file !== r?.file && l?.file !== b?.file && r?.file !== b?.file) {

@@ -150,10 +150,12 @@ export async function submitNodes(db: Database, store: AcceptedUpdateStore, vaul
       if (!("text" in next)) return reject("Requires retained alternatives");
       if (canonicalCBORHash(next) !== canonicalCBORHash(before)) continueDraft(draft, path, update, next);
     }
-    if (basis !== head.root || drafts.size) {
+    // A committed reorder may have identical bytes, even identical metadata.
+    const intent = basisCommit !== head.id || basis !== head.root ? history.question(prefix, record) : undefined;
+    if (basis !== head.root || drafts.size || intent) {
       try {
         const merged = await worker.ask({
-          nodeIntent: history.question(prefix, record),
+          nodeIntent: intent,
           nodeRoots: true, base: basis, head: head.root,
           candidate: { root: authored.root, change: changeId, at: Date.parse(update.authoredAt), trace: null, resolves: [] },
           rules: drafts.size ? { ...nodeMergeRules, config: [...drafts.values()].map(d => d.path) } : nodeMergeRules,
@@ -191,7 +193,9 @@ export async function submitNodes(db: Database, store: AcceptedUpdateStore, vaul
       continueDraft(selected, path, update, visible);
       decision.affected[0].range = [0, new TextEncoder().encode(visible.text).length];
     }
-    const changed = candidate.root !== head.root || canonicalCBORHash(decisions) !== canonicalCBORHash(prior.decisions);
+    const reordered = record.edits.some(edit => "move" in edit && edit.move.start !== edit.move.end &&
+      (edit.move.start !== edit.move.offset || JSON.stringify(edit.path) !== JSON.stringify(edit.move.to)));
+    const changed = reordered || candidate.root !== head.root || canonicalCBORHash(decisions) !== canonicalCBORHash(prior.decisions);
     const outcome = changed ? "accepted" : "unchanged";
     const bytes = encodeNodeEntry({ tree, previous, root: candidate.root, authoredRoot: authored.root, update, decisions });
     const hash = hashObject(bytes);
@@ -209,7 +213,7 @@ export async function submitNodes(db: Database, store: AcceptedUpdateStore, vaul
       if (!next) throw new Error("Inconsistent converted head");
       if (changed) applyProfile();
       db.run("INSERT INTO node_changes (tree_id, change_id, ordinal, outcome, authored_root, bindings, merged, evidence) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
-        [tree, changeId, Number(next.id), outcome, authored.root, resultsAtRoot, Number(basis !== head.root), encodeCanonicalCBOR({ ...update, operations: update.operations.map(nodeAuthoredOperation) })]);
+        [tree, changeId, Number(next.id), outcome, authored.root, resultsAtRoot, Number(basis !== head.root || !!intent), encodeCanonicalCBOR({ ...update, operations: update.operations.map(nodeAuthoredOperation) })]);
       return next;
     })();
     if (!accepted) return reject("Head moved");
