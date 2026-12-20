@@ -21,7 +21,7 @@ function replay(base: Piece[], edits: Edits, bytes: Uint8Array, side: string) {
       if (edit.offset > pieceLength(pieces)) return;
       pieces = replacePieces(pieces, edit.offset, edit.offset, carried);
     } else {
-      pieces = replacePieces(pieces, start, end, [piece(side + i, edit.size)]);
+      pieces = replacePieces(pieces, start, end, [piece((edit.copy ? "copy:" : "") + side + i, edit.size)]);
     }
   }
   if (pieceLength(pieces) !== bytes.length) return;
@@ -50,6 +50,13 @@ export function mergeBodyIntent(before: Uint8Array, peer: Uint8Array, authored: 
   let result: Piece[];
   if (!moved(peerEdits) && !moved(authoredEdits)) {
     const a = pieceEdits(base, left), b = pieceEdits(base, right);
+    // A copy immediately before a replaced range attaches to its edge.
+    // It does not contend for the first byte of the original.
+    for (const edit of [...a, ...b]) {
+      if (edit.range[0] === edit.range[1] && edit.pieces.every(p => p.origin.startsWith("copy:"))) {
+        edit.attachment = true;
+      }
+    }
     if (a.some(x => b.some(y => overlap(x, y)))) return;
     result = applyPieceEdits(base, [...a, ...b]);
   } else {

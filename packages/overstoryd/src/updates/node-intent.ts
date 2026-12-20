@@ -67,7 +67,7 @@ export class NodeIntentHistory {
           body[key].push({ start, end, offset });
         } else {
           const { start, end, size } = edit;
-          body[key].push({ start, end, size });
+          body[key].push({ start, end, size, ...(edit.copy ? { copy: true } : {}) });
         }
       }
     }

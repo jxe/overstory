@@ -980,7 +980,10 @@ private func exerciseTwoReplicas(client: ProtocolClient, id: String) async throw
             phoneBody = "Top\nMiddle ☕ coffee\nBottom\n"
         case .move, .deleteBlock, .deleteAll, .repeated, .moveTwin, .copy:
             seed = bullets
-            if scenario == .moveTwin {
+            if scenario == .copy {
+                phoneEdits = [("- Tea", "- Tea ☕"), ("Train", "Train 🚆"), ("🚆", "🚆 home")]
+                phoneBody = "- Start\n- Tea ☕\n- Train 🚆 home\n- Work\n" + last
+            } else if scenario == .moveTwin {
                 phoneEdits = [("Tea", "Tea ☕")]
                 phoneBody = "- Start\n- Tea ☕\n- Train\n" + block + "- Work\n" + last
             } else {
@@ -992,7 +995,7 @@ private func exerciseTwoReplicas(client: ProtocolClient, id: String) async throw
                 macBody = "- Start\n" + extra + "- Work\n" + last + block
             } else if scenario == .copy {
                 macEdits = []
-                macBody = block + seed
+                macBody = "- Start\n" + block + block + "- Work\n" + last
             } else if scenario == .deleteAll {
                 macEdits = [(seed, "")]
                 macBody = ""
@@ -1030,7 +1033,7 @@ private func exerciseTwoReplicas(client: ProtocolClient, id: String) async throw
             if name == "mac" && scenario == .copy {
                 let start = offset + "- Start\n".utf8.count
                 state = try await doc.admit(patch: .init(baseContentRevision: state.contentRevision, edits: [
-                    .init(utf8Range: offset..<offset, replacement: block, copies: [
+                    .init(utf8Range: start..<start, replacement: block, copies: [
                         .init(source: start..<(start + block.utf8.count), replacement: 0..<block.utf8.count)
                     ])
                 ]))
@@ -1055,7 +1058,7 @@ private func exerciseTwoReplicas(client: ProtocolClient, id: String) async throw
         case .independent: break
         case .move: expectedText = header + "- Start\n- Work\n- Home\n- Tea ☕\n- Train 🚆 home\n"
         case .moveTwin: expectedText = header + "- Start\n" + block + "- Work\n- Home\n- Tea ☕\n- Train\n"
-        case .copy: expectedText = header + block + phoneBody
+        case .copy: expectedText = header + "- Start\n" + block + "- Tea ☕\n- Train 🚆 home\n- Work\n" + last
         case .deleteBlock, .deleteAll, .repeated, .overlapping:
             let reviewing = try #require(first.coordinator)
             let choices = try await reviewing.inspectChoices()

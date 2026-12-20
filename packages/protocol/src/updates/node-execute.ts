@@ -108,13 +108,13 @@ export async function executeNodeUpdate(basis: NodeState | null, update: NodeUpd
     for (const i of [start, end]) if ((bytes[i]! & 192) === 128) throw new Error("Split UTF-8 scalar");
     return { path, start, end, selected: bytes.slice(start, end) };
   }
-  function splice(path: string[], start: number, end: number, insert: Uint8Array, track = true): Result {
+  function splice(path: string[], start: number, end: number, insert: Uint8Array, kind: "replace" | "copy" | "move" = "replace"): Result {
     const entry = get(path);
     const bytes = entry && "file" in entry ? read(entry.file) : page(node(entry)).body;
     const body = Buffer.concat([bytes.subarray(0, start), insert, bytes.subarray(end)]);
     if (entry && "file" in entry) put(path, { file: store(body), meta: { ...entry.meta, modified: time } });
     else writePage(path, node(entry), { ...page(node(entry)), body }, time);
-    if (track) results.edit({ path, start, end, size: insert.length });
+    if (kind !== "move") results.edit({ path, start, end, size: insert.length, ...(kind === "copy" ? { copy: true } : {}) });
     return { path, range: [start, start + insert.length] };
   }
   function invalidate(path: string[], to?: string[]) {
@@ -135,9 +135,9 @@ export async function executeNodeUpdate(basis: NodeState | null, update: NodeUpd
             if (offset >= text.end) offset -= text.selected.length;
           }
           results.edit({ path: from, move: { start: text.start, end: text.end, to, offset } });
-          splice(from, text.start, text.end, new Uint8Array(), false);
+          splice(from, text.start, text.end, new Uint8Array(), "move");
         }
-        results.set(index, splice(to, offset, offset, text.selected, op.kind !== "move"));
+        results.set(index, splice(to, offset, offset, text.selected, op.kind));
       } else {
         const source = locate(op.from);
         const from = source.path;

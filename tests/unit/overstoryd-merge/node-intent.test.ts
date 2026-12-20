@@ -27,6 +27,7 @@ test("a replacement and later typing follow two cuts with UTF-8 byte offsets", (
 test("a copy has its own identity, a deleted occurrence cannot redirect to a survivor", () => {
   const peer: Branch = ["bxa", [{ start: 0, end: 1, size: 1 }]];
   both("axa", ["aaxa", [{ start: 0, end: 0, size: 1 }]], ["axa!", [{ start: 3, end: 3, size: 1 }]], "aaxa!");
+  both("axa", ["aaxa", [{ start: 0, end: 0, size: 1, copy: true }]], peer, "abxa");
   both("axa", ["axaa", [{ start: 3, end: 3, size: 1 }]], peer, "bxaa");
   both("axa", ["xa", [{ start: 0, end: 1, size: 0 }]], peer);
   both("axa", ["ax", [{ start: 2, end: 3, size: 0 }]], peer, "bx");

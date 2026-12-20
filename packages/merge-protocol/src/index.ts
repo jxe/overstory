@@ -211,7 +211,7 @@ const askedSchema = z
 // the result of the preceding operation. A move lands after cutting.
 const position = z.number().int().nonnegative();
 const bodyEdits = z.array(z.union([
-  z.object({ start: position, end: position, size: position }).strict(),
+  z.object({ start: position, end: position, size: position, copy: z.literal(true).optional() }).strict(),
   z.object({ start: position, end: position, offset: position }).strict(),
 ])).max(1024);
 const nodeIntent = z.object({

@@ -3,7 +3,7 @@ import type { NodeAddress } from "./node-update.ts";
 export type Material = { path: string[]; range?: [number, number] };
 export type BindingEdit =
   | { path: string[]; to?: string[] }
-  | { path: string[]; start: number; end: number; size: number }
+  | { path: string[]; start: number; end: number; size: number; copy?: true }
   | { path: string[]; body: true }
   | { path: string[]; move: { start: number; end: number; to: string[]; offset: number } };
 export type BindingRecord = { edits: BindingEdit[]; results: [number, Material][] };
