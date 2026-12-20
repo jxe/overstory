@@ -1,5 +1,6 @@
+import { mergeBodyIntent } from "./node-intent.ts";
 import { mergeChildren } from "./node-children.ts";
-import type { NodeChildScope } from "@ovst/merge-protocol";
+import type { NodeChildScope, NodeIntent } from "@ovst/merge-protocol";
 import { canonicalCBORHash, decodeNodeDirectory, decodeNodeProperties, decodeNodeRoot, encodeNodeDirectory,
   encodeNodeProperties, encodeNodeRoot, hashObject, type NodeDirectory, type PageProperty,
   type ProtocolEntry, type ProtocolNode } from "@ovst/protocol";
@@ -116,7 +117,7 @@ function independentLines(base: Uint8Array, left: Uint8Array, right: Uint8Array)
 
 /** Three-way comparison of already validated authored snapshots. */
 export async function mergeNodeRoots(base: string, current: string, candidate: string,
-  read: (hash: string) => Promise<Uint8Array>, hiddenPaths: string[][] = []) {
+  read: (hash: string) => Promise<Uint8Array>, hiddenPaths: string[][] = [], intent?: NodeIntent) {
   // Equal visible and hidden bytes do not settle a decision. Descend through
   // unchanged ancestors so the usual hash shortcuts cannot expose later edits.
   const hiddenBodies = new Set(hiddenPaths.map(path => JSON.stringify(path)));
@@ -136,6 +137,16 @@ export async function mergeNodeRoots(base: string, current: string, candidate: s
   async function page(hash?: string) {
     return hash ? decodeNodeProperties(await read(hash)) : { properties: [], body: new Uint8Array() };
   }
+  async function bodyAt(root: string, path: string[]) {
+    let node = decodeNodeRoot(await read(root));
+    for (const name of path) {
+      const entries = await directory(node.children);
+      const next = Object.hasOwn(entries, name) && entries[name];
+      if (!next || "file" in next || "tree" in next) return;
+      node = next;
+    }
+    return (await page(node.properties)).body;
+  }
   async function properties(path: string[], b?: string, l?: string, r?: string) {
     if (b === r || l === r || (b === l && !hiddenBodies.has(JSON.stringify(path)))) return scalar(b, l, r);
     const [before, left, right] = await Promise.all([page(b), page(l), page(r)]);
@@ -149,8 +160,19 @@ export async function mergeNodeRoots(base: string, current: string, candidate: s
       if (value !== undefined) properties.push([key, value]);
     }
     const competing = !same(before.body, left.body) && !same(before.body, right.body) && !same(left.body, right.body);
+    const history = intent?.bodies.find(body => JSON.stringify(body.path) === JSON.stringify(path));
+    async function follow() {
+      if (!history || !intent) return;
+      const original = await bodyAt(intent.base, path), peer = await bodyAt(intent.peer, path);
+      if (!original || !peer) return;
+      // Never overwrite intervening work with a recomputed prefix.
+      const prior = mergeBodyIntent(original, peer, before.body, history.peer, history.prefix);
+      if (!prior || !same(prior, left.body)) return;
+      return mergeBodyIntent(original, peer, right.body, history.peer, [...history.prefix, ...history.incoming]);
+    }
     // Editing a retained draft must never leak individual lines into the visible version.
     const combined = hiddenBodies.has(JSON.stringify(path)) ? left.body
+      : competing && history ? await follow()
       : competing ? independentLines(before.body, left.body, right.body) ?? interleavedLines(before.body, left.body, right.body)
       : scalar(before.body, left.body, right.body);
     if (!combined) nodeProperties.push({ path, property: "" });

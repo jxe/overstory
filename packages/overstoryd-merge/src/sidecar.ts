@@ -171,7 +171,7 @@ export class Sidecar {
         throw new MergeRefusal("invalid", "Unsupported node question");
       }
       const { root, objects, nodeProperties, nodeChildren, nodeFiles } = await mergeNodeRoots(question.base, question.head, question.candidate.root, this.objects.read,
-        hiddenBodyPaths.parse(question.rules.config));
+        hiddenBodyPaths.parse(question.rules.config), question.nodeIntent);
       const generated = [...objects].map(([hash, bytes]) => ({ hash, bytes }));
       await this.stores.staging.stage(generated);
       return { root, objects: [...objects.keys()], nodeProperties, nodeChildren, nodeFiles, decisions: [], evidence: question.rules };

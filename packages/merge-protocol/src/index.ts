@@ -207,8 +207,21 @@ const askedSchema = z
   })
   .strict();
 
+// Resolved byte coordinates from the node executor. Each range addresses
+// the result of the preceding operation. A move lands after cutting.
+const position = z.number().int().nonnegative();
+const bodyEdits = z.array(z.union([
+  z.object({ start: position, end: position, size: position }).strict(),
+  z.object({ start: position, end: position, offset: position }).strict(),
+])).max(1024);
+const nodeIntent = z.object({
+  base: hash, peer: hash,
+  bodies: z.array(z.object({ path: z.array(name), peer: bodyEdits, prefix: bodyEdits, incoming: bodyEdits }).strict()),
+}).strict();
+export type NodeIntent = z.infer<typeof nodeIntent>;
+
 export const hiddenBodyPaths = z.array(z.array(z.string())).optional();
-export const nodeMergeRules = { id: "node-properties", revision: 5 } as const;
+export const nodeMergeRules = { id: "node-properties", revision: 6 } as const;
 export interface MergeRules { id: string; revision: number; config?: unknown }
 
 /** The one question overstoryd asks. `base` is the entry the candidate was
@@ -218,6 +231,7 @@ export interface MergeRules { id: string; revision: number; config?: unknown }
 export interface MergeQuestion {
   /** Already evaluated node graphs. Base and head name roots directly. */
   nodeRoots?: true;
+  nodeIntent?: NodeIntent;
   /** Check the authored chain without merging it against the pre-prefix head. */
   validate?: true;
   base: ObjectHash;
@@ -229,6 +243,7 @@ export interface MergeQuestion {
 const mergeQuestionSchema = z
   .object({
     nodeRoots: z.literal(true).optional(),
+    nodeIntent: nodeIntent.optional(),
     validate: z.literal(true).optional(),
     base: hash,
     head: hash,

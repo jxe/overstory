@@ -1,3 +1,4 @@
+import { NodeIntentHistory } from "./node-intent.ts";
 import type { MergeTool } from "../merge-tool.ts";
 import { MergeRefusal, nodeMergeRules } from "@ovst/merge-protocol";
 import { childEditor, validateChildren } from "./node-rows.ts";
@@ -48,6 +49,7 @@ export async function submitNodes(db: Database, store: AcceptedUpdateStore, vaul
   const prefix = new Set<string>();
   const start = request.base === null ? null : store.get(request.base);
   if (request.base !== null && start?.tree !== tree) return null;
+  const history = new NodeIntentHistory(db, tree, start);
   const bindings = retainedBindings(db, tree, request);
   let basisCommit = start?.id;
   let basis = start?.root;
@@ -80,7 +82,9 @@ export async function submitNodes(db: Database, store: AcceptedUpdateStore, vaul
       const previous = store.get(String(replay.ordinal));
       if (!previous || previous.tree !== tree) throw new Error("Broken change reference");
       await deliver(previous, replay.outcome, changeId);
-      if (replay.bindings) bindings.replay(changeId, decodeCanonicalCBOR(replay.bindings) as BindingRecord);
+      const record = replay.bindings ? decodeCanonicalCBOR(replay.bindings) as BindingRecord : undefined;
+      if (record) bindings.replay(changeId, record);
+      history.append(record);
       basisCommit = previous.id;
       basis = replay.authored_root;
       continue;
@@ -131,7 +135,8 @@ export async function submitNodes(db: Database, store: AcceptedUpdateStore, vaul
     } catch {
       return reject("Invalid or unsupported operation");
     }
-    const resultsAtRoot = encodeCanonicalCBOR(bindings.finish(changeId));
+    const record = bindings.finish(changeId);
+    const resultsAtRoot = encodeCanonicalCBOR(record);
     const authored = candidate;
     const drafts = hiddenDrafts(decisions, prefix);
     for (const [key, { path, draft }] of drafts) {
@@ -148,6 +153,7 @@ export async function submitNodes(db: Database, store: AcceptedUpdateStore, vaul
     if (basis !== head.root || drafts.size) {
       try {
         const merged = await worker.ask({
+          nodeIntent: history.question(prefix, record),
           nodeRoots: true, base: basis, head: head.root,
           candidate: { root: authored.root, change: changeId, at: Date.parse(update.authoredAt), trace: null, resolves: [] },
           rules: drafts.size ? { ...nodeMergeRules, config: [...drafts.values()].map(d => d.path) } : nodeMergeRules,
@@ -208,6 +214,7 @@ export async function submitNodes(db: Database, store: AcceptedUpdateStore, vaul
     })();
     if (!accepted) return reject("Head moved");
     if (changed) notify(accepted);
+    history.append(record);
     await deliver(accepted, outcome, changeId);
     basisCommit = accepted.id;
     basis = authored.root;

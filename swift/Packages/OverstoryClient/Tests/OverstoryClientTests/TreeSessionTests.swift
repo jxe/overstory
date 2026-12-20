@@ -958,7 +958,7 @@ private func exerciseTwoReplicas(client: ProtocolClient, id: String) async throw
     // Identical starting bytes and offline scripts, opposite delivery orders.
     let header = String(decoding: edited.source.utf8.prefix(offset), as: UTF8.self)
     enum Scenario: CaseIterable {
-        case independent, overlapping, move, deleteBlock, deleteAll, repeated, moveTwin
+        case independent, overlapping, move, deleteBlock, deleteAll, repeated, moveTwin, copy
     }
     func rehearse(_ order: [String], _ scenario: Scenario) async throws {
         let block = "- Tea\n- Train\n"
@@ -978,7 +978,7 @@ private func exerciseTwoReplicas(client: ProtocolClient, id: String) async throw
             phoneEdits = [("Middle", "Middle ☕"), ("Middle ☕", "Middle ☕ tea"), ("tea", "coffee")]
             macBody = scenario == .overlapping ? "Top\nMiddle 🍵 green tea\nBottom\n" : "Top ABC\nMiddle\nBottom B\n"
             phoneBody = "Top\nMiddle ☕ coffee\nBottom\n"
-        case .move, .deleteBlock, .deleteAll, .repeated, .moveTwin:
+        case .move, .deleteBlock, .deleteAll, .repeated, .moveTwin, .copy:
             seed = bullets
             if scenario == .moveTwin {
                 phoneEdits = [("Tea", "Tea ☕")]
@@ -990,6 +990,9 @@ private func exerciseTwoReplicas(client: ProtocolClient, id: String) async throw
             if scenario == .move || scenario == .moveTwin {
                 macEdits = []
                 macBody = "- Start\n" + extra + "- Work\n" + last + block
+            } else if scenario == .copy {
+                macEdits = []
+                macBody = block + seed
             } else if scenario == .deleteAll {
                 macEdits = [(seed, "")]
                 macBody = ""
@@ -1024,6 +1027,14 @@ private func exerciseTwoReplicas(client: ProtocolClient, id: String) async throw
                 state = try await doc.admit(patch: .init(baseContentRevision: state.contentRevision, edits: [],
                     moves: [.init(source: start..<(start + block.utf8.count), anchor: (end - last.utf8.count)..<end, side: .after)]))
             }
+            if name == "mac" && scenario == .copy {
+                let start = offset + "- Start\n".utf8.count
+                state = try await doc.admit(patch: .init(baseContentRevision: state.contentRevision, edits: [
+                    .init(utf8Range: offset..<offset, replacement: block, copies: [
+                        .init(source: start..<(start + block.utf8.count), replacement: 0..<block.utf8.count)
+                    ])
+                ]))
+            }
             for (find, replacement) in (name == "mac" ? macEdits : phoneEdits) {
                 let range = try #require(state.source.range(of: find, range: header.endIndex..<state.source.endIndex))
                 let start = state.source[..<range.lowerBound].utf8.count
@@ -1040,7 +1051,12 @@ private func exerciseTwoReplicas(client: ProtocolClient, id: String) async throw
         _ = try await second.coordinator?.syncOnce()
         _ = try await first.coordinator?.recoverWatchGap()
         var expectedText = header + "Top ABC\nMiddle ☕ coffee\nBottom B\n"
-        if scenario != .independent {
+        switch scenario {
+        case .independent: break
+        case .move: expectedText = header + "- Start\n- Work\n- Home\n- Tea ☕\n- Train 🚆 home\n"
+        case .moveTwin: expectedText = header + "- Start\n" + block + "- Work\n- Home\n- Tea ☕\n- Train\n"
+        case .copy: expectedText = header + block + phoneBody
+        case .deleteBlock, .deleteAll, .repeated, .overlapping:
             let reviewing = try #require(first.coordinator)
             let choices = try await reviewing.inspectChoices()
             try #require(choices.decisions.count == 1, "\(scenario), first writer \(order[0])")
@@ -1053,7 +1069,7 @@ private func exerciseTwoReplicas(client: ProtocolClient, id: String) async throw
             expectedText = draft(order[1])
         }
         let final = try await client.descriptor(tree: id).tree
-        try #require(!final.conflicted, "first writer \(order[0])")
+        try #require(!final.conflicted, "\(scenario), first writer \(order[0])")
         let persisted = try await first.coordinator?.reviewCurrentText(at: "/Published", root: final.root)
         #expect(persisted == Data(expectedText.utf8))
         for replica in [first, second] {
