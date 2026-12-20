@@ -956,12 +956,43 @@ private func exerciseTwoReplicas(client: ProtocolClient, id: String) async throw
     await close(mac)
 
     // Identical starting bytes and offline scripts, opposite delivery orders.
-    let seed = "Top\nMiddle\nBottom\n"
     let header = String(decoding: edited.source.utf8.prefix(offset), as: UTF8.self)
-    func rehearse(_ order: [String], overlapping: Bool) async throws {
-        let macEdits = overlapping ? [("Middle", "Middle 🍵"), ("🍵", "🍵 green"), ("green", "green tea")]
-            : [("Top", "Top A"), ("Bottom", "Bottom B"), ("Top A", "Top ABC")]
-        let phoneEdits = [("Middle", "Middle ☕"), ("Middle ☕", "Middle ☕ tea"), ("tea", "coffee")]
+    enum Scenario: CaseIterable {
+        case independent, overlapping, move, deleteBlock, deleteAll, repeated
+    }
+    func rehearse(_ order: [String], _ scenario: Scenario) async throws {
+        let block = "- Tea\n- Train\n"
+        let last = scenario == .repeated ? block : "- Home\n"
+        let bullets = "- Start\n" + block + "- Work\n" + last
+        let seed: String
+        let macEdits: [(String, String)]
+        let phoneEdits: [(String, String)]
+        let macBody: String
+        let phoneBody: String
+        switch scenario {
+        case .independent, .overlapping:
+            seed = "Top\nMiddle\nBottom\n"
+            macEdits = scenario == .overlapping ? [("Middle", "Middle 🍵"), ("🍵", "🍵 green"), ("green", "green tea")]
+                : [("Top", "Top A"), ("Bottom", "Bottom B"), ("Top A", "Top ABC")]
+            phoneEdits = [("Middle", "Middle ☕"), ("Middle ☕", "Middle ☕ tea"), ("tea", "coffee")]
+            macBody = scenario == .overlapping ? "Top\nMiddle 🍵 green tea\nBottom\n" : "Top ABC\nMiddle\nBottom B\n"
+            phoneBody = "Top\nMiddle ☕ coffee\nBottom\n"
+        case .move, .deleteBlock, .deleteAll, .repeated:
+            seed = bullets
+            phoneEdits = [("Tea", "Tea ☕"), ("Train", "Train 🚆"), ("🚆", "🚆 home")]
+            phoneBody = "- Start\n- Tea ☕\n- Train 🚆 home\n- Work\n" + last
+            if scenario == .move {
+                macEdits = []
+                macBody = "- Start\n- Work\n" + last + block
+            } else if scenario == .deleteAll {
+                macEdits = [(seed, "")]
+                macBody = ""
+            } else {
+                macEdits = [(block, "")]
+                macBody = "- Start\n- Work\n" + last
+            }
+        }
+        func draft(_ name: String) -> String { header + (name == "mac" ? macBody : phoneBody) }
         let writer = try await open("mac")
         let coordinator = try #require(writer.coordinator)
         _ = try await coordinator.recoverWatchGap()
@@ -981,12 +1012,19 @@ private func exerciseTwoReplicas(client: ProtocolClient, id: String) async throw
             let doc = try await session.provider.openDocument(note)
             var state = try await doc.snapshot()
             try #require(state.source == header + seed)
+            if name == "mac" && scenario == .move {
+                let start = offset + "- Start\n".utf8.count
+                let end = state.source.utf8.count
+                state = try await doc.admit(patch: .init(baseContentRevision: state.contentRevision, edits: [],
+                    moves: [.init(source: start..<(start + block.utf8.count), anchor: (end - last.utf8.count)..<end, side: .after)]))
+            }
             for (find, replacement) in (name == "mac" ? macEdits : phoneEdits) {
-                let range = try #require(state.source.range(of: find, options: .backwards))
+                let range = try #require(state.source.range(of: find, range: header.endIndex..<state.source.endIndex))
                 let start = state.source[..<range.lowerBound].utf8.count
                 state = try await doc.admit(patch: .init(baseContentRevision: state.contentRevision,
                     edits: [.init(utf8Range: start..<(start + find.utf8.count), replacement: replacement)]))
             }
+            try #require(state.source == draft(name))
             await doc.close()
             await close(session)
         }
@@ -996,13 +1034,10 @@ private func exerciseTwoReplicas(client: ProtocolClient, id: String) async throw
         _ = try await second.coordinator?.syncOnce()
         _ = try await first.coordinator?.recoverWatchGap()
         var expectedText = header + "Top ABC\nMiddle ☕ coffee\nBottom B\n"
-        if overlapping {
-            func draft(_ name: String) -> String {
-                header + "Top\nMiddle " + (name == "mac" ? "🍵 green tea" : "☕ coffee") + "\nBottom\n"
-            }
+        if scenario != .independent {
             let reviewing = try #require(first.coordinator)
             let choices = try await reviewing.inspectChoices()
-            try #require(choices.decisions.count == 1)
+            try #require(choices.decisions.count == 1, "\(scenario), first writer \(order[0])")
             let decision = try #require(choices.decisions.first)
             try #require(decision.alternatives.count == 2)
             #expect(try await reviewing.sourceSnapshot(note).source == draft(order[0]))
@@ -1025,8 +1060,8 @@ private func exerciseTwoReplicas(client: ProtocolClient, id: String) async throw
             try ChangeLog.requireSettledBeforeReset(tree: id, stateRoot: home.appending(path: name).appending(path: "log"))
         }
     }
-    for overlapping in [false, true] {
-        try await rehearse(["phone", "mac"], overlapping: overlapping)
-        try await rehearse(["mac", "phone"], overlapping: overlapping)
+    for scenario in Scenario.allCases {
+        try await rehearse(["phone", "mac"], scenario)
+        try await rehearse(["mac", "phone"], scenario)
     }
 }
