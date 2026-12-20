@@ -303,7 +303,7 @@ test("converted schema subscriptions follow accepted child changes", async () =>
           authoredAt, operations: [{ kind: "replace", at: { path: pagePath, range: [0, 0] }, value: "Ahead\n" }],
         }]));
         await recovered.submitNodeUpdates(community, prepareNodeUpdates(community, commonHead, [{
-          authoredAt, operations: [{ kind: "move", from: { path: pagePath, range: [3, 6] },
+          authoredAt, operations: [{ kind: "move", from: { path: pagePath, range: [0, 3] },
             to: { range: [0, 0], edge: "before" } }],
         }]));
         converted.server.stop(true);
@@ -312,7 +312,7 @@ test("converted schema subscriptions follow accepted child changes", async () =>
         token = await deviceSession(converted.url, "migration-test");
         const later = await deviceClient(converted.url, "migration-test");
         await later.submitNodeUpdates(community, prepareNodeUpdates(community, commonHead, [{
-          authoredAt, operations: [{ kind: "replace", at: { path: pagePath, range: [4, 5] }, value: "fter" }],
+          authoredAt, operations: [{ kind: "replace", at: { path: pagePath, range: [1, 2] }, value: "fter" }],
         }]));
         const body = async (path: string) => {
           const res = await fetch(converted.url + base + path, {

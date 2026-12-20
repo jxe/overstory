@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import type { NodeIntent } from "@ovst/merge-protocol";
-import { mergeBodyIntent } from "../../../packages/overstoryd-merge/src/node-intent.ts";
+import { mergeBodyIntent, mergePageIntent } from "../../../packages/overstoryd-merge/src/node-intent.ts";
 
 type Branch = [string, NodeIntent["bodies"][number]["peer"]];
 function both(base: string, first: Branch, second: Branch, expected?: string) {
@@ -36,4 +36,30 @@ test("a copy has its own identity, a deleted occurrence cannot redirect to a sur
 test("no match on incomplete evidence or a selection spanning a cut", () => {
   both("abcd", ["cdab", [{ start: 0, end: 2, offset: 2 }]], ["aXd", [{ start: 1, end: 3, size: 1 }]]);
   both("abcd", ["dcab", [{ start: 0, end: 2, offset: 2 }]], ["Xbcd", [{ start: 0, end: 1, size: 1 }]]);
+});
+
+test("two transfers through an intermediate page preserve the edited twin and page edges", async () => {
+  const base = ["abcabc", "middle", "last"];
+  const moved = ["abc", "middle", "lastabc"];
+  const edited = ["+aBcabc", "middle", "last!"];
+  const paths = [["a"], ["b"], []];
+  const transfers = [
+    [{ start: 0, end: 3, offset: 0, to: ["b"], order: 0 }],
+    [{ start: 0, end: 3, offset: 4, to: [], order: 1 }],
+    [],
+  ];
+  const typing = [
+    [{ start: 1, end: 2, size: 1 }, { start: 0, end: 0, size: 1 }],
+    [],
+    [{ start: 4, end: 4, size: 1 }],
+  ];
+  for (const moveFirst of [true, false]) {
+    const snapshots: Record<string, string[]> = { base, peer: moveFirst ? moved : edited, incoming: moveFirst ? edited : moved };
+    const result = await mergePageIntent({ base: "base", peer: "peer", bodies: paths.map((path, i) => ({
+      path, peer: (moveFirst ? transfers : typing)[i]!, prefix: [], incoming: (moveFirst ? typing : transfers)[i]!,
+    })) }, "base", "peer", "incoming", async (root, path) =>
+      Buffer.from(snapshots[root]![paths.findIndex(p => p[0] === path[0])]!));
+    expect(result?.projection).toBeDefined();
+    expect(paths.map(path => result?.bytes.get(JSON.stringify(path))?.toString())).toEqual(["+abc", "middle", "lastaBc!"]);
+  }
 });

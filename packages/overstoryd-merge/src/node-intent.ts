@@ -58,8 +58,17 @@ function replay(base: Pages, edits: NodeProjection, bytes: Bytes, side: string, 
 
 // A replacement must still be contiguous and ordered. An insertion needs
 // both neighbours adjacent. Locate the occurrence across the whole transfer.
-function locate(pages: Pages, base: Piece[], edit: PieceEdit) {
+function locate(pages: Pages, source: string, base: Piece[], edit: PieceEdit) {
   const [start, end] = edit.range;
+  // A page boundary belongs to its page, including when the adjacent
+  // occurrence has moved into another document.
+  if (start === end && (start === 0 || start === pieceLength(base))) {
+    const target = pages.get(source)!;
+    const at = start === 0 ? 0 : pieceLength(target);
+    const edge = start === 0 ? target[0] : target.at(-1);
+    if (edge && !edge.origin.startsWith("base")) return;
+    return { key: source, edit: { ...edit, range: [at, at] as [number, number] } };
+  }
   const a = Math.max(0, start - Number(start === end));
   const b = Math.min(pieceLength(base), end + Number(start === end));
   if (a === b) return;
@@ -95,7 +104,7 @@ function combine(base: Pages, peer: Pages, authored: Pages, peerMoves: boolean, 
   const pending = new Map<string, PieceEdit[]>();
   for (const [key, original] of base) {
     for (const edit of pieceEdits(original, edited.get(key)!)) {
-      const target = locate(arranged, original, edit);
+      const target = locate(arranged, key, original, edit);
       if (!target) return;
       if (!pending.has(target.key)) pending.set(target.key, []);
       pending.get(target.key)!.push(target.edit);
