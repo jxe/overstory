@@ -44,31 +44,31 @@ function interleavedLines(base: Uint8Array, left: Uint8Array, right: Uint8Array)
   const decoder = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
   // Bound the extra allocation for highly fragmented pages.
   const limit = 16384;
-  const versions = [base, left, right].map(bytes => decoder.decode(bytes).split("\n", limit + 1));
-  const [before, a, b] = versions;
+  const linesOf = (bytes: Uint8Array) => decoder.decode(bytes).split("\n", limit + 1);
+  const before = linesOf(base), a = linesOf(left), b = linesOf(right);
   if (before.length > limit || before.length !== a.length || before.length !== b.length) return;
   const prefixes = new Set<string>();
   const output: string[] = [];
   for (let i = 0; i < before.length; i++) {
-    const line = before[i], x = a[i], y = b[i];
+    const line = before[i]!, x = a[i]!, y = b[i]!;
     if (x !== line && y !== line && x !== y) return;
     output.push(x === line ? y : x);
     if (x === line && y === line) continue;
     let n = 0;
     while (n < line.length && line[n] === x[n] && line[n] === y[n]) n++;
-    if (n && /[\uD800-\uDBFF]/.test(line[n - 1])) n--;
+    if (n && /[\uD800-\uDBFF]/.test(line.charAt(n - 1))) n--;
     const prefix = line.slice(0, n);
     if (!prefix.trim() || prefixes.has(prefix)) return;
     prefixes.add(prefix);
   }
   // Sorted neighbours suffice to detect any other line with the prefix.
-  for (const lines of versions) {
+  for (const lines of [before, a, b]) {
     const sorted = lines.slice().sort();
     for (const prefix of prefixes) {
       let low = 0, high = sorted.length;
       while (low < high) {
         const mid = (low + high) >>> 1;
-        if (sorted[mid] < prefix) low = mid + 1;
+        if (sorted[mid]! < prefix) low = mid + 1;
         else high = mid;
       }
       if (sorted[low + 1]?.startsWith(prefix)) return;
