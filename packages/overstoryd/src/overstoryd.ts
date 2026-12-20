@@ -103,7 +103,7 @@ import {
 import { claimInvitationEntry } from "./invitation-claim.ts";
 import { type HostAccount, type HostAuthentication, type HostTree } from "./model.ts";
 import { normalizeBoundaryPath, pathWithin, rewriteBoundaries, type BoundaryEdit, type BoundaryRewriteOptions } from "./boundaries.ts";
-import { assertHostData, openHostDatabase } from "./schema.ts";
+import { assertHostData, LEGACY_SCHEMA_VERSION, OVERSTORYD_SCHEMA_VERSION, openHostDatabase } from "./schema.ts";
 import { markPhase, phaseTimer } from "./updates/timing.ts";
 import { sqliteSnapshots } from "@ovst/beetle/sqlite";
 
@@ -547,7 +547,7 @@ export class HostDaemon implements AsyncDisposable {
   static async open(dataRoot: string, bootstrap?: HostBootstrap, mergeTool?: MergeToolOptions, options: HostDaemonOptions = {}): Promise<HostDaemon> {
     await mkdir(join(dataRoot, "objects"), { recursive: true });
     const databasePath = join(dataRoot, "overstoryd.sqlite3");
-    const db = openHostDatabase(databasePath, options.nodeRoots ? "35" : undefined, options.resetDigest);
+    const db = openHostDatabase(databasePath, options.nodeRoots ? OVERSTORYD_SCHEMA_VERSION : LEGACY_SCHEMA_VERSION, options.resetDigest);
     const overstoryd = new HostDaemon(dataRoot, db, mergeTool);
     // Accepted objects a crash left in the journal but not in its index.
     const recovered = overstoryd.objects.recover();

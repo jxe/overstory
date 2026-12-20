@@ -174,7 +174,11 @@ const steps: Array<{ label: string; command: string[] }> = [];
 if (typecheck) steps.push({ label: "typecheck", command: ["bun", "run", "typecheck"] });
 if (fullSuite) steps.push({ label: "product suite (full)", command: ["bun", "run", "test"] });
 else if (selected.size > 0) steps.push({ label: `product suite (${selected.size} of ${testFiles.length} files)`, command: ["bun", "test", "--parallel=4", ...selected] });
-for (const directory of migrations) steps.push({ label: `migration ${basename(directory)}`, command: ["bun", "run", "test:migration", directory] });
+for (const directory of migrations) {
+  // A cutover leaves the next batch with only its README.
+  if (directory.endsWith("/next") && ![...new Bun.Glob("**/*.test.ts").scanSync(directory)].length) continue;
+  steps.push({ label: `migration ${basename(directory)}`, command: ["bun", "run", "test:migration", directory] });
+}
 if (build) steps.push({ label: "build", command: ["bun", "run", "build"] });
 if (protocol) steps.push({ label: "protocol gate (TypeScript + Swift)", command: ["bun", "run", "test:protocol"] });
 if (editorSuite) steps.push({ label: "StoryEditor", command: ["swift/scripts/test-story-editor-local.sh"] });

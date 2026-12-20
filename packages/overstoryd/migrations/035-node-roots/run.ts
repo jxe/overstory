@@ -32,7 +32,7 @@ export async function rehearseHost(fixture: string, exercise?: (root: string, pl
     }
     const source = new Database(database, { readwrite: true, create: false });
     try {
-      assertCurrentHostSchema(source);
+      assertCurrentHostSchema(source, "34");
       assertHostData(source);
       source.query("PRAGMA wal_checkpoint(TRUNCATE)").all();
     } finally { source.close(); }

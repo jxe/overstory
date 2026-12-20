@@ -10,7 +10,7 @@ import { heads, nodeRoots } from "./steps/035-node-roots.ts";
 import { verifyRoot } from "./verify-root.ts";
 
 function finish(db: Database) {
-  assertCurrentHostSchema(db, "35");
+  assertCurrentHostSchema(db);
   assertHostData(db);
 }
 

@@ -3,13 +3,10 @@ import { Database } from "bun:sqlite";
 import { AcceptedUpdateStore } from "./updates/store.ts";
 import { createProfileFactsTable } from "./profile.ts";
 
-/**
- * Stamped into `meta.schema_version` when the database is created. A stored
- * value that differs from this constant means the data root was written by an
- * incompatible build; the operator runs the offline migration tool after backing up retained
- * history. The migration sets the stamp.
- */
-export const OVERSTORYD_SCHEMA_VERSION = "34";
+// Node roots require an offline conversion. The legacy bootstrap still
+// creates schema 34, which cannot be opened as a converted database.
+export const OVERSTORYD_SCHEMA_VERSION = "35";
+export const LEGACY_SCHEMA_VERSION = "34";
 
 export const AUTHORITY_SCHEMA = {
   trees: ["id", "ref", "governs"],
@@ -163,7 +160,7 @@ export function createHostSchema(db: Database): void {
       value TEXT NOT NULL
     )
   `);
-  db.run("INSERT INTO meta (key, value) VALUES ('schema_version', ?)", [OVERSTORYD_SCHEMA_VERSION]);
+  db.run("INSERT INTO meta (key, value) VALUES ('schema_version', ?)", [LEGACY_SCHEMA_VERSION]);
 }
 
 /** A data root whose schema this build does not serve: another stamp, or
@@ -250,7 +247,7 @@ export function assertHostData(db: Database): void {
 /** Open (creating and stamping if new, otherwise asserting) the overstoryd SQLite database at `path`. */
 export function openHostDatabase(path: string, expected = OVERSTORYD_SCHEMA_VERSION, resetDigest?: string): Database {
   const databaseExists = existsSync(path);
-  if (!databaseExists && expected !== OVERSTORYD_SCHEMA_VERSION) throw new Error("A converted database is required");
+  if (!databaseExists && expected !== LEGACY_SCHEMA_VERSION) throw new Error("A converted database is required");
   const db = new Database(path, { create: true });
   try {
     if (databaseExists) assertCurrentHostSchema(db, expected);

@@ -38,7 +38,7 @@ The December 18 Railway snapshot and four copied Mac folders plus the
 configuration matched at all five recorded heads. The private journals were
 settled. The offline scanner reproduced all five converted roots and the
 manifest matched across 176 files. See the [rehearsal and deployment
-commands](packages/overstoryd/migrations/next/README.md#december-18-rehearsal).
+commands](packages/overstoryd/migrations/035-node-roots/README.md#december-18-rehearsal).
 Story Sync serializes registry refreshes with placement cursor writes.
 Pairing updates the converted device configuration, and a fresh device
 signed in with the resulting key in a disposable account.
@@ -70,7 +70,7 @@ Two disposable copies of a Railway snapshot with 8,821 commits produced
 identical schema-35 migration reports. The offline comparison checked
 28 trees, 231 files and five schemas. The local restore reproduced the
 reset digest, and the converted host audited 434 packs. See the
-[rehearsal record](packages/overstoryd/migrations/next/README.md#applying-the-batch-to-a-disposable-copy).
+[rehearsal record](packages/overstoryd/migrations/035-node-roots/README.md#applying-the-batch-to-a-disposable-copy).
 
 The normal Mac rehearsal checks the placement inventory against the frozen
 host and stops on stale heads or dirty folders. Earlier bases are optional
@@ -378,7 +378,7 @@ commit each. Both JSONL and SQLite staging passes reproduced every
 root and all stored mount bindings. The converter checked the retained model fingerprints for
 three distinct older Beetle schemas and compared the profiles read from
 the new roots against the stored facts. This exercises the historical
-archive only. See the [offline check](packages/overstoryd/migrations/next/README.md#offline-check).
+archive only. See the [offline check](packages/overstoryd/migrations/035-node-roots/README.md#offline-check).
 
 A scan against a retained graph preserves entry creation times, unchanged
 file metadata and existing typed logs. One row edit appends one child
@@ -453,7 +453,7 @@ shallow root from the same pinned URL in both orders. The app-hosted daemon
 tests ran alongside a debug Story instance with a temporary build-only
 bundle identifier override.
 
-The [schema-35 rehearsal](packages/overstoryd/migrations/next/README.md)
+The [schema-35 rehearsal](packages/overstoryd/migrations/035-node-roots/README.md)
 converts ordinary and typed heads on disposable copies. A 19-file placement
 retained every path and file hash. SQLite and JSONL scans of the same collection
 produced identical converted roots. The rehearsal verified a reset, reopening

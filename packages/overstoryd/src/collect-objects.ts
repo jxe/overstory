@@ -6,7 +6,7 @@ import { ObjectStore, type PackUsage } from "@ovst/object-store";
 import type { ObjectHash } from "@ovst/protocol";
 import { retainedObjects } from "./retention.ts";
 import { ProvenanceStore } from "./updates/provenance-store.ts";
-import { assertCurrentHostSchema } from "./schema.ts";
+import { assertCurrentHostSchema, LEGACY_SCHEMA_VERSION } from "./schema.ts";
 
 /**
  * The object collector: deletes stored objects that nothing retained names
@@ -100,7 +100,8 @@ export async function collectObjects(dataRoot: string, options: CollectOptions =
   const db = new Database(join(root, "overstoryd.sqlite3"), { readonly: true });
   let retained: Awaited<ReturnType<typeof retainedObjects>>;
   try {
-    assertCurrentHostSchema(db);
+    // The retention walk understands directory roots only. Fail closed on node roots.
+    assertCurrentHostSchema(db, LEGACY_SCHEMA_VERSION);
     progress("walking retained history");
     // Index records stay as long as their entries (the pointers of collected
     // entries are left; they name nothing a reader can reach).

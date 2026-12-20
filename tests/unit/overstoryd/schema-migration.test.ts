@@ -37,7 +37,7 @@ describe("overstoryd schema version stamp", () => {
     await first[Symbol.asyncDispose]();
 
     const db = new Database(database, { readonly: true });
-    expect(db.query("SELECT value FROM meta WHERE key = 'schema_version'").get()).toEqual({ value: OVERSTORYD_SCHEMA_VERSION });
+    expect(db.query("SELECT value FROM meta WHERE key = 'schema_version'").get()).toEqual({ value: "34" });
     db.close();
     expect(columns(database, "boundaries")).toEqual(["path", "tree_id", "parent_tree"]);
     expect(columns(database, "trees")).toEqual(["id", "ref", "governs"]);
@@ -73,8 +73,8 @@ describe("overstoryd schema version stamp", () => {
     expect(columns(join(root, "overstoryd.sqlite3"), "boundaries")).toEqual(["path", "tree_id", "parent_tree", "kind"]);
   });
 
-  test("schema 34 is current: a schema-32 root is refused and points at the offline migration", async () => {
-    expect(OVERSTORYD_SCHEMA_VERSION).toBe("34");
+  test("legacy hosts use schema 34: a schema-32 root is refused and points at the offline migration", async () => {
+    expect(OVERSTORYD_SCHEMA_VERSION).toBe("35");
     const root = await dataRoot();
     const first = await HostDaemon.open(root, bootstrap);
     await first[Symbol.asyncDispose]();

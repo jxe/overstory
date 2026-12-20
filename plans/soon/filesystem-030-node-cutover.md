@@ -3,7 +3,7 @@
 Joe wants one entry per node across Railway, Story Sync and native Story.
 Ship the clients together because the new roots start fresh history.
 Use the [migration procedure](../../packages/overstoryd/migrations/README.md#the-procedure)
-with the [batch commands](../../packages/overstoryd/migrations/next/README.md#cutover).
+with the [batch commands](../../packages/overstoryd/migrations/035-node-roots/README.md#cutover).
 See [branch evidence](../../status.md#filesystem-030-branch--2026-12-18).
 
 ## Coordinated cutover
