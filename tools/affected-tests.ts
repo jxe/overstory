@@ -173,6 +173,9 @@ for (const path of changed) {
 // These Swift tests need a converted host. A normal swift test invocation
 // skips their live scenarios because it has no fixture URL or credentials.
 const replicaRehearsal = [
+  /^docs\/overstory-spec\/conformance\/editor-publication\.json$/,
+  /^packages\/working-tree\/src\/(node-source|local-change|control|coordinator|node\/change-log)\.ts$/,
+  /^packages\/overstoryd\/migrations\/035-node-roots\/editor-rehearsal\.ts$/,
   /^swift\/Packages\/(OverstoryClient|OverstoryWorkingTree|OverstoryObjectStore|Overstory)\/.*\.swift$/,
   /^packages\/(overstoryd-merge|merge-protocol|protocol)\/src\/.*\.ts$/,
   /^packages\/overstoryd\/src\/updates\/.*\.ts$/,

@@ -1,3 +1,4 @@
+import { fixturePath, rehearseEditor } from "./editor-rehearsal.ts";
 import { runSwiftClient } from "./swift-rehearsal.ts";
 import { Database } from "bun:sqlite";
 import { expect, test } from "bun:test";
@@ -221,6 +222,7 @@ test("converted schema subscriptions follow accepted child changes", async () =>
           await runSwiftClient("convertedReplicaEdit", { STORY_REPLICA_URL: converted.url,
             STORY_REPLICA_TREE: community, STORY_REPLICA_TOKEN: token }, "OverstoryWorkingTree");
           await runSwiftClient("convertedBrowseSession", { STORY_REPLICA_URL: converted.url,
+            STORY_EDITOR_FIXTURES: fixturePath,
             STORY_REPLICA_TREE: community, STORY_REPLICA_TOKEN: token }, "OverstoryClient");
           const page = await fetch(converted.url + base + "/Today", { headers: { authorization: "Bearer " + token, accept: "text/markdown" } });
           const source = await page.text();
@@ -236,6 +238,7 @@ test("converted schema subscriptions follow accepted child changes", async () =>
           expect(await rootPage.text()).toContain("still here");
           expect(await (await get("/games?view=Games")).json()).toEqual({ games: [{ name: "Chess" }, { name: "Go" }] });
         }
+        await rehearseEditor(restarted, community, fixture);
         // The reply to the first offline edit is lost. Retry the prefix
         // with another keystroke after a host restart. Both A's have the
         // same bytes, but only the first moved to the end.

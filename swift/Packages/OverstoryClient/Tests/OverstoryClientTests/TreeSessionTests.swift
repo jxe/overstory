@@ -958,14 +958,28 @@ private func exerciseTwoReplicas(client: ProtocolClient, id: String) async throw
     // Identical starting bytes and offline scripts, opposite delivery orders.
     let header = String(decoding: edited.source.utf8.prefix(offset), as: UTF8.self)
     enum Scenario: CaseIterable {
-        case independent, overlapping, move, deleteBlock, deleteAll, repeated, moveTwin, copy, transfer, transferAfterMerge, copyAcross, separateMoves, competingMoves, matchingMoves
+        case independent, overlapping, move, deleteBlock, deleteAll, repeated, moveTwin, copy, transfer, transferAfterMerge, copyAcross, separateMoves, competingMoves, matchingMoves, copyTwin
     }
+    struct Selection: Decodable {
+        let source: [Int]
+        let expected: String
+        let anchor: [Int]?
+        let side, replacement: String?
+        let copy: Bool?
+    }
+    struct MoveCase: Decodable {
+        let seed: String
+        let mac, phone: Selection
+        let merged: String?
+    }
+    let fixturePath = try #require(ProcessInfo.processInfo.environment["STORY_EDITOR_FIXTURES"])
+    let fixtures = try JSONDecoder().decode([String: MoveCase].self, from: Data(contentsOf: URL(fileURLWithPath: fixturePath)))
     func rehearse(_ order: [String], _ scenario: Scenario) async throws {
         let block = "- Tea\n- Train\n"
         let last = scenario == .repeated ? block : "- Home\n"
         let moving = scenario == .transfer || scenario == .transferAfterMerge
         let across = moving || scenario == .copyAcross
-        let extra = scenario == .moveTwin || across ? block : ""
+        let extra = across ? block : ""
         let bullets = "- Start\n" + block + extra + "- Work\n" + last
         let seed: String
         let macEdits: [(String, String)]
@@ -973,16 +987,13 @@ private func exerciseTwoReplicas(client: ProtocolClient, id: String) async throw
         let macBody: String
         let phoneBody: String
         switch scenario {
-        case .separateMoves, .competingMoves, .matchingMoves:
-            seed = bullets
+        case .separateMoves, .competingMoves, .matchingMoves, .copyTwin, .moveTwin:
+            let fixture = try #require(fixtures[String(describing: scenario)])
+            seed = fixture.seed
             macEdits = []
             phoneEdits = []
-            macBody = "- Start\n- Train\n- Work\n- Home\n- Tea\n"
-            switch scenario {
-            case .separateMoves: phoneBody = "- Work\n- Start\n- Tea\n- Train\n- Home\n"
-            case .competingMoves: phoneBody = "- Tea\n- Start\n- Train\n- Work\n- Home\n"
-            default: phoneBody = macBody
-            }
+            macBody = fixture.mac.expected
+            phoneBody = fixture.phone.expected
         case .independent, .overlapping:
             seed = "Top\nMiddle\nBottom\n"
             macEdits = scenario == .overlapping ? [("Middle", "Middle 🍵"), ("🍵", "🍵 green"), ("green", "green tea")]
@@ -990,19 +1001,16 @@ private func exerciseTwoReplicas(client: ProtocolClient, id: String) async throw
             phoneEdits = [("Middle", "Middle ☕"), ("Middle ☕", "Middle ☕ tea"), ("tea", "coffee")]
             macBody = scenario == .overlapping ? "Top\nMiddle 🍵 green tea\nBottom\n" : "Top ABC\nMiddle\nBottom B\n"
             phoneBody = "Top\nMiddle ☕ coffee\nBottom\n"
-        case .move, .deleteBlock, .deleteAll, .repeated, .moveTwin, .copy, .transfer, .transferAfterMerge, .copyAcross:
+        case .move, .deleteBlock, .deleteAll, .repeated, .copy, .transfer, .transferAfterMerge, .copyAcross:
             seed = bullets
             if scenario == .copy {
                 phoneEdits = [("- Tea", "- Tea ☕"), ("Train", "Train 🚆"), ("🚆", "🚆 home")]
                 phoneBody = "- Start\n- Tea ☕\n- Train 🚆 home\n" + extra + "- Work\n" + last
-            } else if scenario == .moveTwin {
-                phoneEdits = [("Tea", "Tea ☕")]
-                phoneBody = "- Start\n- Tea ☕\n- Train\n" + block + "- Work\n" + last
             } else {
                 phoneEdits = [("Tea", "Tea ☕"), ("Train", "Train 🚆"), ("🚆", "🚆 home")]
                 phoneBody = "- Start\n- Tea ☕\n- Train 🚆 home\n" + extra + "- Work\n" + last
             }
-            if scenario == .move || scenario == .moveTwin {
+            if scenario == .move {
                 macEdits = []
                 macBody = "- Start\n" + extra + "- Work\n" + last + block
             } else if scenario == .copy {
@@ -1040,15 +1048,26 @@ private func exerciseTwoReplicas(client: ProtocolClient, id: String) async throw
             let doc = try await session.provider.openDocument(note)
             var state = try await doc.snapshot()
             try #require(state.source == header + seed)
-            if [.separateMoves, .competingMoves, .matchingMoves].contains(scenario) {
-                let toEnd = name == "mac" || scenario == .matchingMoves
-                let item = name == "phone" && scenario == .separateMoves ? "- Work\n" : "- Tea\n"
-                let range = try #require(state.source.range(of: item))
-                let start = state.source[..<range.lowerBound].utf8.count
-                let end = state.source.utf8.count
-                let anchor = toEnd ? (end - last.utf8.count)..<end : offset..<(offset + "- Start\n".utf8.count)
-                state = try await doc.admit(patch: .init(baseContentRevision: state.contentRevision, edits: [],
-                    moves: [.init(source: start..<(start + item.utf8.count), anchor: anchor, side: toEnd ? .after : .before)]))
+            if [.separateMoves, .competingMoves, .matchingMoves, .copyTwin, .moveTwin].contains(scenario) {
+                let fixture = try #require(fixtures[String(describing: scenario)])
+                let move = name == "mac" ? fixture.mac : fixture.phone
+                func span(_ pair: [Int]) -> Range<Int> { (offset + pair[0])..<(offset + pair[1]) }
+                let range = span(move.source)
+                if let replacement = move.replacement {
+                    state = try await doc.admit(patch: .init(baseContentRevision: state.contentRevision,
+                        edits: [.init(utf8Range: range, replacement: replacement)]))
+                } else {
+                    let anchor = span(try #require(move.anchor))
+                    if move.copy == true {
+                        let text = String(decoding: state.source.utf8.dropFirst(range.lowerBound).prefix(range.count), as: UTF8.self)
+                        state = try await doc.admit(patch: .init(baseContentRevision: state.contentRevision, edits: [
+                            .init(utf8Range: anchor, replacement: text, copies: [.init(source: range, replacement: 0..<range.count)])
+                        ]))
+                    } else {
+                        state = try await doc.admit(patch: .init(baseContentRevision: state.contentRevision, edits: [],
+                            moves: [.init(source: range, anchor: anchor, side: move.side == "after" ? .after : .before)]))
+                    }
+                }
             }
             if name == "mac" && across {
                 let target = try await session.provider.openDocument(page)
@@ -1073,7 +1092,7 @@ private func exerciseTwoReplicas(client: ProtocolClient, id: String) async throw
                 }
                 await target.close()
             }
-            if name == "mac" && (scenario == .move || scenario == .moveTwin) {
+            if name == "mac" && (scenario == .move) {
                 let start = offset + "- Start\n".utf8.count
                 let end = state.source.utf8.count
                 state = try await doc.admit(patch: .init(baseContentRevision: state.contentRevision, edits: [],
@@ -1117,12 +1136,11 @@ private func exerciseTwoReplicas(client: ProtocolClient, id: String) async throw
         var expectedText = header + "Top ABC\nMiddle ☕ coffee\nBottom B\n"
         switch scenario {
         case .independent: break
-        case .separateMoves: expectedText = header + "- Work\n- Start\n- Train\n- Home\n- Tea\n"
-        case .matchingMoves: expectedText = header + macBody
+        case .separateMoves, .matchingMoves, .copyTwin, .moveTwin:
+            expectedText = header + (try #require(fixtures[String(describing: scenario)]?.merged))
         case .transfer, .transferAfterMerge: expectedText = header + peerPrefix + macBody
         case .copyAcross: expectedText = header + phoneBody
         case .move: expectedText = header + "- Start\n- Work\n- Home\n- Tea ☕\n- Train 🚆 home\n"
-        case .moveTwin: expectedText = header + "- Start\n" + block + "- Work\n- Home\n- Tea ☕\n- Train\n"
         case .copy: expectedText = header + "- Start\n" + block + "- Tea ☕\n- Train 🚆 home\n" + extra + "- Work\n" + last
         case .deleteBlock, .deleteAll, .repeated, .overlapping, .competingMoves:
             let reviewing = try #require(first.coordinator)

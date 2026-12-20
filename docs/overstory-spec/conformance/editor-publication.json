@@ -1,0 +1,135 @@
+{
+  "separateMoves": {
+    "seed": "- Start\n- Tea\n- Train\n- Work\n- Home\n",
+    "mac": {
+      "source": [
+        8,
+        14
+      ],
+      "anchor": [
+        29,
+        36
+      ],
+      "side": "after",
+      "expected": "- Start\n- Train\n- Work\n- Home\n- Tea\n"
+    },
+    "phone": {
+      "source": [
+        22,
+        29
+      ],
+      "anchor": [
+        0,
+        8
+      ],
+      "side": "before",
+      "expected": "- Work\n- Start\n- Tea\n- Train\n- Home\n"
+    },
+    "merged": "- Work\n- Start\n- Train\n- Home\n- Tea\n"
+  },
+  "competingMoves": {
+    "seed": "- Start\n- Tea\n- Train\n- Work\n- Home\n",
+    "mac": {
+      "source": [
+        8,
+        14
+      ],
+      "anchor": [
+        29,
+        36
+      ],
+      "side": "after",
+      "expected": "- Start\n- Train\n- Work\n- Home\n- Tea\n"
+    },
+    "phone": {
+      "source": [
+        8,
+        14
+      ],
+      "anchor": [
+        0,
+        8
+      ],
+      "side": "before",
+      "expected": "- Tea\n- Start\n- Train\n- Work\n- Home\n"
+    },
+    "merged": null
+  },
+  "matchingMoves": {
+    "seed": "- Start\n- Tea\n- Train\n- Work\n- Home\n",
+    "mac": {
+      "source": [
+        8,
+        14
+      ],
+      "anchor": [
+        29,
+        36
+      ],
+      "side": "after",
+      "expected": "- Start\n- Train\n- Work\n- Home\n- Tea\n"
+    },
+    "phone": {
+      "source": [
+        8,
+        14
+      ],
+      "anchor": [
+        29,
+        36
+      ],
+      "side": "after",
+      "expected": "- Start\n- Train\n- Work\n- Home\n- Tea\n"
+    },
+    "merged": "- Start\n- Train\n- Work\n- Home\n- Tea\n"
+  },
+  "moveTwin": {
+    "seed": "- Start\n- Tea\n- Train\n- Tea\n- Train\n- Work\n- Home\n",
+    "mac": {
+      "source": [
+        8,
+        22
+      ],
+      "anchor": [
+        43,
+        50
+      ],
+      "side": "after",
+      "expected": "- Start\n- Tea\n- Train\n- Work\n- Home\n- Tea\n- Train\n"
+    },
+    "phone": {
+      "source": [
+        10,
+        13
+      ],
+      "replacement": "Tea ☕",
+      "expected": "- Start\n- Tea ☕\n- Train\n- Tea\n- Train\n- Work\n- Home\n"
+    },
+    "merged": "- Start\n- Tea\n- Train\n- Work\n- Home\n- Tea ☕\n- Train\n"
+  },
+  "copyTwin": {
+    "seed": "- Start\n- Tea\n- Train\n- Work\n- Home\n",
+    "mac": {
+      "source": [
+        8,
+        22
+      ],
+      "anchor": [
+        8,
+        8
+      ],
+      "side": "before",
+      "expected": "- Start\n- Tea\n- Train\n- Tea\n- Train\n- Work\n- Home\n",
+      "copy": true
+    },
+    "phone": {
+      "source": [
+        10,
+        13
+      ],
+      "replacement": "Tea ☕",
+      "expected": "- Start\n- Tea ☕\n- Train\n- Work\n- Home\n"
+    },
+    "merged": "- Start\n- Tea\n- Train\n- Tea ☕\n- Train\n- Work\n- Home\n"
+  }
+}
