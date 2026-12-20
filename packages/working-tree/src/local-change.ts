@@ -1,3 +1,5 @@
+import { decodeBase64, decodeCanonicalCBOR, decodeNodeUpdateRequest, encodeCanonicalCBOR, executeNodeUpdate,
+  prepareNodeUpdates, type NodeOperation } from "@ovst/protocol";
 import {prepareEntryActions, prepareEntryTransfer, type EntryActions, type EntryTransfer} from "./entry-transfer.ts";
 import { applySourceChange, applySourceEdits, canonicalCBORHash, composeSourceEdits, type PlainSourceEdit, type SourceEdit, type SourceMove } from "@ovst/protocol";
 import { verifyNodeBundle, decodeTreeSnapshotJSON, encodeTreeSnapshotJSON, verifyTreeSnapshotGraph, decodeProtocolDirectory, decodeProtocolPage, encodeProtocolPage, isProtocolContentKind, parsePage, samePage, protocolObjectReferences, type ProtocolObjectKind,
@@ -9,7 +11,11 @@ import { verifyNodeBundle, decodeTreeSnapshotJSON, encodeTreeSnapshotJSON, verif
  * its hash beside its bytes and both lists are always present, so publication
  * can match objects to snapshots. `wireUpdate` gives the element as sent.
  */
-export type LocalUpdate = AuthoredUpdateIntent & { objects: ObjectEnvelopeJSON[]; deltas: ObjectDeltaJSON[] };
+export type LocalUpdate = AuthoredUpdateIntent & {
+  objects: ObjectEnvelopeJSON[]; deltas: ObjectDeltaJSON[];
+  /** Explicit operations survive the JSON journal, including tagged page values. */
+  nodeEditor?: { operations: string; checksum: string };
+};
 export function localUpdate(update: CandidateUpdate): LocalUpdate {
   const { deltas } = encodeCandidateUpdateJSON(update);
   const { change, at, candidate, trace, resolves, ifCurrent } = update;
@@ -17,6 +23,7 @@ export function localUpdate(update: CandidateUpdate): LocalUpdate {
     objects: update.objects.map(({ hash, bytes }) => ({ hash, bytes: encodeBase64(bytes) })), deltas: deltas ?? [] };
 }
 export function wireUpdate(update: LocalUpdate): CandidateUpdateJSON {
+  if (update.nodeEditor) throw new Error("Editor operations require node publication");
   const { objects, deltas, ...intent } = update;
   return { ...encodeAuthoredCandidateIntent(intent), ...(objects.length ? { objects: objects.map(object => object.bytes) } : {}), ...(deltas.length ? { deltas } : {}) } as CandidateUpdateJSON;
 }
@@ -452,6 +459,32 @@ export function prepareNodeScan(tree: string, basis: LocalChangeBasis, graph: Tr
     sourcePath: null, document: null, update: { change, at, candidate: candidate.root, trace: null, resolves: [], objects, deltas: [] } };
 }
 
+export function nodeEditorOperations(update: LocalUpdate): NodeOperation[] {
+  if (!update.nodeEditor) throw new Error("Missing captured operations");
+  return decodeCanonicalCBOR(decodeBase64(update.nodeEditor.operations), { tags: [0, 1004] }) as NodeOperation[];
+}
+
+/** Admit one sequential edit, including transfers touching several pages.
+ * The same executor checks admission and restart. Publication only supplies
+ * the accepted basis and derives change IDs for the exact retained chain. */
+export async function prepareNodeEditorChange(input: {
+  tree: string; basis: LocalChangeBasis; graph: TreeSnapshot; operations: NodeOperation[];
+  document: SourceDocumentCapture; at?: string; change?: string;
+}): Promise<LocalChange> {
+  const { tree, basis, graph, document } = input;
+  const at = input.at ?? new Date().toISOString(), change = input.change ?? crypto.randomUUID();
+  if (!document.path || !document.basisRevision || !document.intentDigest || !input.operations.length ||
+      (basis.kind === "accepted" && basis.root !== graph.root)) throw new Error("Invalid editor basis");
+  const operations = encodeBase64(encodeCanonicalCBOR(input.operations));
+  const copy = decodeCanonicalCBOR(decodeBase64(operations), { tags: [0, 1004] }) as NodeOperation[];
+  const request = prepareNodeUpdates(tree, basis.kind === "accepted" ? basis.update : basis.change, [{ authoredAt: at, operations: copy }]);
+  const update = decodeNodeUpdateRequest(tree, request, "cbor").updates[0]!;
+  const candidate = await executeNodeUpdate(graph, update);
+  const { nodeSnapshot: _, ...record } = prepareNodeScan(tree, basis, graph, candidate, at, change);
+  const checksum = canonicalCBORHash([tree, change, basis, graph.root, candidate.root, at, document, operations]);
+  return { ...record, document, sourcePath: document.path, update: { ...record.update, nodeEditor: { operations, checksum } } };
+}
+
 /** Structural integrity of one record: hash-checked graphs, a wire element
  * naming this candidate and change, update objects drawn from the candidate. */
 export async function validateLocalChange(record: LocalChange): Promise<void> {
@@ -459,6 +492,13 @@ export async function validateLocalChange(record: LocalChange): Promise<void> {
   const graph = decodeTreeSnapshotJSON(record.graph), candidate = decodeTreeSnapshotJSON(record.candidate);
   if (new Set(record.graph.objects.map(o => o.hash)).size !== record.graph.objects.length ||
       new Set(record.candidate.objects.map(o => o.hash)).size !== record.candidate.objects.length) throw new Error("Duplicate snapshot object");
+  if (record.update.nodeEditor) {
+    if (!record.document) throw new Error("Missing editor capture");
+    const replay = await prepareNodeEditorChange({ tree: record.tree, basis: record.basis, graph,
+      document: record.document, operations: nodeEditorOperations(record.update), at: record.update.at, change: record.change });
+    if (!equal(replay, record)) throw new Error("Invalid retained editor change");
+    return;
+  }
   if (record.nodeSnapshot === true) {
     await verifyNodeBundle(graph.root, graph.objects);
     await verifyNodeBundle(candidate.root, candidate.objects);

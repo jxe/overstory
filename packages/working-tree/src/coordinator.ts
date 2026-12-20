@@ -219,7 +219,7 @@ export class UpdateCoordinator {
       const record = retained.find(record => record.change === tip);
       if (!record) return;
       const requiresAcceptance = retained.some(item => !this.control.settled.includes(item.change) &&
-        (item.update.trace !== null || item.update.resolves.length > 0 || item.update.ifCurrent !== undefined));
+        (item.update.nodeEditor || item.update.trace !== null || item.update.resolves.length > 0 || item.update.ifCurrent !== undefined));
       this.dispatch({ type: "localChange", change: tip, root: record.candidate.root, settleIfUnchanged: !requiresAcceptance });
     } catch (error) {
       this.failure = String(error);
@@ -357,8 +357,12 @@ export class UpdateCoordinator {
       const records = new Map((await this.log.retained()).map(record => [record.change, record]));
       const chain = prepared.request.updates as LocalUpdate[];
       let attempt: UpdateAttempt;
-      if (chain.some(item => records.get(item.change)?.nodeSnapshot)) {
-        if (!chain.every(item => records.get(item.change)?.nodeSnapshot)) throw new UpdateStateError("Mixed history in node request");
+      const isNode = (item: LocalUpdate) => {
+        const record = records.get(item.change);
+        return record?.nodeSnapshot || record?.update.nodeEditor;
+      };
+      if (chain.some(isNode)) {
+        if (!chain.every(isNode)) throw new UpdateStateError("Mixed history in node request");
         attempt = encodeNodeAttempt(this.tree, prepared.base, chain);
       } else {
         const composed = await this.composePublication(prepared.request);
@@ -376,7 +380,7 @@ export class UpdateCoordinator {
 
   private async sendAttempt(attempt: UpdateAttempt): Promise<UpdateResponse> {
     if (!attempt.nodeChanges) return this.transport.submitUpdates(this.tree, attemptRequest(attempt), { encoding: attemptEncoding(attempt) });
-    if (!this.transport.submitNodeUpdates) throw new UpdateStateError("Transport cannot publish node scans");
+    if (!this.transport.submitNodeUpdates) throw new UpdateStateError("Transport cannot publish node updates");
     // Installation reads a divergent head through the accepted source chain.
     const { results, head } = await this.transport.submitNodeUpdates(this.tree, nodeAttemptRequest(attempt), { objects: "none" });
     return { head: { update: head.commitId, root: head.root, conflicted: head.conflicted },

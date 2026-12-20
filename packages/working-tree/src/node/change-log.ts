@@ -148,7 +148,7 @@ export class ChangeLog {
     // Update envelopes are exactly the objects introduced relative to each
     // graph. They remain queue-owned until the admission settles.
     for (const record of records) if (!held.has(record.change)) {
-      if (record.nodeSnapshot) {
+      if (record.nodeSnapshot || record.update.nodeEditor) {
         for (const { hash } of record.update.objects) presented.set(hash, this.objects.get(hash)!);
       } else {
         for (const object of decodeLocalUpdate(record.update).objects) presented.set(object.hash, object.bytes);

@@ -1,7 +1,7 @@
 import { decodeNodeUpdateRequest, prepareNodeUpdates, hashObject, decodeBase64, decodeWireBody, encodeBase64, encodeUpdateRequestJSON, encodeWireBody, updateRequestDigests, decodeUpdateRequestJSON,
   type UpdateRequest, type WireEncoding } from "@ovst/protocol";
 import type { ChangePublication } from "./publication.ts";
-import { wireUpdate, type LocalUpdate } from "./local-change.ts";
+import { nodeEditorOperations, wireUpdate, type LocalUpdate } from "./local-change.ts";
 import type { HeldReason } from "./update-machine.ts";
 
 /**
@@ -140,32 +140,38 @@ export function encodeAttempt(tree: string, base: { root: string; update: string
 
 /** Encode the chain in order. A repeated settled prefix can omit supply without changing identity. */
 export function encodeNodeAttempt(tree: string, base: UpdateAttempt["base"], updates: LocalUpdate[]): UpdateAttempt {
-  const request = prepareNodeUpdates(tree, base.update, updates.map(update => ({
-    authoredAt: update.at, operations: [{ kind: "replace", at: {}, value: { node: update.candidate,
-      supply: update.objects.map(object => ({ bytes: decodeBase64(object.bytes) })) } }],
-  })));
+  const request = prepareNodeUpdates(tree, base.update, updates.map(update => {
+    if (update.nodeEditor) return { authoredAt: update.at, operations: nodeEditorOperations(update) };
+    return {
+      authoredAt: update.at, operations: [{ kind: "replace", at: {}, value: { node: update.candidate,
+        supply: update.objects.map(object => ({ bytes: decodeBase64(object.bytes) })) } }],
+    };
+  }));
   const requestDigests = request.updates.map(update => update.changeId);
   const body = encodeWireBody(request, "cbor");
   const nodeChanges = updates.map(update => update.change);
-  return { tree, base, candidate: updates.at(-1)!.candidate, generation: 0, body: encodeBase64(body),
-    contentType: "application/cbor", nodeChanges, nodeChecksum: hashObject(encodeWireBody({ tree, base, body, nodeChanges }, "cbor")),
+  const candidate = updates.at(-1)!.candidate;
+  return { tree, base, candidate, generation: 0, body: encodeBase64(body),
+    contentType: "application/cbor", nodeChanges, nodeChecksum: hashObject(encodeWireBody({ tree, base, body, nodeChanges, candidate }, "cbor")),
     requestDigests, digest: requestDigests.at(-1)! };
 }
 
 export function nodeAttemptRequest(attempt: UpdateAttempt) {
   const body = decodeBase64(attempt.body);
-  const { tree, base, nodeChanges } = attempt;
-  if (!nodeChanges || attempt.contentType !== "application/cbor" ||
-      hashObject(encodeWireBody({ tree, base, body, nodeChanges }, "cbor")) !== attempt.nodeChecksum) {
+  const { tree, base, nodeChanges, candidate } = attempt;
+  if (!nodeChanges || attempt.contentType !== "application/cbor") {
     throw new UpdateStateError("Damaged node attempt");
   }
   const request = decodeNodeUpdateRequest(tree, decodeWireBody(body, "cbor"), "cbor");
   const last = request.updates.at(-1)?.operations[0];
-  if (request.base !== base.update || nodeChanges.length !== request.updates.length ||
+  // Older attempts encoded only root replacements and bound the candidate inside the body.
+  const legacySnapshot = last?.kind === "replace" && (last.value as { node?: string })?.node === candidate &&
+    hashObject(encodeWireBody({ tree, base, body, nodeChanges }, "cbor")) === attempt.nodeChecksum;
+  if ((!legacySnapshot && hashObject(encodeWireBody({ tree, base, body, nodeChanges, candidate }, "cbor")) !== attempt.nodeChecksum) ||
+      request.base !== base.update || nodeChanges.length !== request.updates.length ||
       new Set(nodeChanges).size !== nodeChanges.length || request.updates.length !== attempt.requestDigests.length ||
       request.updates.some((update, i) => update.changeId !== attempt.requestDigests[i]) ||
-      attempt.digest !== attempt.requestDigests.at(-1) || last?.kind !== "replace" ||
-      (last.value as { node?: string })?.node !== attempt.candidate) throw new UpdateStateError("Invalid node attempt");
+      attempt.digest !== attempt.requestDigests.at(-1)) throw new UpdateStateError("Invalid node attempt");
   return request;
 }
 
