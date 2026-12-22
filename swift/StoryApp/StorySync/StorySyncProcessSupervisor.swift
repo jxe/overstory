@@ -261,14 +261,18 @@ actor StorySyncProcessSupervisor {
         return nil
     }
 
-    /// How long a starting service may take to answer. Right after a reboot
-    /// the launch agent's Story Sync took 81 s to listen (2026-11-08).
+    /// How long a starting service may take to answer, counting only time
+    /// awake. Right after a reboot the launch agent's Story Sync took 81 s to
+    /// listen (2026-11-08); with the lid closed it took 29 minutes of mostly
+    /// sleep (2026-12-22).
     static let serviceStartLimit: Duration = .seconds(180)
 
     /// Ask until this data home's Story Sync answers or `limit` passes: every
     /// 100 ms at first, then less often, up to once a second.
     private func waitForService(preferredPort: Int, upTo limit: Duration = .seconds(10)) async throws -> StorySyncControlRuntime? {
-        let clock = ContinuousClock()
+        // Sleep does not count against the limit: neither the app nor the
+        // service makes progress while the Mac sleeps.
+        let clock = SuspendingClock()
         let deadline = clock.now + limit
         var pause: Duration = .milliseconds(100)
         while clock.now < deadline {

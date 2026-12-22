@@ -495,6 +495,25 @@ struct StoryAppTests {
     }
 #endif
 
+#if os(macOS)
+    @Test("A tree that could not be opened names the failure, not only the generic sentence")
+    func unopenedTreeNamesTheFailure() throws {
+        let error = StorySyncSupervisorError.serviceUnavailable
+        let message = StoryWorkspaceState.bootstrapFailureMessage(error, processKind: nil)
+        #expect(message.contains("The tree could not be opened"))
+        #expect(message.contains("not connected to Story Sync"))
+    }
+#endif
+
+    @Test("Launch retries back off from 5 seconds to at most 5 minutes")
+    func launchRetryBackoff() {
+        #expect(StoryWorkspaceState.launchRetryDelay(attempt: 0) == .seconds(5))
+        #expect(StoryWorkspaceState.launchRetryDelay(attempt: 1) == .seconds(10))
+        #expect(StoryWorkspaceState.launchRetryDelay(attempt: 5) == .seconds(160))
+        #expect(StoryWorkspaceState.launchRetryDelay(attempt: 6) == .seconds(300))
+        #expect(StoryWorkspaceState.launchRetryDelay(attempt: 60) == .seconds(300))
+    }
+
     @Test("Local document retention never classifies a connection failure as a daemon outage")
     func saveDiagnosticsNeverBlameTheDaemon() throws {
         for error: Error in [URLError(.cannotConnectToHost), URLError(.timedOut), CocoaError(.fileWriteNoPermission)] {

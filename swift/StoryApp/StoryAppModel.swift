@@ -322,6 +322,13 @@ final class StoryWorkspaceState {
     /// The root locator of the visit open, if any.
     private(set) var openVisitLocator: String?
     private var attemptedWorkspaceRestore = false
+    /// The automatic retry of a launch restore that left the folder read-only.
+    private var launchRetryTask: Task<Void, Never>?
+    /// Automatic retries since the last success or wake, for the backoff.
+    private var launchRetryAttempt = 0
+#if os(macOS)
+    private var launchWakeObserverTask: Task<Void, Never>?
+#endif
     private var overviewRefreshTask: Task<Void, Never>?
     /// Identifies the refresh `overviewRefreshTask` holds, so a cancelled
     /// refresh finishing late never clears its replacement.
@@ -1630,6 +1637,9 @@ final class StoryWorkspaceState {
         timing.mark("switch")
         timing.record("tree-open", detail: treeID)
         launchPhase = .ready
+        launchRetryTask?.cancel()
+        launchRetryTask = nil
+        launchRetryAttempt = 0
         openPlacedTreeID = treeID
         try await installSyncCoordinator(coordinator, client: protocolClient, tree: descriptor)
         startInitialSync(coordinator)
@@ -1896,6 +1906,10 @@ final class StoryWorkspaceState {
             if case let .confirming(name) = launchPhase {
                 // Keep showing the folder; it just cannot be edited yet.
                 launchPhase = .unconfirmed(name, message)
+                // Most failures here pass on their own (Story Sync still
+                // starting after a reboot, the Mac asleep, no network), so
+                // keep trying rather than wait for Try Again.
+                scheduleLaunchRetry()
             } else {
                 launchPhase = .empty(message)
             }
@@ -1905,10 +1919,57 @@ final class StoryWorkspaceState {
 
     /// Try the launch restore again after a failure.
     func retryRestore() async {
+        launchRetryTask?.cancel()
+        launchRetryTask = nil
+        launchRetryAttempt = 0
+        await restartLaunchRestore()
+    }
+
+    private func restartLaunchRestore() async {
         attemptedWorkspaceRestore = false
         if case let .unconfirmed(name, _) = launchPhase { launchPhase = .confirming(name) }
         await restoreLocalWorkspaceIfAvailable()
     }
+
+    /// How long to wait before the `attempt`th automatic retry: 5 s,
+    /// doubling, at most 5 minutes.
+    nonisolated static func launchRetryDelay(attempt: Int) -> Duration {
+        .seconds(min(5 * (1 << min(max(attempt, 0), 6)), 300))
+    }
+
+    /// Retry the launch restore after a backoff while the folder is shown
+    /// read-only. The sleep runs on the continuous clock, so a retry due
+    /// while the Mac slept runs as it wakes.
+    private func scheduleLaunchRetry(after delay: Duration? = nil) {
+        launchRetryTask?.cancel()
+        let delay = delay ?? Self.launchRetryDelay(attempt: launchRetryAttempt)
+        launchRetryAttempt += 1
+#if os(macOS)
+        observeWakeForLaunchRetry()
+#endif
+        launchRetryTask = Task { @MainActor [weak self] in
+            try? await Task.sleep(for: delay)
+            guard !Task.isCancelled, let self, case .unconfirmed = self.launchPhase else { return }
+            self.launchRetryTask = nil
+            await self.restartLaunchRestore()
+        }
+    }
+
+#if os(macOS)
+    /// Retry soon after the Mac wakes, when the network and Story Sync are back.
+    private func observeWakeForLaunchRetry() {
+        guard launchWakeObserverTask == nil else { return }
+        launchWakeObserverTask = Task { @MainActor [weak self] in
+            let wakes = NSWorkspace.shared.notificationCenter.notifications(named: NSWorkspace.didWakeNotification)
+            for await _ in wakes {
+                guard let self else { return }
+                guard case .unconfirmed = self.launchPhase else { continue }
+                self.launchRetryAttempt = 0
+                self.scheduleLaunchRetry(after: .seconds(3))
+            }
+        }
+    }
+#endif
 
     /// Reconnect to the control-mode daemon and re-open whatever was open;
     /// `restartingService` also restarts a Story Sync the launch agent runs.

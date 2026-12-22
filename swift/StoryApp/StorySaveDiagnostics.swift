@@ -70,10 +70,12 @@ struct StorySaveDiagnostic: Equatable {
             }
             return StorySaveDiagnostic(
                 kind: .providerFailure,
-                bannerMessage: "The tree could not be opened.",
+                // Name the failure: the generic sentence alone hid "Story is
+                // not connected to Story Sync" for a morning (2026-12-22).
+                bannerMessage: "The tree could not be opened: \(error.localizedDescription)",
                 conditionLabel: "Tree could not be opened",
                 explanation: "Opening the tree failed before a working tree existed. This is not known to be a local-daemon connection failure.",
-                recovery: "Correct the reported problem, then reconnect to Story Sync.",
+                recovery: "Story keeps trying; choose Try Again to retry now.",
                 editSafetyDetail: "The tree did not open.",
                 technicalDetail: error.localizedDescription,
                 synchronizationOverride: nil
