@@ -276,7 +276,12 @@ public final class StoryEditorWorkspace {
         to stableKey: String,
         in tree: TreeID
     ) async throws {
-        let block = Block.paragraph(text: AttributedString(StoryAgentTask.dictated(transcript)))
+        // Spoken "next item" commands make several list items.
+        let items = DictatedItems.split(transcript)
+        let blocks = items.count > 1
+            ? DictatedItems.blocks(for: items, replacing: .paragraph())
+            : [Block.paragraph(text: AttributedString(StoryAgentTask.dictated(transcript)))]
+        DictationHint.noteRecording(usedCommands: items.count > 1)
 
         if let binding = entries.values.lazy.map(\.binding).first(where: {
             $0.reference.tree == tree && $0.reference.stableKey == stableKey
@@ -284,10 +289,7 @@ public final class StoryEditorWorkspace {
             let priorGeneration = binding.generation
             binding.document.transaction(name: "Insert Transcript") {
                 let target = Self.transcriptInsertionPath(in: binding.document)
-                _ = binding.document.insertSubtree(
-                    block,
-                    at: target
-                )
+                _ = binding.document.insertSubtrees(blocks, at: target)
             }
             // A mounted EditorView forwards the transaction synchronously.
             // Tests and background recovery can retain a binding without a
@@ -304,7 +306,7 @@ public final class StoryEditorWorkspace {
         let reference = WorkspaceReference(tree: tree, path: "/", stableKey: stableKey)
         let lease = try await coordinator.leaseDocument(reference)
         do {
-            let confirmed = try await admitBlockEdit(in: lease.session) { Self.appendTranscript(block, to: &$0) }
+            let confirmed = try await admitBlockEdit(in: lease.session) { Self.appendTranscript(blocks, to: &$0) }
             if let binding = entries.values.lazy.map(\.binding).first(where: {
                 $0.reference.tree == tree && $0.reference.stableKey == stableKey
             }) {
@@ -339,18 +341,18 @@ public final class StoryEditorWorkspace {
         return DropPath(parent: target, position: heading.children.count)
     }
 
-    private static func appendTranscript(_ transcript: Block, to blocks: inout [Block]) {
+    private static func appendTranscript(_ transcript: [Block], to blocks: inout [Block]) {
         if appendTranscriptToFirstVoiceHeading(transcript, in: &blocks) { return }
-        blocks.append(transcript)
+        blocks.append(contentsOf: transcript)
     }
 
     private static func appendTranscriptToFirstVoiceHeading(
-        _ transcript: Block,
+        _ transcript: [Block],
         in blocks: inout [Block]
     ) -> Bool {
         for index in blocks.indices {
             if isVoiceHeading(blocks[index]) {
-                blocks[index].children.append(transcript)
+                blocks[index].children.append(contentsOf: transcript)
                 return true
             }
             if appendTranscriptToFirstVoiceHeading(transcript, in: &blocks[index].children) {

@@ -103,6 +103,8 @@ private struct StoryVoiceRecordingToolbarButton: View {
 private struct StoryRecordingStopLayer: View {
     let session: VoiceRecordingSession<String>
     let draft: String?
+    /// Read once per recording: the hint stays put while it runs.
+    @State private var showsHint = DictationHint.isShown
 
     var body: some View {
         Color.clear
@@ -112,8 +114,17 @@ private struct StoryRecordingStopLayer: View {
             .accessibilityLabel("Recording")
             .accessibilityAction(named: "Stop Recording", stop)
             .overlay(alignment: .bottom) {
-                if let draft, !draft.isEmpty {
-                    StoryVoiceDraftCaption(text: draft)
+                VStack(spacing: 8) {
+                    if showsHint {
+                        DictationHint()
+                            .padding(.horizontal, 14)
+                            .padding(.vertical, 10)
+                            .glassEffect(.regular, in: RoundedRectangle(cornerRadius: 16))
+                            .padding(.bottom, draft?.isEmpty == false ? 0 : 24)
+                    }
+                    if let draft, !draft.isEmpty {
+                        StoryVoiceDraftCaption(text: DictatedItems.preview(draft))
+                    }
                 }
             }
     }
