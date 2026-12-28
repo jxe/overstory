@@ -1,6 +1,6 @@
 import Foundation
 
-public enum ProtocolValidationError: Error, Equatable, Sendable {
+public enum ProtocolValidationError: LocalizedError, Equatable, Sendable {
     case invalidValue(String)
     case invalidHash(String)
     case invalidCBOR(String)
@@ -9,6 +9,19 @@ public enum ProtocolValidationError: Error, Equatable, Sendable {
     case cyclicGraph(String)
     case unreachableObject(String)
     case malformedSSE(String)
+
+    public var errorDescription: String? {
+        switch self {
+        case .invalidValue(let reason): return reason
+        case .invalidCBOR(let reason): return "Couldn’t decode Overstory data. " + reason
+        case .invalidHash: return "Invalid Overstory object hash."
+        case .objectHashMismatch: return "The object doesn’t match its expected hash."
+        case .incompleteGraph(let item): return "Missing Overstory data for " + item
+        case .cyclicGraph: return "The Overstory object graph contains a cycle."
+        case .unreachableObject: return "The Overstory response contains an unreachable object."
+        case .malformedSSE: return "Invalid Overstory watch event."
+        }
+    }
 }
 
 public struct ProtocolCanonicalDescriptor: Codable, Sendable, Equatable {
@@ -1391,15 +1404,6 @@ public struct ProtocolHTTPError: Error, Sendable, Equatable {
             return "This host can't reach the account's home host, \(home), to check this device. Try again in a minute."
         }
         return message.map { "\($0) (home host \(home))" }
-    }
-}
-
-extension ProtocolValidationError: LocalizedError {
-    /// An `invalidValue` carries a sentence for a person; the other cases
-    /// name protocol faults and keep the system's description.
-    public var errorDescription: String? {
-        if case let .invalidValue(message) = self { return message }
-        return nil
     }
 }
 

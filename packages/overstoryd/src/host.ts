@@ -484,7 +484,7 @@ export async function serveHost(options: {
         const target = new URL(request.url);
         const path = target.pathname;
         const session = (request.method === "POST" && ["/.overstory/challenges", "/.overstory/device-sessions", "/.overstory/pairings"].includes(path)) ||
-          (request.method === "PUT" && path === "/.overstory/pairings/claim");
+          (request.method === "PUT" && ["/.overstory/pairings/claim", "/.overstory/accounts"].includes(path));
         const accept = request.headers.get("accept")?.split(";")[0]?.trim().toLowerCase();
         const read = request.method === "GET" && path.startsWith("/@@") && [
           "application/vnd.overstory.snapshot+cbor", "application/vnd.overstory.path+cbor",
@@ -914,6 +914,7 @@ export async function serveHost(options: {
             throw new Error("Joining requires the signed challenge, the profile's public key and its signature");
           }
           if (challenge.purpose === "placement") {
+            if (overstoryd.nodeRoots && !options.resetDigest) return protocolError("unsupported-operation", "Remote placement enrollment is unavailable in staging", 405);
             if (!exactFields(body as Record<string, unknown>, ["challenge", "publicKey", "signature", "inviteCode"], [])) throw new Error("Accepting an invitation as a placement carries the challenge, key, signature and invitation code, and no device or configuration");
             if (new URL(challenge.account).origin !== publicOrigin) throw new Error("The challenge names another host");
             const placed = await overstoryd.acceptInvitationAsPlacement({

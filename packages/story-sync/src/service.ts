@@ -14,7 +14,7 @@ import type {
   UpdateRequestJSON,
   NodeUpdateRequest,
 } from "@ovst/protocol";
-import { canonicalHTTPURL, canonicalNodePath, canonicalOverstoryLocator, canonicalURL, storyDataRoot, resolveLogicalURL, treeConfigurationID, ProtocolClient, ProtocolHTTPError, ProtocolTransportError, protocolObjectReferences, verifyTreeSnapshotGraph, walkNodeObjects, type CurrentTree, type ObjectHash, type TreeSnapshot, type ProtocolObjectKind, type RemoteTreeDescriptor } from "@ovst/protocol";
+import { HostPlacementStore, canonicalHTTPURL, canonicalNodePath, canonicalOverstoryLocator, canonicalURL, storyDataRoot, resolveLogicalURL, treeConfigurationID, ProtocolClient, ProtocolHTTPError, ProtocolTransportError, protocolObjectReferences, verifyTreeSnapshotGraph, walkNodeObjects, type CurrentTree, type ObjectHash, type TreeSnapshot, type ProtocolObjectKind, type RemoteTreeDescriptor } from "@ovst/protocol";
 import { basisDirectories, loadIgnorePolicy, membershipSkip, resolveSnapshot, snapshotDirectory, trackedEntries, type SkipPath } from "@ovst/fs";
 import { loadLocalPlacements, replaceLocalPlacement, type LocalPlacement } from "@ovst/client";
 import { NodePublication, CollectionProjections, type PlacementReset, type SharedTreePlacement } from "./state/index.ts";
@@ -84,6 +84,7 @@ export class StorySyncDaemon implements AsyncDisposable {
   readonly trees: TreeManager;
   private readonly resetFor?: StorySyncDaemonOptions["resetFor"];
   private readonly resetOrigin?: string;
+  private readonly discoveredNodes = new Set<string>();
   private readonly convertedTrees?: ReadonlySet<string>;
   private readonly nodeWatches = new Map<string, AbortController>();
   private nodePoll?: ReturnType<typeof setInterval>;
@@ -131,7 +132,7 @@ export class StorySyncDaemon implements AsyncDisposable {
         if (this.autoSync && trees.sharedPlacements().some((placement) => !this.folders.has(placement.tree))) void this.syncAll();
         return;
       }
-      if (this.autoSync && this.convertedTrees?.has(event.tree)) void this.syncAll();
+      if (this.autoSync && this.usesNodeRoots(event.tree)) void this.syncAll();
       else this.folders.get(event.tree)?.sync.scheduleScan();
     });
     this.objectCache = new TreeObjectCache({
@@ -194,7 +195,7 @@ export class StorySyncDaemon implements AsyncDisposable {
   }
 
   usesNodeRoots(tree: string): boolean {
-    return this.convertedTrees?.has(tree) === true;
+    return this.convertedTrees?.has(tree) === true || this.discoveredNodes.has(tree);
   }
 
   /**
@@ -291,7 +292,9 @@ export class StorySyncDaemon implements AsyncDisposable {
     if (this.autoSync) return;
     this.autoSync = true;
     this.syncIntervalMs = syncIntervalMs ?? DEFAULT_SYNC_INTERVAL_MS;
-    if (this.convertedTrees) this.nodePoll = setInterval(() => { if (!this.syncing) void this.syncAll(); }, this.syncIntervalMs);
+    this.nodePoll = setInterval(() => {
+      if (!this.syncing && (this.convertedTrees || this.discoveredNodes.size)) void this.syncAll();
+    }, this.syncIntervalMs);
     this.syncStartupTimer = setTimeout(() => {
       this.syncStartupTimer = undefined;
       void this.syncAll();
@@ -801,30 +804,39 @@ export class StorySyncDaemon implements AsyncDisposable {
     try {
       do {
         this.syncRequested = false;
-        const remoteTreesByAccount = new Map<string, Promise<RemoteTreeDescriptor[]>>();
+        const remoteTreesByAccount = new Map<string, ReturnType<ProtocolClient["listWithFormat"]>>();
         const placements = this.trees.sharedPlacements()
-          .filter(placement => !this.convertedTrees || this.convertedTrees.has(placement.tree))
+          .filter(placement => !this.convertedTrees || this.convertedTrees.has(placement.tree) || (this.resetOrigin && placement.endpoint !== this.resetOrigin))
           .filter((placement) => !configurationTree || placement.configurationTree === configurationTree)
           .sort((left, right) =>
             Number(right.kind === "tree-configuration") - Number(left.kind === "tree-configuration")
           );
         for (const placement of placements) {
           try {
-            if (this.convertedTrees && (this.resetOrigin ? placement.endpoint !== this.resetOrigin : new URL(placement.endpoint).hostname !== "127.0.0.1")) throw new Error("Unexpected reset placement");
+            const resetTree = this.convertedTrees?.has(placement.tree);
+            if (resetTree && (this.resetOrigin ? placement.endpoint !== this.resetOrigin : new URL(placement.endpoint).hostname !== "127.0.0.1")) throw new Error("Unexpected reset placement");
+            if (this.resetOrigin && !resetTree) {
+              const connection = await new HostPlacementStore(placement.configurationTree, placement.endpoint).safe();
+              if (connection?.homeHost !== this.resetOrigin) continue;
+            }
             const client = await this.accountClient(placement);
-            if (this.convertedTrees && (this.resetOrigin ? client.origin !== this.resetOrigin : new URL(client.origin).hostname !== "127.0.0.1")) throw new Error("Unexpected reset host");
+            // Staging maps one loopback endpoint to a separate loopback copy.
+            if (resetTree && !this.resetOrigin ? new URL(client.origin).hostname !== "127.0.0.1" : client.origin !== placement.endpoint) {
+              throw new Error("Unexpected placement host");
+            }
             const workspace = await this.trees.workspaceByTree(placement.tree);
             if (!workspace) continue;
             const accountKey = accountKeyOf(placement);
             let listed = remoteTreesByAccount.get(accountKey);
             if (!listed) {
-              listed = client.list().then((value) => value.trees);
+              listed = client.listWithFormat();
               remoteTreesByAccount.set(accountKey, listed);
             }
-            const remoteTrees = await listed;
+            const { listing: { trees: remoteTrees }, nodeRoots } = await listed;
+            if (nodeRoots) this.discoveredNodes.add(placement.tree);
             this.listings.set(accountKey, remoteTrees);
             let remote = remoteTrees.find((tree) => tree.id === placement.tree);
-            if (this.convertedTrees) {
+            if (this.usesNodeRoots(placement.tree)) {
               if (!remote) {
                 try { remote = (await client.descriptor(placement.tree)).tree; }
                 catch (error) {

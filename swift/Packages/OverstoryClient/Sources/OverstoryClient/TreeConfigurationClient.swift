@@ -40,6 +40,11 @@ public struct TreeConfigurationClient: Sendable {
 
     func submitConfiguration(_ configuration: ProtocolTreeDescriptor, snapshot: ProtocolSnapshot, file: String, source: String) async throws {
         let at = ProtocolEntryTime.now()
+        if configuration.usesNodeRoots {
+            let update = try Self.fileUpdate(snapshot, file: file, bytes: Data(source.utf8), head: configuration.update, at: at)
+            _ = try await wire.submitNodeUpdates(tree: configuration.id, base: configuration.update, updates: [update])
+            return
+        }
         let candidate = try snapshot.settingRootFile(named: file, to: Data(source.utf8), at: ProtocolEntryTime.milliseconds(at)!)
         let prepared = try await wire.prepareUpdate(
             tree: configuration.id,
@@ -49,6 +54,19 @@ public struct TreeConfigurationClient: Sendable {
             ifCurrent: configuration.update
         )
         _ = try await wire.submitUpdate(prepared)
+    }
+
+    static func fileUpdate(_ snapshot: ProtocolSnapshot, file: String, bytes: Data, head: String, at: String) throws -> [String: ProtocolReadValue] {
+        let existing = try snapshot.nodeRootFileHash(named: file)
+        return [
+            "authoredAt": .string(at), "onlyIfHeadIs": .string(head),
+            "operations": .array([.object([
+                "kind": .string(existing == nil ? "create" : "replace"),
+                "at": .object(["path": .array([.string(file)])]),
+                "value": .object(["file": .string(ProtocolObjectCodec.hash(bytes)),
+                                  "supply": .array([.object(["bytes": .string(bytes.base64EncodedString())])])])
+            ])])
+        ]
     }
 
     public func access(tree: String) async throws -> NativeTreeAccessPresentation {
@@ -168,8 +186,15 @@ public struct TreeConfigurationClient: Sendable {
         guard let profile = account.profileTree else { throw ProtocolValidationError.invalidValue("This account has no profile") }
         let access = try TreeConfigurationYAML.encodeAccess([ProtocolResourceAccessRule(who: .profile(profile), allow: [.admin])] + rules)
         let at = ProtocolEntryTime.now()
-        let configuration = try Self.snapshot(files: ["access.yaml": access, "mounts.yaml": "{}\n"], at: ProtocolEntryTime.milliseconds(at)!)
-        _ = try await wire.declareTree(tree, configuration: configuration, at: at)
+        let files = ["access.yaml": access, "mounts.yaml": "{}\n"]
+        let time = ProtocolEntryTime.milliseconds(at)!
+        let parentConfiguration = try await wire.descriptor(tree: treeConfigurationID(parent)).tree
+        if parentConfiguration.usesNodeRoots {
+            let configuration = try Self.nodeConfiguration(files: files, at: time)
+            _ = try await wire.initializeNodeTree(tree: "\(tree);\(treeConfigurationParameter)", snapshot: configuration, authoredAt: at)
+        } else {
+            _ = try await wire.declareTree(tree, configuration: Self.snapshot(files: files, at: time), at: at)
+        }
         try await mount(tree: tree, in: parent, at: name)
     }
 
@@ -182,6 +207,20 @@ public struct TreeConfigurationClient: Sendable {
             mounts[name] = tree
         }
         try await submitConfiguration(configuration, snapshot: snapshot, file: "mounts.yaml", source: next)
+    }
+
+    static func nodeConfiguration(files: [String: String], at: Int) throws -> ProtocolSnapshot {
+        var objects: [String: Data] = [:]
+        func put(_ bytes: Data) -> String {
+            let hash = ProtocolObjectCodec.hash(bytes)
+            objects[hash] = bytes
+            return hash
+        }
+        let meta = NodeMeta(created: at, modified: at)
+        let entries = files.mapValues { ProtocolEntry.file(put(Data($0.utf8)), meta) }
+        let children = put(try NodeObjectCodec.encodeDirectory(entries))
+        let root = put(try NodeObjectCodec.encodeRoot(ProtocolNode(meta: meta, children: children)))
+        return ProtocolSnapshot(root: root, objects: objects.map { ProtocolObjectEnvelope(hash: $0.key, bytes: $0.value) })
     }
 
     /// A new configuration of `files`, each created `at` (Unix ms).

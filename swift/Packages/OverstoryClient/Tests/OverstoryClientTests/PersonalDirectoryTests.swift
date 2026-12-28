@@ -17,6 +17,23 @@ struct PersonalDirectoryTests {
         try await body(WorkingTreeProvider(workingTree: workingTree), tree)
     }
 
+    @Test("Node configurations read shared file bytes and guard create and replace by commit")
+    func configuration() throws {
+        let snapshot = try TreeConfigurationClient.nodeConfiguration(files: ["devices.yaml": "{}", "access.yaml": "{}"], at: 1)
+        _ = try NodeObjectCodec.verifyBundle(snapshot, path: nil)
+        #expect(try snapshot.rootFile(named: "devices.yaml") == Data("{}".utf8))
+        for (file, kind) in [("access.yaml", "replace"), ("apps.yaml", "create")] {
+            let update = try TreeConfigurationClient.fileUpdate(snapshot, file: file, bytes: Data("new".utf8), head: "head", at: ProtocolEntryTime.now())
+            #expect(update["onlyIfHeadIs"] == .string("head"))
+            guard case let .array(operations)? = update["operations"], case let .object(op)? = operations.first else {
+                Issue.record("Missing file operation")
+                return
+            }
+            #expect(op["kind"] == .string(kind))
+            #expect(op["at"] == .object(["path": .array([.string(file)])]))
+        }
+    }
+
     @Test("The seed is a valid tree with empty People and Trees collections")
     func seed() async throws {
         try await withSeedTree { provider, tree in

@@ -2,13 +2,14 @@
 // (accounts §1): read from objects alone, so a host and any client reading
 // through the API agree on them.
 
+import type { NodeOperation } from "./updates/node-update.ts";
 import { decodeNodeRoot, decodeNodeProperties, decodeNodeDirectory } from "./node-objects.ts";
-import { canonicalPageFile } from "./pages.ts";
+import { canonicalPageFile, parsePage } from "./pages.ts";
 import { parseMarkdown, parseMarkdownFrontmatter } from "./documents/markdown.ts";
 import { plainMarkdownTitle } from "./documents/display-title.ts";
 import { parseProfileLocator } from "./model/resource-policy.ts";
 import { profileDomains } from "./model/domain-profile.ts";
-import { decodeProtocolDirectory, loadProtocolContent, protocolContentObject, type ObjectHash } from "./objects.ts";
+import { decodeProtocolDirectory, loadProtocolContent, protocolContentObject, type ObjectHash, type TreeSnapshot } from "./objects.ts";
 
 const HANDLE_SOURCE = "[a-z0-9][a-z0-9-]{0,62}";
 /** A host-local account handle, the name in `/~handle`. */
@@ -176,5 +177,24 @@ async function profileFromPage(indexHash: string, file: Uint8Array, options: { a
     },
     indexHash,
     avatarPath: avatarPath ?? null,
+  };
+}
+
+/** Invitation editors work on the canonical root page. Only the members
+ * field goes back to the host, leaving the body and other fields intact. */
+export function nodeProfileDocument(snapshot: TreeSnapshot) {
+  const node = decodeNodeRoot(snapshot.objects.get(snapshot.root)!);
+  if (!node.properties) throw new Error("Missing profile document");
+  const page = decodeNodeProperties(snapshot.objects.get(node.properties)!, node.id);
+  return {
+    source: new TextDecoder().decode(canonicalPageFile(page)),
+    editMembers(source: string): NodeOperation {
+      const after = parsePage(new TextEncoder().encode(source));
+      if (!after) throw new Error("Invalid profile document");
+      const value = after.properties.find(([name]) => name === "members");
+      const at = { field: "members" };
+      if (!value) return { kind: "remove", at };
+      return { kind: page.properties.some(([name]) => name === "members") ? "replace" : "create", at, value: value[1] };
+    },
   };
 }

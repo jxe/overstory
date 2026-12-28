@@ -1,13 +1,11 @@
-import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
-import { dirname, join } from "node:path";
 import type { Diagnostic, TreeID, SharedTreePlacement, TreePlacement } from "@ovst/protocol";
-import { revisionOf, HostAccountStore, HostPlacementStore, overstoryPrivateRoot } from "@ovst/protocol";
+import { revisionOf, HostAccountStore, HostPlacementStore } from "@ovst/protocol";
 import {
   loadProfileConfigurations,
   watchProfileConfigurations,
   type ProfileConfigurationSnapshot,
 } from "@ovst/protocol";
-import { loadLocalPlacements, placementsFilePath, watchLocalPlacements } from "@ovst/client";
+import { loadPlacementSyncMetadata, loadLocalPlacements, placementsFilePath, watchLocalPlacements } from "@ovst/client";
 
 export type { SharedTreePlacement, TreePlacement } from "@ovst/protocol";
 
@@ -23,37 +21,7 @@ export interface TreeRegistrySnapshot {
   placementsValid: boolean;
 }
 
-interface PlacementSyncMetadata {
-  /** The canonical path the host last reported, absent for a tree it mounts nowhere. */
-  canonicalPath?: string;
-  /** The canonical URL at a person's domain the host last reported (locators §5.1). */
-  canonicalURL?: string;
-  conflicted?: boolean;
-  ref?: string;
-  update?: string;
-  cursor?: string;
-  access?: "read" | "write";
-}
-
-function syncMetadataPath(tree: string, configurationTree: string): string {
-  return join(overstoryPrivateRoot(), "accounts", configurationTree, "refs", `${tree}.json`);
-}
-
-async function loadPlacementSyncMetadata(tree: string, configurationTree: string): Promise<PlacementSyncMetadata> {
-  try { return JSON.parse(await readFile(syncMetadataPath(tree, configurationTree), "utf8")) as PlacementSyncMetadata; }
-  catch (error) {
-    if ((error as NodeJS.ErrnoException).code === "ENOENT") return {};
-    throw error;
-  }
-}
-
-export async function savePlacementSyncMetadata(tree: string, metadata: PlacementSyncMetadata, configurationTree: string): Promise<void> {
-  const destination = syncMetadataPath(tree, configurationTree);
-  await mkdir(dirname(destination), { recursive: true, mode: 0o700 });
-  const temporary = `${destination}.${crypto.randomUUID()}.tmp`;
-  await writeFile(temporary, `${JSON.stringify(metadata)}\n`, { mode: 0o600 });
-  await rename(temporary, destination);
-}
+export { savePlacementSyncMetadata } from "@ovst/client";
 
 function canonicalLocator(origin: string, path: string): string {
   const url = new URL(origin);

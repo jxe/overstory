@@ -25,6 +25,29 @@ to matching or competing destinations, and edit one occurrence while a peer
 moves or copies a block. Each case runs in both reconnect orders. TypeScript
 also loses the replies and reopens the journal to check exact resubmission.
 
+## Sharing and account claims on node roots
+
+Story reads and edits node configurations and opens and seeds its personal
+directory. The converted-host Swift rehearsal changes and restores access.
+CLI invitations edit the members field. The host accepts the existing signed
+claim request and stores its configuration as nodes. The
+[claim tests](packages/overstoryd/migrations/035-node-roots/node-claims.test.ts)
+exercise invitation renewal, cancellation, group membership, replay, device
+sign-in, profile activation and first-writer bootstrap on disposable converted
+hosts. Local implementation only.
+
+The [remote placement tests](packages/overstoryd/migrations/035-node-roots/node-placements.test.ts)
+use two disposable hosts after schema 35 conversion. An invitation can add
+the home profile to both a community and a workspace group. Direct community
+reservations also enroll placement accounts. Story keeps the home connection
+and uses the home device key to open the second session. Story Sync can
+activate the private placement root. The CLI tests cover first-use enrollment
+with reset control and invitation enrollment without reset control. They
+place a folder, publish edits after restart, mount a child, pull a remote
+edit and check out the second community. Sync selects the node format from
+each host's listing. Bootstrap saves the profile activation commit as the
+local basis. Identity mismatch and removal are covered. Staged hosts still refuse remote enrollment.
+
 ## Filesystem 030 production cutover
 
 On December 20, 2026 UTC, Railway deployed `20eb4cb3` in maintenance mode.

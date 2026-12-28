@@ -789,11 +789,26 @@ public extension ProtocolSnapshot {
     /// The bytes of the root directory's file entry `name`, verified against
     /// their hashes along that path; the rest of the graph is not revisited.
     func rootFile(named name: String) throws -> Data {
-        guard case let .directory(entries, _) = try ProtocolObjectCodec.decode(verifiedBytes(root), kind: .directory),
+        let bytes = try verifiedBytes(root)
+        if try NodeObjectCodec.hasNodeRoot(bytes) {
+            guard let hash = try nodeRootFileHash(named: name) else { throw ProtocolValidationError.incompleteGraph(name) }
+            return try verifiedBytes(hash)
+        }
+        guard case let .directory(entries, _) = try ProtocolObjectCodec.decode(bytes, kind: .directory),
               let hash = entries.first(where: { $0.name == name })?.file else {
             throw ProtocolValidationError.incompleteGraph(name)
         }
         return try verifiedBytes(hash)
+    }
+
+    /// Distinguish an absent optional file from a malformed configuration.
+    func nodeRootFileHash(named name: String) throws -> String? {
+        let node = try NodeObjectCodec.decodeRoot(verifiedBytes(root))
+        guard node.schema == nil else { throw ProtocolValidationError.invalidValue("Expected an untyped configuration") }
+        guard let children = node.children,
+              let entry = try NodeObjectCodec.decodeDirectory(verifiedBytes(children))[name] else { return nil }
+        guard case let .file(hash, _) = entry else { throw ProtocolValidationError.invalidValue("\(name) is not a file") }
+        return hash
     }
 
     /// This snapshot with its root file `name` holding `bytes`, stamped at `at` (Unix ms).

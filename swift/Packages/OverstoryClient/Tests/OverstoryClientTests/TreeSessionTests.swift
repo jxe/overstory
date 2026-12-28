@@ -197,6 +197,24 @@ private struct LoseNodeReply: UpdateFaultInjector {
     }
 }
 
+private func exerciseSharing(client: ProtocolClient, account: ProtocolAccountDescriptor) async throws {
+    let sharing = TreeConfigurationClient(wire: client)
+    let profile = try #require(account.profileTree)
+    #expect(try await sharing.access(tree: profile).tree == profile)
+    let directoryRoot = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: directoryRoot) }
+    let keeper = PersonalDirectoryKeeper(client: client, handle: try #require(account.handle),
+                                         stateRoot: directoryRoot, device: "Test", mayCreate: true)
+    let directory = try #require(try await keeper.open())
+    #expect(directory.usesNodeRoots)
+    await keeper.close()
+    let originalAccess = try await sharing.access(tree: directory.id)
+    let shared = try await sharing.setAccess(tree: directory.id, target: .everyone, access: "read")
+    #expect(shared.entries != originalAccess.entries)
+    let restored = try await sharing.setAccess(tree: directory.id, target: .everyone, access: "none")
+    #expect(restored.entries == originalAccess.entries)
+}
+
 @Test("Browse and publish offline edits through the converted replica coordinator")
 func convertedBrowseSession() async throws {
     let env = ProcessInfo.processInfo.environment
@@ -205,6 +223,7 @@ func convertedBrowseSession() async throws {
     let client = ProtocolClient(origin: try #require(URL(string: address)), credential: try #require(env["STORY_REPLICA_TOKEN"]))
     let account = try await client.account().account
     #expect(account.configuration.usesNodeRoots)
+    try await exerciseSharing(client: client, account: account)
     #expect(account.community.id == id)
     #expect(account.community.usesNodeRoots)
     let located = try await client.resolve(path: "/Today")

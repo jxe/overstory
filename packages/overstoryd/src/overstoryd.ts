@@ -23,7 +23,7 @@ import { Recent } from "./recent.ts";
 import { LOG_ENTRY_FORMAT, MergeRefusal, type Asked, type Candidate, type LogDecision, type MergeAnswer, type MergeQuestion } from "@ovst/merge-protocol";
 import { MergeTool, type MergeToolOptions } from "./merge-tool.ts";
 import { retainedObjects } from "./retention.ts";
-import { executeNodeUpdate, type NodeUpdateRequest, readNodeProfile, decodeNodeRoot, decodeNodeDirectory, type ProtocolNode, type Hash, treeConfigFilesOf, walkNodeObjects, pathReadComponents, pathReadObjects, checkPlainTrace, deriveTrace, encodeProtocolPage, isPageName, isRowOperation, loadProtocolContent, parsePage, protocolContentObject, isStatedUpdate, TreeReader, UnsupportedDerivation, type DecisionPage, type PathReadRow, type ProtocolDirectory, type DerivableUpdateRequest } from "@ovst/protocol";
+import { nodeProfileDocument, encodeNodeDirectory, encodeNodeRoot, verifyTreeSnapshotGraph, executeNodeUpdate, type NodeUpdateRequest, readNodeProfile, decodeNodeRoot, decodeNodeDirectory, type ProtocolNode, type Hash, treeConfigFilesOf, walkNodeObjects, pathReadComponents, pathReadObjects, checkPlainTrace, deriveTrace, encodeProtocolPage, isPageName, isRowOperation, loadProtocolContent, parsePage, protocolContentObject, isStatedUpdate, TreeReader, UnsupportedDerivation, type DecisionPage, type PathReadRow, type ProtocolDirectory, type DerivableUpdateRequest } from "@ovst/protocol";
 import { mkdir } from "node:fs/promises";
 import { join } from "node:path";
 import { createPublicKey, verify } from "node:crypto";
@@ -218,6 +218,7 @@ interface PreparedPlacementAccount {
   profileTree: string;
   homeHost: string;
   root: PreparedConfig;
+  change?: string;
 }
 
 /** A profile update and, for the community, the pins and placement accounts
@@ -407,6 +408,8 @@ export class HostDaemon implements AsyncDisposable {
   /** Stored profile rows by TreeID (`treeProfile`), committed state only. */
   private readonly treeProfiles = new Map<string, TreeProfile>();
   readonly nodeRoots: boolean = false;
+  /** A rehearsal copy must not enroll accounts by contacting real peers. */
+  private staged = false;
   private readonly db: Database;
   private readonly acceptedStore: AcceptedUpdateStore;
   private readonly observations: ObservationLog;
@@ -481,7 +484,12 @@ export class HostDaemon implements AsyncDisposable {
     this.execution = new ExecutionAuthority((context, grant, path, operation) => this.access.executionAllows(context, grant, path, operation));
     this.deviceKeys = new PlacementDeviceKeys(
       () => ({ lifetimeMs: this.deviceKeyLifetimeMs, refetchMs: this.deviceKeyRefetchMs, staleMs: this.deviceKeyStaleMs }),
-      (profileTree, copy) => this.revokeUnlisted(profileTree, copy),
+      (key, copy) => {
+        const [origin, profile] = key.split(" ") as [string, string];
+        if (!this.disposed && this.accounts.account(profile)?.homeHost === origin) this.revokeUnlisted(profile, copy);
+      },
+      undefined,
+      key => key.split(" ")[1]!,
     );
     // A visitor's copy is keyed `<homeHost> <profileTree>`, so one home host
     // can never answer for a profile another names as its home.
@@ -557,6 +565,8 @@ export class HostDaemon implements AsyncDisposable {
     }
     if (options.nodeRoots) {
       assertHostData(db);
+      overstoryd.staged = !options.resetDigest;
+      await overstoryd.resumeFounding();
       if (options.resetDigest && !options.servedOverHTTP) {
         overstoryd.scheduleDeviceKeyRefresh();
         overstoryd.scheduleRemoteGroupRefresh();
@@ -768,7 +778,13 @@ export class HostDaemon implements AsyncDisposable {
     if (reserved.length !== mounts.size || reserved.some(m => mounts.get(m.path) !== m.tree_id)) {
       throw new Error("Only configuration changes may alter mounts");
     }
-    const profile = await readNodeProfile(snapshot.root, async hash => read(hash));
+    const prepared = await this.nodeProfileUpdate(tree, snapshot);
+    return () => this.applyProfileUpdate(tree, parent?.canonicalPath === "/", prepared);
+  }
+
+  private async nodeProfileUpdate(tree: string, snapshot: TreeSnapshot): Promise<PreparedProfile> {
+    const parent = this.get(tree);
+    const profile = await readNodeProfile(snapshot.root, async hash => snapshot.objects.get(hash)!);
     const required = this.requiredProfileType(tree, parent?.canonicalPath ?? null);
     if (required) checkProfileType(profile.facts, required);
     const community = parent?.canonicalPath === "/";
@@ -777,15 +793,16 @@ export class HostDaemon implements AsyncDisposable {
     const update = storedProfileOf(profile);
     const before = this.treeProfile(tree).stored;
     let placements: PreparedProfile["placements"];
-    if (stableJSONString(before?.facts.members ?? []) !== stableJSONString(update?.facts.members ?? [])) {
+    const group = before?.facts.type === "group" || update?.facts.type === "group";
+    if (group && stableJSONString(before?.facts.members ?? []) !== stableJSONString(update?.facts.members ?? [])) {
       // A restored host must never contact other hosts to enroll an account.
       const members = update?.facts.members ?? [];
-      if (members.some(member => member.profile && isProfileLocator(member.profile))) {
+      if (this.staged && members.some(member => member.profile && isProfileLocator(member.profile))) {
         throw new Error("Remote placement enrollment is unavailable offline");
       }
       placements = await this.preparePlacements(tree, members, community);
     }
-    return () => this.applyProfileUpdate(tree, community, { update, placements });
+    return { update, placements };
   }
 
   private async nodeMountChange(parent: string, before: Record<string, string>, after: Record<string, string>, subject: string) {
@@ -813,7 +830,7 @@ export class HostDaemon implements AsyncDisposable {
   async submitNodeConfig(tree: HostTree, request: NodeUpdateRequest, auth: HostAuthentication, omit: boolean) {
     const governed = tree.governs!;
     const allowed = () => this.authenticationIsActive(auth) && this.access.administers(auth.account.id, governed);
-    if (auth.account.homeHost || !allowed()) return null;
+    if ((auth.account.homeHost && this.staged) || !allowed()) return null;
     return this.withTreeLock(tree.id, async () => {
       let deviceConfig = this.currentUpdate(treeConfigurationID(auth.account.id))?.id;
       if (!await this.isAdministratorDevice(auth.account, auth.device)) return null;
@@ -863,12 +880,14 @@ export class HostDaemon implements AsyncDisposable {
     if (update.onlyIfHeadIs !== undefined || update.resolves?.length || update.operations.length !== 1 ||
         operation?.kind !== "create" || Object.keys(operation.at).length) throw new Error("Expected root creation");
     const target = governs ?? tree;
-    if (!isGeneratedOverstoryID(target, "tr") || (governs && tree !== treeConfigurationID(target))) return null;
+    const ownProfile = governs === undefined && auth.account.id === target && isPersonProfileTreeID(target);
+    if (!ownProfile && !isGeneratedOverstoryID(target, "tr")) return null;
+    if (governs && tree !== treeConfigurationID(target)) return null;
     const active = () => this.authenticationIsActive(auth);
     const admin = () => this.access.administers(auth.account.id, target);
     return this.withTreeLock(tree, async () => {
       const deviceConfig = this.currentUpdate(treeConfigurationID(auth.account.id))?.id;
-      if (!active() || auth.account.homeHost || !await this.isAdministratorDevice(auth.account, auth.device)) return null;
+      if (!active() || (auth.account.homeHost && this.staged) || !await this.isAdministratorDevice(auth.account, auth.device)) return null;
       const snapshot = await executeNodeUpdate(null, update);
       const existing = this.currentUpdate(tree);
       if (existing) {
@@ -913,8 +932,7 @@ export class HostDaemon implements AsyncDisposable {
             boundary = attach?.();
             this.recomputeBoundaries();
           }
-          this.db.run("INSERT INTO node_changes (tree_id, change_id, ordinal, outcome, authored_root) VALUES (?, ?, ?, 'accepted', ?)",
-            [tree, update.changeId, Number(first.id), snapshot.root]);
+          this.recordNodeChange(first, update.changeId);
           return first;
         })();
         this.publishNode(accepted);
@@ -1120,7 +1138,9 @@ export class HostDaemon implements AsyncDisposable {
   authenticationIsActive(authentication: HostAuthentication): boolean {
     if (!this.authenticationIsCurrent(authentication)) return false;
     const device = this.accounts.device(authentication.device);
-    return Boolean(device && device.account === authentication.account.id && device.revokedAt === null && authentication.account.enabled);
+    const account = authentication.account;
+    return Boolean(device && device.account === account.id && device.revokedAt === null && account.enabled &&
+      (!account.homeHost || (this.accounts.enabledAccount(account.id) && this.placementPinHolds(account))));
   }
 
   devices(account: HostAccount): ServerDevice[] {
@@ -1346,10 +1366,11 @@ export class HostDaemon implements AsyncDisposable {
    * returns.
    */
   private async listedDevice(account: HostAccount, device: string): Promise<ListedDevice> {
+    if (this.staged) throw new PlacementAccountError(account.homeHost!, "Staged hosts cannot read remote device keys");
     if (!this.placementPinHolds(account)) {
       throw new PlacementAccountError(account.homeHost!, `~${account.handle}'s reservation no longer names this profile at ${account.homeHost}`);
     }
-    const listed = await this.deviceKeys.device(account.id, account.homeHost!, device);
+    const listed = await this.deviceKeys.device(`${account.homeHost} ${account.id}`, account.homeHost!, device);
     const row = this.accounts.deviceBinding(device, account.id);
     if (!listed || (row && (row.revokedAt !== null || row.publicKey !== listed.key)) || (!row && this.accounts.deviceExists(device))) {
       throw new NotFoundError("No such key device");
@@ -1443,7 +1464,7 @@ export class HostDaemon implements AsyncDisposable {
     if (this.disposed) return;
     await Promise.all([
       ...this.accounts.placementAccountsWithSessions(Date.now()).map(({ id, homeHost }) =>
-        this.deviceKeys.fetch(id, homeHost).catch(() => undefined)),
+        this.deviceKeys.fetch(`${homeHost} ${id}`, homeHost).catch(() => undefined)),
       ...this.visitors.openProfiles().map(({ profileTree, homeHost }) =>
         this.visitorKeys.fetch(`${homeHost} ${profileTree}`, homeHost).catch(() => undefined)),
     ]);
@@ -1515,7 +1536,7 @@ export class HostDaemon implements AsyncDisposable {
     // from runs out of grace, so nothing authenticates from a list older
     // than the grace (accounts §5.4).
     const expiresAt = Math.min(now + this.sessionLifetimeMs,
-      account.homeHost ? this.deviceKeys.servesUntil(account.id) ?? now : Infinity);
+      account.homeHost ? this.deviceKeys.servesUntil(`${account.homeHost} ${account.id}`) ?? now : Infinity);
     if (expiresAt <= now) throw new HomeHostUnavailableError(account.homeHost!, `The profile's home host ${account.homeHost} cannot be read for its device keys, and this host's copy is too old to open a session`);
     this.db.transaction(() => {
       if (!this.accounts.consumeChallenge("device-session", challenge.id, stableJSONString(challenge), now)) {
@@ -1648,7 +1669,8 @@ export class HostDaemon implements AsyncDisposable {
         ...values.access.filter((rule) => !(typeof rule.who === "object" && "profile" in rule.who && rule.who.profile === community.id && rule.allow.includes("admin"))),
       ],
     }), () => this.db.run("DELETE FROM meta WHERE key = 'founding'"));
-    this.notifyAccepted(accepted);
+    if (this.nodeRoots) this.publishNode(accepted);
+    else this.notifyAccepted(accepted);
   }
 
   private async resumeFounding(): Promise<void> {
@@ -1760,24 +1782,26 @@ export class HostDaemon implements AsyncDisposable {
     const current = await this.configGraphAt(configuration.ref, kind, tree, undefined, true);
     const next = change(current);
     if (this.nodeRoots) {
-      if (kind !== "person" || !subject.startsWith("pairing:") || from.conflicted) {
-        throw new Error("Pairing requires an unconflicted person configuration");
+      const founder = kind === "group" && subject === "founder" && tree === this.community().id;
+      if ((!founder && (kind !== "person" || !subject.startsWith("pairing:"))) || from.conflicted) {
+        throw new Error("Unsupported or conflicted configuration change");
       }
-      const bytes = new TextEncoder().encode(treeConfigSources(next)["devices.yaml"]!);
+      const file = founder ? "access.yaml" : "devices.yaml";
+      const bytes = new TextEncoder().encode(treeConfigSources(next)[file]!);
       const request = prepareNodeUpdates(configuration.id, from.id, [{
         authoredAt: new Date().toISOString(), onlyIfHeadIs: from.id,
-        operations: [{ kind: "replace", at: { path: ["devices.yaml"] }, value: { file: hashObject(bytes), supply: [{ bytes }] } }],
+        operations: [{ kind: "replace", at: { path: [file] }, value: { file: hashObject(bytes), supply: [{ bytes }] } }],
       }]);
       let committed: AcceptedUpdate | undefined;
       await submitNodes(this.db, this.acceptedStore, this.objects, this.mergeTool, configuration.id, request,
-        subject, () => !!this.accounts.enabledAccount(tree), true, async snapshot => {
+        subject, () => founder || !!this.accounts.enabledAccount(tree), true, async snapshot => {
           const values = readTreeConfigGraph(snapshot, kind, tree);
           return () => {
             withinTransaction();
             this.indexTreeConfig(tree, kind, current, values);
           };
         }, update => { committed = update; });
-      if (!committed) throw new Error("Device configuration did not advance");
+      if (!committed) throw new Error("Configuration did not advance");
       return committed;
     }
     const directory = decodeProtocolDirectory(await this.objects.load(configuration.ref));
@@ -2079,6 +2103,44 @@ export class HostDaemon implements AsyncDisposable {
     return !this.execution.current && this.access.canAdminister(account, tree);
   }
 
+  /** Claims retain their activation envelope for durable retries. Store its
+   * verified file bytes under a node root on converted hosts. */
+  private async prepareClaimConfig(tree: string, snapshot: TreeSnapshot, change?: string) {
+    if (!this.nodeRoots) return { config: await this.prepareConfig(tree, "person", snapshot), change };
+    verifyTreeSnapshotGraph(snapshot);
+    const directory = decodeProtocolDirectory(snapshot.objects.get(snapshot.root)!);
+    if (directory.collection) throw new Error("Tree configuration root must be a plain directory");
+    return this.prepareNodeConfig(tree, "person", directory.entries.map(({ name, file, created, modified }) => {
+      if (!file) throw new Error("Expected configuration files");
+      return { name, bytes: snapshot.objects.get(file)!, created, modified };
+    }));
+  }
+
+  private async prepareNodeConfig(tree: string, kind: "person" | "tree",
+    entries: { name: string; bytes: Uint8Array; created: number; modified: number }[]) {
+    const id = treeConfigurationID(tree);
+    const generated = new Map<string, Uint8Array>();
+    const put = (bytes: Uint8Array) => {
+      const hash = hashObject(bytes);
+      generated.set(hash, bytes);
+      return hash;
+    };
+    const time = Date.now();
+    const meta = { created: time, modified: time };
+    const files = Object.fromEntries(entries.map(({ name, bytes, created, modified }) =>
+      [name, { file: put(bytes), meta: { created, modified } }]));
+    const root = put(encodeNodeRoot({ meta, children: put(encodeNodeDirectory(files)) }));
+    const values = readTreeConfigGraph({ root, objects: generated }, kind, tree);
+    if (configLocators(values).length) throw new Error("Initial configuration cannot introduce remote pins");
+    const update = prepareNodeUpdates(id, null, [{ authoredAt: new Date(time).toISOString(),
+      operations: [{ kind: "create", at: {}, value: { node: root } }] }]).updates[0]!;
+    const hash = put(encodeNodeEntry({ tree: id, previous: null, root, authoredRoot: root, update, decisions: [] }));
+    await this.objects.store(Array.from(generated, ([hash, bytes]) => ({ hash, bytes })));
+    const config: PreparedConfig = { tree, kind, values, pins: new Map(), root, entry: { hash, conflicted: false },
+      entryChanges: { set: [], removed: [], collections: [] } };
+    return { config, change: update.changeId };
+  }
+
   /**
    * Claim a host-allocated account locator for a stable profile TreeID.
    * The claim declares the profile tree with its configuration; the profile's
@@ -2145,7 +2207,7 @@ export class HostDaemon implements AsyncDisposable {
       throw new AlreadyClaimedError(null);
     }
     const invitation = reservation.inviteDigest
-      ? await this.prepareInvitationClaim(input.handle, reservation.inviteDigest, input.inviteCode, input.profileTree)
+      ? await this.prepareInvitationClaim(input.handle, reservation.inviteDigest, input.inviteCode, `overstory://${input.profileTree}/`)
       : null;
     const groupInvitations = reservation.inviteDigest
       ? await this.prepareGroupInvitationClaims(reservation.inviteDigest, `overstory://${input.profileTree}/`)
@@ -2153,7 +2215,7 @@ export class HostDaemon implements AsyncDisposable {
     // The claim declares the profile tree: its configuration, with the joining
     // device as the first administrator device and the profile as its only
     // administrator. The profile is awaiting initialization until activated.
-    const prepared = await this.prepareConfig(input.profileTree, "person", input.configurationSnapshot);
+    const { config: prepared, change } = await this.prepareClaimConfig(input.profileTree, input.configurationSnapshot, input.configurationChange);
     const devices = prepared.values.devices ?? {};
     if (Object.keys(devices).length !== 1 || !devices[input.deviceID] || devices[input.deviceID]!.label !== input.deviceLabel
       || devices[input.deviceID]!.key !== input.key) {
@@ -2164,20 +2226,26 @@ export class HostDaemon implements AsyncDisposable {
     const community = this.community();
     const now = Date.now();
     this.db.transaction(() => {
+      const current = this.accountReservation(input.accountLocator);
+      if (!current || current.profileTree !== reservation.profileTree || current.inviteDigest !== reservation.inviteDigest ||
+          this.nameHeldByTree(input.handle)) throw new AlreadyClaimedError(input.handle);
       if (!this.accounts.consumeChallenge("account-claim", proof.challenge.id, challengeJSON, now)) {
         throw new Error("Account challenge was already consumed or expired");
       }
       this.accounts.insertAccount(input.profileTree, input.handle, { claimDigest });
       this.accounts.insertDevice(input.deviceID, input.profileTree, input.deviceLabel, input.key, now);
-      this.insertConfig(prepared, now, `device:${input.deviceID}`, undefined, input.configurationChange);
+      const first = this.insertConfig(prepared, now, `device:${input.deviceID}`, undefined, change);
+      if (this.nodeRoots) this.recordNodeChange(first, change!);
       this.insertMemberMount(community.id, input.handle, input.profileTree);
       if (this.unclaimedFounderHandle() === input.handle) this.db.run("DELETE FROM meta WHERE key = 'first_writer_handle'");
       if (invitation) this.advanceParent(invitation, now, `invite:${input.handle}`);
       for (const group of groupInvitations) this.advanceParent(group, now, `invite:${input.handle}`);
     })();
-    this.notifyAccepted(this.currentUpdate(input.configurationTree)!);
-    if (invitation) this.notifyAccepted(this.currentUpdate(invitation.tree)!);
-    for (const group of groupInvitations) this.notifyAccepted(this.currentUpdate(group.tree)!);
+    for (const id of [input.configurationTree, ...(invitation ? [invitation.tree] : []), ...groupInvitations.map(group => group.tree)]) {
+      const accepted = this.currentUpdate(id)!;
+      if (this.nodeRoots) this.publishNode(accepted);
+      else this.notifyAccepted(accepted);
+    }
     if (invitation && this.foundingHandle() === input.handle) await this.finishFounding(input.profileTree);
     return { account: this.account(input.profileTree)!, configuration: this.get(input.configurationTree)! };
   }
@@ -2208,12 +2276,44 @@ export class HostDaemon implements AsyncDisposable {
     return { root, generated: new Map<ObjectHash, Uint8Array>([[object, bytes], [root, nextDirectory]]) };
   }
 
+  private recordNodeChange(accepted: AcceptedUpdate, change: string) {
+    this.db.run("INSERT INTO node_changes (tree_id, change_id, ordinal, outcome, authored_root) VALUES (?, ?, ?, 'accepted', ?)",
+      [accepted.tree, change, Number(accepted.id), accepted.root]);
+  }
+
+  /** Stage a members edit for the same transaction as the account and
+   * device. The head guard in advanceParent protects the entire claim. */
+  private async nodeInvitation(tree: HostTree, handle: string, digest: string, profile: string) {
+    const head = this.currentUpdate(tree.id);
+    if (!head || head.root !== tree.ref || head.conflicted) throw new RefConflictError(tree.ref);
+    const snapshot = { root: head.root, objects: await walkNodeObjects(head.root, hash => this.objects.load(hash)) };
+    const page = nodeProfileDocument(snapshot);
+    const source = claimInvitationEntry(page.source, handle, digest, profile);
+    if (source === null) return null;
+    const update = prepareNodeUpdates(tree.id, head.id, [{ authoredAt: new Date().toISOString(),
+      onlyIfHeadIs: head.id, operations: [page.editMembers(source)] }]).updates[0]!;
+    const next = await executeNodeUpdate(snapshot, update);
+    const previous = this.acceptedStore.entryOf(head.id)!;
+    const bytes = encodeNodeEntry({ tree: tree.id, previous, root: next.root, authoredRoot: next.root, update, decisions: [] });
+    const hash = hashObject(bytes);
+    await this.objects.store([{ hash, bytes }, ...Array.from(next.objects, ([hash, bytes]) => ({ hash, bytes }))
+      .filter(item => !snapshot.objects.has(item.hash))]);
+    return { tree: tree.id, previousRoot: head.root, root: next.root, expectedUpdate: head.id,
+      entryChanges: { set: [], removed: [], collections: [] }, entry: { hash, conflicted: false }, change: update.changeId,
+      profile: await this.nodeProfileUpdate(tree.id, next), community: tree.canonicalPath === "/" };
+  }
+
   /** Replace the pending invitation entry with the claimed member, leaving every other byte of the authored Markdown as written (`claimInvitationEntry`). */
-  private async prepareInvitationClaim(handle: string, digest: string, code: string | undefined, profileTree: string) {
+  private async prepareInvitationClaim(handle: string, digest: string, code: string | undefined, profile: string) {
     if (!code || inviteCodeDigest(code) !== digest) throw new Error("Invitation code is invalid");
     const community = this.community();
+    if (this.nodeRoots) {
+      const prepared = await this.nodeInvitation(community, handle, digest, profile);
+      if (!prepared) throw new Error("Invitation entry changed; ask the administrator to renew it");
+      return prepared;
+    }
     const directory = decodeProtocolDirectory(await this.objects.load(community.ref));
-    const edited = await this.editRootDocument(directory, (source) => claimInvitationEntry(source, handle, digest, `overstory://${profileTree}/`));
+    const edited = await this.editRootDocument(directory, (source) => claimInvitationEntry(source, handle, digest, profile));
     if (edited === null) throw new Error("Invitation entry changed; ask the administrator to renew it");
     const { root, generated } = edited;
     await this.validateGraph(root, generated, community.ref);
@@ -2235,6 +2335,11 @@ export class HostDaemon implements AsyncDisposable {
       const pending = facts.members.find((member) => member.inviteDigest === digest && !member.profile && member.handle);
       const tree = pending ? this.get(id) : null;
       if (!pending || !tree || tree.kind !== "ordinary") continue;
+      if (this.nodeRoots) {
+        const edit = await this.nodeInvitation(tree, pending.handle!, digest, profile);
+        if (edit) prepared.push(edit);
+        continue;
+      }
       const directory = decodeProtocolDirectory(await this.objects.load(tree.ref));
       const edited = await this.editRootDocument(directory, (source) => claimInvitationEntry(source, pending.handle!, digest, profile));
       if (edited === null) continue;
@@ -2286,13 +2391,7 @@ export class HostDaemon implements AsyncDisposable {
     if (issued.expiresAt <= Date.now()) throw new ExpiredChallengeError("Account challenge is expired");
     if (issued.consumedAt !== null) throw new Error("Account challenge was already consumed");
     const community = this.community();
-    const directory = decodeProtocolDirectory(await this.objects.load(community.ref));
-    const edited = await this.editRootDocument(directory, (source) => claimInvitationEntry(source, reservation.handle, reservation.inviteDigest!, input.profile));
-    if (edited === null) throw new Error("Invitation entry changed; ask the administrator to renew it");
-    const { root, generated } = edited;
-    await this.validateGraph(root, generated, community.ref);
-    // Resolving the locator (and reading its device keys) happens here, before the transaction.
-    const prepared = await this.prepareParentAdvance({ parent: community, nextRoot: root, generated });
+    const prepared = await this.prepareInvitationClaim(reservation.handle, reservation.inviteDigest, input.inviteCode, input.profile);
     const placement = prepared.profile.placements?.accounts.find((account) => account.handle === reservation.handle);
     if (!placement || placement.profileTree !== input.profileTree) {
       throw new Error(`${input.profile} does not name the profile that signed this acceptance`);
@@ -2306,8 +2405,11 @@ export class HostDaemon implements AsyncDisposable {
       for (const group of groupInvitations) this.advanceParent(group, Date.now(), `invite:${reservation.handle}`);
       if (this.unclaimedFounderHandle() === reservation.handle) this.db.run("DELETE FROM meta WHERE key = 'first_writer_handle'");
     })();
-    this.notifyAccepted(this.currentUpdate(community.id)!);
-    for (const group of groupInvitations) this.notifyAccepted(this.currentUpdate(group.tree)!);
+    for (const id of [community.id, ...groupInvitations.map(group => group.tree)]) {
+      const accepted = this.currentUpdate(id)!;
+      if (this.nodeRoots) this.publishNode(accepted);
+      else this.notifyAccepted(accepted);
+    }
     if (this.foundingHandle() === reservation.handle) await this.finishFounding(input.profileTree);
     return this.account(input.profileTree)!;
   }
@@ -3459,12 +3561,13 @@ export class HostDaemon implements AsyncDisposable {
 
   /** Advance a canonical parent inside the caller's transaction, only from the
    * update its log entry follows. */
-  private advanceParent(prepared: Awaited<ReturnType<HostDaemon["prepareParentAdvance"]>>, acceptedAt: number, subject: string | null): AcceptedUpdate {
+  private advanceParent(prepared: Awaited<ReturnType<HostDaemon["prepareParentAdvance"]>> & { change?: string }, acceptedAt: number, subject: string | null): AcceptedUpdate {
     const { expectedUpdate, profile, community, ...input } = prepared;
     const accepted = this.acceptedStore.current(input.tree)?.id === expectedUpdate
       ? this.acceptedStore.advance({ ...input, acceptedAt, subject })
       : null;
     if (!accepted) throw new RefConflictError(this.get(input.tree)?.ref ?? null);
+    if (prepared.change) this.recordNodeChange(accepted, prepared.change);
     this.applyProfileUpdate(input.tree, community, profile);
     return accepted;
   }
@@ -3638,6 +3741,9 @@ export class HostDaemon implements AsyncDisposable {
   private async preparePlacements(tree: string, members: RootProfileFacts["members"], isCommunity: boolean): Promise<NonNullable<PreparedProfile["placements"]>> {
     const community = tree;
     const locators = [...new Set(members.flatMap((member) => member.profile && isProfileLocator(member.profile) ? [member.profile] : []))];
+    if (this.nodeRoots && locators.some(locator => !this.readsGroupsAt(parseProfileLocator(locator)!.origin))) {
+      throw new Error("Remote membership requires an HTTPS home host");
+    }
     const pins = await this.locatorPins.prepare(tree, locators);
     if (!isCommunity) return { pins, locators, accounts: [] };
     const reservations = [...memberReservations(members)].flatMap(([handle, reservation]) =>
@@ -3662,15 +3768,18 @@ export class HostDaemon implements AsyncDisposable {
       if (this.get(profileTree)) throw new Error(`${locator} names a tree this host holds`);
       if (!isPersonProfileTreeID(profileTree)) throw new Error(`${locator} does not name a person profile`);
       try {
-        await this.deviceKeys.fetch(profileTree, homeHost);
+        await this.deviceKeys.fetch(`${homeHost} ${profileTree}`, homeHost);
       } catch (error) {
         throw new HomeHostUnavailableError(homeHost, `${homeHost} does not publish the device keys of ${locator}: ${error instanceof Error ? error.message : String(error)}`);
       }
-      const root = await this.prepareConfig(generateOverstoryID("tr"), "tree", snapshotTreeConfig({
-        access: [{ who: { profile: profileTree }, allow: ["admin"] }],
-        mounts: {},
-      }, directoryStamper(undefined, Date.now())));
-      accounts.push({ handle, profileTree, homeHost, root });
+      const id = generateOverstoryID("tr");
+      const values: TreeConfigValues = { access: [{ who: { profile: profileTree }, allow: ["admin"] }], mounts: {} };
+      const time = Date.now();
+      const { config: root, change } = this.nodeRoots
+        ? await this.prepareNodeConfig(id, "tree", Object.entries(treeConfigSources(values)).map(([name, text]) =>
+          ({ name, bytes: new TextEncoder().encode(text), created: time, modified: time })))
+        : { config: await this.prepareConfig(id, "tree", snapshotTreeConfig(values, directoryStamper(undefined, time))), change: undefined };
+      accounts.push({ handle, profileTree, homeHost, root, change });
     }
     return { pins, locators, accounts };
   }
@@ -3690,7 +3799,8 @@ export class HostDaemon implements AsyncDisposable {
       // its /~handle; the person's first snapshot activates the root.
       for (const account of placements.accounts) {
         this.accounts.insertAccount(account.profileTree, account.handle, { homeHost: account.homeHost });
-        this.insertConfig(account.root, now, null);
+        const first = this.insertConfig(account.root, now, null, undefined, account.change);
+        if (account.change) this.recordNodeChange(first, account.change);
         this.insertMemberMount(tree, account.handle, account.root.tree);
       }
     }

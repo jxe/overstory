@@ -1,6 +1,6 @@
 import { isMap, isScalar, isSeq, parseDocument, type YAMLMap, type YAMLSeq } from "yaml";
 import {
-  buildInviteLocator,
+  buildInviteLocator, hasNodeRoot, nodeProfileDocument, prepareNodeUpdates, ProtocolHTTPError,
   decodeProtocolDirectory,
   loadProtocolContent,
   generateInviteCode,
@@ -255,6 +255,35 @@ export function withoutInvitation(source: string, handle: string): string {
 
 const INDEX = "_index.md";
 
+async function profileSource(client: ProtocolClient, tree: string) {
+  const head = (await client.descriptor(tree)).tree;
+  const snapshot = await client.snapshot(tree, head.root);
+  if (hasNodeRoot(head.root, snapshot.objects)) return nodeProfileDocument(snapshot).source;
+  const root = decodeProtocolDirectory(snapshot.objects.get(head.root)!);
+  const index = root.entries.find(entry => entry.name === INDEX);
+  return index ? new TextDecoder().decode(await loadProtocolContent(index, async hash => snapshot.objects.get(hash)!)) : "";
+}
+
+async function editMembersOnHost(client: ProtocolClient, tree: string, change: (source: string) => string) {
+  for (let attempt = 0; ; attempt++) {
+    const head = (await client.descriptor(tree)).tree;
+    const snapshot = await client.snapshot(tree, head.root);
+    if (!hasNodeRoot(head.root, snapshot.objects)) return editTreeFile(client, tree, INDEX, change);
+    if (head.conflicted) throw new InvitationError("Resolve the profile conflicts before editing invitations");
+    const page = nodeProfileDocument(snapshot);
+    const operation = page.editMembers(change(page.source));
+    try {
+      await client.submitNodeUpdates(tree, prepareNodeUpdates(tree, head.update, [{
+        authoredAt: new Date().toISOString(), onlyIfHeadIs: head.update, operations: [operation],
+      }]), { objects: "none" });
+      return;
+    } catch (error) {
+      if (!(error instanceof ProtocolHTTPError && error.status === 409 && attempt < 4 &&
+          (await client.descriptor(tree)).tree.update !== head.update)) throw error;
+    }
+  }
+}
+
 /** The tree of the group profile at `path` on the caller's host, for its invitation entry. */
 async function workspaceGroup(client: ProtocolClient, workspace: InvitationWorkspace, community: string): Promise<string> {
   const path = workspace.group ?? workspace.tree;
@@ -264,11 +293,7 @@ async function workspaceGroup(client: ProtocolClient, workspace: InvitationWorks
   if (resolved.ref.path !== "/" || tree === community) {
     throw new InvitationError(`${path} is not a group's own tree; name the group that shares ${workspace.tree}`);
   }
-  const head = (await client.descriptor(tree)).tree;
-  const snapshot = await client.snapshot(tree, head.root);
-  const root = decodeProtocolDirectory(snapshot.objects.get(head.root)!);
-  const index = root.type === "directory" ? root.entries.find((entry) => entry.name === INDEX) : undefined;
-  const source = index ? new TextDecoder().decode(await loadProtocolContent(index, async (hash) => snapshot.objects.get(hash)!)) : "";
+  const source = await profileSource(client, tree);
   if (parseMarkdown(source).frontmatter.type !== "group") {
     throw new InvitationError(`${path} is not a group; name the group that shares ${workspace.tree}`);
   }
@@ -286,12 +311,12 @@ export async function createInvitation(client: ProtocolClient, handle: string, w
   const group = workspace ? await workspaceGroup(client, workspace, tree) : null;
   const code = generateInviteCode();
   const digest = inviteCodeDigest(code);
-  await editTreeFile(client, tree, INDEX, (source) => withInvitation(source, handle, digest));
+  await editMembersOnHost(client, tree, (source) => withInvitation(source, handle, digest));
   if (group) {
     try {
-      await editTreeFile(client, group, INDEX, (source) => withInvitation(source, handle, digest));
+      await editMembersOnHost(client, group, (source) => withInvitation(source, handle, digest));
     } catch (error) {
-      await editTreeFile(client, tree, INDEX, (source) => withoutInvitation(source, handle)).catch(() => {});
+      await editMembersOnHost(client, tree, (source) => withoutInvitation(source, handle)).catch(() => {});
       throw error;
     }
   }
@@ -302,13 +327,7 @@ export async function createInvitation(client: ProtocolClient, handle: string, w
 /** The community's pending invitations, by handle. */
 export async function pendingInvitations(client: ProtocolClient): Promise<PendingInvitation[]> {
   const { tree, origin } = await community(client);
-  const head = (await client.descriptor(tree)).tree;
-  const snapshot = await client.snapshot(tree, head.root);
-  const root = decodeProtocolDirectory(snapshot.objects.get(head.root)!);
-  if (root.type !== "directory") return [];
-  const index = root.entries.find((entry) => entry.name === INDEX);
-  if (!index) return [];
-  const source = new TextDecoder().decode(await loadProtocolContent(index, async (hash) => snapshot.objects.get(hash)!));
+  const source = await profileSource(client, tree);
   const declared = parseMarkdown(source).frontmatter.members;
   return (Array.isArray(declared) ? declared : []).flatMap((member) => {
     const invitation = invitationOf(member);
@@ -323,8 +342,8 @@ export async function renewInvitation(client: ProtocolClient, handle: string, wo
   const group = workspace ? await workspaceGroup(client, workspace, tree) : null;
   const code = generateInviteCode();
   const digest = inviteCodeDigest(code);
-  await editTreeFile(client, tree, INDEX, (source) => withRenewedInvitation(source, handle, digest));
-  if (group) await editTreeFile(client, group, INDEX, (source) => withRenewedInvitation(source, handle, digest));
+  await editMembersOnHost(client, tree, (source) => withRenewedInvitation(source, handle, digest));
+  if (group) await editMembersOnHost(client, group, (source) => withRenewedInvitation(source, handle, digest));
   const account = `${origin}/~${handle}`;
   return { handle, account, link: buildInviteLocator(account, code, workspace?.tree) };
 }
@@ -334,6 +353,6 @@ export async function cancelInvitation(client: ProtocolClient, handle: string, w
   checkHandle(handle);
   const { tree } = await community(client);
   const group = workspace ? await workspaceGroup(client, workspace, tree) : null;
-  await editTreeFile(client, tree, INDEX, (source) => withoutInvitation(source, handle));
-  if (group) await editTreeFile(client, group, INDEX, (source) => withoutInvitation(source, handle));
+  await editMembersOnHost(client, tree, (source) => withoutInvitation(source, handle));
+  if (group) await editMembersOnHost(client, group, (source) => withoutInvitation(source, handle));
 }

@@ -2,11 +2,11 @@ import { homedir, hostname } from "node:os";
 import { mkdir, readFile, realpath, rename, rm, stat, writeFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import type { MutationReceipt } from "@ovst/protocol";
-import { activationElement, configurationCheckoutPath, deviceKeyFromSeed, generateDeviceKeySeed, generateOverstoryID, initialPersonConfig, isPersonProfileTreeID, treeConfigSources, treeConfigurationID, type AccountChallenge, HostAccountStore, storyDataRoot, overstoryPrivateRoot, loadProfileConfigurations, saveCurrentAccountDeviceID, ProtocolClient, ProtocolHTTPError, decodeTreeSnapshotJSON, encodeTreeSnapshotJSON, type TreeSnapshotJSON, ProtocolError } from "@ovst/protocol";
-import { resolveSnapshot, snapshotDirectory } from "@ovst/fs";
+import { hasNodeRoot, prepareNodeUpdates, activationElement, configurationCheckoutPath, deviceKeyFromSeed, generateDeviceKeySeed, generateOverstoryID, initialPersonConfig, isPersonProfileTreeID, treeConfigSources, treeConfigurationID, type AccountChallenge, HostAccountStore, storyDataRoot, overstoryPrivateRoot, loadProfileConfigurations, saveCurrentAccountDeviceID, ProtocolClient, ProtocolHTTPError, decodeTreeSnapshotJSON, encodeTreeSnapshotJSON, type TreeSnapshotJSON, ProtocolError } from "@ovst/protocol";
+import { resolveSnapshot, snapshotDirectory, scanNodePlacement } from "@ovst/fs";
 import { withLocalStateLock } from "./local-state-lock.ts";
 import { ProfileIdentityStore } from "./profile-identity.ts";
-import { addLocalPlacement, loadLocalPlacements, type LocalPlacement } from "./placements.ts";
+import { savePlacementSyncMetadata, addLocalPlacement, loadLocalPlacements, type LocalPlacement } from "./placements.ts";
 import type { AccountBootstrapDeps } from "./ports.ts";
 
 interface PendingAccountClaimBootstrap {
@@ -281,7 +281,24 @@ async function claimAccountProfileBootstrap(
   // (offline or error) until it succeeds.
   await (async () => {
     const hosted = new ProtocolClient(origin, (await store.get())!.accountToken);
-    await hosted.submitUpdate(pending.profileTree, null, await resolveSnapshot(await snapshotDirectory(path)));
+    const config = await hosted.snapshot(pending.configurationTree, result.account.configuration.root);
+    if (hasNodeRoot(config.root, config.objects)) {
+      const time = Date.now();
+      const profile = await scanNodePlacement(path, time);
+      if (profile.issues.length) throw new Error("Profile has unsupported files");
+      const supply = Array.from(profile.objects.values(), bytes => ({ bytes }));
+      const response = await hosted.submitNodeUpdates(pending.profileTree, prepareNodeUpdates(pending.profileTree, null, [{
+        authoredAt: new Date(time).toISOString(),
+        operations: [{ kind: "create", at: {}, value: { node: profile.root, supply } }],
+      }]));
+      const { commit } = response.results[0]!;
+      if (commit.root !== profile.root) throw new Error("Profile activation differs from the local folder");
+      await savePlacementSyncMetadata(pending.profileTree, {
+        ref: commit.root, update: commit.commitId, cursor: commit.commitId,
+      }, pending.configurationTree);
+    } else {
+      await hosted.submitUpdate(pending.profileTree, null, await resolveSnapshot(await snapshotDirectory(path)));
+    }
   })().catch((error: unknown) => console.warn(`The profile ${pending.profileTree} was claimed but not yet activated: ${error instanceof Error ? error.message : String(error)}`));
   await ensureProfilePlacement();
   await deps.trees.refreshConfiguration();
@@ -313,7 +330,7 @@ export async function ensureProfilePlacement(): Promise<LocalPlacement | null> {
 
 /**
  * Claim one host-chosen account locator for an already identified local
- * profile tree. This does not declare or upload the profile tree.
+ * profile tree, then publish the profile at its reserved address.
  */
 export async function claimHostAccountBootstrap(
   deps: AccountBootstrapDeps,

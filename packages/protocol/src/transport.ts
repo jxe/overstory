@@ -441,11 +441,17 @@ export class ProtocolClient {
   }
 
   async list(): Promise<RemoteTreeList> {
+    return (await this.listWithFormat()).listing;
+  }
+
+  async listWithFormat() {
     const response = await this.checked(await this.request("/.overstory/trees", { headers: this.headers() }));
     const value = await response.json() as RemoteTreeList;
     if (!Array.isArray(value?.trees)) throw new Error("Tree list has no trees");
+    const nodeRoots = value.trees.some(tree => "flags" in tree);
+    if (nodeRoots && value.trees.some(tree => !("flags" in tree))) throw new Error("Mixed tree descriptor formats");
     value.trees = value.trees.map(normalizeDescriptor);
-    return value;
+    return { listing: value, nodeRoots };
   }
 
   async directory(): Promise<RemotePeopleList> {

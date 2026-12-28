@@ -20,16 +20,24 @@ public enum PersonalDirectory {
     /// The tree's first snapshot: `_index.md` and the empty People and Trees
     /// collections, made by `tools/directory-seed.ts` because Story does not
     /// encode collection tables.
-    public static func seed() throws -> ProtocolSnapshot {
-        let objects = try PersonalDirectorySeed.objects.map { object in
+    public static func seed(nodes: Bool = false) throws -> ProtocolSnapshot {
+        let objects = try (nodes ? NodeDirectorySeed.objects : PersonalDirectorySeed.objects).map { object in
             guard let bytes = Data(base64Encoded: object.base64) else {
                 throw ProtocolValidationError.invalidValue("Directory seed object \(object.hash) is not base64")
             }
             return ProtocolObjectEnvelope(hash: object.hash, bytes: bytes)
         }
-        let snapshot = ProtocolSnapshot(root: PersonalDirectorySeed.root, objects: objects)
+        let snapshot = ProtocolSnapshot(root: nodes ? NodeDirectorySeed.root : PersonalDirectorySeed.root, objects: objects)
+        if nodes { return try NodeObjectCodec.verifyBundle(snapshot, path: nil) }
         _ = try ProtocolObjectGraph.validate(snapshot)
         return snapshot
+    }
+
+    fileprivate static func nodeEntries(_ client: ProtocolClient, tree: ProtocolTreeDescriptor) async throws -> [String: ProtocolEntry] {
+        let root = try NodeObjectCodec.decodeRoot(try await client.object(tree: tree.id, hash: tree.root))
+        guard root.schema == nil else { throw ProtocolValidationError.invalidValue("Expected an untyped directory") }
+        guard let hash = root.children else { return [:] }
+        return try NodeObjectCodec.decodeDirectory(try await client.object(tree: tree.id, hash: hash))
     }
 
     /// The directory under the profile at `/~handle`, or nil when there is
@@ -38,7 +46,9 @@ public enum PersonalDirectory {
     /// may not administer the profile fails and leaves it to one that can.
     public static func locate(client: ProtocolClient, handle: String, create: Bool) async throws -> ProtocolTreeDescriptor? {
         let profilePath = "/~\(handle)"
-        let profile = try await client.resolve(path: profilePath).ref.tree
+        let resolution = try await client.resolve(path: profilePath)
+        let profile = resolution.ref.tree
+        let nodes = resolution.enclosingTree.usesNodeRoots
         do {
             let resolved = try await client.resolve(path: "\(profilePath)/\(mountName)")
             // A page named `directory` in the profile is not the directory.
@@ -48,7 +58,10 @@ public enum PersonalDirectory {
             // Resolving answers for a path that names nothing too, inside the
             // tree that would hold it; only an entry there is in the way.
             var taken = resolved.ref.tree != profile
-            if !taken {
+            if !taken && nodes {
+                let entries = try await nodeEntries(client, tree: resolved.enclosingTree)
+                taken = entries[mountName] != nil || entries["\(mountName).md"] != nil
+            } else if !taken {
                 guard case let .directory(entries, _) = try ProtocolObjectCodec.decode(
                     try await client.object(tree: profile, hash: resolved.enclosingTree.root), kind: .directory)
                 else { throw ProtocolValidationError.invalidValue("\(profilePath) has no root directory") }
@@ -70,7 +83,11 @@ public enum PersonalDirectory {
             if let made = try? await locate(client: client, handle: handle, create: false) { return made }
             throw error
         }
-        _ = try await client.activateTree(tree, snapshot: try seed())
+        if nodes {
+            _ = try await client.initializeNodeTree(tree: tree, snapshot: seed(nodes: true), authoredAt: ProtocolEntryTime.now())
+        } else {
+            _ = try await client.activateTree(tree, snapshot: try seed())
+        }
         return try await client.descriptor(tree: tree).tree
     }
 }
@@ -269,16 +286,39 @@ public actor PersonalDirectoryKeeper {
 
     /// The `_version` of the seed the directory was made from; 1 before seeds had one.
     private func seedVersion(of tree: ProtocolTreeDescriptor) async throws -> Int {
-        guard case let .directory(entries, _) = try ProtocolObjectCodec.decode(try await client.object(tree: tree.id, hash: tree.root), kind: .directory),
-              let file = entries.first(where: { $0.name == "_version" })?.file else { return 1 }
+        let file: String
+        if tree.usesNodeRoots {
+            let entries = try await PersonalDirectory.nodeEntries(client, tree: tree)
+            guard case let .file(hash, _)? = entries["_version"] else {
+                throw ProtocolValidationError.invalidValue("Missing personal directory version")
+            }
+            file = hash
+        } else {
+            guard case let .directory(entries, _) = try ProtocolObjectCodec.decode(try await client.object(tree: tree.id, hash: tree.root), kind: .directory),
+                  let hash = entries.first(where: { $0.name == "_version" })?.file else { return 1 }
+            file = hash
+        }
         let text = String(decoding: try await client.object(tree: tree.id, hash: file), as: UTF8.self)
-        return Int(text.trimmingCharacters(in: .whitespacesAndNewlines)) ?? 1
+        guard let version = Int(text.trimmingCharacters(in: .whitespacesAndNewlines)), version > 0 else {
+            throw ProtocolValidationError.invalidValue("Invalid personal directory version")
+        }
+        return version
     }
 
     /// Until the directory has migrations, one made from an older seed is
     /// replaced by the current seed. Story rewrites what it recorded: ties
     /// on the next refresh, visits as pages are opened.
     private func replaceWithSeed(_ tree: ProtocolTreeDescriptor) async throws -> ProtocolTreeDescriptor {
+        if tree.usesNodeRoots {
+            let seed = try PersonalDirectory.seed(nodes: true)
+            let supply = seed.objects.map { ProtocolReadValue.object(["bytes": .string($0.bytes.base64EncodedString())]) }
+            _ = try await client.submitNodeUpdates(tree: tree.id, base: tree.update, updates: [[
+                "authoredAt": .string(ProtocolEntryTime.now()), "onlyIfHeadIs": .string(tree.update),
+                "operations": .array([.object(["kind": .string("replace"), "at": .object([:]),
+                    "value": .object(["node": .string(seed.root), "supply": .array(supply)])])])
+            ]])
+            return try await client.descriptor(tree: tree.id).tree
+        }
         let prepared = try await client.prepareUpdate(tree: tree.id, base: ProtocolUpdateBase(root: tree.root, update: tree.update),
             // The seed's entries keep their own (earlier) times; a snapshot update may.
             snapshot: try PersonalDirectory.seed(), at: ProtocolEntryTime.now(), ifCurrent: tree.update)

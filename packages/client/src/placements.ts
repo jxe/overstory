@@ -1,9 +1,9 @@
 import { watch, type FSWatcher } from "node:fs";
-import { readFile, rename, rm, writeFile } from "node:fs/promises";
-import { isAbsolute, join, normalize } from "node:path";
+import { mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
+import { dirname, isAbsolute, join, normalize } from "node:path";
 import type { Diagnostic, TreeID } from "@ovst/protocol";
 import { isAlias, isMap, isSeq, parseDocument, type Node } from "yaml";
-import { storyDataRoot, prepareStoryDataRoot, configurationTreeID, isHomeHostOrigin } from "@ovst/protocol";
+import { overstoryPrivateRoot, storyDataRoot, prepareStoryDataRoot, configurationTreeID, isHomeHostOrigin } from "@ovst/protocol";
 
 export interface LocalPlacement {
   configurationTree: TreeID;
@@ -203,4 +203,36 @@ export function watchLocalPlacements(onChange: () => void): () => void {
     if (timer) clearTimeout(timer);
     watcher.close();
   };
+}
+
+interface PlacementSyncMetadata {
+  /** The canonical path the host last reported, absent for a tree it mounts nowhere. */
+  canonicalPath?: string;
+  /** The canonical URL at a person's domain the host last reported (locators §5.1). */
+  canonicalURL?: string;
+  conflicted?: boolean;
+  ref?: string;
+  update?: string;
+  cursor?: string;
+  access?: "read" | "write";
+}
+
+function syncMetadataPath(tree: string, configurationTree: string): string {
+  return join(overstoryPrivateRoot(), "accounts", configurationTree, "refs", `${tree}.json`);
+}
+
+export async function loadPlacementSyncMetadata(tree: string, configurationTree: string): Promise<PlacementSyncMetadata> {
+  try { return JSON.parse(await readFile(syncMetadataPath(tree, configurationTree), "utf8")) as PlacementSyncMetadata; }
+  catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return {};
+    throw error;
+  }
+}
+
+export async function savePlacementSyncMetadata(tree: string, metadata: PlacementSyncMetadata, configurationTree: string): Promise<void> {
+  const destination = syncMetadataPath(tree, configurationTree);
+  await mkdir(dirname(destination), { recursive: true, mode: 0o700 });
+  const temporary = `${destination}.${crypto.randomUUID()}.tmp`;
+  await writeFile(temporary, `${JSON.stringify(metadata)}\n`, { mode: 0o600 });
+  await rename(temporary, destination);
 }
