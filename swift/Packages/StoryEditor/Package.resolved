@@ -1,5 +1,5 @@
 {
-  "originHash" : "f19fbb969e36328adc0e4091ff15a3b223190352529b9bba56d7f7e3d219a391",
+  "originHash" : "66b6f40f80921c714e9ab0b196d3590f265efb770bcdf368fb0eb5c98f081822",
   "pins" : [
     {
       "identity" : "emojikit",
@@ -15,8 +15,8 @@
       "kind" : "remoteSourceControl",
       "location" : "https://github.com/jxe/quagmire.git",
       "state" : {
-        "revision" : "f3f2fc4216d2d6aa6959d37d88e0bede5f6c2dd5",
-        "version" : "0.18.0"
+        "revision" : "53b8d6bf354d7d36baad0dc1e00bfa1d0b8f25f3",
+        "version" : "0.19.0"
       }
     },
     {
