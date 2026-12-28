@@ -276,15 +276,17 @@ public final class StoryEditorWorkspace {
         to stableKey: String,
         in tree: TreeID
     ) async throws {
-        // Spoken "next item" commands make several list items.
+        // Spoken "bullet" / "next item" commands make list items.
         // Each item may start with "agent", like a whole transcript.
         let items = DictatedItems.split(transcript).map {
             DictatedItems.Item(level: $0.level, text: StoryAgentTask.dictated($0.text))
         }
-        let blocks = items.count > 1
+        // A leading "bullet" makes a list even of one item.
+        let isList = DictatedItems.hasCommands(transcript) && !items.isEmpty
+        let blocks = isList
             ? DictatedItems.blocks(for: items, replacing: .paragraph())
             : [Block.paragraph(text: AttributedString(StoryAgentTask.dictated(transcript)))]
-        DictationHint.noteRecording(usedCommands: items.count > 1)
+        DictationHint.noteRecording(usedCommands: isList)
 
         if let binding = entries.values.lazy.map(\.binding).first(where: {
             $0.reference.tree == tree && $0.reference.stableKey == stableKey
