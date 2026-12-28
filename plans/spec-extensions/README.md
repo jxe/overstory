@@ -1,6 +1,6 @@
 # Spec extensions
 
-Proposed additions to the [Overstory spec](../../docs/overstory-spec/book.pdf) that nobody has
+Proposed additions to the [Overstory spec](../../docs/overstory-spec/) that nobody has
 decided yet: what the spec would gain, which chapter it touches, the open question, and what is
 already settled. One short file each. Nothing here is committed work. When Joe settles one, write
 it into the spec (and a plan if code follows) and delete its file here.

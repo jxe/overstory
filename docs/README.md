@@ -5,7 +5,7 @@
 | Section | What belongs here |
 |---|---|
 | [Getting started](getting-started/README.md) | Introduction, quickstarts, CLI usage, and development setup |
-| [Overstory specification](overstory-spec/book.pdf) | Normative portable behavior and shared conformance fixtures |
+| [Overstory specification](overstory-spec/) | Normative portable behavior and shared conformance fixtures |
 | [Implementing editors](implementing-editors/README.md) | Editor integration, editor sources, interaction design, and held folder changes |
 | [Implementing sync services](implementing-sync-services/README.md) | Host and synchronizer contracts, local service APIs, and implementation verification |
 | [Architecture](architecture/README.md) | Reference implementation choices, organized by subcomponent |
@@ -22,7 +22,8 @@ Repository working rules remain in [DEVELOPMENT.md](../DEVELOPMENT.md).
 
 ## Rebuilding the specification
 
-The [reading copy](overstory-spec/book.pdf) collects the [Markdown chapters](overstory-spec/).
+The [Markdown chapters](overstory-spec/) are the specification. A PDF reading copy,
+`docs/overstory-spec/book.pdf`, is built from them and not committed.
 From the repository root, with Pandoc, Tectonic, Menlo and Noto Emoji installed, run:
 
 ```sh

@@ -4,7 +4,7 @@
 before relying on a label.*
 
 This page reports what the reference implementation does today. The
-[specification](docs/overstory-spec/book.pdf) is deliberately broader: it defines the portable
+[specification](docs/overstory-spec/) is deliberately broader: it defines the portable
 system Overstory is building toward. Remaining work lives in [plans](plans/README.md);
 completed plans are deleted and live in git history.
 
