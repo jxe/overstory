@@ -8,7 +8,7 @@ import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { CollectionDatabase } from "../../packages/overstoryd/src/collection-databases.ts";
-import { ALICE, beetleEvalVectors, BOB, CARA, evalFiles, people, rows, SCHEMA } from "../support/beetle-eval-vectors.ts";
+import { ALICE, beetleEvalVectors, BOB, CARA, evalFiles, gameRows, people, rows, SCHEMA } from "../support/beetle-eval-vectors.ts";
 
 const files = evalFiles();
 const read = (path: string) => files[path];
@@ -170,6 +170,26 @@ describe("beetle mutations", () => {
     const cara = mutate(CARA, "setListPractice", { l: "L3", p: "P2", included: true });
     expect(cara.rows[SCHEMA]!.List_contributors).toEqual([expect.objectContaining({ list: "L3", person: CARA, first: "2026-11-11", last: "2026-11-11" })]);
     expect(failure(() => mutate(CARA, "setListPractice", { l: "L1", p: "P3", included: true }))?.[0]).toBe("forbidden");
+  });
+
+  test("games: a list is made, empty or holding a game, renamed, and gains and loses games", () => {
+    const path = "/games/schema.beetle";
+    const game = (me: string | null, name: string, input: unknown) => {
+      const program = compileProgram(files[path]!, { path, read });
+      return runMutation(new Evaluator(program, { [path]: gameRows() }, { me, now: new Date("2026-11-11T12:00:00Z") }), name, input, { mutationID: "m-1" }).rows[path]!;
+    };
+    const on = (out: RowsByTable, list: unknown) => out.List_games!.filter((r) => r.list === list).sort((x, y) => Number(x.games_position) - Number(y.games_position)).map((r) => r.game);
+    const made = (out: RowsByTable) => out.List!.find((l) => l.name === "New")!.id;
+    const empty = game(ALICE, "createList", { name: "New" });
+    expect(on(empty, made(empty))).toEqual([]);
+    const held = game(ALICE, "createList", { name: "New", game: "G3" });
+    expect(on(held, made(held))).toEqual(["G3"]);
+    expect(on(held, "L1")).toEqual(["G2", "G1"]);
+    expect(on(game(ALICE, "setListGame", { l: "L1", g: "G3", included: true }), "L1")).toEqual(["G2", "G1", "G3"]);
+    expect(on(game(ALICE, "setListGame", { l: "L1", g: "G2", included: false }), "L1")).toEqual(["G1"]);
+    expect(game(ALICE, "renameList", { l: "L1", name: "Best" }).List!.map((l) => l.name)).toEqual(["Best"]);
+    expect(failure(() => game(null, "createList", { name: "New" }))?.[0]).toBe("unauthorized");
+    expect(failure(() => game(ALICE, "createList", { name: "" }))?.[0]).toBe("invalid");
   });
 
   test("reorderList writes the connection as a whole, in order", () => {

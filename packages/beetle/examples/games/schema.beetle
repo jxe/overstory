@@ -32,7 +32,11 @@ re Game:
 view():
   <Column spacing="large">
     <Text style="heading">Games</Text>
-    <Link to="?view=AllGames">All games</Link>
+    <Row>
+      <Link to="?view=AllGames">All games</Link>
+      <Link to="?view=AllLists">All lists</Link>
+    </Row>
+    <NewList g={null} />
 
     <Text style="heading">Popular lists</Text>
     <Row>
@@ -78,7 +82,21 @@ view AllGames():
     </Row>
   </Column>
 
-// One game: who wrote it, how it is played, and the lists it is on.
+// Every list, the newest first, so one just made is at the top.
+view AllLists():
+  <Column>
+    <Text style="heading">All lists</Text>
+    <NewList g={null} />
+    <Row>
+      <ListCard l={l}
+        for={l in List}
+        orderBy={l.created desc, l.name}
+        fallback={<Text style="secondary">No lists yet.</Text>}
+      />
+    </Row>
+  </Column>
+
+// One game: who wrote it, how it is played, the lists it is on, and the ones it could join.
 view GamePage(id):
   <Column spacing="large"
     for={g in Game}
@@ -93,14 +111,32 @@ view GamePage(id):
     </Row>
     <Markdown source={g.description} />
 
-    <Column if={count(g.lists) > 0}>
+    <Column>
       <Text style="heading">On these lists</Text>
       <Row>
-        <ListCard l={l}
+        <Column
           for={l in g.lists}
           orderBy={l.name}
-        />
+          fallback={<Text style="secondary">None yet.</Text>}
+        >
+          <ListCard l={l} />
+          <Button action={setListGame(l: l, g: g, included: false)}>Remove from list</Button>
+        </Column>
       </Row>
+    </Column>
+
+    <Column>
+      <Text style="heading">Add to a list</Text>
+      <Row>
+        <Button action={setListGame(l: l, g: g, included: true)}
+          for={l in List}
+          where={l.games excludes g}
+          orderBy={l.name}
+        >
+          + {l.name}
+        </Button>
+      </Row>
+      <NewList g={g} />
     </Column>
   </Column>
 
@@ -111,13 +147,16 @@ view ListPage(id):
     where={l.id == id}
     fallback={<Text style="heading">List unavailable</Text>}
   >
-    <Text style="heading">{l.name}</Text>
+    <Text style="heading" editable value={l.name} action={renameList(l)} />
     <ListLike l={l} />
     <Row>
-      <GameCard g={g}
+      <Column
         for={g in l.games}
-        fallback={<Text style="secondary">No games yet.</Text>}
-      />
+        fallback={<Text style="secondary">No games yet. Add one from the game's own page.</Text>}
+      >
+        <GameCard g={g} />
+        <Button action={setListGame(l: l, g: g, included: false)}>Remove from list</Button>
+      </Column>
     </Row>
   </Column>
 
@@ -170,6 +209,23 @@ view ListCard(l: List):
     <ListLike l={l} />
   </Column>
 
+// A field that makes a list: holding `g` from its page, empty and then shown among all lists elsewhere.
+view NewList(g: Game?):
+  <Column>
+    <Form action={createList(game: g)} if={g != null}>
+      <Row>
+        <TextField name="name" placeholder="New list with this game" />
+        <Button>Create list</Button>
+      </Row>
+    </Form>
+    <Form action={createList()} then="?view=AllLists" if={g == null}>
+      <Row>
+        <TextField name="name" placeholder="New list" />
+        <Button>Create list</Button>
+      </Row>
+    </Form>
+  </Column>
+
 view Authors(g: Game):
   <Row if={count(g.authors) > 0}>
     <Text style="secondary">by</Text>
@@ -193,7 +249,32 @@ view GameLike(g: Game):
 view ListLike(l: List):
   <Button action={toggleListLike(l: l)}>👍 {count(l.likes)}</Button>
 
-// Likes. Games and lists themselves are edited in their tables.
+// Lists. Anyone who may write in this folder may change any of them.
+mutation createList(name: Text, game: Game?):
+  if me == null:
+    unauthorized "Sign in to make a list"
+  if name == "":
+    invalid "Give the list a name"
+  let l = List(name: name)
+  if game != null:
+    l.games(game)
+
+mutation renameList(l: List, name: Text):
+  if me == null:
+    unauthorized "Sign in to rename a list"
+  if name == "":
+    invalid "Give the list a name"
+  l.name = name
+
+mutation setListGame(l: List, g: Game, included: Bool):
+  if me == null:
+    unauthorized "Sign in to change a list"
+  if included and l.games excludes g:
+    l.games(g)
+  if not included and g in l.games:
+    not l.games(g)
+
+// Likes. Games themselves are edited in their table.
 mutation toggleGameLike(g: Game):
   if me == null:
     unauthorized "Sign in to like a game"

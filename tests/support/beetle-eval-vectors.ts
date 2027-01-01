@@ -96,7 +96,9 @@ const CASES: Case[] = [
   { path: "/supplies/Notes.md", view: "#3" },
   { path: "/games/schema.beetle", view: "" },
   { path: "/games/schema.beetle", view: "AllGames", me: ALICE },
+  { path: "/games/schema.beetle", view: "AllLists", me: ALICE },
   { path: "/games/schema.beetle", view: "GamePage", me: BOB, input: { id: "G1" } },
+  { path: "/games/schema.beetle", view: "GamePage", me: BOB, input: { id: "G3" } },
   { path: "/games/schema.beetle", view: "ListPage", input: { id: "L1" } },
   { path: "/games/schema.beetle", view: "ProfilePage", input: { id: ALICE } },
 ];
@@ -111,12 +113,13 @@ const USES: Record<string, string[]> = {
 const GAMES = "/games/schema.beetle";
 
 /** A collection whose schema has views of its own, some games in it liked. */
-function gameRows(): RowsByTable {
+export function gameRows(): RowsByTable {
   const at = { created: T, modified: T };
   return {
     Game: [
       { id: "G1", name: "Chess", status: "Polished", description: "For *two*", tags: [], ...at },
       { id: "G2", name: "Go", status: "Draft", description: null, tags: ["board"], ...at },
+      { id: "G3", name: "Hex", status: "Draft", description: null, tags: [], ...at },
     ],
     List: [{ id: "L1", name: "Favorites", ...at }],
     List_games: [
