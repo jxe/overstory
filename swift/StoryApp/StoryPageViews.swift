@@ -6,7 +6,7 @@ import StoryKit
 import SwiftUI
 
 /// What one page's view blocks, or one `.beetle` file, draw, kept current while it is open
-/// (Apps 011). The host answers each view, and this device draws the ones with state itself.
+/// (Apps 011). The host answers each view, and this device draws the ones it can itself.
 /// Without a host, which alone checks a view and runs its mutations, a page shows its blocks' source.
 @MainActor
 @Observable
@@ -407,7 +407,8 @@ extension ViewTreeHost {
             },
             image: { AnyView(StoryViewImage(source: $0, description: $1, file: file)) },
             portrait: { person in
-                AnyView(StoryToolbarAvatar(person: workspace.directory.first { $0.id == person }, workspace: workspace, fallbackName: nil, outlined: false))
+                AnyView(StoryToolbarAvatar(person: workspace.directory.first { $0.id == person }, workspace: workspace,
+                                           fallbackName: workspace.rememberedPeople.first { $0.id == person }?.name, outlined: false))
             },
             personName: { person in
                 workspace.directory.first { $0.id == person }?.title ?? workspace.rememberedPeople.first { $0.id == person }?.name
@@ -472,7 +473,7 @@ extension StoryWorkspaceState {
             people[person.id] = fields
         }
         return .init(tree: tree, file: file, source: source, names: request.names, input: request.input, spot: spot,
-                     me: knownAccounts.first { $0.origin == request.client.origin }?.profileTree, people: people,
+                     me: knownAccounts.first { $0.origin.map { Self.sameOrigin($0, request.client.origin) } == true }?.profileTree, people: people,
                      generation: generation, providerRevision: providerRevision)
     }
 

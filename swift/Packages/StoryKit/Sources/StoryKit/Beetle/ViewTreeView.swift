@@ -226,7 +226,9 @@ private struct ViewElementView: View {
     var body: some View {
         let facts = ViewLayoutFacts(element, inRow: container == .row)
         // A view's own element has the whole width, so that its children can be placed across it.
-        let fillsWidth = container == .root || (container == .row ? facts.grow > 0 : facts.placement == .stretch)
+        // So has one whose width is fixed, which its content may not fill.
+        let isFixed = facts.minWidth != nil && facts.minWidth == facts.maxWidth
+        let fillsWidth = container == .root || isFixed || (container == .row ? facts.grow > 0 : facts.placement == .stretch)
         let fillsHeight = container == .row ? facts.placement == .stretch : facts.grow > 0
         content(facts, fillsWidth: fillsWidth)
             .frame(maxWidth: fillsWidth ? .infinity : nil, maxHeight: fillsHeight ? .infinity : nil, alignment: .topLeading)
@@ -521,6 +523,8 @@ private struct ViewTextControl: View {
             TextField(element.string("placeholder") ?? "", text: text).textFieldStyle(.plain)
         } else {
             TextField(element.string("placeholder") ?? "", text: text).textFieldStyle(.roundedBorder)
+                // Beside other things in a row it has a width of its own, whatever is typed.
+                .frame(minWidth: 100, idealWidth: 220, maxWidth: .infinity)
         }
     }
 

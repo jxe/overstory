@@ -86,7 +86,6 @@ struct BeetleTests {
     func state() throws {
         let vectors = try Vectors.all.get()
         let views = try BeetleViews(path: "/supplies/Practices.beetle", files: vectors.files)
-        #expect(views.hasState(""))
         #expect(!views.isUnsupported(""))
         func draw(_ state: [BeetleStateKey: JSONValue]) throws -> [BeetleNode] {
             try views.draw("", input: [:], rows: vectors.rows, context: BeetleContext(me: nil, people: vectors.people), state: state, bindsState: true)
@@ -138,6 +137,13 @@ struct BeetleTests {
         }
         #expect(files.keys.sorted() == ["/supplies/List.beetle", "/supplies/data/schema.beetle", "/supplies/mutations.beetle", "/supplies/parts/cards.beetle"])
         #expect(throws: Never.self) { try BeetleViews(path: "/supplies/List.beetle", files: files) }
+    }
+
+    @Test("A view that reads its page can't be drawn without one")
+    func noPage() throws {
+        let views = try BeetleViews(path: "/a.beetle", files: ["/a.beetle": "// On a page.\nview():\n  <Text>{page.title}</Text>\n\nview Other():\n  <Text>page</Text>\n"])
+        #expect(throws: BeetleFailure.self) { try views.draw("", input: [:], rows: [:], context: BeetleContext(me: nil)) }
+        #expect(try views.draw("Other", input: [:], rows: [:], context: BeetleContext(me: nil)).count == 1)
     }
 
     @Test("A file's code version covers it and everything it uses")

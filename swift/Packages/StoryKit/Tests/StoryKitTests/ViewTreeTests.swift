@@ -322,8 +322,7 @@ struct LocalViewsTests {
         views.show(source, names: ["", "Plain"], spot: "here")
         try await settled { texts(views) == ["Games", "Chess", "Go"] }
         #expect(views.trees[""]?.heading == "Games")
-        // The host draws what has no state.
-        #expect(views.trees["Plain"] == nil)
+        try await settled { views.trees["Plain"] != nil }
 
         let state = views.state(of: "")
         let search = try #require(BeetleStateKey(elements(views).first { $0.type == "TextField" }?.props["state"]))
@@ -356,8 +355,11 @@ struct LocalViewsTests {
         #expect(call == ViewAction(name: "like", from: "/app/calls.beetle", version: "sha256:61b8fc2b9bbc2afd96b98a73975255f52beef85fa9fc4a5ee74806c721075ef0", input: ["g": .string("Chess")]))
     }
 
-    @Test("Views without state are left to the host")
-    func stateless() async throws {
-        #expect(try await load(["Plain"]) == nil)
+    @Test("A view this device can't draw is left to the host")
+    func unsupported() async throws {
+        #expect(try await load(["Missing"]) == nil)
+        let found = try await LocalViewSource.load(path: "/a.beetle", source: "view():\n  state x = 0\n  on key \"a\" → set(x, 1)\n\n  <Text>{x}</Text>\n", names: [""],
+                                                   context: BeetleContext(me: nil), read: { _ in nil }, rows: { _ in throw WorkspaceCollectionError.notCollection })
+        #expect(found == nil)
     }
 }

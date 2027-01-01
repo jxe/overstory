@@ -9,12 +9,13 @@ import Foundation
 public struct BeetleContext: Sendable {
     /// The reader's profile id, or nil for an anonymous one.
     public var me: String?
-    public var page: JSONValue
+    /// The page and the community, each nil when it isn't known. A view that reads one then can't be drawn.
+    public var page: JSONValue?
     public var community: String?
     /// People's fields beyond their id (`name`, `portrait`…), by profile id.
     public var people: [String: [String: JSONValue]]
 
-    public init(me: String?, page: JSONValue = .null, community: String? = nil, people: [String: [String: JSONValue]] = [:]) {
+    public init(me: String?, page: JSONValue? = nil, community: String? = nil, people: [String: [String: JSONValue]] = [:]) {
         self.me = me
         self.page = page
         self.community = community
@@ -343,19 +344,11 @@ public struct BeetleViews: Sendable {
         return missing.sorted()
     }
 
-    /// Whether the view, or one it draws, has values a reader changes, which only this device knows.
-    public func hasState(_ name: String) -> Bool {
-        reaches(name) { !$0.state.isEmpty }
-    }
-
     /// Whether the view needs something this evaluator doesn't run yet: timers, keys, or `my` and `session` tables.
     public func isUnsupported(_ name: String) -> Bool {
         programs.values.contains { program in program.models.values.contains { if case .state = $0 { true } else { false } } }
             || reaches(name) { $0.hasEvents }
     }
-
-    /// Whether anything it reads asks about the `page` it is on.
-    public var readsPage: Bool { files.values.contains { $0.contains(/\bpage\b/) } }
 
     /// The text a host makes `file`'s code version from (calling views, "Code versions"): the path and
     /// source of it and of everything it uses, in path order. Nil for a file these views don't use.
@@ -540,12 +533,16 @@ private final class BeetleRun {
 
     // MARK: Expressions
 
-    private func name(_ name: String, _ names: Names, _ place: Place) -> BeetleValue {
+    private func name(_ name: String, _ names: Names, _ place: Place) throws -> BeetleValue {
         if let found = names[name] { return found }
         switch name {
         case "me": return context.me.map(person) ?? .null
-        case "page": return BeetleValue(context.page)
-        case "community": return context.community.map(BeetleValue.string) ?? .null
+        case "page":
+            guard let page = context.page else { throw BeetleFailure(.invalid, "What page this is on isn't known here") }
+            return BeetleValue(page)
+        case "community":
+            guard let community = context.community else { throw BeetleFailure(.invalid, "What community this is isn't known here") }
+            return .string(community)
         default: break
         }
         switch place.program.models[name] {
@@ -567,7 +564,7 @@ private final class BeetleRun {
         case .template(let parts): return .string(try text(parts, names, place))
         case .list(let items): return .list(try items.map { try evaluate($0, names, place) })
         case .record(let entries): return .record(try entries.map { ($0.name, try evaluate($0.value, names, place)) })
-        case .name(let name): return self.name(name, names, place)
+        case .name(let name): return try self.name(name, names, place)
         case .field(let object, let name): return field(try evaluate(object, names, place), name)
         case .not(let operand): return .bool(!(try evaluate(operand, names, place).isTrue))
         case .negative(let operand): if case .number(let value) = try evaluate(operand, names, place) { return .number(-value) } else { return .null }

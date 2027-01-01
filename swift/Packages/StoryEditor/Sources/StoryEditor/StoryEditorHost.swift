@@ -471,7 +471,8 @@ public final class StoryEditorHost: EditorHost {
                 let node = try await provider.resolve(decoded)
                 if node.reference.tree == binding.reference.tree { knownBodies[node.reference.path] = node.markdownBody }
                 lookups[reference] = .present(.init(
-                    title: node.title,
+                    // A view's file name says little beside what the link calls it.
+                    title: node.reference.path.hasSuffix(".beetle") ? nil : node.title,
                     capabilities: documentCapabilities(for: node)
                 ))
             } catch {

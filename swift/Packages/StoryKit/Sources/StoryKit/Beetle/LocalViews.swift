@@ -28,9 +28,8 @@ public struct LocalViewSource: Sendable {
     /// The code version of each file whose mutations its views call.
     let versions: [String: String]
 
-    /// Reads what `names` in the file at `path` need, or nil when this device has no reason to draw
-    /// them: none has state, or one needs what Story can't evaluate yet. `source` is the file's own
-    /// text when it isn't read from the tree.
+    /// Reads what `names` in the file at `path` need, or nil when they all need what Story can't
+    /// evaluate yet. `source` is the file's own text when it isn't read from the tree.
     @concurrent
     public static func load(
         path: String, source: String? = nil, names: [String], context: BeetleContext,
@@ -47,7 +46,7 @@ public struct LocalViewSource: Sendable {
             }
         }
         let views = try BeetleViews(path: path, files: files)
-        guard names.contains(where: views.hasState), !names.contains(where: views.isUnsupported), !views.readsPage else { return nil }
+        guard names.contains(where: { draws($0, views) }) else { return nil }
         var tables: [String: SchemaRowsByTable] = [:]
         for schema in views.schemas {
             let folder = String(schema.dropLast("/schema.beetle".count))
@@ -61,8 +60,10 @@ public struct LocalViewSource: Sendable {
         return LocalViewSource(views: views, rows: tables, context: context, versions: versions)
     }
 
-    /// Whether this device draws the view: it has state, which the host never learns.
-    func draws(_ name: String) -> Bool { views.hasState(name) && views.isData(name) == false }
+    /// Whether this device can draw the view, rather than show the host's drawing.
+    func draws(_ name: String) -> Bool { Self.draws(name, views) }
+
+    private static func draws(_ name: String, _ views: BeetleViews) -> Bool { views.isData(name) == false && !views.isUnsupported(name) }
 
     @concurrent
     func draw(_ name: String, input: [String: [String]], state: [BeetleStateKey: JSONValue]) async throws -> [ViewTreeItem] {
@@ -87,8 +88,8 @@ public struct LocalViewSource: Sendable {
     }
 }
 
-/// The views of one page or file that this device draws itself, since only it knows their state.
-/// The last drawing stays until the next is ready.
+/// The views of one page or file as this device draws them: with their state, which the host never
+/// learns, and with names only this device knows. The last drawing stays until the next is ready.
 @MainActor
 @Observable
 public final class LocalViews {

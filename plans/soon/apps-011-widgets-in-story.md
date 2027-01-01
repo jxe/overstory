@@ -21,8 +21,8 @@ discussion. Where it says *query* or *endpoint*, read *view*
 
 - **A widget is a Beetle view**, from a `.beetle` file or a page's view blocks, plus the
   mutations it names as actions.
-  - Story draws the host's evaluated `tree` answer, and evaluates a view with state on the
-    device with its Swift evaluator; no JavaScript
+  - Story evaluates views on the device with its Swift evaluator, and shows the host's `tree`
+    answer for what it can't evaluate yet; no JavaScript
     runs for widgets. (Client plugins, [Apps 014](../later/apps-014-client-plugins.md), are the
     only place Story would ever run code, and they are a later, separate decision.)
   - A SwiftUI renderer draws the `{type, props, children, key}` tree.
@@ -86,7 +86,7 @@ discussion. Where it says *query* or *endpoint*, read *view*
 
 Story draws a page's view blocks from the host's answer
 ([status](../../status.md#view-blocks-in-story-pages--2027-01-01)), opens `.beetle` files as
-screens, and draws views with `state` or `keep` itself
+screens, and draws the views it can itself
 ([status](../../status.md#views-as-screens-and-storys-own-evaluator--2027-01-01)); the steps below
 go on from there.
 
@@ -113,8 +113,8 @@ go on from there.
   `unsupported-operation`): the plan's rows without evaluating.
 - The evaluator reads all of a view's collections and draws the whole view on every change.
   Reevaluate only the expansions that read what changed, once that is too slow for a real view.
-- Mutations run optimistically on the device, which needs the rest of the evaluator in Swift, and
-  views without state are drawn here too when the host can't be reached.
+- Mutations run optimistically on the device, which needs the rest of the evaluator in Swift.
+- A tree that has no host draws its views too; today Story draws only where a host answers.
 - `my` and `session` tables, timers and keys per
   [views §6](../../docs/overstory-spec/2.1-beetle.md#6-state); session tables in memory,
   `my` rows in the reader's private tree, and `keep` values there too (they are on the device

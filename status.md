@@ -21,16 +21,18 @@ its source is one button away.
 Story has a Beetle evaluator in Swift (`BeetleViews` in
 `swift/Packages/OverstoryWorkspace/Sources/OverstoryWorkspace/Beetle`). It reads the files and
 draws the views over a collection's rows; both evaluators run the shared cases in
-`docs/overstory-spec/conformance/beetle-eval.json`. Story draws a view itself when it or a view it
-draws has `state` or `keep`, so search boxes, pickers and toggles work at once and what a reader
-types never leaves the device (`LocalViews` in StoryKit). Every other view is still the host's
-answer, and so is one the host refuses, since only the host checks types. Mutations run on the
-host, with the code version computed on the device.
+`docs/overstory-spec/conformance/beetle-eval.json`. Story draws every view it can itself
+(`LocalViews` in StoryKit), so search boxes, pickers and toggles work at once, what a reader types
+never leaves the device, and people without accounts show by the names this device knows. It
+still asks the host, whose drawing shows until Story's is ready, and whose refusal wins, since only
+the host checks types and access. Mutations run on the host, with the code version computed on
+the device.
 
 Two things differ from the plan for now: `keep` values are stored on the device, per view and
 place, not in the reader's private tree, so they don't reach other devices; and a view that reads
-`page`, timers, keys or `my` and `session` tables falls back to the host's drawing, whose
-state-bound controls can't be changed.
+`page`, timers, keys or `my` and `session` tables is drawn by the host, whose state-bound
+controls can't be changed. Running a mutation takes write access to the tree, so someone who can
+only read it can't like a list.
 
 A text field bound to state sets it as the reader types
 ([controls](docs/overstory-spec/2.1-beetle.md#actions-forms-and-events)).
