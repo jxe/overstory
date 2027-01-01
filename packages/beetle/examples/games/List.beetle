@@ -1,0 +1,19 @@
+// One list: its games in the list's own order.
+import schema.beetle
+import parts/cards.beetle
+
+view(id):
+  <Column spacing="large"
+    for={l in List}
+    where={l.id == id}
+    fallback={<Text style="heading">List unavailable</Text>}
+  >
+    <Text style="heading">{l.name}</Text>
+    <ListLike l={l} />
+    <Row>
+      <GameCard g={g}
+        for={g in l.games}
+        fallback={<Text style="secondary">No games yet.</Text>}
+      />
+    </Row>
+  </Column>
