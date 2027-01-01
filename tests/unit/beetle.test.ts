@@ -2,7 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { modelLayer } from "@ovst/beetle/tables";
-import { checkView, compileSchema, formatPage, formatView, parseView, viewBlocks, type ElementPlan } from "@ovst/beetle";
+import { checkView, compileSchema, formatPage, formatView, parseView, viewBlocks, withoutBroken, type ElementPlan } from "@ovst/beetle";
 import { exampleFiles, beetleVectors } from "../support/beetle-vectors.ts";
 
 const files = exampleFiles();
@@ -236,6 +236,13 @@ describe("beetle parsing", () => {
     const { file, diagnostics } = parseView("view(:\n  <Text/>\n\nview Ok():\n  <Text/>\n");
     expect(diagnostics.map((d) => [d.line, d.code])).toEqual([[1, "syntax"]]);
     expect(file.declarations.map((d) => d.decl.kind)).toEqual(["view"]);
+  });
+
+  test("a page without its broken declarations keeps its lines and numbers", () => {
+    const page = "# A\n\n```view\nimport x.beetle\n\n<Text>{b\n</Text>\n```\n\n```view\n<Text>c</Text>\n\nview Late():\n  <Text/>\n```\n";
+    const { text, broken } = withoutBroken(page, [{ code: "syntax", message: "No", line: 7, column: 1 }, { code: "x", message: "Bad", line: 14, column: 3 }]);
+    expect(text).toBe("# A\n\n```view\nimport x.beetle\n\n<Text/>\n\n```\n\n```view\n<Text>c</Text>\n\n\n\n```\n");
+    expect([...broken].map(([name, d]) => [name, d.line])).toEqual([["#1", 4], ["Late", 4]]);
   });
 
   test("an element of its own closes in the first column", () => {

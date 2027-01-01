@@ -269,6 +269,12 @@ describe("beetle mutations", () => {
     expect(on.rows[SCHEMA]!.List_reactions!.map((r) => [r.person, r.emoji]).sort()).toEqual([[ALICE, "👍"], [BOB, "👍"]]);
   });
 
+  test("a new row's missing values are named by the parameters that could have given them", () => {
+    let error: unknown;
+    try { mutate(ALICE, "createList", { name: "Mine" }); } catch (thrown) { error = thrown; }
+    expect(error).toMatchObject({ code: "invalid", message: "List requires visibility", fields: { visibility: "Required" } });
+  });
+
   test("public errors come first and write nothing", () => {
     expect(failure(() => mutate(null, "toggleListReaction", { l: "L1" }))).toEqual(["unauthorized", "This operation requires a Story user"]);
     expect(failure(() => mutate(ALICE, "toggleListReaction", { l: "L2" }))).toEqual(["missing", "Only public lists can be liked"]);

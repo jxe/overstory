@@ -165,6 +165,7 @@ struct StoryViewBlock: View {
                 }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
+            .accessibilityElement(children: .contain)
             if views.drafts[id] == nil { menu(canDraw: canDraw) }
         }
         .font(StoryStyle.editorTheme.body())
@@ -191,7 +192,7 @@ struct StoryViewBlock: View {
         .menuIndicator(.hidden)
         .fixedSize()
         .foregroundStyle(.secondary)
-        .accessibilityLabel("View block")
+        .accessibilityLabel("View options")
         .disabled(!canDraw && readOnly)
     }
 
@@ -351,7 +352,7 @@ extension StoryWorkspaceState {
             throw ViewActionError(code: "unavailable", message: "Story isn’t connected to this page’s host.")
         }
         guard let source = action.from, let version = action.version else {
-            throw ViewActionError(code: "invalid-request", message: "This action doesn’t say where its mutation is.")
+            throw ViewActionError(code: "invalid-request", message: "This can’t run until the error in the page’s views is fixed.")
         }
         let mutation = UUID().uuidString
         func call() async throws {

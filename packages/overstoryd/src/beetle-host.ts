@@ -14,7 +14,7 @@ import {
   compileProgram,
   Evaluator,
   isSchemaPath,
-  pageSource,
+  pageSource, withoutBroken,
   parseView,
   resolvePath,
   editedLogical,
@@ -111,6 +111,8 @@ interface Checked {
   readsPage: boolean;
   /** SHA-256 over the paths and texts of the file and every file it uses (views §11). */
   version: string;
+  /** Views left out of a page because they don't check, each with what is wrong. */
+  broken: ReadonlyMap<string, string>;
 }
 
 class Lru<V> {
@@ -253,8 +255,13 @@ export class BeetleHost implements AsyncDisposable {
 
   /** The file at `path` (or the body of the node at `path`) checked at `root`, with every file it uses read first. */
   async check(root: ObjectHash, handlePath: string): Promise<Checked> {
+    return this.checkFile(root, handlePath, false);
+  }
+
+  /** `check`, or with `partly` what can be drawn of a page some of whose views don't check. */
+  private async checkFile(root: ObjectHash, handlePath: string, partly: boolean): Promise<Checked> {
     const key = `${root}\0${handlePath}`;
-    const cached = this.checked.get(key);
+    const cached = this.checked.get(key) ?? (partly ? this.checked.get(`${key}\0partly`) : undefined);
     if (cached) return cached;
     const path = await this.fileAt(root, handlePath);
     if (path === undefined) throw new BeetleRefusal("not-found", `There is no view at ${handlePath}`, 404);
@@ -285,14 +292,25 @@ export class BeetleHost implements AsyncDisposable {
       }
     }
     const read = (p: string) => files.get(p);
-    const program = compileProgram(own, { path, read });
+    let program = compileProgram(own, { path, read });
+    const broken = new Map<string, string>();
+    if (partly && path.endsWith(".md")) {
+      // Leaving one out can break what used it, which goes in the next round.
+      for (let text = own; program.check.diagnostics.length;) {
+        const rest = withoutBroken(text, program.check.diagnostics.filter((d) => !d.path || d.path === path));
+        if (rest.text === text) break;
+        for (const [name, d] of rest.broken) if (!broken.has(name)) broken.set(name, `Line ${d.line}: ${d.message}`);
+        text = rest.text;
+        program = compileProgram(text, { path, read });
+      }
+    }
     if (program.check.diagnostics.length) {
       const first = program.check.diagnostics[0]!;
       throw new BeetleRefusal("invalid-request", `${first.path ?? path}:${first.line}:${first.column}: ${first.code}: ${first.message}`, 400);
     }
     const used = new Map([...files].filter((entry): entry is [string, string] => entry[1] !== undefined));
-    const checked = { program, file: path, version: await codeVersion(used), readsPage: [...used.values()].some((text) => /\bpage\b/.test(text)) };
-    this.checked.set(key, checked);
+    const checked = { program, file: path, version: await codeVersion(used), readsPage: [...used.values()].some((text) => /\bpage\b/.test(text)), broken };
+    this.checked.set(broken.size ? `${key}\0partly` : key, checked);
     return checked;
   }
 
@@ -442,14 +460,18 @@ export class BeetleHost implements AsyncDisposable {
       execute: async (mount) => {
         const head = this.daemon.currentUpdate(tree);
         if (!head) throw new BeetleRefusal("not-found", "The tree has no accepted state", 404);
-        const checked = await this.check(head.root as ObjectHash, mount.handle.path);
+        // Without a version, the client takes the page as it is, and a mistake in one view costs only that one.
+        const partly = mount.handle.version === undefined;
+        const checked = await this.checkFile(head.root as ObjectHash, mount.handle.path, partly);
+        const problem = checked.broken.get(mount.handle.name);
+        if (problem) throw new BeetleRefusal("invalid-request", problem, 400);
         if (mount.handle.version !== undefined && checked.version !== mount.handle.version) throw new BeetleRefusal("not-found", "The view handle or version is not active", 404);
         const people = new Set<string>();
         let ev: Evaluator | null = null;
         for (let attempt = 0; !ev; attempt++) {
           if (attempt === 5) throw new BeetleRefusal("unavailable", "The tree kept changing while the view ran", 503, true);
           const at = this.daemon.currentUpdate(tree)!;
-          if (at.root !== head.root && (await this.check(at.root as ObjectHash, mount.handle.path)).version !== checked.version) {
+          if (at.root !== head.root && (await this.checkFile(at.root as ObjectHash, mount.handle.path, partly)).version !== checked.version) {
             throw new BeetleRefusal("not-found", "The view handle or version is not active", 404);
           }
           ev = (await this.sqliteEvaluator(tree, at.root as ObjectHash, checked, context.caller, context.user?.profile ?? null, new Date(), people))?.ev ?? null;
@@ -533,7 +555,10 @@ export class BeetleHost implements AsyncDisposable {
       const props = { ...node.props };
       for (const name of ["action", "then"]) {
         const call = props[name];
-        if (called(call)) props[name] = { ...call, version: (await this.check(root, call.from)).version };
+        if (!called(call)) continue;
+        // A mutation in a page that doesn't check can't run, and its call has no version.
+        const code = await this.check(root, call.from).catch((error) => { if (error instanceof BeetleRefusal) return null; throw error; });
+        if (code) props[name] = { ...call, version: code.version };
       }
       return { ...node, props, children: await Promise.all(node.children.map(versioned)) };
     };

@@ -109,6 +109,8 @@ try {
         "-destination", "platform=macOS",
         "-only-testing:StoryAppTests/StorySyncClientTests",
         "-only-testing:StoryAppTests/LoopbackServicesTests",
+        // Its own identity, or macOS won't launch it while an installed Story is open.
+        "STORY_BUNDLE_IDENTIFIER=org.nxhx.Arbor.protocol",
       ], Object.fromEntries(Object.entries({ ...fixtures, ...daemon }).map(([key, value]) => [`TEST_RUNNER_${key}`, value])));
       await run(["swift", "test", "--package-path", "swift/Packages/OverstoryWorkspace"], fixtures);
       await run(["swift", "test", "--package-path", "swift/Packages/StoryKit"], fixtures);

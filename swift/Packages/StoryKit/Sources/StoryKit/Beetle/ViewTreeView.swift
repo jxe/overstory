@@ -87,7 +87,16 @@ final class ViewActionRun {
 @MainActor
 @Observable
 final class ViewFormModel {
-    var values: [String: JSONValue] = [:]
+    var values: [String: JSONValue] = [:] {
+        // A field's error goes once the reader changes the field, and the form's with any change.
+        didSet {
+            guard let error = run.error, !values.isEmpty else { return }
+            let left = error.fields.filter { values[$0.key] == oldValue[$0.key] }
+            if left.count < error.fields.count || error.fields.isEmpty {
+                run.error = left.isEmpty ? nil : ViewActionError(code: error.code, message: error.message, fields: left)
+            }
+        }
+    }
     let run = ViewActionRun()
     @ObservationIgnored private(set) var action: ViewAction?
     @ObservationIgnored private var then: JSONValue?
@@ -345,7 +354,7 @@ private struct ViewErrorText: View {
 
     var body: some View {
         Label(message, systemImage: "exclamationmark.triangle")
-            .font(.caption)
+            .font(.callout)
             .foregroundStyle(.red)
             .fixedSize(horizontal: false, vertical: true)
     }

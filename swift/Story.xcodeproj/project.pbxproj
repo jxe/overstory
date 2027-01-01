@@ -474,7 +474,8 @@
 					"@executable_path/Frameworks",
 				);
 				"LD_RUNPATH_SEARCH_PATHS[sdk=macosx*]" = "$(inherited) @executable_path/../Frameworks";
-				PRODUCT_BUNDLE_IDENTIFIER = org.nxhx.Arbor;
+				PRODUCT_BUNDLE_IDENTIFIER = "$(STORY_BUNDLE_IDENTIFIER)";
+				STORY_BUNDLE_IDENTIFIER = org.nxhx.Arbor;
 				PRODUCT_MODULE_NAME = StoryApp;
 				SDKROOT = auto;
 				STORY_SYNC_OUTPUT = "$(DERIVED_FILE_DIR)/story-sync-unused";
@@ -653,7 +654,8 @@
 					"@executable_path/Frameworks",
 				);
 				"LD_RUNPATH_SEARCH_PATHS[sdk=macosx*]" = "$(inherited) @executable_path/../Frameworks";
-				PRODUCT_BUNDLE_IDENTIFIER = org.nxhx.Arbor;
+				PRODUCT_BUNDLE_IDENTIFIER = "$(STORY_BUNDLE_IDENTIFIER)";
+				STORY_BUNDLE_IDENTIFIER = org.nxhx.Arbor;
 				PRODUCT_MODULE_NAME = StoryApp;
 				SDKROOT = auto;
 				STORY_SYNC_OUTPUT = "$(DERIVED_FILE_DIR)/story-sync-unused";

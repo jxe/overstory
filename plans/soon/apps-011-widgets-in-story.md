@@ -92,6 +92,8 @@ there.
 
 - A long native `Rows` builds every line; it should build only the lines on screen.
 - A page that is a `.beetle` file still opens as its source, so a link to one shows code.
+- Source loses its colors while it is edited in a block.
+- In a browser, one mistake in a page's view blocks still fails the whole page.
 - Snapshot-test the conformance fixtures on both platforms.
 
 ## 2. Placement and page state

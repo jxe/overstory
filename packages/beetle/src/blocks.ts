@@ -97,3 +97,31 @@ export async function codeVersion(files: ReadonlyMap<string, string>): Promise<s
   const digest = new Uint8Array(await crypto.subtle.digest("SHA-256", encoder.encode(parts.join(""))));
   return `sha256:${[...digest].map((byte) => byte.toString(16).padStart(2, "0")).join("")}`;
 }
+
+/**
+ * A page without the declarations `diagnostics` are about, so that the rest of its views can
+ * still draw. Every line stays where it is, and an unnamed view leaves an empty one in its
+ * place, so the others keep their numbers (`#n`). `broken` says which views went, each with
+ * what is wrong, its line counted from its block's first.
+ */
+export function withoutBroken(markdown: string, diagnostics: readonly Diagnostic[]): { text: string; broken: Map<string, Diagnostic> } {
+  const page = markdown.split("\n");
+  const broken = new Map<string, Diagnostic>();
+  let unnamed = 0;
+  for (const block of viewBlocks(markdown)) {
+    const lines = block.text.split("\n");
+    // As the parser splits them: a declaration runs to the next line that starts one.
+    const starts = lines.flatMap((line, i) => (/^(?!\}|<\/|\/?>)\S/.test(line) ? [i] : []));
+    for (const [k, start] of starts.entries()) {
+      const first = lines[start]!, end = starts[k + 1] ?? lines.length;
+      const isUnnamed = /^(?:<[A-Za-z]|view\s*[(:])/.test(first);
+      const name = isUnnamed ? `#${++unnamed}` : /^view\s+([A-Za-z_][A-Za-z0-9_]*)/.exec(first)?.[1];
+      const problem = diagnostics.find((d) => d.line >= block.line + start && d.line < block.line + end);
+      if (!problem) continue;
+      if (name) broken.set(name, { ...problem, line: problem.line - block.line + 1 });
+      for (let i = start; i < end; i += 1) page[block.line - 1 + i] = "";
+      if (isUnnamed) page[block.line - 1 + start] = `${" ".repeat(block.indent)}<Text/>`;
+    }
+  }
+  return { text: page.join("\n"), broken };
+}

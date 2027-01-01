@@ -57,11 +57,15 @@ export function runMutation(evaluator: Evaluator, name: string, input: unknown, 
   const entry = evaluator.checker.mutations.get(name);
   if (!entry) throw new BeetleError("missing", `There is no mutation ${name}`);
   const run = new MutationRun(evaluator, options);
+  const given = (input && typeof input === "object" ? input : {}) as Record<string, unknown>;
+  for (const p of entry.decl.params) if (given[p.name] == null) run.absent.add(p.name);
   run.lines(entry.decl.body, evaluator.bind(entry.decl.params, input), 0);
   return run.apply();
 }
 
 class MutationRun {
+  /** The called mutation's parameters its input left out. */
+  readonly absent = new Set<string>();
   readonly facts: Fact[] = [];
   /** Counts new rows, shared with called mutations, so each gets its own id. */
   counter = { inserted: 0 };
@@ -361,12 +365,16 @@ class MutationRun {
   /** Check the completed row before either store writes it. The store supplies times and empty arrays. */
   private insert(store: Store, table: string, data: RowData): Row {
     const layout = store.schema.byName.get(table)!;
+    const missing = new Set<string>();
     for (const column of layout.columns) {
-      if (column.nullable || column.array || column.type === "timestamp") continue;
-      if (data[column.name] == null) {
-        const field = layout.fields.find(field => field.columns.includes(column.name));
-        throw new BeetleError("invalid", `${layout.stores} requires ${field?.name ?? column.name}`);
-      }
+      if (column.nullable || column.array || column.type === "timestamp" || data[column.name] != null) continue;
+      missing.add(layout.fields.find(field => field.columns.includes(column.name))?.name ?? column.name);
+    }
+    if (missing.size) {
+      // A form shows it at the control that could have given the value.
+      const asked = [...missing].filter((name) => this.absent.has(name));
+      throw new BeetleError("invalid", `${layout.stores} requires ${[...missing].join(", ")}`,
+        asked.length ? Object.fromEntries(asked.map((name) => [name, "Required"])) : undefined);
     }
     return store.insert(table, data);
   }

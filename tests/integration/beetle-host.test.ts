@@ -49,6 +49,7 @@ beforeAll(async () => {
   // A page with a view block that reads its page, and two children.
   await mkdir(join(folder, "supplies", "Today"), { recursive: true });
   await writeFile(join(folder, "supplies", "Today.md"), "---\ntitle: Today's lists\n---\n# Today\n\n```view\n<Text>{page.title}: {count(page.children)}</Text>\n```\n");
+  await writeFile(join(folder, "supplies", "Broken.md"), "---\ntitle: Broken\n---\n\n```view\n<Text>{page.title}</Text>\n```\n\n```view\n<Text>{nothing}</Text>\n```\n\n```view\n<Text>{1 + }</Text>\n```\n\n```view\n<Text>still here</Text>\n```\n");
   for (const name of ["a", "b"]) await writeFile(join(folder, "supplies", "Today", `${name}.md`), `---\ndone: true\n---\n# ${name}\n`);
   host = await serveHost({
     dataRoot, accounts: [testAccount("owner", token, { communityWriter: true })],
@@ -357,6 +358,21 @@ describe.serial("Beetle on the host", () => {
       expect(results.get("list").error).toBeUndefined();
       expect(results.get("today").error).toBeUndefined();
       expect(nodes(results.get("today").value)[0].children.join("")).toBe("Today's lists: 2");
+    } finally { controller.abort(); }
+  }, 30_000);
+
+  test("a mistake in one view block leaves a page's others drawing", async () => {
+    const controller = new AbortController();
+    try {
+      const names = ["#1", "#2", "#3", "#4"];
+      const response = await requestViews(controller, names.map((name) => ({ id: name, handle: { tree, path: "/supplies/Broken", name }, form: "tree" })));
+      const stream = events(response);
+      const results = new Map<string, any>();
+      while (results.size < 4) { const result = await nextResult(stream); results.set(result.id, result); }
+      expect(nodes(results.get("#1").value)[0].children.join("")).toBe("Broken");
+      expect(nodes(results.get("#4").value)[0].children.join("")).toBe("still here");
+      expect(results.get("#2").error.message).toBe("Line 1: Nothing named nothing is in scope");
+      expect(results.get("#3").error.message).toStartWith("Line 1: ");
     } finally { controller.abort(); }
   }, 30_000);
 
