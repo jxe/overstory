@@ -8,7 +8,7 @@ iPhone something to read, where joining isn't built yet
 ## Status
 
 - **Effort**: M
-- **Risk**: MEDIUM. It adds a browser credential and a new kind of access rule.
+- **Risk**: MEDIUM. It adds a browser credential, and rules that wait for someone to join.
 - **Depends on**: nothing. [Security 004](../later/security-004-access-link-secrets.md) can reuse
   the browser session built here.
 
@@ -38,8 +38,9 @@ iPhone something to read, where joining isn't built yet
 - A pending invitation is an entry with `handle` and `inviteDigest` in the community's `members`,
   and in the workspace group's when it is to a workspace. Joining replaces both in one commit
   (`prepareGroupInvitationClaims`). The spec says a pending entry has no access.
-- An access rule can't name an invitation, so a tree that no group shares can't be shared with
-  someone who hasn't joined.
+- An access rule may name a profile by its address, such as `https://garden.example/~alice`, but
+  the host refuses a rule whose address names no readable profile yet (`LocatorPins.prepare`). So
+  a tree that no group shares can't be shared with someone who hasn't joined.
 - Public pages on a converted host link to children under `/@@{tree}~{root}/…`, so a browser
   session has to count there as well as at canonical addresses.
 - The host has no cookies.
@@ -50,28 +51,31 @@ iPhone something to read, where joining isn't built yet
 pending invitee would read once joined, and nothing else:
 
 - a tree with a rule naming a group whose members hold the pending entry;
-- a tree with a rule naming the invitation itself (below);
+- a tree with a rule naming the reserved address itself (below);
 - what `everyone` may read.
 
 Whatever a rule allows, an invitation only reads. It never reads a configuration, and it isn't
 accepted for updates, mutations, watches or presence. Views draw as for an anonymous caller who
 may read the tree.
 
-**`{invite: <digest>}` in `access.yaml`.** This names one pending invitation in a tree's rules:
+**A rule names the address, before and after joining** (Joe's idea, 2027-01-01):
 
 ```yaml
-- who: {invite: "sha256:<hex>"}
+- who: {profile: "https://garden.example/~alice"}
   allow: [write]        # what ~alice gets when she joins; until then she reads
 ```
 
-It matches only while the community holds a pending entry with that digest, so cancelling ends it
-with no edit to the tree. Joining replaces it with the new profile in the same commit as the
-community's entry. If the tree already has a rule for that profile with the same scope, their
-operations are combined. `admin` is not allowed here.
+This is a form of rule that exists already, so no parser changes. The host accepts it while
+`~alice` is reserved there, and keeps beside it, as host state, that it is waiting for that
+reservation. While it waits, it matches only an invitation session for that address. When she
+joins, the host pins it to her profile in the same commit, as it pins any other address, and the
+rule itself is not edited. Someone who joins with a profile from another host is pinned the same
+way, though the address is then their placement root and not their profile.
 
-A `{link: <digest>}` rule would need no new form, but it isn't used: it would keep working after
-the invitation was cancelled, and a link rule that allows `write` lets its holder write without an
-account.
+Renewing an invitation changes its code and not the address, so the rule goes on working.
+Cancelling ends the reservation, and the waiting rule then names nobody until somebody edits it.
+A different person later invited as `~alice` doesn't get what the first was given. `admin` is
+refused while the address is only reserved.
 
 **The browser session.** The invitation page sends the code once, in the body of a same-origin
 `POST`, with the tree from the link. The host checks the digest against the pending entries and
@@ -99,32 +103,28 @@ with an invitation session is answered at the host's address instead.
 1. **Spec.** [People, devices, and hosts](../../docs/overstory-spec/5.1-people-devices-and-hosts.md):
    a pending invitation may read; the code may also be sent to open a reading session; the link's
    tree need not be a group's workspace. [Placing and sharing](../../docs/overstory-spec/4.2-placing-and-sharing.md):
-   the `{invite}` rule, and what joining, cancelling and renewing do to it. The cookie and its
+   a rule naming a reserved address, and what joining, cancelling and renewing do to it. The cookie and its
    route are overstoryd's own and go in its docs.
-2. **Read `{invite}` everywhere.** The TypeScript and Swift parsers, `resource-policy.ts` and
-   `ResourcePolicy.swift`, with shared vectors. Story's share sheet shows such a rule as
-   "~alice · Invited". The parsers reject unknown forms, so this has to be released before
-   anything writes one.
-3. **Host: reading as an invitation.** Access through groups and `{invite}` rules, capped at read,
-   and replacing `{invite}` rules when the person joins, as an account or as a placement.
+2. **Host: reading as an invitation.** Access through groups and rules naming a reserved address,
+   capped at read, and pinning those rules when the person joins, as an account or as a placement.
    *Check*: a group's pending invitee reads its workspace and not another private tree; a rule
-   allowing `write` still refuses an update; joining turns it into the profile's rule in one
-   commit; cancelling and renewing end reading on the next request.
-4. **Host: the browser session, the button and the bar.** Show **Read it now** only when the link
+   allowing `write` still refuses an update; joining gives the profile
+   that access in one commit; cancelling ends reading on the next request, and a new `~alice`
+   gets nothing from the old rule; renewing keeps the rule and ends the old link.
+3. **Host: the browser session, the button and the bar.** Show **Read it now** only when the link
    names a tree.
    *Check*, in a real browser: open the link, follow a link to a second page, see an image from
    the private tree, reload, restart the host and reload again. The code is in no request URL,
    cookie or log line. The cookie is ignored by updates and by `/.overstory/` routes.
-5. **Share one tree with someone new.** In the share sheet on the Mac, **Invite someone new…**
-   takes a handle and Can view or Can edit, reserves the address in the community, adds the
-   `{invite}` rule and gives the link. It needs an administrator of both the community and the
-   tree. `story invite --tree` does the same when the tree isn't a group's. Renewing an invitation
-   updates the rules that name it in the trees the inviter administers.
+4. **Share one tree with someone new.** In the share sheet on the Mac, **Invite someone new…**
+   takes a handle and Can view or Can edit, reserves the address in the community, adds a
+   rule naming it and gives the link. The sheet shows such a rule as "~alice · Invited". It needs an administrator of both the community and the
+   tree. `story invite --tree` does the same when the tree isn't a group's.
    *Check*: invite someone to a private tree, read it in a browser, join from a fresh data home and
    edit it.
 
-Steps 1, 3 and 4 are enough for workspaces. Steps 2 and 5, and the `{invite}` parts of 1 and 3,
-add single trees.
+Steps 1 to 3 are enough for workspaces. Step 4, and the rules naming an address in 1 and 2, add
+single trees.
 
 ## Left out
 
