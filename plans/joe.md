@@ -154,11 +154,6 @@ Built 2026-11-05 ([status](../status.md#start-your-own-community-from-a-railway-
 Steps a session has ready but must not take without Joe's word, because they change live
 data or something outside the repository.
 
-- [ ] **Convert the schemas in older Beetle spellings** that
-  [Schema language 011](soon/schema-language-011-retire-the-older-beetle-spellings.md) lists. It
-  rewrites each `schema.beetle` and, for some, moves a connection into another file. No rows
-  change.
-
 - [ ] **Schedule the object collector.** Run the `railway ssh` collection command
   ([deployment](../packages/overstoryd/deploy/README.md#collecting-unreferenced-objects))
   daily or weekly from Joe's machine, keeping each report. Formerly overstoryd 017; the first

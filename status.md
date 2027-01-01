@@ -12,6 +12,16 @@ States used below: **implemented** (built and tested), **installed** (running
 in Joe's Mac and iPhone builds), **deployed** (running on the public host),
 **verified** (exercised by hand against live data).
 
+## Invitation pages on converted hosts — 2027-01-01
+
+A browser at a reserved address on a converted host got a JSON `404` in place of the invitation
+page, because the typed-node route in `host.ts` answered first. That route now draws the
+invitation page, and the notice for a claimed account whose profile isn't hosted yet. `story`'s
+check for a reserved address reads the same answer, so it works there again. A browser also gets
+a "Not found" page, not JSON, and a private tree's is the same as an unused name's. Other clients
+still get the JSON error. Checked in the converted-host claim test before, during and after a
+claim. Not deployed yet, and not tried in a browser.
+
 ## Beetle caught up with its chapter — 2027-01-01
 
 Implemented and tested. The parser, checker, both evaluators, the host and the Swift schema
@@ -42,7 +52,9 @@ are still read: see [Schema language 011](plans/soon/schema-language-011-retire-
 Checked with typecheck and the affected TypeScript tests. On a Mac, the OverstoryWorkspace,
 Overstory, OverstoryWorkingTree and OverstoryClient tests, the Swift replica test and the Story
 app's Debug build passed. The fingerprints and layouts of the three stored schemas found in
-older spellings are the same before and after. `recover.test.ts` in the 035 migration fails now
+older spellings are the same before and after. Those schemas (`games-sandbox`, and `people` and
+`trees` in Joe's directory) were converted live the same day, as updates 33776 to 33778, with no
+row changed. `recover.test.ts` in the 035 migration fails now
 and then, as it does without this work.
 
 ## Elements and forms in Beetle — 2027-01-01

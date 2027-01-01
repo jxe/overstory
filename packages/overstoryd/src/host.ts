@@ -581,6 +581,23 @@ export async function serveHost(options: {
         return { tree, level };
       };
       const notFound = (message = "Not found") => protocolError("not-found", message, 404);
+      /** A browser gets a page; anything else the protocol's error envelope. */
+      const pageNotFound = () => request.method === "GET" && request.headers.get("accept")?.includes("text/html")
+        ? html(renderNoticePage("Not found", "<h1>Not found</h1><p>Nothing is published at this address.</p>"), 404, { vary: "Accept, Authorization, Overstory-Access-Link" })
+        : notFound();
+      /** The page at an account's own address while no profile is mounted there, or null. */
+      const unhostedAccountPage = (path: string): Response | null => {
+        const handle = handleOfPath(path);
+        if (!handle) return null;
+        if (overstoryd.isReservedHandle(handle)) {
+          // One page for every reserved address: it does not say whether the
+          // address is held for a profile or for an invitation.
+          return html(renderReservedPage(handle, new URL(publicOrigin).origin, options.storyDownloads), 200, { "overstory-profile-state": "reserved" }, { source: RESERVED_PAGE_SCRIPT });
+        }
+        const claimed = overstoryd.accountByHandle(handle);
+        if (!claimed || overstoryd.boundary(path)) return null;
+        return html(renderNoticePage(`~${handle}`, `<h1>~${escapeHTML(handle)}</h1><p>This account is linked to profile tree:</p><code>overstory://${escapeHTML(claimed.id)}/</code><p>The profile has not been hosted at this path yet.</p>`), 200, { "overstory-profile-state": "linked" });
+      };
       const methodNotAllowed = () => protocolError("invalid-request", "Method not allowed", 405);
       try {
         const mutation = request.method === "POST" && url.searchParams.has("mutation");
@@ -600,24 +617,29 @@ export async function serveHost(options: {
           let path = treeURL?.[3] ?? "/";
           if (treeURL) tree = readableTree(treeURL[1]!).tree;
           else {
-            if (url.pathname.startsWith("/@@") || url.pathname.includes("//")) return notFound();
+            if (url.pathname.startsWith("/@@") || url.pathname.includes("//")) return pageNotFound();
+            if (request.method === "GET" && browser) {
+              const locator = resolveLogicalURL("/", url.pathname);
+              const accountPage = locator?.kind === "local" ? unhostedAccountPage(locator.path) : null;
+              if (accountPage) return accountPage;
+            }
             // Select the longest mount before checking access. Keep raw
             // segments for the selector parser, including literal %40.
             let mounted;
             try {
               const names = url.pathname.split("/").map(part => decodeURIComponent(part));
-              if (names.some(name => /[\\/\0]/.test(name))) return notFound();
+              if (names.some(name => /[\\/\0]/.test(name))) return pageNotFound();
               // resolve() decodes URI escapes, leaving reserved bytes alone.
               mounted = overstoryd.resolve(names.join("/").replaceAll("%", "%25"));
-            } catch { return notFound(); }
-            if (!mounted || !levelOf(mounted.tree)) return notFound();
+            } catch { return pageNotFound(); }
+            if (!mounted || !levelOf(mounted.tree)) return pageNotFound();
             tree = mounted.tree;
             const depth = tree.canonicalPath!.split("/").filter(Boolean).length;
             path = "/" + url.pathname.split("/").slice(depth + 1).join("/");
           }
-          if (tree.kind !== "ordinary") return notFound();
+          if (tree.kind !== "ordinary") return pageNotFound();
           const root = treeURL?.[2] ? "sha256:" + treeURL[2] : tree.ref;
-          if (!overstoryd.hasRetainedRoot(tree.id, root)) return notFound();
+          if (!overstoryd.hasRetainedRoot(tree.id, root)) return pageNotFound();
           const nodePrefix = "/@@" + tree.id + (treeURL?.[2] ? "~" + treeURL[2] : "");
           const load = async (hash: string) => {
             const bytes = await overstoryd.retainedObject(hash);
@@ -625,17 +647,17 @@ export async function serveHost(options: {
             return bytes;
           };
           if (unsupported && !mutation && !url.searchParams.has("view")) {
-            return await nodeMarkdown(tree.id, root, load, path, childListMarkdown, undefined, undefined, unavailable) ?? notFound();
+            return await nodeMarkdown(tree.id, root, load, path, childListMarkdown, undefined, undefined, unavailable) ?? pageNotFound();
           }
           if (resolveNode && !mutation) {
             const level = levelOf(tree);
-            if (!level) return notFound();
+            if (!level) return pageNotFound();
             const enclosingTree = nodeDescriptor(publicOrigin, overstoryd, tree, level);
             return await nodeMarkdown(tree.id, root, load, path, childListMarkdown, undefined, undefined,
               (logical, stableKey) => json({
                 ref: { tree: tree.id, path: logical, stableKey }, revision: treeURL?.[2] ? root : null, enclosingTree,
               }, 200, { "content-type": accept, "cache-control": "no-cache", vary: "Accept, Authorization, Overstory-Access-Link" })
-            ) ?? notFound();
+            ) ?? pageNotFound();
           }
           // Resolve the selector at the same retained root as the read.
           // A browser follows the readable URL. Protocol clients keep the
@@ -646,7 +668,7 @@ export async function serveHost(options: {
             let resolved: string | undefined;
             const answer = await nodeMarkdown(tree.id, root, load, path, childListMarkdown, undefined, undefined,
               logical => { resolved = logical; return new Response(null); });
-            if (!answer || resolved === undefined) return notFound();
+            if (!answer || resolved === undefined) return pageNotFound();
             const encode = (name: string) => name === "/" ? "" : name.split("/").map(encodeURIComponent).join("/");
             const suffix = encode(resolved);
             let location: string;
@@ -654,7 +676,7 @@ export async function serveHost(options: {
               location = nodePrefix + suffix;
             } else {
               const mounted = (tree.canonicalPath === "/" ? "" : tree.canonicalPath) + (resolved === "/" ? "" : resolved) || "/";
-              if (overstoryd.resolve(mounted.replaceAll("%", "%25"))?.tree.id !== tree.id) return notFound();
+              if (overstoryd.resolve(mounted.replaceAll("%", "%25"))?.tree.id !== tree.id) return pageNotFound();
               const domain = overstoryd.customDomains.domainFor(mounted);
               location = domain ? domainOrigin(domain.domain) + (encode(mounted.slice(domain.prefix.length)) || "/")
                 : publicOrigin + (encode(mounted) || "/");
@@ -669,36 +691,36 @@ export async function serveHost(options: {
           if (mutation || standalone || (accept !== "text/markdown" && (url.searchParams.has("view") || path.endsWith("/schema.beetle")))) {
             let parts: string[];
             try { parts = path === "/" ? [] : path.slice(1).split("/").map(decodeURIComponent); }
-            catch { return notFound(); }
-            if (parts.some(name => !name || /[\\/\0]/.test(name))) return notFound();
+            catch { return pageNotFound(); }
+            if (parts.some(name => !name || /[\\/\0]/.test(name))) return pageNotFound();
             const logical = "/" + parts.join("/");
             if (parts.at(-1) === "schema.beetle") {
-              if (mutation || url.searchParams.has("view")) return notFound();
+              if (mutation || url.searchParams.has("view")) return pageNotFound();
               const source = await beetle.nodeSource(root as ObjectHash, logical);
-              return source === undefined ? notFound() : new Response(source, { headers: {
+              return source === undefined ? pageNotFound() : new Response(source, { headers: {
                 "content-type": "text/plain; charset=utf-8", "cache-control": "no-store", "x-content-type-options": "nosniff",
               } });
             }
             try {
               if (mutation) {
                 if (treeURL?.[2]) return methodNotAllowed();
-                if (!account || !authentication || execution || !overstoryd.canWrite(account, tree.id)) return notFound();
+                if (!account || !authentication || execution || !overstoryd.canWrite(account, tree.id)) return pageNotFound();
                 const name = url.searchParams.get("mutation");
                 const body = await request.json().catch(() => null);
                 if (!name || url.searchParams.size !== 1 || !body || typeof body.version !== "string" ||
                     typeof body.mutationID !== "string" || !Object.hasOwn(body, "input") ||
                     Object.keys(body).length !== 3) return protocolError("invalid-request", "Invalid mutation", 400);
                 const source = await beetle.fileAt(root as ObjectHash, logical);
-                if (!source) return notFound();
+                if (!source) return pageNotFound();
                 const receipt = await beetle.mutate({ handle: { tree: tree.id, path: source, name, version: body.version },
                   mutationID: body.mutationID, input: body.input }, { user: { profile: account.id }, caller: { account, authentication } });
-                if (!overstoryd.authenticationIsActive(authentication) || !overstoryd.canWrite(account, tree.id)) return notFound();
+                if (!overstoryd.authenticationIsActive(authentication) || !overstoryd.canWrite(account, tree.id)) return pageNotFound();
                 const { affected, mutationID, requestDigest, rows } = receipt;
                 return Response.json({ mutationID, requestDigest, rows, ...(affected ? { affected: { tree: tree.id, commitId: affected.update } } : {}) });
               }
               const drawn = await draw(logical);
               if (drawn?.kind === "data") return Response.json(drawn.value, { headers: { "cache-control": "no-store" } });
-              if (drawn?.kind !== "view") return notFound();
+              if (drawn?.kind !== "view") return pageNotFound();
               return html(renderPublicMarkdownPage({
                 source: "```view\n```\n", views: [drawn.tree as ViewTree], fallbackTitle: url.searchParams.get("view") ?? logical,
                 origin: shownOrigin, treeCanonicalPath: "/", nodePrefix,
@@ -731,7 +753,7 @@ export async function serveHost(options: {
           } : undefined, id => {
             const nested = overstoryd.get(id);
             return !!nested && !!levelOf(nested);
-          }) ?? notFound();
+          }) ?? pageNotFound();
         }
         const viewsRoute = liveRoot ?? /^\/\.overstory\/trees\/([^/]+)\/views$/.exec(url.pathname);
         if (request.method === "QUERY" && viewsRoute) {
@@ -1407,10 +1429,6 @@ export async function serveHost(options: {
           });
         }
         if (request.method === "GET" && !url.pathname.startsWith("/.")) {
-          // A browser gets a page; anything else the protocol's error envelope.
-          const pageNotFound = () => request.headers.get("accept")?.includes("text/html")
-            ? html(renderNoticePage("Not found", "<h1>Not found</h1><p>Nothing is published at this address.</p>"), 404)
-            : notFound();
           const requestLocator = resolveLogicalURL("/", `${url.pathname}${url.search}`);
           if (!requestLocator || requestLocator.kind !== "local") return pageNotFound();
           if (requestLocator.configuration) {
@@ -1422,16 +1440,8 @@ export async function serveHost(options: {
             }
             return new Response(null, { status: 303, headers: { location: `/.overstory/trees/${configuration.governs};overstory-config` } });
           }
-          const pendingHandle = handleOfPath(requestLocator.path);
-          if (pendingHandle && overstoryd.isReservedHandle(pendingHandle)) {
-            // One page for every reserved address: it does not say whether the
-            // address is held for a profile or for an invitation.
-            return html(renderReservedPage(pendingHandle, new URL(publicOrigin).origin, options.storyDownloads), 200, { "overstory-profile-state": "reserved" }, { source: RESERVED_PAGE_SCRIPT });
-          }
-          const claimed = pendingHandle ? overstoryd.accountByHandle(pendingHandle) : null;
-          if (pendingHandle && claimed && !overstoryd.boundary(requestLocator.path)) {
-            return html(renderNoticePage(`~${pendingHandle}`, `<h1>~${escapeHTML(pendingHandle)}</h1><p>This account is linked to profile tree:</p><code>overstory://${escapeHTML(claimed.id)}/</code><p>The profile has not been hosted at this path yet.</p>`), 200, { "overstory-profile-state": "linked" });
-          }
+          const accountPage = unhostedAccountPage(requestLocator.path);
+          if (accountPage) return accountPage;
           const resolved = overstoryd.resolve(requestLocator.path);
           if (!resolved) return pageNotFound();
           if (!overstoryd.canRead(account, resolved.tree, link)) {

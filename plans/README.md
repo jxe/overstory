@@ -107,6 +107,11 @@ Invitation links can name a workspace and the Mac's setup lands in it
 ([status](../status.md#join-a-workspace-first--2026-12-07)). Left: a founder's first workspace
 and the same landing on the iPhone (Sharing 001).
 
+**[Sharing 006: read a shared tree in the browser before joining](features/sharing-006-read-before-joining.md).**
+Joe wants someone he has invited to read the tree online before they join with Story. The
+invitation itself lets its holder read, and only read, until they join; anyone with the link
+can.
+
 **[Sharing 003: New Tree… on the iPhone](features/sharing-003-new-tree-on-the-iphone.md).**
 Moving a page to another tree from the share sheet is built on the Mac and the iPhone
 ([status](../status.md#move-a-page-to-another-tree--2026-11-01)); the iPhone's tree menu still
@@ -153,9 +158,9 @@ SwiftUI (no web view, no React), with state owned by the app, the page or the re
 Absorbs Apps 001, 003 and 019; an HTML renderer comes later.
 
 **[Schema language 011: retire the older Beetle spellings](soon/schema-language-011-retire-the-older-beetle-spellings.md).**
-The code now accepts what the spec's Beetle chapter describes. Stored schemas still use
-spellings the chapter dropped. What is left is converting them, which needs Joe's go-ahead,
-and then no longer reading the old forms.
+The code now accepts what the spec's Beetle chapter describes. The schemas
+found on Joe's Mac were converted on 2027-01-01. What is left is checking trees that exist only
+on the host and other people's directories, a fingerprint fix, and no longer reading the old forms.
 
 **[Live 003: presence on the tree's watch](soon/live-003-presence-on-the-watch.md).**
 One stream per tree in place of two, with presence as an option on the watch and its POSTs at the
