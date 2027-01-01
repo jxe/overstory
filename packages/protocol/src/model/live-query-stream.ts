@@ -72,6 +72,7 @@ export function liveViewStream<Execution, Sensitivity, Event, Mount extends Live
         pending: [] as Event[],
         running: undefined as Promise<void> | undefined,
         hash: undefined as Hash | undefined,
+        problem: undefined as ViewStreamError | undefined,
       }));
       type State = typeof states[number];
       const resultEvent = (id: string, hash: Hash, execution: Execution): ViewEvent => {
@@ -101,7 +102,13 @@ export function liveViewStream<Execution, Sensitivity, Event, Mount extends Live
               execution = await adapter.execute(state.mount);
               sensitivity = adapter.sensitivity(state.mount, execution);
             } catch (error) {
-              emit({ type: "result", id: state.mount.id, error: adapter.safeError(error) });
+              const problem = adapter.safeError(error);
+              // The same error again is no news.
+              if (state.problem?.code === problem.code && state.problem.message === problem.message) return;
+              state.problem = problem;
+              emit({ type: "result", id: state.mount.id, error: problem });
+              // The client now holds the error, so the next result is news even if it is the last one again.
+              state.hash = undefined;
               return;
             }
             const invalidated = state.pending.some((event) =>
@@ -115,6 +122,7 @@ export function liveViewStream<Execution, Sensitivity, Event, Mount extends Live
               emit(resultEvent(state.mount.id, hash, execution));
             }
             state.hash = hash;
+            state.problem = undefined;
             return;
           }
         })().finally(() => { state.running = undefined; });

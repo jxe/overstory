@@ -93,7 +93,7 @@ describe("stateless view stream HTTP contract", () => {
       expect(withDocument.status).toBe(400);
       expect(runtime.users).toEqual([{ profile: account.account.profileTree }]);
       const mutation: MutationCallRequest = {
-        handle: wireRequest.views[0]!.handle,
+        handle: wireRequest.views[0]!.handle as MutationCallRequest["handle"],
         mutationID: "mut_wire",
         input: { value: 2 },
       };

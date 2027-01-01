@@ -4,6 +4,9 @@
 import { encodeSSEFrame, type MutationCallRequest, type MutationCallRuntime, type ViewEvent, type ViewsRequest, type ViewsRuntime } from "@ovst/protocol";
 import { BeetleRefusal } from "./beetle-host.ts";
 
+/** How often a quiet view stream says it is still there. */
+const KEEPALIVE_MS = 20_000;
+
 function failed(error: unknown, fallback: string, tree: string): Response {
   const headers = { "cache-control": "no-store" };
   if (error instanceof BeetleRefusal) return Response.json({ error: error.code, message: error.message, retryable: error.retryable, tree, ...(error.fields ? { details: { fields: error.fields } } : {}) }, { status: error.status, headers });
@@ -27,7 +30,18 @@ export async function treeViewsResponse(
     }
     const encoder = new TextEncoder();
     const events: ReadableStream<ViewEvent> = await runtime.stream(input, { ...context, signal: request.signal, user });
+    let keepalive: ReturnType<typeof setInterval> | undefined;
     return new Response(events.pipeThrough(new TransformStream<ViewEvent, Uint8Array>({
+      // As on a watch, so a client can tell a quiet stream from a dead connection.
+      start(controller) {
+        controller.enqueue(encoder.encode(": open\n\n"));
+        keepalive = setInterval(() => {
+          try { controller.enqueue(encoder.encode(": keepalive\n\n")); } catch { clearInterval(keepalive); }
+        }, KEEPALIVE_MS);
+        keepalive.unref?.();
+        request.signal.addEventListener("abort", () => clearInterval(keepalive), { once: true });
+      },
+      flush() { clearInterval(keepalive); },
       transform(event, controller) {
         const { type, ...data } = event;
         controller.enqueue(encoder.encode(encodeSSEFrame({ event: type, data })));

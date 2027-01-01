@@ -55,7 +55,8 @@ export interface ResultShape {
 
 export interface ViewMount {
   id: string;
-  handle: HandleRef;
+  /** Without a version, the host answers with its current code and follows it (spec 2.2, "Code versions"). */
+  handle: Omit<HandleRef, "version"> & { version?: string };
   input?: unknown;
   form?: ViewAnswerForm;
   missed?: ReadPath[];

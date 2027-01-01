@@ -273,7 +273,7 @@ describe.serial("Beetle on the host", () => {
       // Its owner's avatar shows their profile card's name.
       expect(nodes(first.value).some((n) => n.type === "Image")).toBe(true);
       // The like button holds the mutation it runs, with the file that declares it.
-      expect(nodes(first.value).find((n) => n.type === "Button").props.action).toEqual({ action: "toggleListReaction", from: "/supplies/mutations.beetle", args: { l: { row: "List", key: id } } });
+      expect(nodes(first.value).find((n) => n.type === "Button").props.action).toEqual({ action: "toggleListReaction", from: "/supplies/mutations.beetle", version: (await handle("/supplies/mutations.beetle")).version, args: { l: { row: "List", key: id } } });
 
       const renamed = await mutate("renameList", { l: id, name: "Renamed in Beetle" }, "beetle-rename");
       expect(renamed.status).toBe(200);
@@ -357,6 +357,34 @@ describe.serial("Beetle on the host", () => {
       expect(results.get("list").error).toBeUndefined();
       expect(results.get("today").error).toBeUndefined();
       expect(nodes(results.get("today").value)[0].children.join("")).toBe("Today's lists: 2");
+    } finally { controller.abort(); }
+  }, 30_000);
+
+  test("a client that draws answers can leave the code version out, and its buttons carry theirs", async () => {
+    const controller = new AbortController();
+    try {
+      const response = await requestViews(controller, [
+        { id: "list", handle: { tree, path: "/supplies/List.beetle", name: "" }, input: { id: LIST }, form: "tree" },
+        { id: "today", handle: { tree, path: "/supplies/Today", name: "#1" }, form: "tree" },
+        { id: "later", handle: { tree, path: "/supplies/Today", name: "#2" }, form: "tree" },
+      ]);
+      expect(response.status).toBe(200);
+      const stream = events(response);
+      const results = new Map<string, any>();
+      while (results.size < 3) { const result = await nextResult(stream); results.set(result.id, result); }
+      const drawn = nodes(results.get("list").value).find((n) => n.type === "Button");
+      const button = drawn.props.action, before = drawn.children.join("");
+      expect(button.version).toBe((await handle("/supplies/mutations.beetle", button.action)).version);
+      expect(nodes(results.get("today").value)[0].children.join("")).toBe("Today's lists: 2");
+      // A block the host hasn't got yet is an error of its own; the others still answer.
+      expect(results.get("later").error).toMatchObject({ code: "not-found" });
+      const run = (version: string, mutationID: string) =>
+        mutate(button.action, { l: button.args.l.key }, mutationID, { tree, path: button.from, name: button.action, version });
+      const receipt = await run(button.version, "beetle-from-button");
+      expect(receipt.status).toBe(200);
+      expect(nodes((await nextResult(stream)).value).find((n) => n.type === "Button").children.join("")).not.toBe(before);
+      expect((await run("sha256:0", "beetle-old-button")).status).toBe(404);
+      expect((await run(button.version, "beetle-button-undo")).status).toBe(200);
     } finally { controller.abort(); }
   }, 30_000);
 

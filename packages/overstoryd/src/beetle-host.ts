@@ -25,6 +25,7 @@ import {
   StoreSchema,
   type Program,
   type WriteStore,
+  type ViewNode,
 } from "@ovst/beetle";
 import {
   prepareNodeUpdates, encodeCanonicalCBOR, decodeCanonicalCBOR, type NodeOperation, type NodeUpdateRequest,
@@ -292,7 +293,7 @@ export class BeetleHost implements AsyncDisposable {
   }
 
   /** Whether a handle names something Beetle declares: any handle in a `.beetle` file or page, or a schema's view or mutation. */
-  async names(tree: string, handle: HandleRef): Promise<boolean> {
+  async names(tree: string, handle: Omit<HandleRef, "version">): Promise<boolean> {
     if (isBeetlePath(handle.path) && !isSchemaPath(handle.path)) return true;
     const head = this.daemon.currentUpdate(tree);
     if (!head) return false;
@@ -438,7 +439,7 @@ export class BeetleHost implements AsyncDisposable {
         const head = this.daemon.currentUpdate(tree);
         if (!head) throw new BeetleRefusal("not-found", "The tree has no accepted state", 404);
         const checked = await this.check(head.root as ObjectHash, mount.handle.path);
-        if (checked.version !== mount.handle.version) throw new BeetleRefusal("not-found", "The view handle or version is not active", 404);
+        if (mount.handle.version !== undefined && checked.version !== mount.handle.version) throw new BeetleRefusal("not-found", "The view handle or version is not active", 404);
         const people = new Set<string>();
         let ev: Evaluator | null = null;
         for (let attempt = 0; !ev; attempt++) {
@@ -453,7 +454,7 @@ export class BeetleHost implements AsyncDisposable {
         if (!decl) throw new BeetleRefusal("not-found", `${mount.handle.path} has no view ${mount.handle.name || "(unnamed)"}`, 404);
         if (decl.data) return { value: ev.data(mount.handle.name, mount.input), people };
         if (mount.form === "rows") throw new BeetleRefusal("unsupported-operation", "A rows answer for a Beetle view comes with Story's evaluator; ask for its tree", 422);
-        return { value: ev.view(mount.handle.name, mount.input), people };
+        return { value: await this.withVersions(head.root as ObjectHash, ev.view(mount.handle.name, mount.input)), people };
       },
       sensitivity: (_mount, execution) => execution.people,
       relevant: (change, _mount, people) => change.tree === tree || (people?.has(change.tree) ?? false),
@@ -519,9 +520,26 @@ export class BeetleHost implements AsyncDisposable {
     return { kind: "blocks", views };
   }
 
-  /** Refuse a stream's handles that aren't active before it opens. */
+  /** A tree whose mutation calls say which version of their code they are for, so a client can send them back as they are. */
+  private async withVersions(root: ObjectHash, tree: Array<ViewNode | string>): Promise<Array<ViewNode | string>> {
+    const called = (value: unknown): value is { action: string; from: string } =>
+      typeof value === "object" && value !== null && "action" in value && typeof (value as { from?: unknown }).from === "string";
+    const versioned = async (node: ViewNode | string): Promise<ViewNode | string> => {
+      if (typeof node === "string") return node;
+      const props = { ...node.props };
+      for (const name of ["action", "then"]) {
+        const call = props[name];
+        if (called(call)) props[name] = { ...call, version: (await this.check(root, call.from)).version };
+      }
+      return { ...node, props, children: await Promise.all(node.children.map(versioned)) };
+    };
+    return Promise.all(tree.map(versioned));
+  }
+
+  /** Refuse a stream's handles that aren't active before it opens. One with no version has nothing to be out of date. */
   async verify(request: ViewsRequest): Promise<void> {
     for (const mount of request.views) {
+      if (mount.handle.version === undefined) continue;
       const head = this.daemon.currentUpdate(mount.handle.tree);
       if (!head) throw new BeetleRefusal("not-found", "The tree has no accepted state", 404);
       const checked = await this.check(head.root as ObjectHash, mount.handle.path);
