@@ -279,6 +279,29 @@ struct ViewActionTests {
     }
 
     #if os(macOS)
+    @Test("A minimum width holds where there is room, and shrinks to what is offered where there isn't")
+    func minimumWidthShrinks() {
+        func width(_ view: some View, in offered: CGFloat) -> CGFloat {
+            NSHostingController(rootView: view).sizeThatFits(in: CGSize(width: offered, height: 1000)).width
+        }
+        // A card as the games' are, `minWidth` and `maxWidth` alike, and one with only a minimum.
+        func card(_ maximum: CGFloat?) -> some View {
+            ViewWidthBounds(minimum: 320, maximum: maximum) { Text("Card").frame(maxWidth: maximum == nil ? nil : .infinity, alignment: .leading) }
+        }
+        for maximum in [320, nil] as [CGFloat?] {
+            #expect(width(card(maximum), in: 900) == 320)
+            #expect(width(card(maximum), in: 200) == 200)
+            // In a row, two sit side by side where they fit, and else one to a line, no wider than it.
+            let row = ViewRowLayout(spacing: 8, fills: false) { card(maximum); card(maximum) }
+            #expect(width(row, in: 900) == 648)
+            #expect(width(row, in: 400) == 320)
+            #expect(width(row, in: 200) == 200)
+            let column = ViewColumnLayout(spacing: 8, fills: false) { card(maximum); Text("A") }
+            #expect(width(column, in: 900) == 320)
+            #expect(width(column, in: 200) == 200)
+        }
+    }
+
     /// Set STORY_MENU_IMAGE to a path to look at the panel.
     @Test("A menu's panel is as tall as its content, up to a limit it scrolls past")
     func menuPanel() throws {
