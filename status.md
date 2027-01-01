@@ -20,7 +20,8 @@ invitation page, and the notice for a claimed account whose profile isn't hosted
 check for a reserved address reads the same answer, so it works there again. A browser also gets
 a "Not found" page, not JSON, and a private tree's is the same as an unused name's. Other clients
 still get the JSON error. Checked in the converted-host claim test before, during and after a
-claim. Not deployed yet, and not tried in a browser.
+claim. Deployed 2027-01-01; the live
+host shows the "Not found" page in a browser, and its invitation page is still to be looked at.
 
 ## Beetle caught up with its chapter — 2027-01-01
 
