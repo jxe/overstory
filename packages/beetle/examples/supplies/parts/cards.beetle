@@ -4,7 +4,7 @@ import ../data/schema.beetle
 view ListCard(list: List):
   <Column top style="card" minWidth="16em" maxWidth="24em">
     <Row>
-      <Link style="heading" to="List?id={list.id}">{list.name}</Link>
+      <Link style="heading" to="../List.beetle?id={list.id}">{list.name}</Link>
       <Text style="secondary">{count(list.items)} practices</Text>
     </Row>
     <Markdown source={list.about} />
@@ -12,7 +12,7 @@ view ListCard(list: List):
 
 view PracticeCard(p: Practice):
   <Column top style="card" minWidth="16em" maxWidth="24em">
-    <Link style="heading" to="Practice?id={p.id}">{p.name}</Link>
+    <Link style="heading" to="../Practice.beetle?id={p.id}">{p.name}</Link>
     <Row>
       <Text style="secondary">by</Text>
       <Avatar person={a}
@@ -24,7 +24,7 @@ view PracticeCard(p: Practice):
   </Column>
 
 view Avatar(person: Person):
-  <Link to="Profile?id={person.id}">
+  <Link to="../Profile.beetle?id={person.id}">
     <Row spacing="small">
       <Image person={person} />
       <Text>{person.name}</Text>

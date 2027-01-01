@@ -1,5 +1,23 @@
 import Foundation
 
+/// The view a link to a `.beetle` file opens (Beetle, "View addresses"): the one `view` names, or
+/// the file's unnamed view, given the rest of the query as its input.
+public struct ViewAddress: Equatable, Sendable {
+    public var name = ""
+    public var input: [String: [String]] = [:]
+
+    public init(query: String?) {
+        for pair in query?.split(separator: "&") ?? [] {
+            let parts = pair.split(separator: "=", maxSplits: 1, omittingEmptySubsequences: false).map {
+                let text = $0.replacing("+", with: " ")
+                return text.removingPercentEncoding ?? text
+            }
+            let value = parts.count > 1 ? parts[1] : ""
+            if parts[0] == "view" { name = value } else { input[parts[0], default: []].append(value) }
+        }
+    }
+}
+
 /// Which views each of a page's view blocks draws (Beetle, "View blocks in pages"), as the host
 /// names them: a block's own element or unnamed view is `#n`, counted down the page, and its
 /// named views without parameters go by name. It goes by the shape of the text, as the host's

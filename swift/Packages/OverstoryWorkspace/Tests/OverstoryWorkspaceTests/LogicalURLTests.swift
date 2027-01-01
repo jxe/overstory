@@ -456,6 +456,11 @@ final class LogicalURLTests: XCTestCase {
         // Under the root tree, but not under the tree whose name it merely starts with.
         XCTAssertEqual(target("https://example.com/~joe/notes-old/x"), ResolvedNodeTarget(tree: "tr_root", path: "/~joe/notes-old/x"))
 
+        // Only a `.beetle` file's view takes a query.
+        XCTAssertEqual(target("https://example.com/~joe/notes/List.beetle?id=a"), ResolvedNodeTarget(tree: "tr_notes", path: "/List.beetle", query: "id=a"))
+        XCTAssertNil(target("https://example.com/~joe/notes/Ideas?id=a")?.query)
+        XCTAssertEqual(resolveNodeTarget(sourceDirectory: "/supplies", href: "../List.beetle?id=a%20b"), ResolvedNodeTarget(path: "/List.beetle", query: "id=a%20b"))
+
         XCTAssertNil(target("https://elsewhere.example/~joe/notes/Ideas"))
         XCTAssertNil(target("http://127.0.0.1:4401/~joe/my%20notes/A"))
         XCTAssertNil(target("overstory://example.com/~joe/notes/Ideas"))

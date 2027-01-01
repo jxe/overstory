@@ -121,14 +121,15 @@ public enum StoryDocumentReferenceCodec {
         let locator = buildOverstoryLocator(
             tree: reference.tree.rawValue,
             path: reference.path,
-            stableKey: reference.stableKey
+            stableKey: reference.stableKey,
+            applicationQuery: reference.query
         )
         return DocumentReference(locator ?? "overstory://invalid")
     }
 
     public static func decode(_ value: DocumentReference) -> WorkspaceReference? {
         guard let target = resolveNodeTarget(sourceDirectory: "/", href: value.rawValue), let tree = target.tree else { return nil }
-        return WorkspaceReference(tree: TreeID(rawValue: tree), path: target.path, stableKey: target.stableKey)
+        return WorkspaceReference(tree: TreeID(rawValue: tree), path: target.path, stableKey: target.stableKey, query: target.query)
     }
 }
 
@@ -367,7 +368,7 @@ public final class StoryEditorHost: EditorHost {
     func documentReference(for reference: WorkspaceReference, body: MarkdownBodyOrigin?) -> DocumentReference {
         guard reference.tree == binding.reference.tree else { return StoryDocumentReferenceCodec.encode(reference) }
         knownBodies[reference.path] = body
-        let target = MarkdownLinkTarget(path: reference.path, body: body, stableKey: reference.stableKey)
+        let target = MarkdownLinkTarget(path: reference.path, body: body, stableKey: reference.stableKey, applicationQuery: reference.query)
         return buildMarkdownLink(from: sourceDirectory, to: target).map { DocumentReference($0) }
             ?? StoryDocumentReferenceCodec.encode(reference)
     }
@@ -546,7 +547,7 @@ public final class StoryEditorHost: EditorHost {
         guard let target = resolveNodeTarget(sourceDirectory: sourceDirectory, href: href)
             ?? resolveCanonicalWebURL(href, among: canonicalTreeAddresses()) else { return nil }
         guard let tree = target.tree else { return DocumentReference(href) }
-        let reference = WorkspaceReference(tree: TreeID(rawValue: tree), path: target.path, stableKey: target.stableKey)
+        let reference = WorkspaceReference(tree: TreeID(rawValue: tree), path: target.path, stableKey: target.stableKey, query: target.query)
         guard reference.tree == binding.reference.tree else { return StoryDocumentReferenceCodec.encode(reference) }
         return documentReference(for: reference, body: knownBodies[reference.path] ?? .sibling)
     }
@@ -555,7 +556,7 @@ public final class StoryEditorHost: EditorHost {
     func workspaceReference(for reference: DocumentReference) -> WorkspaceReference? {
         guard let target = resolveNodeTarget(sourceDirectory: sourceDirectory, href: reference.rawValue) else { return nil }
         let tree = target.tree.map(TreeID.init(rawValue:)) ?? binding.reference.tree
-        return WorkspaceReference(tree: tree, path: target.path, stableKey: target.stableKey)
+        return WorkspaceReference(tree: tree, path: target.path, stableKey: target.stableKey, query: target.query)
     }
 
     /// References this host hands the editor are already the hrefs the page stores.

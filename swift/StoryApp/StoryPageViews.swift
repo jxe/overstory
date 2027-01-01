@@ -18,6 +18,8 @@ final class StoryPageViews {
 
     enum Answer: Equatable, Sendable {
         case tree([ViewTreeItem])
+        /// A data view's JSON.
+        case data(JSONValue)
         /// The host has no such view yet, as when the page's last edit is on its way there.
         case waiting
         case failed(String)
@@ -29,9 +31,11 @@ final class StoryPageViews {
         var tree: String
         var path: String
         var names: [String]
+        var input: [String: [String]] = [:]
 
         static func == (one: Self, other: Self) -> Bool {
-            one.client === other.client && one.tree == other.tree && one.path == other.path && one.names == other.names
+            one.client === other.client && one.tree == other.tree && one.path == other.path
+                && one.names == other.names && one.input == other.input
         }
     }
 
@@ -65,10 +69,10 @@ final class StoryPageViews {
     }
 
     nonisolated func follow(_ request: Request) async {
-        let mounts = request.names.map { ProtocolViewMount(id: $0, path: request.path, name: $0) }
+        let mounts = request.names.map { ProtocolViewMount(id: $0, path: request.path, name: $0, input: request.input) }
         await runObservationLoop(maximumDelay: .seconds(30)) { connected in
             do {
-                for try await event in try await request.client.views(tree: request.tree, views: mounts, as: [ViewTreeItem].self) {
+                for try await event in try await request.client.views(tree: request.tree, views: mounts, as: Drawn.self) {
                     connected()
                     await take(event)
                     if case .reload = event { return .reconnect }
@@ -85,10 +89,21 @@ final class StoryPageViews {
         }
     }
 
-    private func take(_ event: ProtocolViewEvent<[ViewTreeItem]>) {
+    /// A view's tree is a list, and a data view's JSON an object.
+    private enum Drawn: Decodable, Sendable {
+        case tree([ViewTreeItem]), data(JSONValue)
+
+        init(from decoder: Decoder) throws {
+            if (try? decoder.unkeyedContainer()) != nil { self = .tree(try [ViewTreeItem](from: decoder)) }
+            else { self = .data(try JSONValue(from: decoder)) }
+        }
+    }
+
+    private func take(_ event: ProtocolViewEvent<Drawn>) {
         isDisconnected = false
         switch event {
-        case let .answer(id, tree): answers[id] = .tree(tree)
+        case let .answer(id, .tree(tree)): answers[id] = .tree(tree)
+        case let .answer(id, .data(data)): answers[id] = .data(data)
         case let .failed(id, failure): answers[id] = failure.code == "not-found" ? .waiting : .failed(failure.message)
         case .ready, .reload, .other: break
         }
@@ -200,18 +215,7 @@ struct StoryViewBlock: View {
     private func drawing(_ names: [String]) -> some View {
         VStack(alignment: .leading, spacing: 8) {
             ForEach(Array(names.enumerated()), id: \.offset) { _, name in
-                switch views.answers[name] {
-                case let .tree(tree)?:
-                    ViewTreeView(tree: tree, host: treeHost)
-                case .waiting?:
-                    Label("Waiting for the host to have this view", systemImage: "clock").foregroundStyle(.secondary)
-                case let .failed(message)?:
-                    Label(message, systemImage: "exclamationmark.triangle").foregroundStyle(.secondary)
-                case nil where views.isDisconnected:
-                    Label("Story can’t reach the host that draws this view", systemImage: "wifi.slash").foregroundStyle(.secondary)
-                case nil:
-                    StoryDelayedProgressView().frame(height: 24)
-                }
+                StoryViewAnswer(answer: views.answers[name], isDisconnected: views.isDisconnected, host: treeHost)
             }
         }
     }
@@ -276,20 +280,71 @@ struct StoryViewBlock: View {
     // MARK: What the drawn view needs of the page
 
     private var treeHost: ViewTreeHost {
-        let workspace = workspace, reference = reference, document = document, host = host, openURL = openURL
+        let document = document, host = host, openURL = openURL
         let open: @MainActor @Sendable (String) -> Void = { link in
             guard let url = URL(string: link) ?? link.addingPercentEncoding(withAllowedCharacters: .urlFragmentAllowed).flatMap(URL.init(string:)) else { return }
             if let target = host.resolveReference(from: url, in: document) { host.openDocument(target) }
             else if url.scheme != nil { openURL(url) }
         }
-        return ViewTreeHost(
+        return .story(workspace: workspace, reference: reference, open: open) { source in
+            switch await host.imageResource(for: source, in: document) {
+            case let .data(bytes)?: bytes
+            case let .file(url)?: try? Data(contentsOf: url)
+            case nil: nil
+            }
+        }
+    }
+}
+
+/// What the host answered for a view, or why there is nothing yet.
+struct StoryViewAnswer: View {
+    let answer: StoryPageViews.Answer?
+    let isDisconnected: Bool
+    let host: ViewTreeHost
+
+    var body: some View {
+        switch answer {
+        case let .tree(tree)?:
+            ViewTreeView(tree: tree, host: host)
+        case let .data(data)?:
+            Text(Self.json(data))
+                .font(StoryStyle.editorTheme.mono())
+                .textSelection(.enabled)
+                .frame(maxWidth: .infinity, alignment: .leading)
+        case .waiting?:
+            Label("Waiting for the host to have this view", systemImage: "clock").foregroundStyle(.secondary)
+        case let .failed(message)?:
+            Label(message, systemImage: "exclamationmark.triangle").foregroundStyle(.secondary)
+        case nil where isDisconnected:
+            Label("Story can’t reach the host that draws this view", systemImage: "wifi.slash").foregroundStyle(.secondary)
+        case nil:
+            StoryDelayedProgressView().frame(height: 24)
+        }
+    }
+
+    private static func json(_ value: JSONValue) -> String {
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes]
+        return (try? encoder.encode(value)).map { String(decoding: $0, as: UTF8.self) } ?? ""
+    }
+}
+
+extension ViewTreeHost {
+    /// What a view in `reference`'s file needs of Story. `open` takes a link as the view wrote it,
+    /// and `file` reads a file it names.
+    @MainActor
+    static func story(
+        workspace: StoryWorkspaceState, reference: WorkspaceReference,
+        open: @escaping @MainActor @Sendable (String) -> Void, file: @escaping @MainActor @Sendable (String) async -> Data?
+    ) -> ViewTreeHost {
+        ViewTreeHost(
             run: { try await workspace.runViewAction($0, in: reference) },
             open: open,
             markdown: { source, lines in
                 AnyView(Text(ViewMarkdown.text(source)).lineLimit(lines)
                     .environment(\.openURL, OpenURLAction { open($0.absoluteString); return .handled }))
             },
-            image: { AnyView(StoryViewImage(source: $0, description: $1, host: host, document: document)) },
+            image: { AnyView(StoryViewImage(source: $0, description: $1, file: file)) },
             portrait: { person in
                 AnyView(StoryToolbarAvatar(person: workspace.directory.first { $0.id == person }, workspace: workspace, fallbackName: nil, outlined: false))
             },
@@ -309,8 +364,7 @@ private struct StoryViewSourceBox: ViewModifier {
 private struct StoryViewImage: View {
     let source: String
     let description: String?
-    let host: StoryEditorHost
-    let document: Quagmire.Document
+    let file: @MainActor @Sendable (String) async -> Data?
     @State private var image: Image?
     @State private var failed = false
 
@@ -332,11 +386,7 @@ private struct StoryViewImage: View {
             if let url = URL(string: source), ["http", "https"].contains(url.scheme?.lowercased() ?? "") {
                 data = try? await URLSession.shared.data(from: url).0
             } else {
-                switch await host.imageResource(for: source, in: document) {
-                case let .data(bytes)?: data = bytes
-                case let .file(url)?: data = try? Data(contentsOf: url)
-                case nil: break
-                }
+                data = await file(source)
             }
             guard !Task.isCancelled else { return }
             image = data.flatMap { StoryAvatarImage.thumbnail($0, maxPixelSize: 1600) }.map { Image(decorative: $0, scale: 2) }

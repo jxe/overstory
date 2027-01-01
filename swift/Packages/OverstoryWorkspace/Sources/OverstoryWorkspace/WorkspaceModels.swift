@@ -18,11 +18,15 @@ public struct WorkspaceReference: Hashable, Codable, Sendable {
     public var tree: TreeID
     public var path: String
     public var stableKey: String?
+    /// What a link to a `.beetle` file asks its view for, such as `id=…` (Beetle, "View
+    /// addresses"). Nothing else has one, and it is no part of the node's identity.
+    public var query: String?
 
-    public init(tree: TreeID, path: String, stableKey: String? = nil) {
+    public init(tree: TreeID, path: String, stableKey: String? = nil, query: String? = nil) {
         self.tree = tree
         self.path = Self.normalized(path)
         self.stableKey = stableKey
+        self.query = query
     }
 
     public var parent: WorkspaceReference? {

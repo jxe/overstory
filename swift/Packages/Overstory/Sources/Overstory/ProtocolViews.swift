@@ -6,9 +6,10 @@ public struct ProtocolViewMount: Sendable, Hashable {
     public var id: String
     public var path: String
     public var name: String
-    public var input: [String: String]
+    /// Each parameter's values, as a query string gives them: one is its text, several a list.
+    public var input: [String: [String]]
 
-    public init(id: String, path: String, name: String, input: [String: String] = [:]) {
+    public init(id: String, path: String, name: String, input: [String: [String]] = [:]) {
         self.id = id
         self.path = path
         self.name = name
@@ -25,15 +26,26 @@ struct ProtocolViewsRequest: Encodable {
         struct Handle: Encodable { var tree: String; var path: String; var name: String }
         var id: String
         var handle: Handle
-        var input: [String: String]
+        var input: [String: Value]
         var form = "tree"
+        enum Value: Encodable {
+            case one(String), many([String])
+            func encode(to encoder: Encoder) throws {
+                var container = encoder.singleValueContainer()
+                switch self {
+                case let .one(text): try container.encode(text)
+                case let .many(texts): try container.encode(texts)
+                }
+            }
+        }
     }
     private enum CodingKeys: String, CodingKey { case views }
 
     func encode(to encoder: Encoder) throws {
         var container = encoder.container(keyedBy: CodingKeys.self)
         try container.encode(views.map {
-            Mount(id: $0.id, handle: .init(tree: tree, path: $0.path, name: $0.name), input: $0.input)
+            Mount(id: $0.id, handle: .init(tree: tree, path: $0.path, name: $0.name),
+                  input: $0.input.mapValues { $0.count == 1 ? .one($0[0]) : .many($0) })
         }, forKey: .views)
     }
 }

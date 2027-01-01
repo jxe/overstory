@@ -12,7 +12,7 @@ import type { Attribute, Binding, Child, DataRecord, Element, Expr, OrderTerm, P
 import { boundNames, ruleCondition } from "./plan.ts";
 import { translateWhere, type LeafValue } from "./sql.ts";
 import { bindingShape, comprehensionShape, ReadShape, viewShapes, type ViewShapes } from "./shape.ts";
-import { compileProgram, type Checker, type Program } from "./check.ts";
+import { compileProgram, dirname, resolvePath, type Checker, type Program } from "./check.ts";
 import { canonical, compareRows, EnumValue, Row, Store, StoreSchema, type PersonFields, type PrefetchRead, type RowQuery } from "./store.ts";
 import type { Relationship, RowsByTable } from "./tables/index.ts";
 
@@ -165,6 +165,22 @@ function toShown(v: Value): unknown {
 const SHOWN: Readonly<Record<string, readonly string[]>> = {
   Bullet: ["value"], People: ["value"], Image: ["person"], Picker: ["value", "initial", "options"],
 };
+
+/** The attribute holding a link, by element type. */
+const LINKS: Readonly<Record<string, string>> = { Link: "to", Image: "src" };
+
+/** A link written in the file `from`, as the file `to`, whose view is drawn, would write it. */
+export function linkFrom(from: string, link: string, to: string): string {
+  const [there, here] = [dirname(from), dirname(to)];
+  if (there === here || !link || /^([a-z][a-z0-9+.-]*:|[/?#])/i.test(link)) return link;
+  const at = link.search(/[?#]/);
+  const path = at < 0 ? link : link.slice(0, at);
+  const target = resolvePath(from, path).split("/").slice(1);
+  const base = here.split("/").filter(Boolean);
+  let shared = 0;
+  while (shared < base.length && shared < target.length - 1 && base[shared] === target[shared]) shared++;
+  return [...base.slice(shared).map(() => ".."), ...target.slice(shared)].join("/") + (path.endsWith("/") ? "/" : "") + (at < 0 ? "" : link.slice(at));
+}
 
 /** A value as an element's property: a row as `{ row, key }`, an enum value with its fields. */
 export function toProp(v: Value): unknown {
@@ -1025,6 +1041,7 @@ export class Evaluator {
       if (LANGUAGE.has(a.name)) continue;
       const v = this.attribute(a, env);
       if (el.type === "Count" && a.name === "of") props.of = Array.isArray(v) ? v.length : v === null ? 0 : 1;
+      else if (typeof v === "string" && a.name === LINKS[el.type]) props[a.name] = linkFrom(this.checker.source.path, v, this.files.keys().next().value!);
       else props[a.name] = SHOWN[el.type]?.includes(a.name) ? toShown(v) : toProp(v);
     }
     // What the checker knows and a client needs: the parameter a control's change gives,

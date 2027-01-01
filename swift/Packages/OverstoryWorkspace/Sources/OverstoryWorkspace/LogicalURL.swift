@@ -576,9 +576,9 @@ public func buildNetworkLocator(
     return result
 }
 
-public func buildOverstoryLocator(tree: String, path: String, stableKey: String? = nil) -> String? {
+public func buildOverstoryLocator(tree: String, path: String, stableKey: String? = nil, applicationQuery: String? = nil) -> String? {
     guard let locator = buildNetworkLocator(rawPath: canonicalNodePath(path), stableKey: stableKey) else { return nil }
-    return "\(overstoryScheme)\(tree)\(locator)"
+    return "\(overstoryScheme)\(tree)\(locator)\(querySuffix(applicationQuery))"
 }
 
 /// The join link for an account: its web URL carrying the invitation code as the fragment
@@ -630,11 +630,14 @@ public struct ResolvedNodeTarget: Sendable, Equatable, Codable {
     public var tree: String?
     public var path: String
     public var stableKey: String?
+    /// The query of a link to a `.beetle` file, which is its view's input.
+    public var query: String?
 
-    public init(tree: String? = nil, path: String, stableKey: String? = nil) {
+    public init(tree: String? = nil, path: String, stableKey: String? = nil, query: String? = nil) {
         self.tree = tree
         self.path = path
         self.stableKey = stableKey
+        self.query = path.hasSuffix(".beetle") ? query : nil
     }
 }
 
@@ -645,10 +648,10 @@ public struct ResolvedNodeTarget: Sendable, Equatable, Codable {
 public func resolveNodeTarget(sourceDirectory: String, href: String) -> ResolvedNodeTarget? {
     switch resolveLogicalURL(sourceDirectory: sourceDirectory, href: href) {
     case let .local(path, locator):
-        return ResolvedNodeTarget(path: path, stableKey: locator.stableKey)
+        return ResolvedNodeTarget(path: path, stableKey: locator.stableKey, query: locator.applicationQuery)
     case let .overstory(.treeID(tree), path, locator):
         guard locator.revision == nil else { return nil }
-        return ResolvedNodeTarget(tree: tree, path: path, stableKey: locator.stableKey)
+        return ResolvedNodeTarget(tree: tree, path: path, stableKey: locator.stableKey, query: locator.applicationQuery)
     default:
         return nil
     }
@@ -679,11 +682,11 @@ public func resolveCanonicalWebURL(_ href: String, among trees: [CanonicalTreeAd
     }
     guard let best else { return nil }
     let page = best.root == "/" ? link.path : String(link.path.dropFirst(best.root.count))
-    return ResolvedNodeTarget(tree: best.tree, path: page.isEmpty ? "/" : page, stableKey: link.stableKey)
+    return ResolvedNodeTarget(tree: best.tree, path: page.isEmpty ? "/" : page, stableKey: link.stableKey, query: link.query)
 }
 
 /// A web URL read as the `overstory://` locator it spells, apart from the scheme.
-private func parseWebLocator(_ href: String) -> (authority: String, path: String, stableKey: String?)? {
+private func parseWebLocator(_ href: String) -> (authority: String, path: String, stableKey: String?, query: String?)? {
     let raw = href.trimmingCharacters(in: .whitespacesAndNewlines)
     guard let separator = raw.range(of: "://"),
           ["http", "https"].contains(raw[..<separator.lowerBound].lowercased()),
@@ -691,7 +694,7 @@ private func parseWebLocator(_ href: String) -> (authority: String, path: String
               sourceDirectory: "/", href: overstoryScheme + raw[separator.upperBound...]
           ),
           locator.invite == nil, !locator.configuration else { return nil }
-    return (authority.lowercased(), path, locator.stableKey)
+    return (authority.lowercased(), path, locator.stableKey, locator.applicationQuery)
 }
 
 /// Rewrite a node link to name `target` (its `path` and `body`), retaining the link's key,

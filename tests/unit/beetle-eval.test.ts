@@ -170,7 +170,7 @@ describe("beetle views", () => {
     expect(like.props.action).toEqual({ action: "toggleListReaction", from: "/supplies/mutations.beetle", args: { l: { row: "List", key: "L1" } } });
     // One column per item, in the list's order; Walks first.
     const columns = all.filter((n) => n.type === "Column" && n.props.minWidth && !n.props.style);
-    expect(columns.map((c) => nodes(c.children).find((n) => n.type === "Link")!.props.to)).toEqual(["Practice?id=P2", "Practice?id=P1"]);
+    expect(columns.map((c) => nodes(c.children).find((n) => n.type === "Link")!.props.to)).toEqual(["Practice.beetle?id=P2", "Practice.beetle?id=P1"]);
     expect(columns.map((c) => c.key)).toEqual(['["P2"]', '["P1"]']);
     const tags = all.filter((n) => n.type === "Bullet");
     expect(tags.map((b) => b.props.value)).toEqual([expect.objectContaining({ row: "Tag", name: "warm", color: "#f00" })]);

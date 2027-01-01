@@ -4115,7 +4115,7 @@ final class StoryAppModel {
         let workspaceGeneration = workspace.generation
         let currentBinding = binding
         do {
-            let resolved = try await workspace.provider.resolve(currentNode.reference)
+            let resolved = try await workspace.provider.resolve(currentNode.location)
             let sidebarBase: WorkspaceLocation = switch resolved.surface {
             case .directory, .directoryDocument, .collection: resolved.location
             default: resolved.location.parent ?? workspace.launchLocation

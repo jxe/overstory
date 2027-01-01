@@ -2767,7 +2767,7 @@ struct StoryRootView: View {
               reference.tree == workspace.home.tree else { return nil }
         let page = reference.path == "/" ? "" : reference.path
         let address = canonical.canonicalURL(below: page)
-        return URL(string: buildNetworkLocator(rawPath: address, stableKey: reference.stableKey) ?? address)
+        return URL(string: buildNetworkLocator(rawPath: address, stableKey: reference.stableKey, applicationQuery: reference.query) ?? address)
     }
 
     private var voiceRecordingCommandLabel: String {
@@ -3377,6 +3377,9 @@ struct StoryRootView: View {
                 } else {
                     StoryDelayedProgressView()
                 }
+            } else if case let .file(name, _, _) = node.surface, name.hasSuffix(".beetle") {
+                StoryViewScreen(node: node, workspace: workspace) { destination in Task { await model.navigate(to: destination) } }
+                    .id(node.location)
             } else {
                 WorkspaceSurfaceView(node: node, workspace: workspace)
             }
@@ -6250,7 +6253,6 @@ private struct WorkspaceSurfaceView: View {
                         LabeledContent("Size", value: "Not reported by provider")
                     }
                     if let mediaType { LabeledContent("Type", value: mediaType) }
-                    if name.hasSuffix(".beetle") { StoryBeetleSourceView(node: node, workspace: workspace) }
                 case let .collection(kind, rowCount):
                     StoryCollectionView(node: node, workspace: workspace, kind: kind, rowCount: rowCount)
                 case let .placeholder(message):
@@ -6278,8 +6280,8 @@ private struct WorkspaceSurfaceView: View {
     }
 }
 
-/// A `.beetle` file's text, colored, until Story draws the views it declares (Apps 011).
-private struct StoryBeetleSourceView: View {
+/// A `.beetle` file's text, colored.
+struct StoryBeetleSourceView: View {
     let node: WorkspaceNode
     let workspace: StoryWorkspaceState
 

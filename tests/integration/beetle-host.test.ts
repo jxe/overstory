@@ -42,7 +42,7 @@ beforeAll(async () => {
   folder = join(sandbox, "tree");
   dataRoot = join(sandbox, "host");
   await mkdir(join(folder, "supplies", "data"), { recursive: true });
-  for (const name of ["List.beetle", "Practices.beetle", "Home.beetle", "Feeds.beetle", "mutations.beetle", "parts"]) {
+  for (const name of ["List.beetle", "Practice.beetle", "Practices.beetle", "Home.beetle", "Feeds.beetle", "mutations.beetle", "parts"]) {
     await cp(join(EXAMPLES, name), join(folder, "supplies", name), { recursive: true });
   }
   for (const name of ["schema.beetle", "_store.sqlite3"]) await cp(join(EXAMPLES, "data", name), join(folder, "supplies", "data", name));
@@ -445,6 +445,11 @@ describe.serial("Beetle on the host", () => {
     const drawn = await list.text();
     expect(drawn).toContain('<h3 class="v v-Text v-heading">Community care</h3>');
     expect(drawn).toContain('style="gap:16px"');
+    // A card in another folder links from there; the page's link works as it is.
+    const link = drawn.match(/href="([^"]*Practice\.beetle\?id=[^"]*)"/)![1]!;
+    const practice = await fetch(new URL(link, `${base}/supplies/List?id=${LIST}`), { headers: { accept: "text/html", authorization: `Bearer ${session}` } });
+    expect(practice.status).toBe(200);
+    expect(await practice.text()).toContain("On these lists");
     expect(drawn).toContain('style="min-width:calc(16 * var(--view-em));max-width:calc(24 * var(--view-em));align-self:flex-start"');
     // Controls show what they hold; changing one needs a client.
     const practices = await (await get("/supplies/Practices")).text();

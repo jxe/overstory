@@ -35,6 +35,26 @@ struct ViewTreeTests {
         #expect(ViewAction(.object(["set": .string("q"), "value": .string("")])) == nil)
     }
 
+    @Test("A link's query names a view and gives its input")
+    func viewAddress() {
+        #expect(ViewAddress(query: nil) == ViewAddress(query: ""))
+        let address = ViewAddress(query: "view=ByOwner&who=a%26b+c&tag=x&tag=y&open")
+        #expect(address.name == "ByOwner")
+        #expect(address.input == ["who": ["a&b c"], "tag": ["x", "y"], "open": [""]])
+    }
+
+    @Test("Each query to a .beetle file is a place of its own")
+    func viewLocation() async throws {
+        let provider = InMemoryWorkspaceProvider.sample()
+        let file = try #require(try await provider.children(of: WorkspaceReference(tree: "tr_sample", path: "/")).first)
+        var asked = file.reference
+        asked.query = "id=a"
+        let node = try await provider.resolve(.reference(asked))
+        #expect(node.reference.query == "id=a")
+        #expect(node.location == .reference(node.reference))
+        #expect(node.id == file.id)
+    }
+
     @Test("A page's blocks are numbered as the host numbers them")
     func pageBlocks() {
         #expect(PageViewBlocks.names(in: [

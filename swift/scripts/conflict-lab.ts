@@ -19,7 +19,7 @@
  * data or the live host.
  */
 import { existsSync } from "node:fs";
-import { mkdir, readFile, realpath, rm, writeFile } from "node:fs/promises";
+import { cp, mkdir, readFile, realpath, rm, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { storySyncHeaders } from "@ovst/protocol";
 
@@ -259,6 +259,8 @@ async function up() {
     await mkdir(dirname(join(folder, name)), { recursive: true });
     await writeFile(join(folder, name), text);
   }
+  // Views that open as screens: Supplies/Home.beetle links to List.beetle, and that to Practice.beetle.
+  await cp(join(repository, "packages/beetle/examples/supplies"), join(folder, "Supplies"), { recursive: true, filter: (path) => !path.endsWith("/scripts") });
   const profile = join(lab, "profile");
   // A throwaway control daemon claims `~joe` and places the tree; the app's
   // bundled helper later finds both in the lab data home.

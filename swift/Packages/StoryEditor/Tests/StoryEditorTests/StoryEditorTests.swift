@@ -1187,6 +1187,11 @@ struct StoryEditorTests {
         ))
         #expect(hunchLink.rawValue == "Reference.md#stdu7s")
         #expect(host.workspaceReference(for: hunchLink) == WorkspaceReference(tree: "tr_sample", path: "/Reference"))
+        // A link to a view keeps what it asks for.
+        for link in ["List.beetle?id=a%20b", "overstory://tr_sample/List.beetle?id=a%20b"] {
+            host.openDocument(try #require(host.resolveReference(from: URL(string: link)!, in: binding.document)))
+            #expect(openedReference == WorkspaceReference(tree: "tr_sample", path: "/List.beetle", query: "id=a%20b"))
+        }
         let standaloneHunchLink = DocumentReference("welcome.md#overstory-key=id:pg_welcome")
         host.openDocument(standaloneHunchLink)
         #expect(openedReference?.path == "/welcome")

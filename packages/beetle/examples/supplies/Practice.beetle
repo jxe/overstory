@@ -1,0 +1,34 @@
+// The view at Practice: what it is, who wrote it, and the lists it is on.
+import data/schema.beetle
+import parts/cards.beetle
+
+view(id):
+  <Column spacing="large"
+    for={p in Practice}
+    where={p.id == id}
+    fallback={<Text style="heading">Practice unavailable</Text>}
+  >
+    <Text style="heading">{p.name}</Text>
+
+    <Row>
+      <Text style="secondary">by</Text>
+      <Avatar person={a}
+        for={a in p.authors}
+        orderBy={a.name}
+      />
+    </Row>
+
+    <Markdown source={p.about} />
+
+    <Column>
+      <Text style="heading">On these lists</Text>
+      <Row>
+        <ListCard list={l}
+          for={l in p.lists}
+          where={l.visibility == Public or l.owner == me}
+          orderBy={l.name}
+          fallback={<Text style="secondary">None that you can see.</Text>}
+        />
+      </Row>
+    </Column>
+  </Column>

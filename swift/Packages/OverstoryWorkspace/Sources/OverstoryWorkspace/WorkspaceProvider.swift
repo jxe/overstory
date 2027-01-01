@@ -559,7 +559,14 @@ public extension WorkspaceProvider {
         guard case let .reference(reference) = location else {
             throw WorkspaceProviderError.invalidAction("This provider does not support \(location.path)")
         }
-        return try await resolve(reference)
+        guard let query = reference.query else { return try await resolve(reference) }
+        // A provider answers for the file; each query to it is a place of its own.
+        var file = reference
+        file.query = nil
+        var node = try await resolve(file)
+        node.reference.query = query
+        node.location = .reference(node.reference)
+        return node
     }
 
     func children(of location: WorkspaceLocation) async throws -> [WorkspaceNode] {
