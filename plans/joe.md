@@ -30,6 +30,9 @@ copy on the Mac; no live tree has a view block yet.
 - [ ] Open a `.beetle` screen on the iPhone: links go to the next screen and back, and a search box
   filters as you type.
 
+- [ ] After the live games page is switched to its "Add to list" menu: open the menu on the iPhone
+  (it is a sheet there), tick a list, and make a new one.
+
 ### Beetle views on the host (Apps 015 and 012)
 
 Deployed with the Protocol 003 flag day (2026-11-16), which carried the Beetle host; the
