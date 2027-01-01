@@ -12,6 +12,20 @@ States used below: **implemented** (built and tested), **installed** (running
 in Joe's Mac and iPhone builds), **deployed** (running on the public host),
 **verified** (exercised by hand against live data).
 
+## Drawing view trees in StoryKit — 2027-01-01
+
+StoryKit draws a host's `tree` answer natively: `swift/Packages/StoryKit/Sources/StoryKit/Beetle`
+has the tree and its values (`ViewTree`), the layout attributes and wrapping rows (`ViewLayout`),
+and a SwiftUI view for every element type in the Beetle chapter, with actions, forms and controls
+(`ViewTreeView`). The app supplies mutations, links, Markdown, images and portraits. Nothing in
+Story uses the renderer yet ([Apps 011 §3](plans/soon/apps-011-widgets-in-story.md)). A control bound
+to state shows its value and can't change it. Opening a `.beetle` file in Story shows its source,
+colored.
+
+Checked on a Mac: StoryKit's tests, the Story app's Debug build and StoryKit's iOS build. One
+test draws a page of elements into an image, which was looked at. The source view has not been
+looked at in the running app.
+
 ## Editor publication on node roots
 
 **Implemented locally.** TypeScript editors can pass UTF-8 captures to

@@ -84,15 +84,12 @@ discussion. Where it says *query* or *endpoint*, read *view*
   shows as its error. On a tree that isn't placed, actions are disabled while offline. Until
   step 5 every tree works like one that isn't placed.
 
-## 1. Story understands Beetle files
+## 1. Highlighting in pages
 
-- Swift node mapping (`ProtocolPage`, `ProtocolPathRead`): `x.beetle` and `x/_index.beetle`
-  supply node `x`, from `docs/overstory-spec/conformance/node-bodies.json`; a page's code
-  version covers its view blocks only (`codeVersion` in `@ovst/beetle`). Story lists and opens
-  views like pages, showing their source.
-- Highlighting in Story's code blocks, view blocks and `.beetle` files (Quagmire's code row is
-  plain text today), from the tree-sitter grammar in `packages/beetle/editors` or a port of its
-  highlight queries.
+Story colors a `.beetle` file's source ([status](../../status.md#drawing-view-trees-in-storykit--2027-01-01)).
+Code blocks and view blocks on a page are still plain text: Quagmire's code row needs a way for
+the app to color its source, built with the hook step 3 needs for drawing a block. Use
+`BeetleSource` in StoryKit.
 
 ## 2. The element types in Beetle
 
@@ -114,7 +111,11 @@ discussion. Where it says *query* or *endpoint*, read *view*
 
 ## 3. The SwiftUI renderer, drawing the host's answer
 
-- Draw the vocabulary on the Mac and on the iPhone, from the `QUERY /@@T` subscription’s `tree` answer
+- The renderer is built (`ViewTreeView` in StoryKit) and nothing in the app uses it yet. Left in it:
+  a long native `Rows` should build only the lines on screen. It expects a control's action to say
+  which parameter a change fills (`fills`), an enum `Picker` to carry its `options`, and an
+  `invalid` error to name its fields; the host sends none of these, so step 2 adds them.
+- Draw the answer on the Mac and on the iPhone, from the `QUERY /@@T` subscription’s `tree` answer
   ([answer forms](../../docs/overstory-spec/2.2-calling-views-and-mutations.md#answer-forms)),
   kept current by its stream. No evaluator on the device yet, so state can't change.
 - A `view` block on a page draws in place (a block's unnamed view is `#n`, its named views

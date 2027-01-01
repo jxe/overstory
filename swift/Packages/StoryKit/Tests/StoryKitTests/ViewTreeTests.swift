@@ -150,6 +150,13 @@ struct ViewActionTests {
         #expect(model.values["name"] == .string("S"))
         #expect(model.run.error?.fields == ["name": "Too short"])
         #expect(calls.links.isEmpty && !model.run.isRunning)
+        #expect(model.errorText == nil)
+        calls.failure = ViewActionError(code: "invalid", message: "Wrong", fields: ["name": "Too short", "g": "Not a guide"])
+        await model.submit()
+        #expect(model.errorText == "g: Not a guide")
+        calls.failure = ViewActionError(code: "forbidden", message: "You can't add here")
+        await model.submit()
+        #expect(model.errorText == "You can't add here")
     }
 
     /// Set STORY_VIEW_IMAGE to a path to look at the drawing.

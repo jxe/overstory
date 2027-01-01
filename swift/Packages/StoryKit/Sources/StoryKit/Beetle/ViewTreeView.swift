@@ -92,7 +92,18 @@ final class ViewFormModel {
     @ObservationIgnored private(set) var action: ViewAction?
     @ObservationIgnored private var then: JSONValue?
     @ObservationIgnored private var initial: [String: JSONValue] = [:]
+    /// The parameters the form's controls give.
+    @ObservationIgnored private var names: Set<String> = []
     @ObservationIgnored private var host: ViewTreeHost?
+
+    /// What to show for the whole form: an error about no field, or about one no control here
+    /// gives. A control shows its own field's error.
+    var errorText: String? {
+        guard let error = run.error else { return nil }
+        let elsewhere = error.fields.filter { !names.contains($0.key) }.sorted { $0.key < $1.key }
+        if error.fields.isEmpty { return error.message }
+        return elsewhere.isEmpty ? nil : elsewhere.map { "\($0.key): \($0.value)" }.joined(separator: "\n")
+    }
 
     /// Take the form as last drawn. What the reader has typed stays.
     func update(_ element: ViewElement, host: ViewTreeHost) {
@@ -100,12 +111,14 @@ final class ViewFormModel {
         then = element.props["then"]
         self.host = host
         initial = [:]
+        names = []
         gather(element)
     }
 
     private func gather(_ element: ViewElement) {
         for child in element.elements {
             if let name = child.string("name"), ViewTreeView.controls.contains(child.type) || child.flag("editable") {
+                names.insert(name)
                 initial[name] = child.props["initial"].map(ViewValue.input) ?? (child.type == "Toggle" ? .bool(false) : nil)
             }
             if child.type != "Form" { gather(child) }
@@ -380,10 +393,7 @@ private struct ViewForm: View {
         let context = ViewContext(host: context.host, form: model)
         ViewColumnLayout(spacing: spacing, fills: fills) {
             ViewItems(items: element.children, context: context, container: .column)
-            // A field's error shows at its control; the rest shows here.
-            if let error = model.run.error, error.fields.isEmpty {
-                ViewErrorText(message: error.message)
-            }
+            if let message = model.errorText { ViewErrorText(message: message) }
         }
         .disabled(model.run.isRunning)
         .onChange(of: element, initial: true) { model.update(element, host: context.host) }
