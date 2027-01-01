@@ -3,8 +3,8 @@
 **Why and when:** Joe wants most of the TypeScript replaced by
 [Blood](https://github.com/anomalyco/blood), leaving three languages: Swift for Story, Blood for
 the host and the shared core, and a little TypeScript for the web client. One Beetle would serve
-both the host and Story, where today the schema half is written twice. When Blood's own SQLite,
-bsqlite, is ready (below), and Joe says go (Joe, 2027-01-01).
+both the host and Story, where the schema code and the view evaluator are each written twice. When
+Blood's own SQLite, bsqlite, is ready (below), and Joe says go (Joe, 2027-01-01).
 
 ## Status
 
@@ -43,11 +43,12 @@ was closed as not planned on 2026-12-31, so expect to rewrite that comparison as
    First cut its one tie to the rest, an import from `@ovst/protocol`. The spec chapters stay
    here. The new repo is checked against
    [`conformance/beetle.json`](../../docs/overstory-spec/conformance/beetle.json) and the cases in
-   `tests/unit/beetle.test.ts`.
+   `tests/unit/beetle.test.ts`, plus the evaluator cases the Swift port added (`beetle-eval.json`).
 2. **Use it from Swift and TypeScript.** In Swift it replaces the schema code in
-   `OverstoryWorkspace/Schema` (about 3,600 lines), and Story could then run views itself, which
-   it can't today. In TypeScript it replaces `@ovst/beetle` in overstoryd, the merge sidecar,
-   Story Sync and the CLI. Then delete the originals.
+   `OverstoryWorkspace/Schema` (about 3,600 lines) and the parser and evaluator in
+   `OverstoryWorkspace/Beetle`, with which Story runs views itself (written on 2027-01-01, on the
+   branch `claude/project-thread-h4f4bd` until it lands). In TypeScript it replaces `@ovst/beetle`
+   in overstoryd, the merge sidecar, Story Sync and the CLI. Then delete the originals.
 3. **Try porting** overstoryd, the merge sidecar, Story Sync and the CLI, one at a time, each
    beside its original and against the same spec, conformance files and integration tests.
 4. **Compare** each port with its original: results on a copy of Joe's real trees, time and
