@@ -9,7 +9,7 @@ browser sees the host's plain HTML.
 **Why and when:** Joe wants to embed small apps in Story pages, drawn natively, not in a web
 view and not with React (Joe, 2026-11-05, in the apps discussion). Since 2026-11-11 they are
 written in Beetle, in `.beetle` files and pages' `view` blocks, not TSX
-([views §12](../../docs/overstory-spec/3.1-running-views-and-mutations.md#12-evaluating-views-on-a-host)). This is the third of the three apps plans Joe split on 2026-11-06. It absorbs
+([asking for views](../../docs/overstory-spec/2.2-calling-views-and-mutations.md#asking-for-views)). This is the third of the three apps plans Joe split on 2026-11-06. It absorbs
 Apps 001 (the Supplies site) and Apps 003 (compiler and editor tooling). Those deleted plans
 are in git history, and the parts that still apply are below.
 
@@ -103,7 +103,10 @@ discussion. Where it says *query* or *endpoint*, read *view*
 - Conformance fixtures, each a view tree with the expected rendering facts, including layout.
 - The controls of [views §7](../../docs/overstory-spec/2.1-beetle.md#7-actions-forms-and-events)
   (Joe, 2026-11-18): `Toggle`, `Picker`, `Text editable`, and `value={t.field}` with an `action`
-  whose parameter named after the field takes the new value. The checker rejects a missing or
+  whose parameter named after the field takes the new value. A `Form` also supplies its
+  action's parameters from its named controls, so `<Form action={rename(g: id)}>` with a
+  `name` field is complete; the checker reports `missing-argument` for all of these today
+  (2026-12-28). The checker rejects a missing or
   mistyped parameter; clients show the new value while the action runs and put the old one back
   on a public error.
 - The host's plain browser rendering (`renderViewTree` in `public-page.ts`) moves to these
@@ -112,7 +115,7 @@ discussion. Where it says *query* or *endpoint*, read *view*
 ## 3. The SwiftUI renderer, drawing the host's answer
 
 - Draw the vocabulary on the Mac and on the iPhone, from the `QUERY /@@T` subscription’s `tree` answer
-  ([views §12.1](../../docs/overstory-spec/3.1-running-views-and-mutations.md#121-answer-forms)),
+  ([answer forms](../../docs/overstory-spec/2.2-calling-views-and-mutations.md#answer-forms)),
   kept current by its stream. No evaluator on the device yet, so state can't change.
 - A `view` block on a page draws in place (a block's unnamed view is `#n`, its named views
   without parameters draw too; the host already serves both), with a menu for its settings;

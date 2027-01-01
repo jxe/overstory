@@ -152,6 +152,16 @@ Story reads `.beetle` files and draws views and small apps embedded in pages thr
 SwiftUI (no web view, no React), with state owned by the app, the page or the reader, and draws collections from their views.
 Absorbs Apps 001, 003 and 019; an HTML renderer comes later.
 
+**[Schema language 011: catch the code up with the Beetle chapter](soon/schema-language-011-catch-up-with-the-beetle-chapter.md).**
+The spec's Beetle chapter describes things the code rejects: fields on a connection, some
+storage words, the way data views are written, and renaming an imported table. It also covers
+a mutation retried after its code changed, which the host refuses. Joe asked on
+2026-12-28 that each gap have a plan. The first two were dropped from Filesystem 030 unbuilt.
+
+**[Live 003: presence on the tree's watch](soon/live-003-presence-on-the-watch.md).**
+One stream per tree in place of two, with presence as an option on the watch and its POSTs at the
+tree's own address. Joe decided on 2026-12-31. The spec already describes it.
+
 **[Filesystem 030 compatibility checks after cutover](soon/filesystem-030-node-cutover.md).**
 Check additional configurations and node object collection.
 

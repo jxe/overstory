@@ -1,7 +1,7 @@
 # @ovst/collection-schema
 
 Collection schemas: a collection's `schema.beetle`
-([collections](../../docs/overstory-spec/2.2-typed-nodes.md)),
+([collections](../../docs/overstory-spec/1.1-data-model.md#typed-nodes)),
 compiled with [`@ovst/beetle`](../beetle/README.md), and the collection-file codec
 built on it.
 

@@ -1,6 +1,6 @@
 # The Beetle host
 
-overstoryd runs Beetle views and mutations ([Running views and mutations](../../overstory-spec/3.1-running-views-and-mutations.md))
+overstoryd runs Beetle views and mutations ([Calling views and mutations](../../overstory-spec/2.2-calling-views-and-mutations.md))
 in process, in `src/beetle-host.ts`, for every tree
 ([deployment](../../../packages/overstoryd/deploy/README.md#views-and-mutations)). It
 interprets Beetle with [`@ovst/beetle`](../../../packages/beetle/README.md)'s checker and
@@ -96,3 +96,23 @@ runs it again. Public errors (`unauthorized`, `forbidden`, `missing`, `invalid`,
 `conflict`) answer 401, 403, 404, 422 and 409 and write nothing. Receipts are kept in
 `<data>/beetle/receipts.sqlite3` by caller and mutation ID: an exact retry is answered
 from the receipt, and the same ID with other input is a conflict.
+
+**Recognizing a retry.** The request digest is the SHA-256 of the canonical CBOR encoding of
+`{ version: "mutate-v1", handle, input, sources }`, where `sources` is the path-sorted
+`{ tree, path }` of each collection the handle binds. The code version in the handle already
+covers the text of their schemas. A receipt is looked up by source tree, caller and mutation
+ID. The spec defines only what counts as the same call
+([Retrying a call](../../overstory-spec/2.2-calling-views-and-mutations.md#retrying-a-call)).
+
+## Snapshots of a log
+
+The host writes a snapshot entry once the log holds at least 1,000 changes since the last
+one, and more than twice as many as the collection has rows (`collection-snapshots.ts`). The spec leaves the timing to each host
+([The log of changes](../../overstory-spec/1.1-data-model.md#the-log-of-changes)).
+
+## What the requests share
+
+Updates, watches, views and mutations share authentication, digests of meaning, SSE
+framing and authorization by tree. They don't share transactions or replay: updates and
+mutations detect conflicts separately, a watch can resume from an accepted update, and a
+view stream can't resume at all. That is why they are separate requests on one address.

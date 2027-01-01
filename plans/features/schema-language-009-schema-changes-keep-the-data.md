@@ -19,8 +19,8 @@ was open question 6 in [candidates](../candidates.md); Joe made it a feature in 
 Beetle's tables ([Beetle tables](../../docs/overstory-spec/2.1-beetle.md#declaring-tables), from USL) mean migrations between
 relation forms to be small edits to one declaration: change the storage, widen or narrow an
 arity (`Episode.series` to many), promote a value array to a model and a connection, give an
-n:m connection [membership fields](../../docs/overstory-spec/2.1-beetle.md#connections) or
-promote it to a pairing table such as `Item (list, game)` (paths through `list.games` keep
+n:m connection [fields of its own](../../docs/overstory-spec/2.1-beetle.md#connections) or
+promote it to a pairing table such as `Pick (guide, practice)` (paths through `guide.practices` keep
 working only in the first case), or grow an `enum` into a `seed` model. None is built; Joe deferred a migration diff on 2026-10-14.
 
 ## Questions to settle first
