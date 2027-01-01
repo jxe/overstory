@@ -42,6 +42,24 @@ test("converted host invites, claims once and activates the new member's profile
         const first = await createInvitation(owner, "ada", workspace);
         const inviteCode = code((await renewInvitation(owner, "ada", workspace)).link);
         expect((await pendingInvitations(owner)).map(item => item.handle)).toEqual(["ada"]);
+        const open = (path: string, accept = "text/html,application/xhtml+xml,*/*;q=0.8") => fetch(host.url + path, { headers: { accept } });
+        // The invitation page, for a browser and for `story`'s probe of the address.
+        for (const accept of [undefined, "*/*"]) {
+          const invited = await open("/~ada", accept);
+          expect(invited.status).toBe(200);
+          expect(invited.headers.get("overstory-profile-state")).toBe("reserved");
+          expect(await invited.text()).toContain("Open in Story");
+        }
+        // A private tree and a name nobody holds look the same to a browser.
+        const pages = await Promise.all(["/~crew", "/~nobody", "/~ada/notes"].map(async path => {
+          const page = await open(path);
+          expect(page.headers.get("content-type")).toStartWith("text/html");
+          return [page.status, await page.text()];
+        }));
+        expect(pages[0]![0]).toBe(404);
+        expect(pages[1]).toEqual(pages[0]!);
+        expect(pages[2]).toEqual(pages[0]!);
+        expect((await (await open("/~crew", "text/markdown")).json()).error).toBe("not-found");
         const profileTree = identity.profileTree;
         await expect(client.createAccountChallenge({ profileTree, inviteCode: code(first.link) })).rejects.toThrow();
         const challenge = await client.createAccountChallenge({ profileTree, inviteCode });
@@ -55,6 +73,7 @@ test("converted host invites, claims once and activates the new member's profile
         expect(host.overstoryd.profileCard(group).members).toContainEqual({ profile: `overstory://${profileTree}/`, handle: "ada" });
         expect(await client.joinAccount(claim)).toEqual(result);
         expect(await pendingInvitations(owner)).toEqual([]);
+        expect((await open("/~ada")).headers.get("overstory-profile-state")).toBe("linked");
         const joined = new ProtocolClient(host.url, await deviceSession(host.url, key.name, profileTree));
         const config = (await joined.account()).account.configuration;
         expect(hasNodeRoot(config.root, (await joined.snapshot(config.id, config.root)).objects)).toBe(true);
@@ -67,6 +86,7 @@ test("converted host invites, claims once and activates the new member's profile
             authoredAt: new Date().toISOString(), operations: [{ kind: "create", at: {}, value: { node: profile.root, supply } }],
           }]));
           expect((await joined.resolve("/~ada")).ref.tree).toBe(profileTree);
+          expect((await open("/~ada")).headers.get("overstory-profile-state")).toBeNull();
         } finally { await rm(folder, { recursive: true, force: true }); }
       } finally {
         host.server.stop(true);

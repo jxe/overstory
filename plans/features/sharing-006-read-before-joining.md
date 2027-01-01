@@ -31,10 +31,10 @@ iPhone something to read, where joining isn't built yet
 
 ## What is there now
 
-- On a converted host, which the live one is, a browser gets a JSON `404` at a reserved address and
-  at a private tree. The route for typed nodes in `host.ts` answers before the code that draws the
-  invitation page (`renderReservedPage`) and the access-link page (`linkBootstrap`). Seen on
-  2027-01-01 by fetching `/~ada` and a private `/~crew` in the converted-host claim test.
+- The invitation page is drawn at a reserved address, on converted hosts too
+  ([status](../../status.md#invitation-pages-on-converted-hosts--2027-01-01)). A private tree
+  gives a browser a "Not found" page there, and the access-link page (`linkBootstrap`) is never
+  reached.
 - A pending invitation is an entry with `handle` and `inviteDigest` in the community's `members`,
   and in the workspace group's when it is to a workspace. Joining replaces both in one commit
   (`prepareGroupInvitationClaims`). The spec says a pending entry has no access.
@@ -96,30 +96,26 @@ with an invitation session is answered at the host's address instead.
 
 ## Steps
 
-1. **Make the pages work on a converted host.** Draw the invitation page at a reserved address,
-   and an HTML page instead of JSON at an address a browser can't read. This is a bug today:
-   an invitation link opened in a browser shows an error. It can ship by itself.
-   *Check*: a converted-host test fetches a reserved address and a private tree as a browser.
-2. **Spec.** [People, devices, and hosts](../../docs/overstory-spec/5.1-people-devices-and-hosts.md):
+1. **Spec.** [People, devices, and hosts](../../docs/overstory-spec/5.1-people-devices-and-hosts.md):
    a pending invitation may read; the code may also be sent to open a reading session; the link's
    tree need not be a group's workspace. [Placing and sharing](../../docs/overstory-spec/4.2-placing-and-sharing.md):
    the `{invite}` rule, and what joining, cancelling and renewing do to it. The cookie and its
    route are overstoryd's own and go in its docs.
-3. **Read `{invite}` everywhere.** The TypeScript and Swift parsers, `resource-policy.ts` and
+2. **Read `{invite}` everywhere.** The TypeScript and Swift parsers, `resource-policy.ts` and
    `ResourcePolicy.swift`, with shared vectors. Story's share sheet shows such a rule as
    "~alice · Invited". The parsers reject unknown forms, so this has to be released before
    anything writes one.
-4. **Host: reading as an invitation.** Access through groups and `{invite}` rules, capped at read,
+3. **Host: reading as an invitation.** Access through groups and `{invite}` rules, capped at read,
    and replacing `{invite}` rules when the person joins, as an account or as a placement.
    *Check*: a group's pending invitee reads its workspace and not another private tree; a rule
    allowing `write` still refuses an update; joining turns it into the profile's rule in one
    commit; cancelling and renewing end reading on the next request.
-5. **Host: the browser session, the button and the bar.** Show **Read it now** only when the link
+4. **Host: the browser session, the button and the bar.** Show **Read it now** only when the link
    names a tree.
    *Check*, in a real browser: open the link, follow a link to a second page, see an image from
    the private tree, reload, restart the host and reload again. The code is in no request URL,
    cookie or log line. The cookie is ignored by updates and by `/.overstory/` routes.
-6. **Share one tree with someone new.** In the share sheet on the Mac, **Invite someone new…**
+5. **Share one tree with someone new.** In the share sheet on the Mac, **Invite someone new…**
    takes a handle and Can view or Can edit, reserves the address in the community, adds the
    `{invite}` rule and gives the link. It needs an administrator of both the community and the
    tree. `story invite --tree` does the same when the tree isn't a group's. Renewing an invitation
@@ -127,7 +123,7 @@ with an invitation session is answered at the host's address instead.
    *Check*: invite someone to a private tree, read it in a browser, join from a fresh data home and
    edit it.
 
-Steps 1, 2, 4 and 5 are enough for workspaces. Steps 3 and 6, and the `{invite}` parts of 2 and 4,
+Steps 1, 3 and 4 are enough for workspaces. Steps 2 and 5, and the `{invite}` parts of 1 and 3,
 add single trees.
 
 ## Left out
