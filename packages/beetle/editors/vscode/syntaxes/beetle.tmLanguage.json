@@ -38,6 +38,48 @@
           }
         },
         {
+          "match": "\\(\\s*(inverse)\\s+(ordered\\s+)?([A-Za-z_][A-Za-z0-9_]*)\\.([A-Za-z_][A-Za-z0-9_]*)(\\?|\\[\\])?\\s*\\)",
+          "captures": {
+            "1": {
+              "name": "keyword.other.connection.beetle"
+            },
+            "2": {
+              "name": "storage.modifier.beetle"
+            },
+            "3": {
+              "name": "entity.name.type.beetle"
+            },
+            "4": {
+              "name": "variable.other.property.beetle"
+            },
+            "5": {
+              "name": "keyword.operator.arity.beetle"
+            }
+          }
+        },
+        {
+          "match": "\\b(as)\\s+(?:(array)(?=\\s*\")|(body|title(?:\\s+and\\s+path)?|path(?:\\s+and\\s+title)?)\\b|(?=\"))",
+          "captures": {
+            "1": {
+              "name": "keyword.other.storage.beetle"
+            },
+            "2": {
+              "name": "storage.modifier.beetle"
+            },
+            "3": {
+              "name": "storage.modifier.beetle"
+            }
+          }
+        },
+        {
+          "match": "^\\s+(index)\\s+(?=[A-Za-z_])",
+          "captures": {
+            "1": {
+              "name": "keyword.other.index.beetle"
+            }
+          }
+        },
+        {
           "match": "\\b(as)\\b",
           "name": "keyword.control.import.beetle"
         },
@@ -129,7 +171,7 @@
           }
         },
         {
-          "match": "^\\s+(?!(?:not|if|for|let|state|keep|on|every|unauthorized|forbidden|missing|invalid|conflict|true|false|null)\\b)([a-z_][A-Za-z0-9_]*)\\s*:\\s*((?:(?:ordered|unique|path)\\s+)*)(Text|Markdown|Int|Number|Bool|Date|Duration|Person)\\b",
+          "match": "^\\s+(?!(?:not|if|for|let|state|keep|on|every|unauthorized|forbidden|missing|invalid|conflict|true|false|null)\\b)([a-z_][A-Za-z0-9_]*)\\s*:\\s*((?:(?:ordered|unordered|unique|path)\\s+)*)(Text|Markdown|Int|Number|Bool|Date|Duration|Person)\\b",
           "captures": {
             "1": {
               "name": "variable.other.property.beetle"
@@ -143,7 +185,7 @@
           }
         },
         {
-          "match": "^\\s+(?!(?:not|if|for|let|state|keep|on|every|unauthorized|forbidden|missing|invalid|conflict|true|false|null)\\b)([a-z_][A-Za-z0-9_]*)\\s*:\\s*((?:(?:ordered|unique|path)\\s+)*)([A-Z][A-Za-z0-9_]*)\\b",
+          "match": "^\\s+(?!(?:not|if|for|let|state|keep|on|every|unauthorized|forbidden|missing|invalid|conflict|true|false|null)\\b)([a-z_][A-Za-z0-9_]*)\\s*:\\s*((?:(?:ordered|unordered|unique|path)\\s+)*)([A-Z][A-Za-z0-9_]*)\\b",
           "captures": {
             "1": {
               "name": "variable.other.property.beetle"

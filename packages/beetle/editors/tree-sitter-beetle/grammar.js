@@ -53,7 +53,7 @@ module.exports = grammar({
         "view",
         optional(field("name", $.identifier)),
         $.parameters,
-        choice(seq(":", repeat(choice($._newline, seq(choice($.view_line, $.element), $._newline)))), $.data_record),
+        choice(seq(":", repeat(choice($._newline, seq(choice($.view_line, $.element, $.data_record), $._newline)))), $.data_record),
       )),
     parameters: ($) => seq("(", inner($, $.parameter), ")"),
     parameter: ($) => seq(field("name", $.identifier), optional(seq(":", field("type", $.type)))),
@@ -72,9 +72,17 @@ module.exports = grammar({
     data_record: ($) => seq("{", optional(entries($, $.data_entry)), "}"),
     data_entry: ($) =>
       choice(
-        seq(field("key", $.identifier), ":", choice($._expression, seq($.data_record, repeat($.attribute)))),
+        seq(field("key", $.identifier), ":", choice(
+          $._expression,
+          seq($._expression, $.data_record),
+          seq(optional(alias($.valued_attribute, $.attribute)), $.data_record),
+          $.data_list,
+          seq($.data_record, repeat1($.attribute)),
+        )),
         seq(field("key", $.identifier), optional($.data_record)),
       ),
+    // `[for={…} where={…} { … }]`: one record per match.
+    data_list: ($) => seq("[", gap($), repeat1(seq(alias($.valued_attribute, $.attribute), gap($))), $.data_record, gap($), "]"),
 
     // ------------------------------------------------------------ elements
 
@@ -89,12 +97,13 @@ module.exports = grammar({
     tag_name: (_) => token.immediate(/[A-Za-z_][A-Za-z0-9_]*/),
     attribute: ($) =>
       seq(field("name", $.identifier), optional(seq("=", field("value", choice($.string, $.interpolation))))),
+    valued_attribute: ($) => seq(field("name", $.identifier), "=", field("value", choice($.string, $.interpolation))),
     _child: ($) => choice($.element, $.interpolation, $.text, $._newline),
     text: (_) => token(prec(-1, /[^<>{}\n]+/)),
 
     // `{…}` in attributes, text and strings: expressions separated by commas, each maybe
     // followed by `desc` or `asc` (in `orderBy`).
-    interpolation: ($) => seq("{", inner($, seq($._expression, optional(choice("desc", "asc")))), "}"),
+    interpolation: ($) => seq("{", inner($, choice($.pair_binding, seq($._expression, optional(choice("desc", "asc"))))), "}"),
 
     // ------------------------------------------------------------ rules and mutations
 
@@ -111,7 +120,7 @@ module.exports = grammar({
       )),
     _mutation_line: ($) => choice($.if_line, $.for_line, $.error_line, $.let_line, $.set_line, $._expression),
     if_line: ($) => seq("if", $._expression, ":"),
-    for_line: ($) => seq("for", sep1($, $._expression), optional(seq("where", sep1($, $._expression))), ":"),
+    for_line: ($) => seq("for", sep1($, choice($._expression, $.pair_binding)), optional(seq("where", sep1($, $._expression))), ":"),
     error_line: ($) => seq(field("code", $.error_code), optional($.string)),
     error_code: (_) => choice(...ERROR_CODES),
     let_line: ($) => seq("let", field("name", $.identifier), "=", $._expression),
@@ -125,40 +134,62 @@ module.exports = grammar({
         "table",
         field("name", $.identifier),
         optional($.key),
+        optional($.storage),
         ":",
         repeat(choice($._newline, seq($._member, $._newline))),
       )),
     key: ($) => seq("(", inner($, $.identifier), ")"),
     enum: ($) => prec.right(seq("enum", field("name", $.identifier), ":", repeat(choice($._newline, seq($._member, $._newline))))),
-    re: ($) => prec.right(seq("re", field("name", $.identifier), ":", repeat(choice($._newline, seq($._member, $._newline))))),
-    _member: ($) => choice($.field_declaration, $.seed, $.schema_attribute, $.value),
+    re: ($) => prec.right(seq("re", field("name", $.identifier), optional($.storage), ":", repeat(choice($._newline, seq($._member, $._newline))))),
+    _member: ($) => choice($.field_declaration, $.seed, $.index, $.schema_attribute, $.value),
+    index: ($) => seq("index", $.identifier, repeat(seq(",", $.identifier))),
     // `seed:` alone on its line; the values below it are the rows a new tree starts with.
     seed: (_) => seq("seed", ":"),
 
     field_declaration: ($) =>
       prec.right(seq(
         // A field may be named after a word that starts a declaration.
-        field("name", choice($.identifier, alias(choice("from", "import", "seed"), $.identifier))),
+        field("name", choice($.identifier, alias(choice("from", "import", "seed", "index"), $.identifier))),
         ":",
         repeat($.modifier),
         field("type", $.identifier),
         optional($.arity),
         optional($.link),
         optional(seq("=", field("default", $._expression))),
-        repeat($.schema_attribute),
+        repeat(choice($.storage, $.schema_attribute)),
+        // The connection's own fields are the lines below.
+        optional(":"),
       )),
-    modifier: (_) => choice("ordered", "unique", "path"),
+    modifier: (_) => choice("ordered", "unordered", "unique", "path"),
+    // What a field is used for, or what stores it.
+    storage: ($) => prec.right(choice(
+      seq("as", choice($.string, "body")),
+      seq("as", "array", $.string),
+      seq("as", "title", optional(seq("and", "path"))),
+      seq("as", "path", optional(seq("and", "title"))),
+    )),
     // The other end of a connection: the field the other table gains.
     link: ($) =>
-      prec.right(seq(
+      prec.right(choice(seq(
+        "(",
+        "inverse",
+        optional("ordered"),
+        field("table", $.identifier),
+        ".",
+        field("inverse", $.identifier),
+        optional($.arity),
+        ")",
+      ), seq(
         "<->",
         optional("ordered"),
         field("inverse", $.identifier),
         optional($.arity),
         optional(seq("as", "array")),
-      )),
+      ))),
     // An enum's value, or a field or value named again in `re`.
-    value: ($) => prec.right(-1, seq(field("name", choice($.identifier, $.string)), optional($.record), repeat($.schema_attribute))),
+    value: ($) => prec.right(-1, seq(field("name", choice($.identifier, $.string)), optional(seq(".", field("member", $.identifier))), optional($.record), repeat(choice($.storage, $.schema_attribute)), optional($.joined))),
+    // The columns of a connection's own table, after its name: `as "t" (tags as "tag_id", …)`.
+    joined: ($) => seq("(", inner($, seq($.identifier, $.storage)), ")"),
 
     // `@` attributes are storage, `~` attributes presentation.
     schema_attribute: ($) =>
@@ -185,6 +216,8 @@ module.exports = grammar({
         $.element,
         $.annotated,
       ),
+    // `(row, pair) in row.connection`: a connection's rows with its own fields.
+    pair_binding: ($) => seq("(", field("row", $.identifier), ",", field("pair", $.identifier), ")", "in", $._expression),
     // `name ~attr`, inside a `~views` argument.
     annotated: ($) => prec.left(PREC.field, seq($._expression, $.schema_attribute)),
     boolean: (_) => choice("true", "false"),
@@ -193,12 +226,12 @@ module.exports = grammar({
     list: ($) => seq("[", inner($, $._expression), "]"),
     record: ($) => seq("{", inner($, $.pair), "}"),
     pair: ($) => seq(field("key", choice($.identifier, $.string)), ":", field("value", $._expression)),
-    call: ($) => prec(PREC.call, seq(field("function", $.identifier), $.arguments)),
+    call: ($) => prec(PREC.call, seq(field("function", choice($.identifier, $.field_expression)), $.arguments)),
     arguments: ($) => seq("(", inner($, $.argument), ")"),
     argument: ($) =>
       choice(
         seq(field("name", $.identifier), ":", $._expression),
-        prec.right(seq($._expression, optional(seq("where", sep1($, $._expression))))),
+        prec.right(seq(choice($._expression, $.pair_binding), optional(seq("where", sep1($, $._expression))))),
       ),
     field_expression: ($) => prec(PREC.field, seq(field("object", $._expression), ".", field("field", $.identifier))),
     unary_expression: ($) => prec(PREC.unary, seq(field("operator", choice("not", "-")), $._expression)),

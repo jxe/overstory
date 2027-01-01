@@ -18,7 +18,9 @@
 (table kind: _ @keyword)
 (modifier) @keyword
 (seed "seed" @keyword)
-(link ["ordered" "as" "array"] @keyword)
+(link ["inverse" "ordered" "as" "array"] @keyword)
+(storage ["as" "array" "body" "title" "path" "and"] @keyword)
+(index "index" @keyword)
 ["not" "and" "or" "in" "excludes" "∈" "∉"] @keyword.operator
 (error_code) @keyword.exception
 
@@ -43,8 +45,12 @@
 (field_declaration
   type: (identifier) @type.builtin
   (#any-of? @type.builtin "Text" "Markdown" "Int" "Number" "Bool" "Date" "Duration" "Person"))
+(link table: (identifier) @type)
 (link inverse: (identifier) @property)
 (value name: (_) @constant)
+(value member: (identifier) @property)
+(joined (identifier) @property)
+(index (identifier) @property)
 (schema_attribute sigil: "@" @preproc name: (identifier) @preproc)
 (schema_attribute sigil: "~" @string.regex name: (identifier) @string.regex)
 
@@ -57,6 +63,7 @@
 (view_line name: (identifier) @variable)
 (view_line event: (identifier) @attribute)
 (let_line name: (identifier) @variable)
+(pair_binding row: (identifier) @variable pair: (identifier) @variable)
 
 ; Elements: a tag, its attributes, and the language's own attributes apart.
 (tag_name) @tag
