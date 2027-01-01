@@ -20,7 +20,9 @@ its source is one button away. A collection folder whose `schema.beetle` declare
 `view():` opens as that view, with its plain table one button away. In a browser it still opens as
 the table. `packages/beetle/examples/games` is such a folder: a games library with likes. Its other
 screens are named views in that same schema, linked as `?view=AllGames`, because a typed node holds
-only its schema and rows: Story Sync refuses a folder with a `.beetle` file beside them.
+only its schema and rows: Story Sync refuses a folder with a `.beetle` file beside them. A
+like rewrites its table's file even when that file spells the accepted rows in its own field or
+line order, and still refuses one whose rows differ (`node-install.ts`).
 
 Story has a Beetle evaluator in Swift (`BeetleViews` in
 `swift/Packages/OverstoryWorkspace/Sources/OverstoryWorkspace/Beetle`). It reads the files and

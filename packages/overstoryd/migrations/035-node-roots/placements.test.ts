@@ -131,3 +131,60 @@ test("a restarted install resumes displaced files and refuses a competing edit",
     expect((await scanNodePlacement(destination, 300, undefined, after)).root).toBe(after.root);
   } finally { await rm(home, { recursive: true, force: true }); }
 });
+
+test("a host change installs over table files that spell the accepted rows another way", async () => {
+  const schema = `main table Game:
+  name: Text
+  lists: List[]
+
+table List:
+  name: Text
+  games: ordered Game[] (inverse Game.lists[])
+`;
+  const home = await mkdtemp(join(tmpdir(), "node-install-"));
+  try {
+    const rows = (name: string, list: string) => collectionTree(schema, {
+      Game: [idRow("a", { name }), idRow("b", { name: "Go" })],
+      List: [idRow("f", { name: list, games: ["b", "a"] }), idRow("g", { name: "Other", games: ["a"] })],
+    });
+    const first = rows("Chess", "Favorites"), second = rows("Chess II", "Best");
+    const before = convertRoot(first.root, first.objects, 1), after = convertRoot(second.root, second.objects, 1);
+    const projections = new CollectionProjections();
+    const place = async (name: string) => {
+      const folder = join(home, name, "folder"), state = join(home, name, "state"), items = join(folder, "items");
+      await mkdir(state, { recursive: true });
+      await writeNodePlacement(folder, before, (dir, node, read) => projections.writeNode(dir, node, read));
+      // Another program's spelling: lines and fields the other way round.
+      for (const file of ["Game.jsonl", "List.jsonl"]) {
+        const lines = (await readFile(join(items, file), "utf8")).trimEnd().split("\n");
+        const respelled = lines.reverse().map(line => JSON.stringify(Object.fromEntries(Object.entries(JSON.parse(line)).reverse())));
+        await writeFile(join(items, file), respelled.join("\n") + "\n");
+      }
+      const scan = (basis: typeof before) => scanNodePlacement(folder, 100, projections.readNode.bind(projections), basis);
+      expect((await scan(before)).root).toBe(before.root);
+      return { items, state, scan, install: () => installNodeChanges(folder, state, before, after, projections) };
+    };
+
+    const clean = await place("clean");
+    await clean.install();
+    expect((await clean.scan(after)).root).toBe(after.root);
+
+    // Stopped after one file was replaced, and after the next was only moved away.
+    const resumed = await place("resumed");
+    const backup = join(resumed.state, "displaced-" + canonicalCBORHash([before.root, after.root]).slice(7), "items");
+    await mkdir(backup, { recursive: true });
+    for (const file of ["Game.jsonl", "List.jsonl"]) await rename(join(resumed.items, file), join(backup, file));
+    await writeFile(join(resumed.items, "Game.jsonl"), await readFile(join(clean.items, "Game.jsonl")));
+    await resumed.install();
+    expect((await resumed.scan(after)).root).toBe(after.root);
+
+    // A row someone really changed, and a file that can't be read, are never replaced.
+    for (const [name, edit] of [["edited", (text: string) => text.replace('"Go"', '"Go II"')], ["broken", (text: string) => text + "{"]] as const) {
+      const held = await place(name);
+      const file = join(held.items, "Game.jsonl"), text = edit(await readFile(file, "utf8"));
+      await writeFile(file, text);
+      await expect(held.install()).rejects.toThrow("Concurrent local edit at items/Game.jsonl");
+      expect(await readFile(file, "utf8")).toBe(text);
+    }
+  } finally { await rm(home, { recursive: true, force: true }); }
+});

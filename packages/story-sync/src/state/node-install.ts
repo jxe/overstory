@@ -1,5 +1,5 @@
-import { link, lstat, mkdir, mkdtemp, readFile, readdir, rename, rm } from "node:fs/promises";
-import { dirname, join, relative } from "node:path";
+import { copyFile, link, lstat, mkdir, mkdtemp, readFile, readdir, rename, rm } from "node:fs/promises";
+import { basename, dirname, join, relative } from "node:path";
 import { writeNodePlacement } from "@ovst/fs";
 import { canonicalCBORHash, hashObject, type NodeState, type ProtocolNode } from "@ovst/protocol";
 import type { CollectionProjections } from "./providers/collection-projection.ts";
@@ -66,7 +66,24 @@ export async function installNodeChanges(directory: string, state: string, befor
     // A kill between moving the old file and creating its replacement
     // leaves an identifiable backup. Resume only if those bytes still match.
     const backup = join(state, "displaced-" + canonicalCBORHash([before.root, after.root]).slice(7));
-    const displaced = new Set<string>();
+    // The bytes each replaced file holds. A table file may spell the accepted rows in its own way,
+    // with fields or lines in another order.
+    const replaced = new Map<string, string>();
+    /** The hash of the file at `path` under `root`, when it holds what was last accepted there. */
+    async function accepted(root: string, path: string): Promise<string | undefined> {
+      const hash = await inspect(root, path);
+      if (hash === undefined || hash === prior.get(path)) return hash;
+      const folder = dirname(path) === "." ? "" : dirname(path), typed = older.get(folder);
+      if (!typed?.node.schema || !prior.has(path) || basename(path) === "schema.beetle") return;
+      // Read it as a scan would, beside the folder's other tables as accepted.
+      const trial = await mkdtemp(join(stage, "rows-"));
+      const names = (await readdir(join(left, folder), { withFileTypes: true })).filter(e => e.isFile()).map(e => e.name);
+      for (const name of names) await copyFile(name === basename(path) ? join(root, path) : join(left, folder, name), join(trial, name));
+      // An edit since `hash` was taken fails the check against it below.
+      const read = await projections.readNode(trial, names.filter(name => name !== "schema.beetle"), await typed.load(typed.node.schema), typed)
+        .catch(() => null);
+      return read && !read.log ? hash : undefined;
+    }
     for (const path of changed) {
       if ([...mounts].some(m => "/" + path === m || ("/" + path).startsWith(m + "/"))) throw new Error("Nested placement changed at " + path);
       if (path.endsWith(".jsonl") || path.endsWith("schema.beetle")) {
@@ -75,22 +92,23 @@ export async function installNodeChanges(directory: string, state: string, befor
       }
       const held = await inspect(directory, path);
       if (held === next.get(path)) continue;
-      if (held !== prior.get(path)) {
-        if (held !== undefined || await inspect(backup, path) !== prior.get(path)) throw new Error("Concurrent local edit at " + path);
-        displaced.add(path);
+      if (held !== undefined || prior.has(path)) {
+        const from = await accepted(held === undefined ? backup : directory, path);
+        if (from === undefined) throw new Error("Concurrent local edit at " + path);
+        if (held !== undefined) replaced.set(path, from);
       }
       writes.push(path);
     }
     for (const install of databases) await install();
     for (const path of writes) {
-      if (await inspect(directory, path) !== (displaced.has(path) ? undefined : prior.get(path))) throw new Error("File changed during installation: " + path);
+      if (await inspect(directory, path) !== replaced.get(path)) throw new Error("File changed during installation: " + path);
       const dest = join(directory, path);
-      if (prior.has(path) && !displaced.has(path)) {
+      if (replaced.has(path)) {
         const original = join(backup, path);
         if (await inspect(backup, path) !== undefined) throw new Error("Previous backup retained at " + original);
         await mkdir(dirname(original), { recursive: true });
         await rename(dest, original);
-        if (hashObject(await readFile(original)) !== prior.get(path)) throw new Error("Concurrent edit retained at " + original);
+        if (hashObject(await readFile(original)) !== replaced.get(path)) throw new Error("Concurrent edit retained at " + original);
       }
       if (next.has(path)) {
         await mkdir(dirname(dest), { recursive: true });
