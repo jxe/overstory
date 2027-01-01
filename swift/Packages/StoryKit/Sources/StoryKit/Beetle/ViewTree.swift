@@ -68,12 +68,15 @@ public struct ViewAction: Sendable, Equatable {
     public var name: String
     /// The logical path of the file that declares the mutation.
     public var from: String?
+    /// The code version the view was drawn from, which the host checks the call against.
+    public var version: String?
     /// The mutation's input so far: a row as its key, an enum value as its name.
     public var input: [String: JSONValue]
 
-    public init(name: String, from: String?, input: [String: JSONValue]) {
+    public init(name: String, from: String?, version: String? = nil, input: [String: JSONValue]) {
         self.name = name
         self.from = from
+        self.version = version
         self.input = input
     }
 
@@ -81,12 +84,13 @@ public struct ViewAction: Sendable, Equatable {
         guard case let .object(fields)? = value, case let .string(name)? = fields["action"] else { return nil }
         self.name = name
         from = if case let .string(path)? = fields["from"] { path } else { nil }
+        version = if case let .string(hash)? = fields["version"] { hash } else { nil }
         input = if case let .object(args)? = fields["args"] { args.mapValues(ViewValue.input) } else { [:] }
     }
 
     /// This call with more of its input given, as a form or a control does.
     public func giving(_ more: [String: JSONValue]) -> ViewAction {
-        ViewAction(name: name, from: from, input: input.merging(more) { given, _ in given })
+        ViewAction(name: name, from: from, version: version, input: input.merging(more) { given, _ in given })
     }
 }
 

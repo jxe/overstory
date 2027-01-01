@@ -25,13 +25,30 @@ struct ViewTreeTests {
 
     @Test("An action's input is keys and names, and a form's own arguments win")
     func actions() throws {
-        let button = try element(##"{"type":"Button","props":{"action":{"action":"setVisibility","from":"/m.beetle","args":{"g":{"row":"Guide","key":"g1"},"visibility":{"enum":"Visibility","name":"Public","color":"#fff"},"n":3}}},"children":[],"key":null}"##)
+        let button = try element(##"{"type":"Button","props":{"action":{"action":"setVisibility","from":"/m.beetle","version":"sha256:1","args":{"g":{"row":"Guide","key":"g1"},"visibility":{"enum":"Visibility","name":"Public","color":"#fff"},"n":3}}},"children":[],"key":null}"##)
         let action = try #require(ViewAction(button.props["action"]))
-        #expect(action == ViewAction(name: "setVisibility", from: "/m.beetle", input: ["g": .string("g1"), "visibility": .string("Public"), "n": .number(3)]))
+        #expect(action == ViewAction(name: "setVisibility", from: "/m.beetle", version: "sha256:1", input: ["g": .string("g1"), "visibility": .string("Public"), "n": .number(3)]))
         #expect(action.giving(["n": .number(4), "name": .string("x")]).input["n"] == .number(3))
         #expect(action.giving(["name": .string("x")]).input["name"] == .string("x"))
+        #expect(action.giving([:]) == action)
         // State changes aren't the host's to run.
         #expect(ViewAction(.object(["set": .string("q"), "value": .string("")])) == nil)
+    }
+
+    @Test("A page's blocks are numbered as the host numbers them")
+    func pageBlocks() {
+        #expect(PageViewBlocks.names(in: [
+            "import lib.beetle\n\n<Column>\n  <Text>a</Text>\n</Column>",
+            "view Late():\n  <Text>b</Text>\n\nview For(id: Text):\n  <Text/>\n\nview Data():\n  // rows\n  { a: 1 }\n\nview Inline(): { a: 1 }",
+            "view():\n  <Text>c</Text>\n\nmutation add():\n  let x = 1",
+            "// nothing",
+            "<Text>\n  d\n</Text>",
+        ]) == [["#1"], ["Late"], ["#2"], [], ["#3"]])
+    }
+
+    @Test("A view's Markdown reads as text with its marks")
+    func markdown() {
+        #expect(String(ViewMarkdown.text("# Title\n- [x] **done**\n  * [a](b)\n\nend").characters) == "Title\n☑ done\n  • a\n\nend")
     }
 
     @Test("Values read as text, people, counts and dates")

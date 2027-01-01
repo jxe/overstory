@@ -1063,7 +1063,7 @@ struct LiveProtocolTests {
         let client = ProtocolClient(origin: try #require(URL(string: address)), credential: try #require(env["STORY_MUTATION_TOKEN"]))
         let answer = try await client.invokeMutation(tree: tree, source: "/games/schema.beetle", name: "rename",
             version: try #require(env["STORY_MUTATION_VERSION"]), mutationID: "rename-1",
-            input: .object(["name": .string("Shogi"), "g": .string("g")]))
+            input: ["name": "Shogi", "g": "g"])
         #expect(answer.affected?.commitId == env["STORY_MUTATION_COMMIT"])
         #expect(answer.rows.first?.table == "Game")
     }

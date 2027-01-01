@@ -1714,8 +1714,9 @@ export function parseView(text: string): ParseResult {
     for (let j = i + 1; j <= last; j += 1) {
       const next = src.lines[j]!;
       if (next.blank) continue;
-      // A data view's closing brace sits in the first column and still belongs to it.
-      if (next.indent === 0 && src.text[next.start] !== "}") break;
+      // A data view's closing brace, or a block element's closing tag, sits in the first
+      // column and still belongs to it.
+      if (next.indent === 0 && !/^(?:\}|<\/|\/?>)/.test(src.text.slice(next.start, next.start + 2))) break;
       end = j;
     }
     if (line.indent > 0) {

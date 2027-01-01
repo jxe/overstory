@@ -3326,24 +3326,35 @@ struct StoryRootView: View {
                             )
                             Divider()
                         }
-                        StoryEditorSurface(
-                            binding: lease.binding,
-                            host: host,
-                            configuration: StoryStyle.editorConfiguration,
-                            pinchDictation: pinchDictation,
-                            topOverscrollAction: editorTopOverscrollAction,
-                            accessories: reviewAccessories(for: location, binding: lease.binding),
-                            accessoryReveal: location == model.currentLocation ? reviewAccessoryReveal : nil,
-                            readOnly: !node.isWritable
-                        ) {
-                            StoryDocumentFooter(
-                                backlinks: presentation.backlinks,
-                                open: { destination in Task { await model.navigate(to: destination) } }
-                            )
+                        StoryPageViewsScope(binding: lease.binding, reference: node.reference, workspace: workspace) { views in
+                            StoryEditorSurface(
+                                binding: lease.binding,
+                                host: host,
+                                configuration: StoryStyle.editorConfiguration,
+                                pinchDictation: pinchDictation,
+                                topOverscrollAction: editorTopOverscrollAction,
+                                accessories: reviewAccessories(for: location, binding: lease.binding),
+                                accessoryReveal: location == model.currentLocation ? reviewAccessoryReveal : nil,
+                                readOnly: !node.isWritable
+                            ) {
+                                StoryDocumentFooter(
+                                    backlinks: presentation.backlinks,
+                                    open: { destination in Task { await model.navigate(to: destination) } }
+                                )
+                            }
+                            .peers(presencePeers(for: location, node: node, binding: lease.binding),
+                                   tint: UserDefaults.standard.bool(forKey: "StoryTintPresenceRows"))
+                            .callouts(agentTaskCallouts(for: node))
+                            .codeBlocks(highlight: { source, language in
+                                language == "beetle" ? BeetleSource.highlighted(source) : nil
+                            }, drawing: { block in
+                                guard case let .code(source, "view") = block.kind else { return nil }
+                                return AnyView(StoryViewBlock(
+                                    id: block.id, source: source, views: views, document: lease.binding.document, host: host,
+                                    reference: node.reference, workspace: workspace, readOnly: !node.isWritable))
+                            })
                         }
-                        .peers(presencePeers(for: location, node: node, binding: lease.binding),
-                               tint: UserDefaults.standard.bool(forKey: "StoryTintPresenceRows"))
-                        .callouts(agentTaskCallouts(for: node))
+                        .id(ObjectIdentifier(lease.binding))
                     }
                     .onChange(of: lease.binding.editorState.textSelection) { _, _ in
                         guard location == model.currentLocation else { return }
@@ -6267,7 +6278,7 @@ private struct WorkspaceSurfaceView: View {
     }
 }
 
-/// A `.beetle` file's text, colored, until Story draws its views (Apps 011 §2).
+/// A `.beetle` file's text, colored, until Story draws the views it declares (Apps 011).
 private struct StoryBeetleSourceView: View {
     let node: WorkspaceNode
     let workspace: StoryWorkspaceState

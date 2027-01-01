@@ -20,7 +20,7 @@
  */
 import { existsSync } from "node:fs";
 import { mkdir, readFile, realpath, rm, writeFile } from "node:fs/promises";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { storySyncHeaders } from "@ovst/protocol";
 
 const repository = join(import.meta.dir, "../..");
@@ -44,6 +44,9 @@ const pages: Record<string, string> = {
   "Title.md": "---\nid: pg_lab_title\ntitle: Title\n---\n\n# Title\n\nFrontmatter clash.\n",
   "Trip.md": "---\nid: pg_lab_trip\n---\n\n# Trip\n\nPack the tent.\n",
   "Notes.txt": "Plain notes, not a page.\nSecond line.\n",
+  // View blocks over a collection, drawn by the lab host: open Views, add a chore, tick it.
+  "Views.md": "---\nid: pg_lab_views\n---\n\n# Views\n\nThree view blocks, drawn from the chores beside this page.\n\n```view\nfrom Chores/schema.beetle import addChore, setDone, renameChore, removeChore\n\n<Text style=\"heading\">{count(c in Chore where not c.done)} of {count(Chore)} left</Text>\n```\n\nA paragraph between them.\n\n```view\nview Chores():\n  <Column spacing=\"small\">\n    <Row for={c in Chore} orderBy={c.name} spacing=\"medium\">\n      <Toggle value={c.done} action={setDone(c: c)} />\n      <Text editable value={c.name} action={renameChore(c: c)} grow={1} />\n      <Button action={removeChore(c: c)}>Remove</Button>\n    </Row>\n  </Column>\n```\n\n```view\n<Form action={addChore()} style=\"card\">\n  <TextField name=\"name\" placeholder=\"What is there to do?\" />\n  <Picker name=\"room\">Room</Picker>\n  <Button>Add</Button>\n</Form>\n```\n\n```beetle\n// Colored, never drawn.\nview Plain():\n  <Text>{count(Chore)}</Text>\n```\n\nThe end.\n",
+  "Chores/schema.beetle": "main table Chore:\n  name:  Text\n  room:  Room (inverse Room.chores[])\n  done:  Bool\n  by:    Person? (inverse Person.chores[])\n\nenum Room:\n  Kitchen\n  Garden\n\nmutation addChore(name: Text, room: Room):\n  if name == \"\":\n    invalid \"Say what there is to do\"\n  Chore(name: name, room: room, done: false)\n\nmutation setDone(c: Chore, done: Bool):\n  c.done = done\n\nmutation renameChore(c: Chore, name: Text):\n  c.name = name\n\nmutation removeChore(c: Chore):\n  not Chore(id: c.id)\n",
   "Photo.bin": "original\0",
   "Assets": "Assets is a file for now.\n",
 };
@@ -252,7 +255,10 @@ async function up() {
   }
   // First run: claim `~joe` into the lab data home and place the seeded tree.
   await mkdir(folder, { recursive: true });
-  for (const [name, text] of Object.entries(pages)) await writeFile(join(folder, name), text);
+  for (const [name, text] of Object.entries(pages)) {
+    await mkdir(dirname(join(folder, name)), { recursive: true });
+    await writeFile(join(folder, name), text);
+  }
   const profile = join(lab, "profile");
   // A throwaway control daemon claims `~joe` and places the tree; the app's
   // bundled helper later finds both in the lab data home.

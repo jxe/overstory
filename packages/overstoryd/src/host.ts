@@ -594,7 +594,7 @@ export async function serveHost(options: {
           !(treeURL && ["application/vnd.overstory.snapshot+cbor", "application/vnd.overstory.path+cbor", "text/event-stream"].includes(accept!));
         const configLookup = !treeURL && url.pathname.endsWith(CONFIGURATION_SUFFIX);
         const resolveNode = !configLookup && accept === "application/vnd.overstory.resolution+json" && (!treeURL || treeURL[3] !== undefined);
-        if (overstoryd.nodeRoots && !url.pathname.startsWith("/.") && (mutation || (request.method === "GET" &&
+        if ((overstoryd.nodeRoots || (mutation && treeURL)) && !url.pathname.startsWith("/.") && (mutation || (request.method === "GET" &&
             (unsupported || resolveNode || acceptsNodeContent(accept) || url.searchParams.has("view") || url.pathname.endsWith("/schema.beetle"))))) {
           let tree: HostTree;
           let path = treeURL?.[3] ?? "/";

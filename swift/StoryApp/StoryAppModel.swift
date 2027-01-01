@@ -2655,6 +2655,12 @@ final class StoryWorkspaceState {
         Task { await presence.stop() }
     }
 
+    /// The client that answers views on `reference`'s page: the open tree's, while it has a host.
+    func viewsClient(for reference: WorkspaceReference) -> ProtocolClient? {
+        guard let presence = hostPresence, presence.tree == reference.tree.rawValue else { return nil }
+        return presence.client
+    }
+
     /// The page this device shows; presence hears of it only for the open host tree.
     func setPresencePage(_ reference: WorkspaceReference?) {
         presencePage = reference

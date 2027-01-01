@@ -1378,14 +1378,17 @@ public struct ProtocolHTTPError: Error, Sendable, Equatable {
     /// `details.challenge`: `expired` when a signed challenge outlived its
     /// window, and the client asks for a fresh one and signs again.
     public var challenge: String? = nil
+    /// `details.fields`: what is wrong with each of a mutation's inputs, by name.
+    public var fields: [String: String] = [:]
 
-    public init(status: Int, code: String, message: String?, retryable: Bool, homeHost: String? = nil, challenge: String? = nil) {
+    public init(status: Int, code: String, message: String?, retryable: Bool, homeHost: String? = nil, challenge: String? = nil, fields: [String: String] = [:]) {
         self.status = status
         self.code = code
         self.message = message
         self.retryable = retryable
         self.homeHost = homeHost
         self.challenge = challenge
+        self.fields = fields
     }
 
     /// Whether the host refused a signed challenge as expired.

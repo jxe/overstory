@@ -5,8 +5,10 @@ import type { Diagnostic, Span, ViewFile } from "./ast.ts";
 import { parseView } from "./parse.ts";
 
 export interface ViewBlock {
-  /** The block's text, without its fences. */
+  /** The block's text, without its fences or the indentation they share with it. */
   text: string;
+  /** How far the block's fences are indented, as in a list item. */
+  indent: number;
   /** The page line (1-based) of the block's first line of text. */
   line: number;
 }
@@ -22,12 +24,15 @@ export function viewBlocks(markdown: string): ViewBlock[] {
   const lines = markdown.split("\n").map((line) => line.replace(/\r$/, ""));
   const blocks: ViewBlock[] = [];
   for (let i = 0; i < lines.length; i += 1) {
-    const open = /^ {0,3}(`{3,}|~{3,})\s*(\S*)\s*$/.exec(lines[i]!);
+    const open = /^( {0,3})(`{3,}|~{3,})\s*(\S*)\s*$/.exec(lines[i]!);
     if (!open) continue;
-    const fence = open[1]!;
+    const indent = open[1]!.length, fence = open[2]!;
     let end = i + 1;
     while (end < lines.length && !new RegExp(`^ {0,3}${fence[0] === "`" ? "`" : "~"}{${fence.length},}\\s*$`).test(lines[end]!)) end += 1;
-    if (open[2] === "view") blocks.push({ text: lines.slice(i + 1, end).join("\n"), line: i + 2 });
+    if (open[3] === "view") {
+      const text = lines.slice(i + 1, end).map((line) => line.replace(new RegExp(`^ {0,${indent}}`), "")).join("\n");
+      blocks.push({ text, indent, line: i + 2 });
+    }
     i = end;
   }
   return blocks;
@@ -72,7 +77,7 @@ export function formatPage(markdown: string, format: (text: string) => string): 
   for (const block of [...viewBlocks(markdown)].reverse()) {
     const count = block.text.split("\n").length;
     const formatted = format(block.text).replace(/\n$/, "");
-    lines.splice(block.line - 1, count, ...formatted.split("\n"));
+    lines.splice(block.line - 1, count, ...formatted.split("\n").map((line) => (line && block.indent ? " ".repeat(block.indent) + line : line)));
   }
   return lines.join("\n");
 }

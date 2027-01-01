@@ -238,9 +238,24 @@ describe("beetle parsing", () => {
     expect(file.declarations.map((d) => d.decl.kind)).toEqual(["view"]);
   });
 
+  test("an element of its own closes in the first column", () => {
+    const text = "<Column>\n  <Text>a</Text>\n</Column>\n\nview Late():\n  <Text>b</Text>\n";
+    const { file, diagnostics } = parseView(text);
+    expect(diagnostics).toEqual([]);
+    expect(file.declarations.map((d) => d.decl.kind)).toEqual(["element", "view"]);
+    expect(formatView(text)).toBe(text);
+    expect(parseView("<Image\n  src=\"a\"\n/>\n").diagnostics).toEqual([]);
+  });
+
   test("view blocks are found by their info string, with their page lines", () => {
     const blocks = viewBlocks("# A\n\n```js\nx\n```\n\n```view\n<Text/>\n```\n");
-    expect(blocks).toEqual([{ text: "<Text/>", line: 8 }]);
+    expect(blocks).toEqual([{ text: "<Text/>", indent: 0, line: 8 }]);
+  });
+
+  test("a view block in a list item is read without the item's indentation", () => {
+    const page = "- a\n  ```view\n  <Column>\n    <Text/>\n  </Column>\n  ```\n";
+    expect(viewBlocks(page)).toEqual([{ text: "<Column>\n  <Text/>\n</Column>", indent: 2, line: 3 }]);
+    expect(formatPage(page, (text) => text + "\n")).toBe(page);
   });
 });
 

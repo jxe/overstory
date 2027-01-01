@@ -378,8 +378,12 @@ describe.serial("Beetle on the host", () => {
       expect(nodes(results.get("today").value)[0].children.join("")).toBe("Today's lists: 2");
       // A block the host hasn't got yet is an error of its own; the others still answer.
       expect(results.get("later").error).toMatchObject({ code: "not-found" });
+      const session = await deviceSession(host.url, token);
       const run = (version: string, mutationID: string) =>
-        mutate(button.action, { l: button.args.l.key }, mutationID, { tree, path: button.from, name: button.action, version });
+        fetch(`${host.url}/@@${tree}${button.from}?mutation=${button.action}`, {
+          method: "POST", headers: { authorization: `Bearer ${session}`, "content-type": "application/json" },
+          body: JSON.stringify({ version, mutationID, input: { l: button.args.l.key } }),
+        });
       const receipt = await run(button.version, "beetle-from-button");
       expect(receipt.status).toBe(200);
       expect(nodes((await nextResult(stream)).value).find((n) => n.type === "Button").children.join("")).not.toBe(before);

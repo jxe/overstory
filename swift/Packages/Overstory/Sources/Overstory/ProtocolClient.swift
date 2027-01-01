@@ -289,21 +289,21 @@ public actor ProtocolClient {
 
     /// The source handle determines the URL even when a view is embedded on another page.
     public func invokeMutation(tree: String, source: String, name: String, version: String,
-                               mutationID: String, input: ProtocolReadValue) async throws -> NodeMutationAnswer {
+                               mutationID: String, input: some Encodable & Sendable) async throws -> NodeMutationAnswer {
         guard validResourceTree(tree), validResourcePath(source), !name.isEmpty, !mutationID.isEmpty else {
             throw ProtocolValidationError.invalidValue("Invalid mutation handle")
         }
         try validateObjectHash(version)
-        var parts = source.split(separator: "/")
-        if parts.last == "schema.beetle" { parts.removeLast() }
-        let suffix = parts.map { "/" + component(String($0)) }.joined()
+        // A page's or a typed node's address leaves out the name of the file its code is in.
+        var parts = source.split(separator: "/").map(String.init)
+        if let last = parts.last, ["schema.beetle", "_index.md"].contains(last) { parts.removeLast() }
+        else if let last = parts.last, last.hasSuffix(".md") { parts[parts.count - 1] = String(last.dropLast(3)) }
+        let suffix = parts.map { "/" + component($0) }.joined()
         let query = name.addingPercentEncoding(withAllowedCharacters: .alphanumerics)!
         var request = try await authorizedRequest(path: "/@@\(tree)\(suffix)?mutation=\(query)")
         request.httpMethod = "POST"
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        request.httpBody = try JSONEncoder().encode(ProtocolReadValue.object([
-            "version": .string(version), "mutationID": .string(mutationID), "input": input
-        ]))
+        request.httpBody = try JSONEncoder().encode(ProtocolMutationCall(version: version, mutationID: mutationID, input: input))
         let (data, response) = try await logged(request, kind: .update, name: "mutation", tree: tree)
         try validate(data: data, status: statusCode(response))
         let answer = try JSONDecoder().decode(NodeMutationAnswer.self, from: data)
@@ -694,14 +694,43 @@ public actor ProtocolClient {
         let suffix = query.isEmpty ? "" : "?" + query.joined(separator: "&")
         var request = try await authorizedRequest(path: "/.overstory/trees/\(component(tree))/presence\(suffix)")
         request.setValue("text/event-stream", forHTTPHeaderField: "Accept")
+        return eventStream(request, idleTimeout: idleTimeout, onOpen: onOpen) { try ProtocolPresence.decodeEvent(event: $0, data: $1) }
+    }
+
+    /// Follow views of one tree (calling views, "Asking for views"): each one's answer now, and
+    /// again whenever it changes. A handle without a version follows its file's code too.
+    public func views<Value: Decodable & Sendable>(
+        tree: String,
+        views: [ProtocolViewMount],
+        as _: Value.Type,
+        idleTimeout: Duration = ProtocolClient.watchIdleTimeout
+    ) async throws -> AsyncThrowingStream<ProtocolViewEvent<Value>, Error> {
+        guard validResourceTree(tree), !views.isEmpty, views.allSatisfy({ validResourcePath($0.path) }) else {
+            throw ProtocolValidationError.invalidValue("Invalid view handle")
+        }
+        var request = try await authorizedRequest(path: "/@@\(tree)")
+        request.httpMethod = "QUERY"
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.setValue("text/event-stream", forHTTPHeaderField: "Accept")
+        request.httpBody = try JSONEncoder().encode(ProtocolViewsRequest(tree: tree, views: views))
+        return eventStream(request, idleTimeout: idleTimeout) { try ProtocolViewEvent<Value>(event: $0, data: $1) }
+    }
+
+    /// One event stream, decoded as it arrives. It fails as timed out once the host is silent
+    /// for `idleTimeout`.
+    private func eventStream<Event: Sendable>(
+        _ request: URLRequest,
+        idleTimeout: Duration,
+        onOpen: (@Sendable () async -> Void)? = nil,
+        decode: @escaping @Sendable (_ event: String?, _ data: Data) throws -> Event
+    ) -> AsyncThrowingStream<Event, Error> {
         let session = session
         let credentialProvider = credentialProvider
-        let finalRequest = request
         return AsyncThrowingStream { continuation in
             let idle = WatchIdleClock()
             let task = Task {
                 do {
-                    let (bytes, response) = try await session.bytes(for: finalRequest)
+                    let (bytes, response) = try await session.bytes(for: request)
                     idle.heard()
                     guard let http = response as? HTTPURLResponse else { throw URLError(.badServerResponse) }
                     guard http.statusCode < 400 else {
@@ -711,14 +740,14 @@ public actor ProtocolClient {
                         throw Self.httpError(data: body, status: http.statusCode)
                     }
                     guard http.value(forHTTPHeaderField: "Content-Type")?.lowercased().hasPrefix("text/event-stream") == true else {
-                        throw ProtocolValidationError.malformedSSE("Presence response is not an event stream")
+                        throw ProtocolValidationError.malformedSSE("The response is not an event stream")
                     }
                     await onOpen?()
                     var parser = ProtocolSSEParser()
                     for try await byte in bytes {
                         idle.heard()
                         for frame in try parser.append(byte: byte) {
-                            continuation.yield(try ProtocolPresence.decodeEvent(event: frame.event, data: Data(frame.data.utf8)))
+                            continuation.yield(try decode(frame.event, Data(frame.data.utf8)))
                         }
                     }
                     _ = try parser.finish()
@@ -811,7 +840,8 @@ public actor ProtocolClient {
             message: envelope?.message,
             retryable: envelope?.retryable ?? (envelope == nil || status >= 500),
             homeHost: envelope?.homeHost,
-            challenge: envelope?.challenge
+            challenge: envelope?.challenge,
+            fields: envelope?.fields ?? [:]
         )
     }
 
@@ -1036,14 +1066,15 @@ private struct ProtocolErrorEnvelope: Decodable {
     var error: String
     var message: String
     var retryable: Bool
-    /// `details.homeHost` and `details.challenge`, when the details carry
+    /// `details.homeHost`, `details.challenge` and `details.fields`, when the details carry
     /// them; details of any other shape leave them nil rather than failing
     /// the envelope.
     var homeHost: String?
     var challenge: String?
+    var fields: [String: String]?
 
     private enum CodingKeys: String, CodingKey { case error, message, retryable, details }
-    private struct Details: Decodable { var homeHost: String?; var challenge: String? }
+    private struct Details: Decodable { var homeHost: String?; var challenge: String?; var fields: [String: String]? }
 
     init(from decoder: Decoder) throws {
         let values = try decoder.container(keyedBy: CodingKeys.self)
@@ -1053,6 +1084,7 @@ private struct ProtocolErrorEnvelope: Decodable {
         let details = (try? values.decodeIfPresent(Details.self, forKey: .details)) ?? nil
         homeHost = details?.homeHost
         challenge = details?.challenge
+        fields = details?.fields
     }
 }
 
