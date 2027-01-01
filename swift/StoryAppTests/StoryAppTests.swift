@@ -231,7 +231,7 @@ struct StoryAppTests {
             handle: "alice"
           -
             profile: "overstory://tr_bob/"
-          - overstory://garden.example/~carol
+          - profile: "overstory://garden.example/~carol"
         displayName: Garden
         ---
 
@@ -1325,11 +1325,16 @@ struct StoryAppTests {
                 return own + links(block.children)
             }
         }
+        func subpageLinks() throws -> [String] {
+            #expect(links(binding.document.children).isEmpty)
+            let subpages = try #require(binding.document.regions.first { String($0.title.characters) == "Subpages" })
+            return links(subpages.blocks)
+        }
 
         await model.perform(.createMarkdown(parent: root.reference, name: "First", source: "# First\n"), navigateToResult: false)
         #expect(model.binding === binding)
         #expect(model.editorLease?.id == leaseID)
-        #expect(links(binding.document.children) == ["First"])
+        #expect(try subpageLinks() == ["First"])
         #expect(binding.document.title == "Local title")
         let first = try #require(model.children.first)
         await model.navigate(to: first.reference)
@@ -1337,11 +1342,11 @@ struct StoryAppTests {
         await model.goBack()
         #expect(model.binding === binding)
         #expect(model.editorLease?.id == leaseID)
-        #expect(links(binding.document.children) == ["First", "Second"])
+        #expect(try subpageLinks() == ["First", "Second"])
         #expect(binding.document.title == "Local title")
 
         await model.perform(.trash(reference: first.reference), navigateToResult: false)
-        #expect(links(binding.document.children) == ["Second"])
+        #expect(try subpageLinks() == ["Second"])
         let snapshot = try await binding.snapshot()
         #expect(snapshot.source.contains("Local title"))
         #expect(!snapshot.source.contains("Second"))
