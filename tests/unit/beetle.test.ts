@@ -303,7 +303,57 @@ describe("beetle plans", () => {
   });
 });
 
+describe("beetle imports", () => {
+  const at = (text: string) => checkView(text, { path: "/supplies/renamed.beetle", read });
+  const schema = "from data/schema.beetle import List as Shelf, Visibility as Seen\n\n";
+
+  test("a table imported under another name is usable by it", () => {
+    const result = at(schema + `rule mine(s: Shelf):
+  s.owner == me
+
+view Shelves(s: Shelf?):
+  <Text for={l in Shelf} where={l.visibility == Public, mine(l)}>{l.name} {count(Shelf)} {count(Seen)}</Text>
+
+view Data(id) {
+  shelves: { name } for={l in Shelf} where={l.id == id}
+}
+
+mutation make(name: Text, seen: Seen):
+  Shelf(name: name, visibility: seen, kind: Standard, openToEdits: false, owner: me)
+`);
+    expect(result.diagnostics).toEqual([]);
+    expect(result.mutations[0]!.writes).toEqual([expect.objectContaining({ op: "insert", table: "List" })]);
+  });
+
+  test("a name the file binds or declares shadows the imported one", () => {
+    expect(at(schema + "view V():\n  <Text for={Shelf in Practice}>{Shelf.name}</Text>\n").diagnostics).toEqual([]);
+    expect(at("from data/schema.beetle import Missing as Shelf\n").diagnostics.map((d) => d.code)).toEqual(["unknown-pick"]);
+  });
+
+  test("a renamed table of a used file reaches the file that draws its view", () => {
+    const with2 = (p: string) => p === "/supplies/shelf.beetle" ? schema + "view Count():\n  <Text>{count(Shelf)}</Text>\n" : read(p);
+    const result = checkView("import shelf.beetle\n\nview():\n  <Count />\n", { path: "/supplies/x.beetle", read: with2 });
+    expect(result.diagnostics).toEqual([]);
+  });
+});
+
 describe("beetle mutations", () => {
+  test("a call's unnamed arguments come first, and none is given twice", () => {
+    const codes = (call: string) => checkView(`import data/schema.beetle
+
+mutation a(p: Practice, n: Int):
+  p.name = "x"
+
+view(id):
+  <Button action={a(${call})} for={p in Practice} where={p.id == id}>Go</Button>
+`, { path: "/supplies/args.beetle", read }).diagnostics.map((d) => d.code);
+    expect(codes("p, 2")).toEqual([]);
+    expect(codes("p, n: 2")).toEqual([]);
+    expect(codes("n: 2, p: p")).toEqual([]);
+    expect(codes("n: 2, p")).toEqual(["arguments"]);
+    expect(codes("p, 2, p: p")).toEqual(["arguments"]);
+  });
+
   const mutations = Object.fromEntries(check("/supplies/mutations.beetle").mutations.map((m) => [m.name, m]));
 
   test("all 13 Supplies mutations, plus the shared step", () => {

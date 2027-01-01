@@ -276,13 +276,66 @@ function declaredIn(file: ViewFile, path: string): Declared {
   return declared;
 }
 
-function load(path: string, text: string): Loaded {
+function load(path: string, text: string, read: CheckOptions["read"]): Loaded {
   if (path.endsWith(".md")) {
     const page = pageSource(text);
+    nameTables(path, page.file, read);
     return { path, file: page.file, diagnostics: page.diagnostics, blocks: page.blocks };
   }
   const parsed = parseView(text);
+  nameTables(path, parsed.file, read);
   return { path, file: parsed.file, diagnostics: parsed.diagnostics };
+}
+
+/**
+ * Gives each table and enum a file imports under another name (`import Guide as G`) its own
+ * name wherever the file says the other, so everything after this knows a table by one name.
+ */
+function nameTables(path: string, file: ViewFile, read: CheckOptions["read"]): void {
+  const names = new Map<string, string>();
+  for (const { decl } of file.declarations) {
+    const renamed = decl.kind === "use" ? decl.picks?.filter((pick) => pick.as && pick.as !== pick.name) : undefined;
+    if (decl.kind !== "use" || !renamed?.length) continue;
+    const text = read?.(resolvePath(path, decl.path));
+    if (text === undefined) continue;
+    const used = decl.path.endsWith(".md") ? pageSource(text).file : parseView(text).file;
+    for (const pick of renamed) {
+      if (used.declarations.some(({ decl: d }) => (d.kind === "table" || d.kind === "enum") && d.name === pick.name)) names.set(pick.as!, pick.name);
+    }
+  }
+  // A name the file declares shadows the one it imports.
+  for (const { decl } of file.declarations) if ("name" in decl && decl.name) names.delete(decl.name);
+  if (!names.size) return;
+  /** The names `x` binds: a `for`'s and a comprehension's, `let`'s, and a view's state. */
+  const binds = (x: unknown, out: Set<string>): Set<string> => {
+    if (typeof x !== "object" || x === null) return out;
+    const node = x as { kind?: unknown; name?: unknown; pair?: { name: string } };
+    if ("source" in x || ["fact", "state", "keep"].includes(node.kind as string)) {
+      if (typeof node.name === "string") out.add(node.name);
+      if (node.pair) out.add(node.pair.name);
+    }
+    for (const v of Object.values(x)) binds(v, out);
+    return out;
+  };
+  const visit = (x: unknown, bound: Set<string>): void => {
+    if (Array.isArray(x)) for (const v of x) visit(v, bound);
+    if (typeof x !== "object" || x === null || Array.isArray(x)) return;
+    const node = x as Record<string, unknown>;
+    const put = (key: string) => {
+      const own = names.get(node[key] as string);
+      if (own) node[key] = own;
+    };
+    if (node.kind === "name" && !bound.has(node.name as string)) put("name");
+    else if (node.kind === "call") put("callee");
+    else if (node.kind === "field" && typeof node.type === "string") put("type"); // a state table's field
+    else if (node.kind === undefined && "arity" in node) put("name"); // a type
+    else if (node.kind === undefined && "op" in node && "model" in node) put("model"); // a row action
+    for (const v of Object.values(node)) visit(v, bound);
+  };
+  for (const { decl } of file.declarations) {
+    if (decl.kind === "use") continue;
+    visit(decl, binds(decl, new Set("params" in decl ? decl.params.map((p) => p.name) : [])));
+  }
 }
 
 // ---------------------------------------------------------------- the checker
@@ -447,7 +500,7 @@ export class Checker {
         continue;
       }
       if (!this.uses.includes(path)) this.uses.push(path);
-      const used = load(path, text);
+      const used = load(path, text, this.options.read);
       if (isSchemaPath(path)) this.bindSchema(path, decl.span);
       const declared = declaredIn(used.file, path);
       const locals = isSchemaPath(path) ? [] : localModels(used.file, path);
@@ -467,10 +520,7 @@ export class Checker {
         if (rule) this.rules.set(as, rule);
         if (mutation) this.mutations.set(as, mutation);
         if (view || rule || mutation) offer(as, view ? "view" : rule ? "rule" : "mutation", path, decl.span);
-        if (table && table.schema === path && locals.includes(table)) {
-          if (as !== name) this.error("unknown-pick", "A table keeps its name; it can't be renamed", decl.span);
-          this.addModel(table);
-        }
+        if (table && locals.includes(table)) this.addModel(table);
         return Boolean(view || rule || mutation || table);
       };
       if (decl.picks) {
@@ -505,7 +555,7 @@ export class Checker {
     const text = this.options.read?.(path);
     if (text === undefined) return false;
     const next = new Set(seen).add(path);
-    for (const { decl } of load(path, text).file.declarations) {
+    for (const { decl } of load(path, text, this.options.read).file.declarations) {
       if (decl.kind !== "use") continue;
       const target = resolvePath(path, decl.path);
       if (target === this.source.path || (!seen.has(target) && this.usesTransitively(target, next))) return true;
@@ -836,9 +886,13 @@ export class Checker {
 
   private mutationArguments(e: Extract<Expr, { kind: "call" }>, decl: MutationDecl, scope: Scope, ctx: Context): void {
     let position = 0;
+    let named = false;
     const given = new Set<string>();
     for (const arg of e.args) {
       const param = arg.name ? decl.params.find((p) => p.name === arg.name) : decl.params[position++];
+      if (!arg.name && named) this.error("arguments", "Arguments without names go before the named ones", arg.value.span);
+      else if (param && given.has(param.name)) this.error("arguments", `${param.name} is given twice`, arg.nameSpan ?? arg.value.span);
+      named ||= Boolean(arg.name);
       if (!param) {
         this.error("arguments", arg.name ? `${decl.name} has no parameter ${arg.name}` : `${decl.name} takes ${decl.params.length} arguments`, arg.nameSpan ?? arg.value.span);
       } else given.add(param.name);
@@ -1648,7 +1702,7 @@ export function walkElement(el: Element, visit: (e: Expr) => unknown): void {
 
 /** Checks a `.beetle` file, a collection's `schema.beetle`, or a page's view blocks. */
 export function checkView(text: string, options: CheckOptions): ViewCheck {
-  return new Checker(load(options.path, text), options).run();
+  return new Checker(load(options.path, text, options.read), options).run();
 }
 
 /** A checked file and what it binds: the views, rules, mutations and tables the evaluator runs. */
@@ -1659,7 +1713,7 @@ export interface Program {
 
 /** Checks a file and keeps what it binds, for evaluating its views and running its mutations. */
 export function compileProgram(text: string, options: CheckOptions): Program {
-  const checker = new Checker(load(options.path, text), options);
+  const checker = new Checker(load(options.path, text, options.read), options);
   return { check: checker.run(), checker };
 }
 

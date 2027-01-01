@@ -156,8 +156,12 @@ export class BeetleHost implements AsyncDisposable {
     this.receipts.exec("pragma journal_mode = wal");
     this.receipts.exec(`create table if not exists receipts (
       tree text not null, subject text not null, mutation_id text not null,
-      request_digest text not null, request_json text, receipt_json text,
+      request_digest text not null, request_json text, receipt_json text, sources_json text,
       primary key (tree, subject, mutation_id))`);
+    // Older stores lack the typed nodes each call was bound to.
+    if (!(this.receipts.query("pragma table_info(receipts)").all() as { name: string }[]).some((c) => c.name === "sources_json")) {
+      this.receipts.exec("alter table receipts add column sources_json text");
+    }
   }
 
   private readonly read: Read = (hash) => this.daemon.object(hash);
@@ -537,6 +541,12 @@ export class BeetleHost implements AsyncDisposable {
     const tree = request.handle.tree;
     if (typeof request.mutationID !== "string" || !request.mutationID) throw new BeetleRefusal("invalid-request", "A mutation identity is required", 400);
     const subject = context.user?.profile ?? caller.account.id;
+    if (!this.daemon.canWrite(caller.account, tree, caller.linkDigest)) throw new BeetleRefusal("permission-denied", "Write access required", 403);
+    // Two declarations can bind disjoint stores yet reuse the same caller identity.
+    const identity = JSON.stringify([tree, subject, request.mutationID]);
+    // A call already made answers its retry whatever its code says now (views §Retrying a call).
+    const earlier = await this.databases.holding([identity], () => this.answered(tree, subject, request, caller));
+    if (earlier) return earlier;
     for (let attempt = 0; attempt < ATTEMPTS; attempt++) {
       const head = this.daemon.currentUpdate(tree);
       if (!head) throw new BeetleRefusal("not-found", "The tree has no accepted state", 404);
@@ -546,13 +556,50 @@ export class BeetleHost implements AsyncDisposable {
       // Each bound collection's copy is held from its reads to its commit: no view or other
       // mutation catches it up while this one's transaction is open.
       const paths = [...checked.program.checker.schemas.keys()].map((schemaPath) => schemaPath.slice(0, schemaPath.lastIndexOf("/")) || "/");
-      const locks = paths.map(path => CollectionDatabases.key(tree, path));
-      // Two declarations can bind disjoint stores yet reuse the same caller identity.
-      if (this.daemon.nodeRoots) locks.push(JSON.stringify([tree, subject, request.mutationID]));
+      const locks = [identity, ...paths.map(path => CollectionDatabases.key(tree, path))];
       const receipt = await this.databases.holding(locks, () => this.mutateAt(tree, head, checked, request, context, subject));
       if (receipt) return receipt;
     }
     throw new BeetleRefusal("unavailable", "The tree kept changing while the mutation ran", 503, true);
+  }
+
+  private digest(tree: string, request: MutationCallRequest, sources: readonly string[]): MutationResultReceipt["requestDigest"] {
+    return semanticRequestDigest({ version: "mutate-v1", handle: request.handle, input: request.input ?? null, sources: sources.map((path) => ({ tree, path })) });
+  }
+
+  /**
+   * The receipt of a call already made under this identity, or null when there is none to
+   * give and the mutation runs. It reads no code, so a retry is answered after its file
+   * changes; the same identity for another call is a conflict. `sources` are the typed
+   * nodes the call is bound to, when its code was checked; else those it was stored with.
+   */
+  private async answered(tree: string, subject: string, request: MutationCallRequest, caller: UpdateCaller, sources?: readonly string[]): Promise<MutationResultReceipt | null> {
+    const stored = this.receipts.query("select request_digest, request_json, receipt_json, sources_json from receipts where tree = ? and subject = ? and mutation_id = ?")
+      .get(tree, subject, request.mutationID) as { request_digest: string; request_json: string | null; receipt_json: string | null; sources_json: string | null } | null;
+    if (!stored) return null;
+    const conflict = () => new BeetleRefusal("conflict", "The mutation identity was already used for different intent", 409);
+    if (!sources) {
+      if (!stored.sources_json) return null; // stored before its nodes were kept: answered once its code is checked
+      sources = JSON.parse(stored.sources_json) as string[];
+      const root = this.daemon.currentUpdate(tree)?.root as ObjectHash | undefined;
+      for (const path of sources) {
+        const typed = root && (this.daemon.nodeRoots ? (await this.nodeAt(root, path))?.schema : (await this.directoryAt(root, path))?.directory.collection);
+        if (!typed) throw conflict();
+      }
+    }
+    const requestDigest = this.digest(tree, request, sources);
+    if (stored.request_digest !== requestDigest) throw conflict();
+    if (stored.receipt_json) return JSON.parse(stored.receipt_json) as MutationResultReceipt;
+    // Stopped after submitting: the same request again is answered by the host's own receipt.
+    const pending = JSON.parse(stored.request_json!) as { update: DerivableUpdateRequest; nodes?: string; rows: RowWrite[] };
+    if (pending.nodes) {
+      const update = decodeCanonicalCBOR(Buffer.from(pending.nodes, "base64"), { tags: [0, 1004] }) as NodeUpdateRequest;
+      return this.submitNodes(tree, subject, caller, request.mutationID, requestDigest, pending.rows, update, sources);
+    }
+    const resubmitted = await this.submit(tree, pending.update, caller);
+    if (resubmitted) return this.settle(tree, subject, request.mutationID, pending.rows, requestDigest, resubmitted, sources);
+    this.receipts.query("delete from receipts where tree = ? and subject = ? and mutation_id = ?").run(tree, subject, request.mutationID);
+    return null; // run it again over the copies at the new head
   }
 
   /**
@@ -565,24 +612,11 @@ export class BeetleHost implements AsyncDisposable {
     const now = this.options.now?.() ?? new Date();
     const run = await this.sqliteEvaluator(tree, head.root as ObjectHash, checked, caller, context.user?.profile ?? null, now, undefined, true);
     if (!run) return null;
-    const sources = [...run.sources.values()].sort((a, b) => a.path.localeCompare(b.path));
-    const requestDigest = semanticRequestDigest({ version: "mutate-v1", handle: request.handle, input: request.input ?? null, sources: sources.map((s) => ({ tree, path: s.path })) });
-    const stored = this.receipts.query("select request_digest, request_json, receipt_json from receipts where tree = ? and subject = ? and mutation_id = ?")
-      .get(tree, subject, request.mutationID) as { request_digest: string; request_json: string | null; receipt_json: string | null } | null;
-    if (stored) {
-      if (stored.request_digest !== requestDigest) throw new BeetleRefusal("conflict", "The mutation identity was already used for different intent", 409);
-      if (stored.receipt_json) return JSON.parse(stored.receipt_json) as MutationResultReceipt;
-      // Stopped after submitting: the same request again is answered by the host's own receipt.
-      const pending = JSON.parse(stored.request_json!) as { update: DerivableUpdateRequest; nodes?: string; rows: RowWrite[] };
-      if (pending.nodes) {
-        const update = decodeCanonicalCBOR(Buffer.from(pending.nodes, "base64"), { tags: [0, 1004] }) as NodeUpdateRequest;
-        return this.submitNodes(tree, subject, caller, request.mutationID, requestDigest, pending.rows, update);
-      }
-      const resubmitted = await this.submit(tree, pending.update, caller);
-      if (resubmitted) return this.settle(tree, subject, request.mutationID, pending.rows, requestDigest, resubmitted);
-      this.receipts.query("delete from receipts where tree = ? and subject = ? and mutation_id = ?").run(tree, subject, request.mutationID);
-      return null; // run it again over the copies at the new head
-    }
+    const sources = [...run.sources.values()].map((source) => source.path).sort((a, b) => a.localeCompare(b));
+    const requestDigest = this.digest(tree, request, sources);
+    const pending = this.receipts.query("select 1 from receipts where tree = ? and subject = ? and mutation_id = ?").get(tree, subject, request.mutationID);
+    // A receipt stored without its nodes, or by a call that ran since: answer from it, or run again.
+    if (pending) return this.answered(tree, subject, request, caller, sources);
     // Each changed collection's writes go into a transaction on its copy's own file.
     const copyOf = new Map<Store, CollectionDatabase>();
     for (const [schemaPath, store] of run.ev.stores) {
@@ -643,11 +677,11 @@ export class BeetleHost implements AsyncDisposable {
       if (nodes.length) {
         const update = prepareNodeUpdates(tree, head.id, [{ authoredAt: now.toISOString(), onlyIfHeadIs: head.id, operations: nodes }]);
         const frozen = Buffer.from(encodeCanonicalCBOR(update)).toString("base64");
-        this.receipts.query("insert into receipts (tree, subject, mutation_id, request_digest, request_json, receipt_json) values (?, ?, ?, ?, ?, null)")
-          .run(tree, subject, request.mutationID, requestDigest, JSON.stringify({ nodes: frozen, rows }));
-        return this.submitNodes(tree, subject, caller, request.mutationID, requestDigest, rows, update);
+        this.receipts.query("insert into receipts (tree, subject, mutation_id, request_digest, request_json, receipt_json, sources_json) values (?, ?, ?, ?, ?, null, ?)")
+          .run(tree, subject, request.mutationID, requestDigest, JSON.stringify({ nodes: frozen, rows }), JSON.stringify(sources));
+        return this.submitNodes(tree, subject, caller, request.mutationID, requestDigest, rows, update, sources);
       }
-      if (!operations.length) return this.settle(tree, subject, request.mutationID, rows, requestDigest, null);
+      if (!operations.length) return this.settle(tree, subject, request.mutationID, rows, requestDigest, null, sources);
       operations.forEach((operation, index) => { operation.key = `row-${index + 1}`; });
       const change = `mutation-${createHash("sha256").update(`${tree}\0${subject}\0${request.mutationID}\0${requestDigest}`).digest("hex").slice(0, 32)}`;
       const update: DerivableUpdateRequest = {
@@ -656,8 +690,8 @@ export class BeetleHost implements AsyncDisposable {
         // millisecond moved one past it (`stamp`).
         updates: [{ change, at: new Date(Math.max(now.getTime(), ...operations.map((o) => "at" in o && typeof o.at === "string" ? Date.parse(o.at) : 0))).toISOString(), candidate: null, ifCurrent: head.id, trace: [{ operations }], resolves: [], deltas: [], objects: [] }],
       } as DerivableUpdateRequest;
-      this.receipts.query("insert or replace into receipts (tree, subject, mutation_id, request_digest, request_json, receipt_json) values (?, ?, ?, ?, ?, null)")
-        .run(tree, subject, request.mutationID, requestDigest, JSON.stringify({ update, rows }));
+      this.receipts.query("insert or replace into receipts (tree, subject, mutation_id, request_digest, request_json, receipt_json, sources_json) values (?, ?, ?, ?, ?, null, ?)")
+        .run(tree, subject, request.mutationID, requestDigest, JSON.stringify({ update, rows }), JSON.stringify(sources));
       const affected = await this.submit(tree, update, caller);
       if (!affected) {
         this.receipts.query("delete from receipts where tree = ? and subject = ? and mutation_id = ?").run(tree, subject, request.mutationID);
@@ -673,7 +707,7 @@ export class BeetleHost implements AsyncDisposable {
           this.databases.forget(tree, path);
         }
       }
-      return this.settle(tree, subject, request.mutationID, rows, requestDigest, affected);
+      return this.settle(tree, subject, request.mutationID, rows, requestDigest, affected, sources);
     } finally {
       // Whatever didn't commit is rolled back; the database then follows the log.
       for (const copy of writing) copy.rollbackWrite();
@@ -681,7 +715,7 @@ export class BeetleHost implements AsyncDisposable {
   }
 
   private async submitNodes(tree: string, subject: string, caller: UpdateCaller, id: string,
-      digest: MutationResultReceipt["requestDigest"], rows: RowWrite[], update: NodeUpdateRequest) {
+      digest: MutationResultReceipt["requestDigest"], rows: RowWrite[], update: NodeUpdateRequest, sources: readonly string[]) {
     const auth = caller.authentication;
     const allowed = () => !!auth && this.daemon.authenticationIsActive(auth) && this.daemon.canWrite(caller.account, tree);
     if (!auth || !allowed()) throw new BeetleRefusal("permission-denied", "Write access required", 403);
@@ -692,7 +726,7 @@ export class BeetleHost implements AsyncDisposable {
       if (reply.details.conflicts[0]?.reason === "Head guard failed") return null;
       throw new BeetleRefusal("conflict", "The mutation could not be applied", 409);
     }
-    return this.settle(tree, subject, id, rows, digest, reply.results[0]!.commit.commitId);
+    return this.settle(tree, subject, id, rows, digest, reply.results[0]!.commit.commitId, sources);
   }
 
   /** Submit a mutation's update; the accepted update it made, or null when its guard went stale. */
@@ -709,12 +743,12 @@ export class BeetleHost implements AsyncDisposable {
     return results.at(-1)?.update.id ?? null;
   }
 
-  private settle(tree: string, subject: string, mutationID: string, rows: RowWrite[], requestDigest: MutationResultReceipt["requestDigest"], affected: string | null): MutationResultReceipt {
+  private settle(tree: string, subject: string, mutationID: string, rows: RowWrite[], requestDigest: MutationResultReceipt["requestDigest"], affected: string | null, sources: readonly string[]): MutationResultReceipt {
     const receipt: MutationResultReceipt = { mutationID, requestDigest, ...(affected ? { affected: { tree, update: affected } } : {}), result: null, rows };
     this.receipts.query("update receipts set receipt_json = ? where tree = ? and subject = ? and mutation_id = ?")
       .run(JSON.stringify(receipt), tree, subject, mutationID);
-    this.receipts.query("insert or ignore into receipts (tree, subject, mutation_id, request_digest, request_json, receipt_json) values (?, ?, ?, ?, null, ?)")
-      .run(tree, subject, mutationID, requestDigest, JSON.stringify(receipt));
+    this.receipts.query("insert or ignore into receipts (tree, subject, mutation_id, request_digest, request_json, receipt_json, sources_json) values (?, ?, ?, ?, null, ?, ?)")
+      .run(tree, subject, mutationID, requestDigest, JSON.stringify(receipt), JSON.stringify(sources));
     return receipt;
   }
 
@@ -741,7 +775,7 @@ export class BeetleHost implements AsyncDisposable {
   mutationRuntime(): MutationCallRuntime {
     return {
       call: async (request, context) => {
-        if (!request.handle || !await this.names(request.handle.tree, request.handle)) {
+        if (!request.handle || typeof request.handle.path !== "string") {
           throw new BeetleRefusal("not-found", "The mutation handle or version is not active", 404);
         }
         return this.mutate(request, context as { user: { profile: string } | null; caller?: UpdateCaller });

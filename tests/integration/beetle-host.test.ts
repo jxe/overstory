@@ -8,7 +8,7 @@ import { entryText } from "../helpers/entry-text.ts";
 // handle with another code version is refused.
 
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
-import { cp, mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { cp, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
@@ -120,9 +120,9 @@ async function requestViews(controller: AbortController, views: ViewsRequest["vi
   });
 }
 
-async function mutate(name: string, input: unknown, mutationID: string) {
+async function mutate(name: string, input: unknown, mutationID: string, at?: HandleRef) {
   const session = await deviceSession(host.url, token);
-  const request: MutationCallRequest = { handle: await handle("/supplies/mutations.beetle", name), mutationID, input };
+  const request: MutationCallRequest = { handle: at ?? await handle("/supplies/mutations.beetle", name), mutationID, input };
   const response = await fetch(`${host.url}/.overstory/trees/${tree}/mutate`, {
     method: "POST",
     headers: { authorization: `Bearer ${session}`, "content-type": "application/json" },
@@ -210,6 +210,39 @@ describe.serial("Beetle on the host", () => {
       expect((await mutate("createList", { name: "Something else", visibility: "Public" }, "beetle-create")).status).toBe(409);
     } finally {
       host.overstoryd.submitUpdate = submit;
+    }
+  }, 30_000);
+
+  test("a retry after its file was edited returns the original receipt, while its caller may still write", async () => {
+    process.env.STORY_HOME = state;
+    const path = join(folder, "supplies", "mutations.beetle");
+    const source = await readFile(path, "utf8");
+    const old = await handle("/supplies/mutations.beetle", "createList");
+    const input = { name: "Before the edit", visibility: "Public" };
+    const first = await mutate("createList", input, "edited-between", old);
+    expect(first.status).toBe(200);
+    const daemon = await StorySyncDaemon.openControl({ autoSync: false });
+    const canWrite = host.overstoryd.canWrite;
+    try {
+      await writeFile(path, `${source}\n// Edited after the call.\n`);
+      await daemon.synchronizeNow();
+      expect((await handle("/supplies/mutations.beetle", "createList")).version).not.toBe(old.version);
+      const retried = await mutate("createList", input, "edited-between", old);
+      expect(retried).toEqual(first);
+      // The same identity for another call conflicts, and a new call to the old version is refused.
+      expect((await mutate("createList", { ...input, name: "Other" }, "edited-between", old)).status).toBe(409);
+      expect((await mutate("createList", input, "edited-between")).status).toBe(409);
+      expect((await mutate("createList", input, "after-the-edit", old)).status).toBe(404);
+      const caller = { account: { id: me } } as any;
+      const request = { handle: old, mutationID: "edited-between", input };
+      expect(await host.beetle!.mutate(request, { user: { profile: me }, caller })).toEqual(first.body);
+      host.overstoryd.canWrite = () => false;
+      await expect(host.beetle!.mutate(request, { user: { profile: me }, caller })).rejects.toMatchObject({ status: 403 });
+    } finally {
+      host.overstoryd.canWrite = canWrite;
+      await writeFile(path, source);
+      await daemon.synchronizeNow();
+      await daemon[Symbol.asyncDispose]();
     }
   }, 30_000);
 
