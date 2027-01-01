@@ -9,5 +9,5 @@ repository = "https://github.com/jxe/arbor"
 [grammars.beetle]
 repository = "https://github.com/jxe/arbor"
 # A commit of jxe/arbor that holds packages/beetle/editors/tree-sitter-beetle with its generated src/.
-rev = "95cb36ea783cb8a13154483819ce35d2b791c055"
+rev = "41208d9ff4b4d17b3b1b5f7a226dfd9c343f6599"
 path = "packages/beetle/editors/tree-sitter-beetle"

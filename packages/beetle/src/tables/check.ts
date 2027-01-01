@@ -388,7 +388,7 @@ export function checkTables(parsed: SchemaFile): CheckResult {
         report(
           "undeclared-connection",
           decl.at,
-          `\`${decl.name}\` is a ${decl.type}, so it is a connection: name the field ${decl.type} gains, as in \`${decl.name}: ${decl.type}${arityText(decl.arity)} <-> <field>[]\``,
+          `\`${decl.name}\` is a ${decl.type}, so it is a connection: name the field ${decl.type} gains, as in \`${decl.name}: ${decl.type}${arityText(decl.arity)} (inverse ${decl.type}.<field>[])\``,
         );
         continue;
       }
@@ -615,11 +615,11 @@ export function checkTables(parsed: SchemaFile): CheckResult {
       } else if (member.name === "views") {
         checkViews(member, model.name, fields, sortable, report, (name) => fieldMaps.get(name));
       } else if (member.name === "index") {
-        if (member.args.length === 0) report("attribute-arguments", member.at, "`@index` names at least one field");
+        if (member.args.length === 0) report("attribute-arguments", member.at, "`index` names at least one field");
         const index: string[] = [];
         for (const arg of member.args) {
           if (arg.kind !== "ident") {
-            report("attribute-arguments", arg.at, "`@index` takes field names");
+            report("attribute-arguments", arg.at, "`index` takes field names");
             continue;
           }
           const field = fields.get(arg.name);
@@ -689,9 +689,9 @@ export function checkTables(parsed: SchemaFile): CheckResult {
       const column = end.attrs.find((x) => x.name === "column");
       if (!column || !on) continue;
       if (nm && end !== folded[0]) {
-        report("column-placement", column.at, "An n:m connection is stored in its own table; name its columns in a named connection model, or `@fold` this end");
+        report("column-placement", column.at, "An n:m connection is stored in its own table; name its columns in a `re` block, or write `as array` with the column's name");
       } else if (!nm && end !== on) {
-        report("column-placement", column.at, `This connection is stored as a column on \`${on.model}.${on.field}\`; put \`@column\` there`);
+        report("column-placement", column.at, `This connection is stored as a column on \`${on.model}.${on.field}\`; write \`as\` there`);
       }
     }
     if (on) {
@@ -702,7 +702,7 @@ export function checkTables(parsed: SchemaFile): CheckResult {
       report(
         "stored-on-fixed",
         a.at,
-        `\`${label[0]} <-> ${label[1]}\` would be stored on ${where}, which ${candidates.length > 1 ? "have" : "has"} no table (Person and enums don't)`,
+        `\`${label[0]} (inverse ${label[1]})\` would be stored on ${where}, which ${candidates.length > 1 ? "have" : "has"} no table (Person and enums don't)`,
       );
       continue;
     }

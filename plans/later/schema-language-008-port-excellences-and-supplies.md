@@ -17,9 +17,9 @@ row ownership. Updated 2026-11-17 after USL was removed from arbor.
 - Both sites run on cranberries, which still reads USL: excellences' `lib/schema.usl` and
   supplies-remake's schema use `@ovst/usl` 0.3.0, frozen on npm. Arbor reads only
   `schema.beetle`, and its table checker is `@ovst/beetle/tables`.
-- `tests/fixtures/tables/supplies.beetle` and `packages/beetle/examples/supplies/` are the
+- `packages/beetle/examples/supplies/` holds the
   Supplies schema and mutations in Beetle. `tests/fixtures/tables/excellences.beetle` has
-  drifted from excellences' own schema, which has the `@fold`s.
+  drifted from excellences' own schema, which stores some connections as arrays.
 - The games sandbox (2026-10-24) was filled by a one-off script from the public
   `GET /api/cranberries?document=games`: ids and `modified` kept, `created` not carried,
   people's names, avatars and bios dropped (no Person rows).
@@ -27,7 +27,7 @@ row ownership. Updated 2026-11-17 after USL was removed from arbor.
 ## Steps
 
 1. **Excellences' schema in Beetle.** Write excellences' `lib/schema.usl` as `schema.beetle`
-   (models, `@fold`s), replace the drifted fixture with it, and check it with
+   (tables, and `as array` where it stores one), replace the drifted fixture with it, and check it with
    `@ovst/beetle/tables`.
 2. **An importer** reads cranberries' snapshot (`GET /api/cranberries`, or the `remake` tables)
    into a tree, through `@ovst/beetle/tables`' `rowsFromRecords`:

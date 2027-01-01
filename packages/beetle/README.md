@@ -81,8 +81,8 @@ Paths in `use` resolve within the tree at `--root` (default: the current directo
   against the rows as they were, ends at the first public error (`BeetleError`, writing
   nothing), and applies the facts together: upserts by key, inserts with an id derived
   from the mutation identity, field lines, defaults, a new row on an `ordered` end placed
-  last, to-many connections written as a whole (join rows, or a connection table's rows,
-  in order), deletes cascading by the layout's foreign keys, and `conflict` for facts
+  last, to-many connections written as a whole (one pair per member, in order, keeping
+  the fields of the pairs that stay), deletes cascading by the layout's foreign keys, and `conflict` for facts
   that can't both hold. It returns each changed collection's rows and the rows written
   (and deleted) by table; a host diffs them into row operations.
 

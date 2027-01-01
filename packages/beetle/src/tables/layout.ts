@@ -289,7 +289,7 @@ export function layoutOf(result: CheckResult, options: LayoutOptions = {}): Tabl
         fields.flatMap((f) => {
           if ((["created", "modified"] as string[]).includes(f)) return [f];
           const stored = table.fields.find((s) => s.name === f);
-          if (!stored) throw new LayoutError(`\`@index\` names \`${f}\`, which \`${table.name}\` doesn't store; index the model that holds it`, model!.name);
+          if (!stored) throw new LayoutError(`\`index\` names \`${f}\`, which \`${table.name}\` doesn't store; index the table that holds it`, model!.name);
           return stored.columns;
         }),
       );
