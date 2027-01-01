@@ -13,7 +13,7 @@ describe("public Markdown pages", () => {
   test("a view's Menu opens without a script", () => {
     const html = renderPublicMarkdownPage({
       source: "```view\n```\n", fallbackTitle: "Page", origin: "https://garden.example.org", treeCanonicalPath: "/", sourceDirectory: "/",
-      views: [[{ type: "Menu", props: { label: "Add <to> list" }, children: [{ type: "Toggle", props: { value: true }, children: ["Best"], key: null }], key: null }]],
+      views: [[{ type: "Menu", props: { label: "Add <to> list" }, children: [{ type: "Toggle", props: { value: true }, children: ["Best"] }] }]],
     });
     expect(html).toContain('<summary class="v-Button">Add &lt;to&gt; list</summary>');
     expect(html).toContain('checked>Best</label></div></details>');
