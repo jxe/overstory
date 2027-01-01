@@ -1,0 +1,27 @@
+// The games library's home page: the most liked lists, then the most liked games.
+import schema.beetle
+import parts/cards.beetle
+
+view():
+  <Column spacing="large">
+    <Text style="heading">Games</Text>
+    <Link to="Games.beetle">All games</Link>
+
+    <Text style="heading">Popular lists</Text>
+    <Row>
+      <ListCard l={l}
+        for={l in List}
+        orderBy={count(l.likes) desc, l.name}
+        limit={12}
+      />
+    </Row>
+
+    <Text style="heading">Popular games</Text>
+    <Row>
+      <GameCard g={g}
+        for={g in Game}
+        orderBy={count(g.likes) desc, g.name}
+        limit={12}
+      />
+    </Row>
+  </Column>

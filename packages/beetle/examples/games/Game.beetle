@@ -1,0 +1,28 @@
+// One game: who wrote it, how it is played, and the lists it is on.
+import schema.beetle
+import parts/cards.beetle
+
+view(id):
+  <Column spacing="large"
+    for={g in Game}
+    where={g.id == id}
+    fallback={<Text style="heading">Game unavailable</Text>}
+  >
+    <Text style="heading">{g.name}</Text>
+    <Authors g={g} />
+    <Row>
+      <GameLike g={g} />
+      <Bullet value={g.status} />
+    </Row>
+    <Markdown source={g.description} />
+
+    <Column if={count(g.lists) > 0}>
+      <Text style="heading">On these lists</Text>
+      <Row>
+        <ListCard l={l}
+          for={l in g.lists}
+          orderBy={l.name}
+        />
+      </Row>
+    </Column>
+  </Column>

@@ -1,0 +1,18 @@
+// Likes. Games and lists themselves are edited in their tables, by people who can write.
+import schema.beetle
+
+mutation toggleGameLike(g: Game):
+  if me == null:
+    unauthorized "Sign in to like a game"
+  if me in g.likes:
+    not g.likes(me)
+  if g.likes excludes me:
+    g.likes(me)
+
+mutation toggleListLike(l: List):
+  if me == null:
+    unauthorized "Sign in to like a list"
+  if me in l.likes:
+    not l.likes(me)
+  if l.likes excludes me:
+    l.likes(me)

@@ -1,0 +1,29 @@
+// ~/src/supplies-remake: games, their authors, and lists of games, in
+// layered USL (plan 003). Authors are Story accounts, so there is no Person
+// model to declare. Who may edit a game is access policy now
+// (`who: {property: authors}` in access.yaml), not schema.
+
+// as array: in data files, authors and games are arrays on Game and List rows
+// rather than files of their own. A storage default; a placement may choose otherwise.
+
+main table Game:
+  name:        Text
+  status:      Status (inverse Status.games[])  // stored as "Draft"
+  description: Markdown?
+  tags:        Text[]  // values, stored on the row
+  authors:     unordered Person[] (inverse Person.games[])
+  likes:       unordered Person[] (inverse Person.likedGames[])
+
+table List:
+  name:  Text
+  games: ordered Game[] (inverse Game.lists[])
+  likes: unordered Person[] (inverse Person.likedLists[])
+
+enum Status:
+  color: Text
+  Draft      { color: "#9aa0aa" }
+  Playtested { color: "#bd861a" }
+  Polished   { color: "#27815a" }
+
+re Game:
+  ~views([{ label: "By game", line: [status ~bullet, name, authors, description], sort: modified }, { label: "By author", group: authors }, { label: "By list", group: lists, sort: modified }])

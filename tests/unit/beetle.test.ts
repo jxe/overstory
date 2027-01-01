@@ -11,7 +11,7 @@ const check = (path: string) => checkView(files[path]!, { path, read });
 const sources = (dir: string) => Object.keys(files).filter((p) => p.startsWith(dir));
 
 describe("beetle examples", () => {
-  for (const path of sources("/supplies/")) {
+  for (const path of [...sources("/supplies/"), ...sources("/games/")]) {
     test(`${path} checks clean`, () => {
       expect(check(path).diagnostics).toEqual([]);
     });
