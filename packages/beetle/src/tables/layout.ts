@@ -20,7 +20,9 @@
 //   describe a database it didn't create.
 // - In data files, an n:m connection with a `@fold` end is an array on that
 //   end's rows instead of a file of its own: of keys, or of records of a key and
-//   the connection's own fields when it has any. Databases use a join table.
+//   the connection's own fields when it has any. Databases use a join table, or an array
+//   column of keys where a `re` block says `as array`.
+// - A reference to a fixed model holds the row's stored text where the schema gives one.
 // - Database tables index the columns rows are looked up by: references not
 //   leading the primary key (profile ids included) and each `@index`.
 
@@ -34,8 +36,10 @@ export interface Column {
   /** Value arrays are stored in one column. */
   array: boolean;
   nullable: boolean;
-  /** For a reference to a fixed model: the allowed row names. */
+  /** For a reference to a fixed model: what the column may hold, each row's stored text or its name. */
   allowed?: string[];
+  /** For a reference to a fixed model whose rows are stored as other texts: each name's text. */
+  texts?: Record<string, string>;
   /** For a reference to Person: the column holds a profile id. */
   profile?: boolean;
   /** For a folded connection: each item names a row of `table` by its key columns (one value, or an object of them). */
@@ -112,8 +116,12 @@ export class LayoutError extends Error {
 }
 
 export interface LayoutOptions {
-  /** `files` folds `@fold` connections into arrays; `database` (the default) keeps every n:m in a join table. */
-  store?: "database" | "files";
+  /**
+   * `files` folds `@fold` connections into arrays; `database` (the default) keeps every n:m in
+   * a join table, unless the schema says `as array`. `host` is a database a host keeps for
+   * itself: the same, but with a join table for each n:m and enum values by name.
+   */
+  store?: "database" | "files" | "host";
 }
 
 export function layoutOf(result: CheckResult, options: LayoutOptions = {}): Table[] {
@@ -139,7 +147,8 @@ export function layoutOf(result: CheckResult, options: LayoutOptions = {}): Tabl
     if (target === "Person") return [{ name, type: "text", array: false, nullable, profile: true }];
     const model = models.get(target)!;
     if (model.rows === "fixed") {
-      return [{ name, type: "text", array: false, nullable, allowed: model.schemaRows.map((r) => r.name) }];
+      const texts = options.store !== "host" && model.schemaRows.some((r) => r.stored !== undefined) ? Object.fromEntries(model.schemaRows.map((r) => [r.name, r.stored ?? r.name])) : undefined;
+      return [{ name, type: "text", array: false, nullable, allowed: texts ? Object.values(texts) : model.schemaRows.map((r) => r.name), ...(texts ? { texts } : {}) }];
     }
     const keys = keyColumns(model, seen);
     return keys.map((c) => ({ ...c, name: keys.length === 1 ? name : `${name}_${c.name}`, nullable }));
@@ -205,7 +214,11 @@ export function layoutOf(result: CheckResult, options: LayoutOptions = {}): Tabl
       const byField = new Map(model.fields.map((f) => [f.name, columnName(f)]));
       table.seed = model.schemaRows.map((row) => ({
         id: row.name,
-        ...Object.fromEntries(Object.entries(row.values).map(([k, v]) => [byField.get(k) ?? k, v])),
+        ...Object.fromEntries(Object.entries(row.values).map(([k, v]) => {
+          const name = byField.get(k) ?? k;
+          const texts = table.columns.find((c) => c.name === name)?.texts;
+          return [name, texts && typeof v === "string" ? texts[v] ?? v : v];
+        })),
       }));
     }
     tables.set(model.name, table);
@@ -232,10 +245,10 @@ export function layoutOf(result: CheckResult, options: LayoutOptions = {}): Tabl
       }
       if (other.arity !== "many") table.uniques.push(cols.map((c) => c.name));
       table.foreignKeys.push(...foreignKey(other.model, cols, holder.arity === "optional" ? "set null" : "restrict"));
-    } else if (storage.kind === "array" && options.store === "files" && (a.fold || b.fold)) {
-      const holder = a.fold ? a : b;
+    } else if (storage.kind === "array" && (options.store === "files" ? a.fold || b.fold : options.store !== "host" && connection.array !== undefined)) {
+      const holder = options.store !== "files" || a.fold ? a : b;
       const other = holder === a ? b : a;
-      const name = holder.column ?? holder.field;
+      const name = (options.store === "files" ? holder.column : connection.array) ?? holder.field;
       const table = tables.get(holder.model)!;
       let column: Column;
       if (hasTable(other.model)) {

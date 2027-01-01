@@ -12,7 +12,7 @@ import { sqliteSnapshots } from "@ovst/beetle/sqlite";
 import { decodeProtocolDirectory, encodeProtocolDirectory, hashObject, type ObjectHash } from "@ovst/protocol";
 import { CollectionProjections, type CollectionProjectionForm } from "@ovst/story-sync/state";
 import { layoutOf } from "@ovst/beetle/tables";
-import { compileSchema } from "@ovst/beetle";
+import { compileSchema, StoreSchema } from "@ovst/beetle";
 import { verifyStore } from "@ovst/beetle/tables/verify";
 import { collectionBasis, collectionTree, idRow, T0 } from "../support/collection-trees.ts";
 const TEST_AT = Date.UTC(2026, 10, 11);
@@ -237,5 +237,95 @@ describe("the games example placed as files", () => {
     expect((await readdir(placed.items)).sort()).toEqual([...files, "schema.beetle"].sort());
     expect(await verifyStore(schema, placed.items)).toEqual([]);
     expect((await placed.scan()).root).toBe(tree.root);
+  });
+});
+
+describe("storage words", () => {
+  // An existing database's own names: an array column of keys, a renamed field of a connection, and enum texts.
+  const words = `table Guide as "guides":
+  name:       Text as "title"
+  visibility: Visibility (inverse Visibility.guides[])
+  topics:     ordered Topic[] (inverse Topic.guides[])
+  editors:    unordered Person[] (inverse Person.editableGuides[]):
+    since: Date
+
+table Topic:
+  name: Text
+
+enum Visibility:
+  Public as "public"
+  Private
+
+re Guide:
+  topics as array "topic_ids"
+  editors as "guide_editors" (editors as "person_id", editableGuides as "guide_id")
+  editors.since as "added_on"
+
+re Visibility:
+  Private as "only-me"
+`;
+  const rows = (visibility: string, topics: string[], since: string) => ({
+    Guide: [idRow("g", { name: "Tea", visibility, topics, editors: [{ key: "tr_alice", fields: { since } }] })],
+    Topic: [idRow("t1", { name: "One" }), idRow("t2", { name: "Two" })],
+  }) as never;
+  const existing = `
+    create table guides (id text primary key, title text not null, visibility text not null, topic_ids text not null, created text not null, modified text not null);
+    create table "Topic" (id text primary key, name text not null, created text not null, modified text not null);
+    create table guide_editors (guide_id text not null, person_id text not null, added_on text not null, created text not null, modified text not null, primary key (guide_id, person_id));
+    insert into guides values ('g', 'Tea', 'only-me', '["t2","t1"]', '2026-10-24T09:00:00.000Z', '2026-10-24T09:00:00.000Z');
+    insert into "Topic" select 't1', 'One', created, modified from guides union select 't2', 'Two', created, modified from guides;
+    insert into guide_editors select 'g', 'tr_alice', '2024-05-01', created, modified from guides;`;
+
+  test("an existing database that uses its own names reads as the tree's rows, and takes its edits", async () => {
+    const tree = collectionTree(words, rows("Private", ["t2", "t1"], "2024-05-01"));
+    const placed = await place("sqlite-words", tree, { kind: "sqlite" });
+    const path = join(placed.items, "_store.sqlite3");
+    const dump = (query: string) => { const db = new Database(path, { readonly: true }); try { return db.query(query).all(); } finally { db.close(); } };
+    expect(dump("select title, visibility, topic_ids from guides")).toEqual([{ title: "Tea", visibility: "only-me", topic_ids: '["t2","t1"]' }]);
+    expect(dump("select guide_id, person_id, added_on from guide_editors")).toEqual([{ guide_id: "g", person_id: "tr_alice", added_on: "2024-05-01" }]);
+    expect((await placed.scan()).root).toBe(tree.root);
+
+    // The same rows in a database made by something else.
+    const other = await place("sqlite-existing", tree, { kind: "sqlite" });
+    for (const name of await readdir(other.items)) if (name.startsWith("_store")) await rm(join(other.items, name));
+    const made = new Database(join(other.items, "_store.sqlite3"));
+    made.exec(existing);
+    made.close();
+    const projections = new CollectionProjections({ form: () => ({ kind: "sqlite" }) });
+    const scan = async () => resolveSnapshot(await snapshotDirectory(other.root, new Map(), [], (directory, names) => projections.read(directory, names)));
+    expect((await scan()).root).toBe(tree.root);
+    const next = collectionTree(words, rows("Public", ["t1", "t2"], "2026-01-01"));
+    await materializeTree(other.root, next.root, async (hash) => next.objects.get(hash)!, undefined, [], undefined, (directory, object, read) => projections.write(directory, object, read));
+    const after = new Database(join(other.items, "_store.sqlite3"), { readonly: true });
+    expect(after.query("select visibility, topic_ids, added_on from guides join guide_editors on guide_id = id").all()).toEqual([{ visibility: "public", topic_ids: '["t1","t2"]', added_on: "2026-01-01" }]);
+    after.close();
+    expect((await scan()).root).toBe(next.root);
+  });
+
+  test("data files hold the same texts", async () => {
+    const tree = collectionTree(words, rows("Private", ["t2", "t1"], "2024-05-01"));
+    const placed = await place("jsonl-words", tree, { kind: "files", format: "jsonl" });
+    expect(JSON.parse(await readFile(join(placed.items, "guides.jsonl"), "utf8"))).toMatchObject({ title: "Tea", visibility: "only-me", topics: ["t2", "t1"], editors: [{ person: "tr_alice", added_on: "2024-05-01" }] });
+    expect((await placed.scan()).root).toBe(tree.root);
+  });
+
+  test("a host's own database keeps join tables and enum names", () => {
+    const host = new StoreSchema(compileSchema(words));
+    expect(host.byName.get("guides_topics")?.columns.map((c) => c.name)).toEqual(["guide", "topic", "topics_position", "created", "modified"]);
+    expect(host.byName.get("guides")!.columns.find((c) => c.name === "visibility")!.allowed).toEqual(["Public", "Private"]);
+  });
+
+  test("a storage word is given once, where it fits", () => {
+    const codes = (source: string) => compileSchema(source).diagnostics.map((d) => d.code);
+    expect(codes(words)).toEqual([]);
+    expect(codes(words.replace('Private as "only-me"', 'Public as "open"'))).toEqual(["duplicate-attribute"]);
+    expect(codes(words.replace('"only-me"', '"public"'))).toEqual(["duplicate-stored"]);
+    expect(codes(words.replace('re Guide:', 're Guide:\n  name as "label"'))).toEqual(["duplicate-attribute"]);
+    expect(codes(words.replace('re Guide:', 're Guide as "g":'))).toEqual(["duplicate-attribute"]);
+    expect(codes(words.replace('re Guide:', 're Guide:\n  topics as array "ids"'))).toEqual(["duplicate-attribute"]);
+    expect(codes(words.replace('re Guide:', 're Guide:\n  topics as "guide_topics"'))).not.toEqual([]);
+    expect(codes(words.replace(/editors as "guide_editors".*/, 'editors as array "people"'))).toEqual(["invalid-array"]);
+    expect(codes(words.replace('re Guide:', 're Topic:\n  guides as array "guide_ids"\n\nre Guide:'))).toEqual(["invalid-array"]);
+    expect(codes(words.replace('editors.since as', 'editors.when as'))).toEqual(["unknown-field"]);
   });
 });

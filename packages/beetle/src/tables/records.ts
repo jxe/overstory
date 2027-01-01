@@ -10,6 +10,7 @@
 // - The many side of a 1:n connection isn't part of a record; it is the rows
 //   whose reference names this one.
 // - A connection with fields of its own gives each member as `{ key, fields }`.
+// - An enum value is its name, whatever text the store holds for it.
 // - Columns that hold no field (timestamps, positions) keep their names.
 
 import type { Column, JoinEnd, StoredField, Table } from "./layout.ts";
@@ -24,6 +25,32 @@ export type RowsByTable = Record<string, Record<string, unknown>[]>;
 export interface RecordOptions {
   /** Keep `created` and `modified` on records read from rows. Off by default. */
   timestamps?: boolean;
+}
+
+/**
+ * `row` of `table` with enum values by name instead of the texts the store holds for them, or
+ * the other way with `out`. A row of a table that stores names is returned as it is.
+ */
+function texts<R extends Record<string, unknown>>(columns: readonly Column[], row: R, out = false): R {
+  let next: Record<string, unknown> | undefined;
+  for (const column of columns) {
+    const value = row[column.name];
+    if (value === undefined || value === null) continue;
+    let mapped: unknown = value;
+    const items = column.record?.columns ?? (column.references && column.references.columns.length > 1 ? column.references.columns : undefined);
+    if (items && items.some((c) => c.texts)) {
+      const list = fromStored(value, column.type, true);
+      if (Array.isArray(list)) mapped = list.map((item) => (isObject(item) ? texts(items, item, out) : item));
+    } else {
+      const named = column.texts ?? (column.references?.columns.length === 1 ? column.references.columns[0]!.texts : undefined);
+      if (!named) continue;
+      const one = (v: unknown) => (typeof v !== "string" ? v : out ? (Object.hasOwn(named, v) ? named[v] : v) : Object.keys(named).find((name) => named[name] === v) ?? v);
+      const list = column.array ? fromStored(value, column.type, true) : undefined;
+      mapped = Array.isArray(list) ? list.map(one) : one(value);
+    }
+    if (mapped !== value) (next ??= { ...row })[column.name] = mapped;
+  }
+  return (next as R | undefined) ?? row;
 }
 
 const isObject = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
@@ -110,11 +137,12 @@ export function rowOf(tables: Table[] | Tables, table: Table, record: StoredReco
   for (const column of table.columns) {
     if (!held.has(column.name) && column.name in record) row[column.name] = record[column.name];
   }
-  return row;
+  return texts(table.columns, row, true);
 }
 
 /** The record `row` of `table` (a model's table) stores. */
-export function recordOf(tables: Table[] | Tables, table: Table, row: Record<string, unknown>, options: RecordOptions = {}): StoredRecord {
+export function recordOf(tables: Table[] | Tables, table: Table, stored: Record<string, unknown>, options: RecordOptions = {}): StoredRecord {
+  const row = texts(table.columns, stored);
   const t = tables instanceof Tables ? tables : new Tables(tables);
   const record: StoredRecord = {};
   const held = new Set<string>();
@@ -169,7 +197,7 @@ export function joinRowsOf(tables: Table[] | Tables, join: Table, end: JoinEnd, 
     writeKey(row, other.columns, t.keyColumns(other.model), join.fields.length ? (member as StoredMember).key : member);
     if (join.fields.length) writePairFields(row, join.fields, member);
     if (end.position) row[end.position] = i;
-    return row;
+    return texts(join.columns, row, true);
   });
 }
 
@@ -185,7 +213,7 @@ export function rowsFromRecords(tables: Table[], records: RecordsByModel): RowsB
       for (const record of records[end.model] ?? []) {
         const members = record[end.field];
         if (!Array.isArray(members)) continue;
-        const key = readKey(rowOf(t, table, record), table.primaryKey, table.primaryKey);
+        const key = readKey(texts(table.columns, rowOf(t, table, record)), table.primaryKey, table.primaryKey);
         for (const row of joinRowsOf(t, join, end, key, members)) {
           const id = JSON.stringify(join.primaryKey.map((c) => row[c]));
           // A connection's times are its holder's, the latest it can have changed.
@@ -218,8 +246,9 @@ export function recordsFromRows(tables: Table[], rows: RowsByTable, options: Rec
       if (end.position) joinRows.sort((x, y) => Number(x[end.position!]) - Number(y[end.position!]));
       for (const row of joinRows) {
         const record = records.get(JSON.stringify(end.columns.map((c) => row[c])));
-        const key = readKey(row, other.columns, t.keyColumns(other.model));
-        (record?.[end.field] as unknown[] | undefined)?.push(join.fields.length ? { key, fields: pairFields(row, join.columns, join.fields) } satisfies StoredMember : key);
+        const named = texts(join.columns, row);
+        const key = readKey(named, other.columns, t.keyColumns(other.model));
+        (record?.[end.field] as unknown[] | undefined)?.push(join.fields.length ? { key, fields: pairFields(named, join.columns, join.fields) } satisfies StoredMember : key);
       }
     }
   }

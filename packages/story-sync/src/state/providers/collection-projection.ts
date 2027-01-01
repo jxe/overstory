@@ -55,6 +55,7 @@ import {
   type CollectionState,
   type CollectionSchemaCache,
   type LogicalSchema,
+  snapshotLayout,
 } from "@ovst/collection-schema";
 import { layoutOf, logicalFromRows, rowsFromLogical, setupSql, type LogicalTables, type RowsByTable, type Table } from "@ovst/beetle/tables";
 import type { SnapshotCollection } from "@ovst/fs";
@@ -201,6 +202,11 @@ function applyChanges(database: Database, tables: readonly CollectionSchema[], l
     for (const [before] of change.update) byKey.delete(keyTuple(schema, before));
     for (const row of [...change.insert, ...change.update.map(([, row]) => row)]) byKey.set(keyTuple(schema, row), row);
   }
+}
+
+/** Whether a placement's database holds rows as a host's snapshot does: no array columns in place of join tables, no texts in place of enum names. */
+function hostLayout(logical: LogicalSchema, database: readonly Table[]): boolean {
+  return JSON.stringify(snapshotLayout(logical)) === JSON.stringify(database);
 }
 
 /** The snapshot file the log at `head` starts from, if it reaches one within a few thousand entries. */
@@ -650,7 +656,7 @@ export class CollectionProjections {
     if (detected === "mixed") throw new Error(`${directory} holds more than one projection of its collection`);
     if (form.kind === "sqlite") {
       // A new database starts as the host's snapshot file, already checked against its rows hash, when the log reaches one.
-      const start = existsSync(join(directory, DATABASE_FILE)) ? undefined : await snapshotFile(collection.reference.log as ObjectHash, load);
+      const start = existsSync(join(directory, DATABASE_FILE)) || !hostLayout(collection.schema, database) ? undefined : await snapshotFile(collection.reference.log as ObjectHash, load);
       await this.writeSQLite(directory, database, schemaBytes, rowsFromLogical(collection.schema.result, database, collection.tables), start);
     }
     else await this.writeFiles(directory, form.format, files, schemaBytes, rowsFromLogical(collection.schema.result, files, collection.tables));

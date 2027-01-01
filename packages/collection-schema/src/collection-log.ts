@@ -282,7 +282,7 @@ const layouts = new WeakMap<LogicalSchema, Table[]>();
 /** The schema's database layout, which a snapshot implements under its own names. */
 export function snapshotLayout(schema: LogicalSchema): Table[] {
   let layout = layouts.get(schema);
-  if (!layout) layouts.set(schema, (layout = layoutOf(schema.result, { store: "database" })));
+  if (!layout) layouts.set(schema, (layout = layoutOf(schema.result, { store: "host" })));
   return layout;
 }
 

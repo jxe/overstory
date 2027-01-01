@@ -92,7 +92,8 @@ export function relationshipsOf(result: CheckResult, tables: Table[]): Relations
         direct: zip(key, columns, "source", "target"),
       });
     } else if (storage.kind === "array") {
-      const join = byModel.get(`${a.model}.${a.field}`)!;
+      const join = byModel.get(`${a.model}.${a.field}`);
+      if (!join) continue; // stored `as array`: the members are values in a column
       const colsA = join.ends![0]!.columns;
       const colsB = join.ends![1]!.columns;
       for (const [end, other, mine, theirs] of [[a, b, colsA, colsB], [b, a, colsB, colsA]] as const) {

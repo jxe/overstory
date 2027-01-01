@@ -144,6 +144,8 @@ export interface ResolvedConnection {
   storage: Storage;
   /** The fields an n:m connection keeps for each pair it connects, when it declares any. */
   fields?: ResolvedField[];
+  /** `as array "column"`: in a database, `a`'s rows hold the member keys in this column. */
+  array?: string;
   join?: { table: string; first?: string; second?: string; position?: string };
 }
 
@@ -929,7 +931,15 @@ function checkRows(model: ModelDecl, block: RowsBlock, modelEnds: EndDecl[], rep
     }
   }
   const names = new Set<string>();
+  const texts = new Map(block.rows.filter((r) => !r.attrs.some((a) => a.name === "stored")).map((r) => [r.name, r.name]));
   for (const row of block.rows) {
+    const stored = row.attrs.filter((a) => a.name === "stored");
+    if (stored.length > 1) report("duplicate-attribute", stored[1]!.at, `The stored text of \`${row.name}\` is set twice`);
+    const text = stored[0]?.args[0];
+    if (text?.kind === "string") {
+      if (texts.has(text.value)) report("duplicate-stored", stored[0]!.at, `\`${row.name}\` and \`${texts.get(text.value)}\` would both be stored as "${text.value}"`);
+      else texts.set(text.value, row.name);
+    }
     if (names.has(row.name)) report("duplicate-row", row.at, `Row "${row.name}" appears twice`);
     names.add(row.name);
     for (const attr of row.attrs) {
@@ -1028,7 +1038,8 @@ function mergeRe(file: SchemaFile, models: Map<string, ModelDecl>, report: Repor
         report("unknown-field", member.at, `\`${decl.name}\` has no field or value \`${member.name}\``);
         continue;
       }
-      target.attrs.push(...member.attrs);
+      // `Public as "public"` is the value's stored text.
+      target.attrs.push(...member.attrs.map((attr) => (value && attr.name === "column" ? { ...attr, name: "stored" } : attr)));
     }
   }
   return person;
@@ -1038,9 +1049,24 @@ function applyJoinNames(file: SchemaFile, connections: ResolvedConnection[], rep
   for (const decl of file.declarations) {
     if (decl.kind !== "re") continue;
     for (const member of decl.members) {
-      if (member.kind !== "mention" || !member.join) continue;
+      if (member.kind !== "mention" || (!member.join && member.array === undefined)) continue;
       const connection: ResolvedConnection | undefined = connections.find((c): boolean => c.a.model === decl.name && c.a.field === member.name);
-      if (!connection || connection.storage.kind !== "array" || connection.join || !member.join.table) {
+      if (member.array !== undefined) {
+        if (!connection || connection.storage.kind !== "array" || connection.storage.on !== connection.a.model) {
+          report("invalid-array", member.at, "`as array` goes on the declaring end of a many-to-many connection, on a table with rows");
+        } else if (connection.join || connection.array !== undefined) {
+          report("duplicate-attribute", member.at, `How \`${decl.name}.${member.name}\` is stored is set twice`);
+        } else if (connection.fields) {
+          report("invalid-array", member.at, "A connection with fields of its own can't be stored `as array`");
+        } else if (connection.b.ordered) {
+          report("invalid-array", member.at, `An array on \`${decl.name}\` can't hold the order of \`${connection.b.model}.${connection.b.field}\``);
+        } else {
+          connection.array = member.array;
+        }
+        continue;
+      }
+      if (!member.join) continue;
+      if (!connection || connection.storage.kind !== "array" || connection.join || connection.array !== undefined || !member.join.table) {
         report("invalid-join", member.at, "Name a join table once on the declaring end of a many-to-many connection");
         continue;
       }
