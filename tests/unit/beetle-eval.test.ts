@@ -26,38 +26,51 @@ mutation existsAndNot(l: List, p: Practice):
   Item(list: l, practice: p)
   not Item(list: l, practice: p)
 
-view SameOwner() {
-  lists: {
-    name
-    others: { name } for={o in List} where={o.owner == l.owner and o.id != l.id} orderBy={o.name} limit={1}
-  } for={l in List} orderBy={l.name}
-}
+view SameOwner():
+  {
+    lists: [for={l in List} orderBy={l.name} {
+      name
+      others: [for={o in List} where={o.owner == l.owner and o.id != l.id} orderBy={o.name} limit={1} { name }]
+    }]
+  }
 
 rule mine(l: List):
   l.owner == me
 rule mine(l: List):
   me in l.contributors.person
 
-view Conditions(who: Person, since: Text, names: Text[], minimum: Int) {
-  equal: { name } for={l in List} where={l.owner == who}
-  notEqual: { name } for={l in List} where={l.owner != who}
-  enumValue: { name } for={l in List} where={l.visibility == Public and not l.openToEdits}
-  either: { name } for={l in List} where={l.name == "Open" or l.kind == Tagged}
-  dates: { name } for={l in List} where={l.modified > since}
-  inList: { name } for={l in List} where={l.name in names}
-  notInList: { name } for={l in List} where={l.name ∉ names}
-  joined: { name } for={l in List} where={l.name + "!" == "Open!"}
-  lengths: { name } for={l in List} where={length(l.name) >= minimum}
-  fallbackValue: { name } for={l in List} where={(l.about ?? "none") == "none"}
-  through: { name } for={p in Practice} where={who in p.authors}
-  chain: { name } for={l in List} where={who in l.items.practice.authors}
-  rule: { name } for={l in List} where={mine(l)}
-  flag: { name } for={l in List} where={l.openToEdits}
-  text: { name } for={l in List} where={l.about != null}
-  signedIn: { name } for={l in List} where={me != null}
-  arithmetic: { name } for={p in Practice} where={length(p.name) * 2 - 1 > 10}
-  firstOpen: { name } for={l in List} where={l.visibility == Public} orderBy={l.name} limit={1}
-}
+view Conditions(who: Person, since: Text, names: Text[], minimum: Int):
+  {
+    equal: [for={l in List} where={l.owner == who} { name }]
+    notEqual: [for={l in List} where={l.owner != who} { name }]
+    enumValue: [for={l in List} where={l.visibility == Public and not l.openToEdits} { name }]
+    either: [for={l in List} where={l.name == "Open" or l.kind == Tagged} { name }]
+    dates: [for={l in List} where={l.modified > since} { name }]
+    inList: [for={l in List} where={l.name in names} { name }]
+    notInList: [for={l in List} where={l.name ∉ names} { name }]
+    joined: [for={l in List} where={l.name + "!" == "Open!"} { name }]
+    lengths: [for={l in List} where={length(l.name) >= minimum} { name }]
+    fallbackValue: [for={l in List} where={(l.about ?? "none") == "none"} { name }]
+    through: [for={p in Practice} where={who in p.authors} { name }]
+    chain: [for={l in List} where={who in l.items.practice.authors} { name }]
+    rule: [for={l in List} where={mine(l)} { name }]
+    flag: [for={l in List} where={l.openToEdits} { name }]
+    text: [for={l in List} where={l.about != null} { name }]
+    signedIn: [for={l in List} where={me != null} { name }]
+    arithmetic: [for={p in Practice} where={length(p.name) * 2 - 1 > 10} { name }]
+    firstOpen: [for={l in List} where={l.visibility == Public} orderBy={l.name} limit={1} { name }]
+  }
+
+view Shapes():
+  {
+    lists: [for={l in List} orderBy={l.name} {
+      title: name
+      by: l.owner { name }
+      kind: { name }
+      firstTag: if={count(l.tags) > 0} { count: count(l.tags), name: l.name }
+      tags: [for={t in l.tags} { name, of: list { name }, curator: list.owner { handle } }]
+    }]
+  }
 
 view Owners():
   <Stack for={l in List} orderBy={l.name}>
@@ -170,6 +183,15 @@ describe("beetle views", () => {
     expect(ev.data("OnePractice", { id: "P1" })).toEqual({
       practice: [{ name: "Gratitude", about: "Say thanks", authors: [{ name: "Alice" }], lists: 1, tagged: { tags: [{ name: "warm", color: "#f00" }] } }],
     });
+  });
+
+  test("records follow paths, hold on conditions and list matches", () => {
+    const { lists } = evaluator("/supplies/more.beetle", null).data("Shapes", {}) as { lists: Record<string, unknown>[] };
+    expect(lists).toEqual([
+      { title: "Open", by: { name: "Bob" }, kind: { name: "Standard" }, firstTag: null, tags: [] },
+      { title: "Rituals", by: { name: "Alice" }, kind: { name: "Standard" }, firstTag: { count: 1, name: "Rituals" }, tags: [{ name: "warm", of: { name: "Rituals" }, curator: { handle: "alice" } }] },
+      { title: "Secret", by: { name: "Bob" }, kind: { name: "Standard" }, firstTag: null, tags: [] },
+    ]);
   });
 
   test("the schema's Rows view groups lines", () => {
@@ -366,6 +388,7 @@ mutation add(l: List, p: Practice):
     [SCHEMA, null, "ByOwner", {}, false],
     ["/supplies/more.beetle", null, "SameOwner", {}, true],
     ["/supplies/more.beetle", null, "Owners", {}, false],
+    ["/supplies/more.beetle", null, "Shapes", {}, true],
     ["/supplies/more.beetle", BOB, "Conditions", { who: BOB, since: "2026-11-01T12:00:00.000Z", names: ["Open", "Rituals"], minimum: 6 }, true],
     ["/supplies/more.beetle", null, "Conditions", { who: CARA, since: "2026-11-01", names: [], minimum: 7 }, true],
     ["/supplies/more.beetle", ALICE, "Conditions", { who: ALICE, since: "2027", names: ["Secret"], minimum: 0 }, true],

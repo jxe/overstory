@@ -1200,6 +1200,27 @@ export class Checker {
   private checkData(record: DataRecord, scope: Scope, about: Ty | null): void {
     const ctx: Context = { mutation: false, action: false };
     const keys = new Set<string>();
+    if (about) {
+      scope = scope.child();
+      scope.set("#row", { ty: about, kind: "binding" });
+    }
+    // A path whose first name nothing binds starts at the row the braces are about, as a
+    // bare field does.
+    const fromRow = (e: Expr): Expr => {
+      if (e.kind === "field") return { ...e, object: fromRow(e.object) };
+      if (e.kind !== "name" || !about || !this.unresolved(e.name, scope)) return e;
+      const model = about.k === "row" || about.k === "enum" ? this.models.get(about.k === "row" ? about.model : about.name) : undefined;
+      if (about.k !== "any" && model && model.kind !== "person" && !model.fields.has(e.name)) return e;
+      record.relative = true;
+      return { kind: "field", object: { kind: "name", name: "#row", span: e.span }, name: e.name, nameSpan: e.span, span: e.span };
+    };
+    const follow = (ty: Ty, inner: DataRecord, what: string, span: Span) => {
+      if (isMany(ty)) this.error("to-many-path", `${what} reaches many rows; give a list of records with [for={x in ${what}} { … }]`, span);
+      if (ty.k === "any") this.checkData(inner, scope, { k: "any" });
+      else if (ty.k === "enum" && !ty.name.startsWith("#")) this.checkData(inner, scope, { k: "enum", name: ty.name });
+      else if (ty.k !== "row" || ty.model.startsWith("#")) this.error("not-a-relationship", `${what} is ${describe(ty)}, not a relationship to follow`, span);
+      else this.checkData(inner, scope, { k: "row", model: ty.model });
+    };
     for (const entry of record.entries) {
       if (entry.kind === "comment") continue;
       const key = entry.kind === "field" ? entry.name : entry.key;
@@ -1207,7 +1228,18 @@ export class Checker {
       if (keys.has(key)) this.error("duplicate-key", `${key} is given twice`, keySpan);
       keys.add(key);
       switch (entry.kind) {
+        case "path": {
+          entry.value = fromRow(entry.value);
+          if (entry.value.kind !== "name" && entry.value.kind !== "field") {
+            this.error("not-a-relationship", "A record follows a path: key: path { … }", entry.value.span);
+            break;
+          }
+          const text = pathText(entry.value);
+          follow(this.typeOf(entry.value, scope, ctx), entry.record, text, entry.value.span);
+          break;
+        }
         case "value": {
+          entry.value = fromRow(entry.value);
           const ty = this.typeOf(entry.value, scope, ctx);
           if (ty.k === "action" || ty.k === "element") this.error("not-data", `A data view returns values, and this is ${describe(ty)}`, entry.value.span);
           break;
@@ -1218,12 +1250,7 @@ export class Checker {
             break;
           }
           const ty = this.field(about, entry.name, entry.nameSpan);
-          if (!entry.record) break;
-          if (ty.k === "any") this.checkData(entry.record, scope, ty);
-          else if (ty.k === "enum" && !ty.name.startsWith("#")) this.checkData(entry.record, scope, { k: "enum", name: ty.name });
-          else if (ty.k !== "row" || ty.model.startsWith("#")) {
-            this.error("not-a-relationship", `${entry.name} is ${describe(ty)}, not a relationship to follow`, entry.nameSpan);
-          } else this.checkData(entry.record, scope, { k: "row", model: ty.model });
+          if (entry.record) follow(ty, entry.record, entry.name, entry.nameSpan);
           break;
         }
         case "record": {
@@ -1239,6 +1266,7 @@ export class Checker {
           const inner = scope.child();
           let row: Ty | null = about;
           const forAttribute = get("for");
+          if (!forAttribute && !get("if") && !get("where")) this.error("list-without-for", "A list of records needs for={…}", entry.keySpan);
           if (forAttribute?.value.kind === "for") {
             for (const b of forAttribute.value.bindings) {
               row = this.bindingType(b, scope, inner, ctx);
@@ -1665,6 +1693,11 @@ function factOp(model: ModelInfo, given: Set<string>): "insert" | "upsert" | nul
   if (model.key.every((k) => given.has(k))) return "upsert";
   if (model.key.includes("id") && model.key.every((k) => k === "id" || given.has(k))) return "insert";
   return null;
+}
+
+/** A path as written, for a message. */
+function pathText(e: Expr): string {
+  return e.kind === "field" ? (e.object.kind === "name" && e.object.name === "#row" ? e.name : `${pathText(e.object)}.${e.name}`) : e.kind === "name" ? e.name : "…";
 }
 
 /** Visits `e` and every expression inside it, elements' attributes and text included. */

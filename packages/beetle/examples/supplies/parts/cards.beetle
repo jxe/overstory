@@ -15,7 +15,10 @@ view PracticeCard(p: Practice):
     <Link style="heading" to="Practice?id={p.id}">{p.name}</Link>
     <Row>
       <Text style="secondary">by</Text>
-      <Avatar person={a} for={a in p.authors} orderBy={a.name} />
+      <Avatar person={a}
+        for={a in p.authors}
+        orderBy={a.name}
+      />
     </Row>
     <Markdown source={p.about} lines={6} />
   </Card>

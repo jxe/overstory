@@ -15,8 +15,10 @@ view():
     </Row>
     <Grid columns={3}>
       <PracticeCard p={p}
-        for={p in Practice} where={q == "" or q in p.name}
+        for={p in Practice}
+        where={q == "" or q in p.name}
         orderBy={sortBy == "name" ? p.name : count(p.authors) desc}
-        fallback={<Text style="secondary">No practices match “{q}”.</Text>} />
+        fallback={<Text style="secondary">No practices match “{q}”.</Text>}
+      />
     </Grid>
   </Shell>

@@ -169,8 +169,31 @@ table List:
   });
 
   test("a data view's record stays on one line only when it was written on one", () => {
-    const source = "view A(o: Person) {\n  x: { name, size: count(l.items) }   orderBy={l.name} for={l in List}\n  // note\n\n  y: 1, z: { a: 2 }  if={ o != null }\n}\n";
-    expect(formatView(source)).toBe("view A(o: Person) {\n  x: { name, size: count(l.items) } for={l in List} orderBy={l.name}\n  // note\n\n  y: 1\n  z: { a: 2 } if={o != null}\n}\n");
+    const source = "view A(o: Person):{\n  x: [ for={l in List} limit={2} orderBy={l.name}\n // most\n {name, size: count(l.items)}]\n  // note\n\n  y: 1, z: if={ o != null } { a: 2 }\n  by: o.friend{name}, owner: {\n name }}\n";
+    const formatted = `view A(o: Person):
+  {
+    x: [
+      for={l in List}
+      orderBy={l.name}
+      limit={2}
+      // most
+      { name, size: count(l.items) }
+    ]
+    // note
+
+    y: 1
+    z: if={o != null} { a: 2 }
+    by: o.friend { name }
+    owner: {
+      name
+    }
+  }
+`;
+    expect(formatView(source)).toBe(formatted);
+    expect(formatView(formatted)).toBe(formatted);
+    // The forms stored views may still use, attributes after the record and no colon, are read and rewritten.
+    expect(formatView("view A(o: Person) {\n  x: { name } orderBy={l.name} for={l in List}\n  z: { a: 2 } if={o != null}\n}\n"))
+      .toBe("view A(o: Person):\n  {\n    x: [\n      for={l in List}\n      orderBy={l.name}\n      { name }\n    ]\n    z: if={o != null} { a: 2 }\n  }\n");
   });
 
   test("a source with syntax errors isn't formatted", () => {
@@ -314,9 +337,8 @@ describe("beetle imports", () => {
 view Shelves(s: Shelf?):
   <Text for={l in Shelf} where={l.visibility == Public, mine(l)}>{l.name} {count(Shelf)} {count(Seen)}</Text>
 
-view Data(id) {
-  shelves: { name } for={l in Shelf} where={l.id == id}
-}
+view Data(id):
+  { shelves: [for={l in Shelf} where={l.id == id} { name }] }
 
 mutation make(name: Text, seen: Seen):
   Shelf(name: name, visibility: seen, kind: Standard, openToEdits: false, owner: me)

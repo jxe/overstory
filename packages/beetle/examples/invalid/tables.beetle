@@ -26,5 +26,10 @@ enum Mood:
 view():
   <Column>
     // expect: enum-value
-    <Text for={p in Pin} where={Sleepy == Calm}>{p.list.name}</Text>
+    <Text
+      for={p in Pin}
+      where={Sleepy == Calm}
+    >
+      {p.list.name}
+    </Text>
   </Column>

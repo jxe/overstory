@@ -213,9 +213,15 @@ class Walker {
 
   /** A data record's reads, `about` being the shape of the row its bare fields are of. */
   record(record: DataRecord, aliases: Aliases, about: ReadShape | null): void {
+    if (record.relative && about) aliases = new Map(aliases).set("#row", about);
     for (const entry of record.entries) {
       switch (entry.kind) {
         case "value": this.expr(entry.value, aliases); break;
+        case "path": {
+          this.expr(entry.value, aliases);
+          this.record(entry.record, aliases, this.chain(entry.value, aliases));
+          break;
+        }
         case "field": {
           const shape = about?.child(entry.name) ?? null;
           if (entry.record) this.record(entry.record, aliases, shape);

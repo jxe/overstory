@@ -52,7 +52,11 @@ enum ListKind:
 // Story draws natively and lets readers edit. Addressed as data/schema?view=ByOwner.
 
 view ByOwner():
-  <Rows for={l in List} group={l.owner} orderBy={l.modified desc}>
+  <Rows
+    for={l in List}
+    group={l.owner}
+    orderBy={l.modified desc}
+  >
     <Bullet value={l.visibility} />
     <Text>{l.name}</Text>
     <Count of={l.items} />

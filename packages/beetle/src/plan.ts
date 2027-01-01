@@ -70,6 +70,8 @@ export type DataPlanEntry =
   | { key: string; value: PlanExpr }
   /** A field of the row the record is about; with `record`, the rows it reaches. */
   | { key: string; field: string; record?: DataPlan }
+  /** The record of the row a path reaches, `#row` being the row the enclosing braces are about. */
+  | { key: string; path: PlanExpr; record: DataPlan }
   /** A record: with `for`, one per match; with `if`, only when the conditions hold. */
   | {
       key: string; record: DataPlan; for?: { name: string; source: PlanExpr }[]; where?: PlanExpr[]; if?: PlanExpr[];
@@ -114,11 +116,17 @@ export class ElementPlanner {
   }
 
   private dataRecord(record: DataRecord, env: Env, lookup: (name: string) => Kind | undefined): DataPlan {
+    if (record.relative) env = { ...env, kinds: new Map(env.kinds).set("#row", "binding") };
+    const names = lookup;
+    lookup = (name) => env.kinds.get(name) ?? names(name);
     const entries: DataPlanEntry[] = [];
     for (const entry of record.entries) {
       switch (entry.kind) {
         case "comment": break;
         case "value": entries.push({ key: entry.key, value: this.expr(entry.value, env, lookup) }); break;
+        case "path":
+          entries.push({ key: entry.key, path: this.expr(entry.value, env, lookup), record: this.dataRecord(entry.record, env, lookup) });
+          break;
         case "field":
           entries.push({ key: entry.name, field: entry.name, ...(entry.record ? { record: this.dataRecord(entry.record, env, lookup) } : {}) });
           break;

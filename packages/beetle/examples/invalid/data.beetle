@@ -1,23 +1,49 @@
 // Data views that don't check.
 import ../supplies/data/schema.beetle
 
-view Bad(id) {
-  // expect: data-entry-key
-  name
-  lists: {
-    // expect: unknown-field
-    colour
-    // expect: not-a-relationship
-    name { size }
-    // expect: duplicate-key
-    colour: 1
-  } for={l in List} where={l.id == id}
-  // expect: not-data
-  go: <Text>x</Text>
-  // expect: limit
-  few: { name } for={p in Practice} limit={"ten"}
-  // expect: unknown-attribute
-  one: { a: 1 } key={1}
-  // expect: where-without-for
-  two: { a: 1 } where={id == ""}
-}
+view Bad(id):
+  {
+    // expect: data-entry-key
+    name
+    lists: [
+      for={l in List}
+      where={l.id == id}
+      {
+        // expect: unknown-field
+        colour
+        // expect: not-a-relationship
+        name: { size }
+        // expect: duplicate-key
+        colour: 1
+        // expect: to-many-path
+        tags: { name }
+        // expect: to-many-path
+        people: l.contributors.person { name }
+        // expect: not-a-relationship
+        size: count(l.items) { name }
+        // expect: unknown-name
+        other: nobody { name }
+      }
+    ]
+    // expect: not-data
+    go: <Text>x</Text>
+    few: [
+      for={p in Practice}
+      // expect: limit
+      limit={"ten"}
+      { name }
+    ]
+    one: [
+      for={p in Practice}
+      // expect: unknown-attribute
+      key={1}
+      { a: 1 }
+    ]
+    two: [
+      // expect: where-without-for
+      where={id == ""}
+      { a: 1 }
+    ]
+    // expect: data-entry-key
+    three: { a: 1 }
+  }

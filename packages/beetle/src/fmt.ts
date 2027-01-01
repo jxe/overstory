@@ -1,7 +1,6 @@
 // The conventional form of a Beetle file (`beetle fmt`): two-space indentation, one fact or
 // field per line, field names and connections lined up, and an element's language
-// attributes after its own, in the order for, where, if, group, orderBy, limit, key,
-// fallback. Lines are kept within WIDTH where a break is allowed. Comments are kept;
+// attributes after its own, in the order for, where, if, group, orderBy, limit, fallback. Lines are kept within WIDTH where a break is allowed. Comments are kept;
 // formatting refuses a source with syntax errors rather than lose any text.
 
 import type {
@@ -11,7 +10,7 @@ import type {
 import { parseView } from "./parse.ts";
 
 const WIDTH = 100;
-const LANGUAGE_ATTRIBUTES = ["for", "where", "if", "group", "orderBy", "limit", "key", "fallback"];
+const LANGUAGE_ATTRIBUTES = ["for", "where", "if", "group", "orderBy", "limit", "fallback"];
 
 export class FormatError extends Error {}
 
@@ -110,19 +109,20 @@ function fits(indent: string, text: string): boolean {
 }
 
 /**
- * The opening tag's lines, relative to the element's own column. It stays on one line
- * when it fits and either was written on one or has at most two language attributes;
- * otherwise the element's own attributes stay on the first line and the language
- * attributes follow in groups.
+ * The opening tag's lines, relative to the element's own column: one line when it fits and
+ * has at most one language attribute. Otherwise the element's own attributes stay on the
+ * first line, each language attribute has a line of its own, and with two or more of them
+ * the closing bracket does too.
  */
 function openTag(el: Element, indent: string, close: string): string[] {
   const own = el.attributes.filter((a) => !LANGUAGE_ATTRIBUTES.includes(a.name));
   const language = LANGUAGE_ATTRIBUTES.flatMap((name) => el.attributes.filter((a) => a.name === name));
+  // Two or more of the attributes that choose, order and group rows each take a line of
+  // their own, and so does the closing bracket.
+  const spread = language.length >= 2;
   const all = [...own, ...language].map(attribute);
   const single = `<${el.type}${all.map((a) => " " + a).join("")}${close}`;
-  // A tag written on one line stays on one when it fits; short tags join one line anyway.
-  const oneLine = el.attributes.every((a) => a.span.endLine === el.typeSpan.line);
-  if (fits(indent, single) && (oneLine || language.length < 3)) return [single];
+  if (!spread && fits(indent, single)) return [single];
   const lines: string[] = [];
   const first = `<${el.type}${own.map((a) => " " + attribute(a)).join("")}`;
   if (fits(indent, first)) lines.push(first);
@@ -130,15 +130,9 @@ function openTag(el: Element, indent: string, close: string): string[] {
     lines.push(`<${el.type}`);
     for (const a of own) lines.push("  " + attribute(a).replace(/\n/g, "\n  "));
   }
-  const groups = [["for", "where", "if"], ["group", "orderBy", "limit"], ["key"], ["fallback"]];
-  for (const group of groups) {
-    const items = language.filter((a) => group.includes(a.name)).map(attribute);
-    if (!items.length) continue;
-    const together = "  " + items.join(" ");
-    if (fits(indent, together)) lines.push(together);
-    else for (const item of items) lines.push("  " + item.replace(/\n/g, "\n  "));
-  }
-  lines[lines.length - 1] += close;
+  for (const a of language) lines.push("  " + attribute(a).replace(/\n/g, "\n  "));
+  if (spread) lines.push(close.trim());
+  else lines[lines.length - 1] += close;
   return lines.flatMap((line) => line.split("\n"));
 }
 
@@ -337,7 +331,7 @@ function dataRecordLines(record: DataRecord, head: string, indent: string): stri
   if (oneLine) {
     const parts = record.entries.map((e) => dataEntryLines(e, "", "").join("\n"));
     const text = parts.length ? `{ ${parts.join(", ")} }` : "{}";
-    if (!text.includes("\n") && fits("", indent + head + text)) return [head + text];
+    if (!text.includes("\n") && fits("", head + text)) return [head + text];
   }
   const lines = [head + "{"];
   record.entries.forEach((entry, i) => {
@@ -348,22 +342,30 @@ function dataRecordLines(record: DataRecord, head: string, indent: string): stri
   return lines;
 }
 
-/** `lines` with `suffix` after the last one, the record's closing brace. */
-function suffixed(lines: string[], suffix: string): string[] {
-  lines[lines.length - 1] += suffix;
-  return lines;
-}
-
 /** An entry's lines: the first starts with `first`, the rest are at `indent` or deeper. */
 function dataEntryLines(entry: DataEntry, first: string, indent: string): string[] {
   switch (entry.kind) {
     case "comment": return [first + comment(entry.text)];
     case "value": return [`${first}${entry.key}: ${expr(entry.value)}`];
-    case "field": return entry.record ? dataRecordLines(entry.record, `${first}${entry.name} `, indent) : [first + entry.name];
+    case "field": return entry.record ? dataRecordLines(entry.record, `${first}${entry.name}: `, indent) : [first + entry.name];
+    case "path": return dataRecordLines(entry.record, `${first}${entry.key}: ${expr(entry.value)} `, indent);
     case "record": {
       const attributes = LANGUAGE_ATTRIBUTES.flatMap((name) => entry.attributes.filter((a) => a.name === name))
         .concat(entry.attributes.filter((a) => !LANGUAGE_ATTRIBUTES.includes(a.name)));
-      return suffixed(dataRecordLines(entry.record, `${first}${entry.key}: `, indent), attributes.map((a) => " " + attribute(a)).join(""));
+      // A conditional record follows its `if`; a list's attributes each take a line in its brackets.
+      if (!entry.list && !entry.attributes.some((a) => a.name === "for")) {
+        return dataRecordLines(entry.record, `${first}${entry.key}: ${attributes.map((a) => attribute(a) + " ").join("")}`, indent);
+      }
+      const inner = indent + "  ";
+      const above = (i: number) => (entry.list?.comments ?? []).filter((x) => x.above === i).map((x) => inner + comment(x.text));
+      return [
+        `${first}${entry.key}: [`,
+        ...attributes.flatMap((a) => [...above(entry.attributes.indexOf(a)), inner + attribute(a)]),
+        ...above(entry.attributes.length),
+        ...dataRecordLines(entry.record, inner, inner),
+        ...above(entry.attributes.length + 1),
+        indent + "]",
+      ];
     }
   }
 }
@@ -404,7 +406,10 @@ function declarationLines(entry: DeclarationEntry): string[] {
     case "element":
       return [...decl.element.comments.map(comment), ...indentElement(decl.element, "")];
     case "view": {
-      if (decl.data) return dataRecordLines(decl.data, `view${decl.name ? " " + decl.name : ""}${params(decl.params)} `, "");
+      if (decl.data) {
+        const header = `view${decl.name ? " " + decl.name : ""}${params(decl.params)}:${trailing}`;
+        return [header, ...(decl.leading ?? []).map((c) => "  " + comment(c)), ...dataRecordLines(decl.data, "  ", "  ")];
+      }
       const lines = [`view${decl.name ? " " + decl.name : ""}${params(decl.params)}:${trailing}`];
       for (const line of decl.lines) {
         for (const c of line.leading ?? []) lines.push("  " + comment(c));

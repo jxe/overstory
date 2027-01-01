@@ -2,21 +2,46 @@
 // the UI views. Feeds?view=ListsByOwner&owner=… returns { "lists": [ … ] }.
 import data/schema.beetle
 
-view ListsByOwner(owner: Person) {
-  lists: {
-    name
-    size: count(l.items)
-    owner { name, handle }
-    practices: { name } for={p in l.items.practice} orderBy={p.name}
-  } for={l in List} where={l.owner == owner} orderBy={l.modified desc} limit={20}
-}
+view ListsByOwner(owner: Person):
+  {
+    lists: [
+      for={l in List}
+      where={l.owner == owner}
+      orderBy={l.modified desc}
+      limit={20}
+      {
+        name
+        size: count(l.items)
+        owner: { name, handle }
+        practices: [
+          for={p in l.items.practice}
+          orderBy={p.name}
+          { name }
+        ]
+      }
+    ]
+  }
 
-view OnePractice(id) {
-  practice: {
-    name
-    about
-    authors { name }
-    lists: count(l in List where p in l.items.practice)
-    tagged: { tags { name, color } } if={count(p.tags) > 0}
-  } for={p in Practice} where={p.id == id}
-}
+view OnePractice(id):
+  {
+    practice: [
+      for={p in Practice}
+      where={p.id == id}
+      {
+        name
+        about
+        authors: [
+          for={a in p.authors}
+          orderBy={a.name}
+          { name }
+        ]
+        lists: count(l in List where p in l.items.practice)
+        tagged: if={count(p.tags) > 0} {
+          tags: [
+            for={t in p.tags}
+            { name, color }
+          ]
+        }
+      }
+    ]
+  }

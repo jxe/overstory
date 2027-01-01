@@ -148,14 +148,18 @@ export interface ViewDecl {
   params: Param[];
   lines: ViewLine[];
   body: Element | null;
-  /** A data view's shape (`view Name(params) { … }`), in place of `lines` and `body`. */
+  /** A data view's shape (`view Name(params):` and a record), in place of `lines` and `body`. */
   data?: DataRecord;
+  /** Comment lines between a data view's header and its record. */
+  leading?: string[];
   span: Span;
 }
 
 /** The braces of a data view: the shape of the JSON it returns. */
 export interface DataRecord {
   entries: DataEntry[];
+  /** Set by the checker when an entry's path starts at the row the braces are about, which it names `#row`. */
+  relative?: boolean;
   span: Span;
 }
 
@@ -172,12 +176,17 @@ export type DataEntry = DataEntryBase & (
   /** `key: expression`. */
   | { kind: "value"; key: string; keySpan: Span; value: Expr }
   /**
-   * `key: { … }`, followed by the attributes an element takes (`for`, `where`, `orderBy`,
-   * `limit`, `if`): a record about the same row, a list of one per match, or a record
-   * that holds only when its conditions do.
+   * `key: [for={…} where={…} orderBy={…} limit={…} { … }]`, a list of one record per match,
+   * or `key: if={…} { … }`, a record about the same row that holds only when its conditions do.
    */
-  | { kind: "record"; key: string; keySpan: Span; record: DataRecord; attributes: Attribute[] }
-  /** `field`, or `field { … }` to follow a relationship. */
+  | {
+      kind: "record"; key: string; keySpan: Span; record: DataRecord; attributes: Attribute[];
+      /** In square brackets; the comments there, each with the index of the attribute it is above (the record follows the last). */
+      list?: { comments: { text: string; above: number }[] };
+    }
+  /** `key: path { … }`: the record of the row the path reaches. */
+  | { kind: "path"; key: string; keySpan: Span; value: Expr; record: DataRecord }
+  /** `field`, or `field: { … }` to follow a to-one relationship. */
   | { kind: "field"; name: string; nameSpan: Span; record?: DataRecord }
   | { kind: "comment"; text: string }
 );

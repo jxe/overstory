@@ -590,6 +590,36 @@ function dataRecord(c: Cursor): DataRecord {
   }
 }
 
+/** True when an attribute, `name=…`, comes next, on this line if `inline`. */
+function atAttribute(c: Cursor, inline = false): boolean {
+  const m = c.mark();
+  if (inline) c.inlineWs();
+  else c.ws();
+  const name = c.identAt();
+  const result = name !== null && c.text[c.pos + name.length] === "=" && c.text[c.pos + name.length + 1] !== "=";
+  c.reset(m);
+  return result;
+}
+
+/** A list's attributes and record, after its `[`. Line feeds between them are ignored. */
+function dataList(c: Cursor): { attributes: Attribute[]; record: DataRecord; list: { comments: { text: string; above: number }[] } } {
+  const comments: { text: string; above: number }[] = [];
+  const gap = () => {
+    const from = c.src.comments.length;
+    c.ws();
+    comments.push(...c.src.comments.slice(from).map((x) => ({ text: x.text, above })));
+  };
+  const attributes: Attribute[] = [];
+  let above = 0;
+  for (gap(); atAttribute(c); gap()) above = attributes.push(attribute(c));
+  if (c.peek() !== "{") c.fail("Expected an attribute or the record the list holds, { … }");
+  const record = dataRecord(c);
+  above += 1;
+  gap();
+  c.expect("]");
+  return { attributes, record, list: { comments } };
+}
+
 function dataEntry(c: Cursor): DataEntry {
   const start = c.pos;
   const key = c.ident("an entry: a field name, or key: value");
@@ -599,24 +629,31 @@ function dataEntry(c: Cursor): DataEntry {
   if (c.peek() === ":") {
     c.pos += 1;
     const word = c.nextIdent();
-    if (word === "for" || word === "if") c.fail(`A list or a conditional record is written key: { … } ${word}={…}, the record first`, c.pos + 1);
+    if (word === "for" || (word === "if" && !atAttribute(c))) c.fail("A list of records is written key: [for={…} { … }], and a conditional record key: if={…} { … }", c.pos + 1);
+    if (word === "if") {
+      c.ws();
+      const attributes = [attribute(c)];
+      return { kind: "record", key, keySpan, attributes, record: dataRecord(c), span: c.span(start), ...base };
+    }
+    const list = c.mark();
+    if (c.accept("[")) {
+      if (atAttribute(c)) return { kind: "record", key, keySpan, ...dataList(c), span: c.span(start), ...base };
+      c.reset(list);
+    }
     if (c.lookingAt("{")) {
       const record = dataRecord(c);
-      // Attributes follow the record on the line of its closing brace, as on an element.
+      // The form before 2026-11-19 puts a list's attributes after its record. Still read
+      // while stored views use it; `beetle fmt` writes the brackets.
       const attributes: Attribute[] = [];
-      for (;;) {
-        const m = c.mark();
-        c.inlineWs();
-        const name = c.identAt();
-        if (name && c.text[c.pos + name.length] === "=") attributes.push(attribute(c));
-        else {
-          c.reset(m);
-          break;
-        }
-      }
+      while (atAttribute(c, true)) attributes.push((c.inlineWs(), attribute(c)));
+      if (!attributes.length) return { kind: "field", name: key, nameSpan: keySpan, record, span: c.span(start), ...base };
       return { kind: "record", key, keySpan, record, attributes, span: c.span(start), ...base };
     }
     const value = expression(c);
+    const m = c.mark();
+    c.inlineWs();
+    if (c.peek() === "{") return { kind: "path", key, keySpan, value, record: dataRecord(c), span: c.span(start), ...base };
+    c.reset(m);
     return { kind: "value", key, keySpan, value, span: c.span(start), ...base };
   }
   if (c.peek() === "{") {
@@ -1453,15 +1490,28 @@ function declaration(src: Source, first: number, last: number, diagnostics: Diag
     if (name) c.pos += name.length;
     const nameSpan = name ? c.span(nameStart) : c.src.span(start, start + 4);
     const ps = params(c);
-    if (c.lookingAt("{")) {
+    if (c.lookingAt("{")) { // without the header's colon: the form before 2026-12-31, as above
       const data = dataRecord(c);
       finish(c, "the data view");
       const decl: ViewDecl = { kind: "view", name, nameSpan, params: ps, lines: [], body: null, data, span: c.span(start) };
       return { decl };
     }
     c.expect(":");
+    const record = (trailing?: string, leading?: string[]) => {
+      const data = dataRecord(c);
+      finish(c, "the data view");
+      const decl: ViewDecl = { kind: "view", name, nameSpan, params: ps, lines: [], body: null, data, ...(leading?.length ? { leading } : {}), span: c.span(start) };
+      return { decl, trailing };
+    };
+    c.inlineWs();
+    if (c.peek() === "{") return record();
     const trailing = headerEnd(c);
     needBody();
+    if (c.lookingAt("{")) {
+      const from = src.comments.length;
+      c.ws();
+      return record(trailing, src.comments.slice(from).map((x) => x.text));
+    }
     const { lines, body } = viewBody(src, c, first, last, diagnostics);
     const decl: ViewDecl = { kind: "view", name, nameSpan, params: ps, lines, body, span: src.span(start, src.lines[last]!.end) };
     return { decl, trailing };

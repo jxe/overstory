@@ -848,6 +848,7 @@ export class Evaluator {
     const record = (r: DataRecord, top: boolean): void => {
       for (const entry of r.entries) {
         if (entry.kind === "value") expr(entry.value);
+        else if (entry.kind === "path") { expr(entry.value); record(entry.record, false); }
         else if (entry.kind === "field" && entry.record) record(entry.record, false);
         else if (entry.kind === "record") {
           const get = (name: string) => entry.attributes.find((a) => a.name === name)?.value;
@@ -997,8 +998,9 @@ export class Evaluator {
   // ---------------------------------------------------------------- data views
 
   /** A data view's record, about `about` (the row its bare fields are of), or none at the top. */
-  private record(record: DataRecord, env: Env, about: Row | null): Record<string, unknown> {
+  private record(record: DataRecord, env: Env, about: Row | EnumValue | null): Record<string, unknown> {
     const out: Record<string, unknown> = {};
+    if (record.relative) env = new Map(env).set("#row", about);
     for (const entry of record.entries) {
       switch (entry.kind) {
         case "comment": break;
@@ -1006,9 +1008,12 @@ export class Evaluator {
         case "field": {
           const v = about ? this.field(about, entry.name) : null;
           if (!entry.record) { out[entry.name] = toJSON(v); break; }
-          const sub = entry.record;
-          if (Array.isArray(v)) out[entry.name] = v.map((x) => this.record(sub, env, x instanceof Row ? x : null));
-          else out[entry.name] = v instanceof Row ? this.record(sub, env, v) : null;
+          out[entry.name] = v instanceof Row || v instanceof EnumValue ? this.record(entry.record, env, v) : null;
+          break;
+        }
+        case "path": {
+          const v = this.expr(entry.value, env);
+          out[entry.key] = v instanceof Row || v instanceof EnumValue ? this.record(entry.record, env, v) : null;
           break;
         }
         case "record": {
@@ -1021,7 +1026,7 @@ export class Evaluator {
             const first = forValue.bindings[0]!.name;
             out[entry.key] = envs.map((e) => {
               const row = e.get(first);
-              return this.record(entry.record, e, row instanceof Row ? row : null);
+              return this.record(entry.record, e, row instanceof Row || row instanceof EnumValue ? row : null);
             });
             break;
           }

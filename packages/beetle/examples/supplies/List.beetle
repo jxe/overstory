@@ -7,13 +7,19 @@ view(id):
   state showTags = true
 
   <Shell title={l.name}
-    for={l in List} where={l.id == id}
-    fallback={<Shell title="List unavailable" />}>
+    for={l in List}
+    where={l.id == id}
+    fallback={<Shell title="List unavailable" />}
+  >
 
     <Row>
       <Text style="secondary">a list by</Text>
       <Avatar person={l.owner} />
-      <Avatar person={c} for={c in l.contributors.person} where={c != l.owner} orderBy={c.name} />
+      <Avatar person={c}
+        for={c in l.contributors.person}
+        where={c != l.owner}
+        orderBy={c.name}
+      />
     </Row>
 
     <Button action={toggleListReaction(l: l)} if={l.visibility == Public, me != null}>
@@ -27,7 +33,12 @@ view(id):
       <Column for={i in l.items}>
         <PracticeCard p={i.practice} />
         <Row if={showTags}>
-          <Badge color={t.color} for={t in i.practice.tags} where={t.list == l}>{t.name}</Badge>
+          <Badge color={t.color}
+            for={t in i.practice.tags}
+            where={t.list == l}
+          >
+            {t.name}
+          </Badge>
         </Row>
       </Column>
     </Grid>
