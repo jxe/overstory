@@ -52,6 +52,18 @@ function checkNested(snapshot: TreeSnapshot, nested: ReadonlyMap<string, string>
   }
 }
 
+/** A folder that holds nothing at all is far likelier to be new, unmounted or moved away than
+ * a deletion of everything in its tree, and publishing that can't be told from a real one. */
+function refuseEmptied(basis: NodeState, scan: NodeState) {
+  const blank = (state: NodeState) => {
+    const { children, properties, schema } = decodeNodeRoot(state.objects.get(state.root)!);
+    return !children && !properties && !schema;
+  };
+  if (blank(scan) && !blank(basis)) {
+    throw new Error("The folder is empty but its tree isn't, so nothing was sent. Put the files back, or remove the placement and place the tree again");
+  }
+}
+
 /** Carry independent leaf edits over the reset. A missing entry might
  * mean an incomplete checkout, so never infer a deletion at this boundary.
  * The second scan must reproduce this exact graph before metadata advances. */
@@ -193,7 +205,9 @@ export class NodePublication {
       this.previewed = undefined;
     }
     const at = Date.now();
-    return { at, scan: await scan(at) };
+    const fresh = await scan(at);
+    refuseEmptied(basis, fresh);
+    return { at, scan: fresh };
   }
 
   /** Preview uses the same scan and encoding as admission. The timestamp
@@ -466,6 +480,7 @@ export class NodePublication {
       const scan = await scanNodePlacement(directory, now, projections?.readNode.bind(projections), basis.commitId ? basis : undefined);
       if (scan.issues.length) throw new Error("Conflicting placement representations: " + scan.issues[0]!.kind);
       if (scan.root === basis.root) return null;
+      if (basis.commitId) refuseEmptied(basis, scan);
       const supply = Array.from(scan.objects).filter(([hash]) => !basis.objects.has(hash)).map(([, bytes]) => ({ bytes }));
       const request = encodeCanonicalCBOR(prepareNodeUpdates(basis.tree, basis.commitId, [{
         authoredAt: new Date(now).toISOString(),

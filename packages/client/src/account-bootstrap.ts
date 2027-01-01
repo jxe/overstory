@@ -324,7 +324,7 @@ export async function ensureProfilePlacement(): Promise<LocalPlacement | null> {
   if (local.diagnostics.length) return null;
   if (local.placements.some((placement) => placement.tree === identity.profileTree || placement.path === identity.profilePath)) return null;
   const placement = { configurationTree, path: identity.profilePath, tree: identity.profileTree };
-  await addLocalPlacement(placement);
+  await addLocalPlacement(placement, { synced: true });
   return placement;
 }
 

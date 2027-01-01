@@ -121,8 +121,13 @@ export async function loadLocalPlacements(): Promise<LocalPlacementsSnapshot> {
   }
 }
 
-/** Atomically add one exact local placement without replacing another tree or path. */
-export async function addLocalPlacement(placement: LocalPlacement): Promise<void> {
+/**
+ * Atomically add one exact local placement without replacing another tree or path. What an
+ * earlier placement of the tree last synced describes that folder, not this one: kept, it
+ * would make every file this folder lacks look deleted. `synced` keeps it, for a folder whose
+ * content the caller has just published.
+ */
+export async function addLocalPlacement(placement: LocalPlacement, options: { synced?: boolean } = {}): Promise<void> {
   await prepareStoryDataRoot();
   const path = placementsFilePath();
   let original: string;
@@ -149,6 +154,7 @@ export async function addLocalPlacement(placement: LocalPlacement): Promise<void
   document.setIn([placement.configurationTree, placement.path], placementValue(placement));
   const next = document.toString({ lineWidth: 0 });
   parseLocalPlacements(next);
+  if (!options.synced) await rm(syncMetadataPath(placement.tree, placement.configurationTree), { force: true });
   const temporary = `${path}.${crypto.randomUUID()}.tmp`;
   try {
     await writeFile(temporary, next, { mode: 0o600, flag: "wx" });

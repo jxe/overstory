@@ -3,10 +3,12 @@ import { resetControl } from "../../../story-sync/src/cli.ts";
 import { compareReset } from "./compare.ts";
 import { applyReset } from "./apply.ts";
 import { expect, test } from "bun:test";
+import { parseDocument } from "yaml";
 import { cp, mkdir, mkdtemp, rm, writeFile, readFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { serveHost } from "@ovst/overstoryd";
+import { placementsFilePath } from "@ovst/client";
 import { storySyncHeaders, hashObject, ProtocolTransportError, treeConfigurationID } from "@ovst/protocol";
 import { serveStorySyncControl, StorySyncDaemon } from "@ovst/story-sync";
 import { savePlacementSyncMetadata } from "@ovst/story-sync/state";
@@ -196,10 +198,10 @@ test("an uncertain legacy publication settles under its original identity before
       const later = join(sandbox, "later");
       await mkdir(later);
       await writeFile(join(later, "_index.md"), "# Later\n");
-      const serve = async (run: () => Promise<void>) => {
+      const serve = async (run: () => Promise<void>, args = [later, origin + "/~owner/later"]) => {
         const control = await serveStorySyncControl({ port: 0 }, (await resetControl())!);
         try {
-          const child = Bun.spawn([process.execPath, join(import.meta.dir, "../../../cli/src/index.ts"), "place", later, origin + "/~owner/later"], {
+          const child = Bun.spawn([process.execPath, join(import.meta.dir, "../../../cli/src/index.ts"), "place", ...args], {
             env: { ...process.env, STORY_SYNC_URL: control.url }, stdout: "ignore", stderr: "pipe",
           });
           expect(await child.exited, await new Response(child.stderr).text()).toBe(0);
@@ -218,6 +220,23 @@ test("an uncertain legacy publication settles under its original identity before
         const head = (await client.descriptor(added)).tree;
         expect((await scanNodePlacement(later, 1, undefined, await client.snapshot(added, head.root))).root).toBe(head.root);
       });
+      // An emptied folder never empties its tree.
+      const accepted = (await client.descriptor(added)).tree;
+      await rm(join(later, "_index.md"));
+      {
+        await using daemon = await StorySyncDaemon.openControl({ autoSync: false, ...(await resetControl())! });
+        await expect(daemon.synchronizeNow()).rejects.toThrow("The folder is empty but its tree isn't");
+      }
+      // Nor does placing the tree again somewhere else: it is checked out there.
+      const placements = placementsFilePath();
+      const document = parseDocument(await readFile(placements, "utf8"));
+      expect(document.deleteIn([configuration, later])).toBe(true);
+      await writeFile(placements, document.toString());
+      const again = join(sandbox, "again");
+      await serve(async () => {
+        expect(await readFile(join(again, "_index.md"), "utf8")).toContain("# Edited later");
+      }, [origin + "/~owner/later", again]);
+      expect((await client.descriptor(added)).tree).toMatchObject({ root: accepted.root, update: accepted.update });
       // One last synced before the reset still holds the older format, so it is refused.
       await savePlacementSyncMetadata(added, { ref: resets.get(tree)!.previousRoot, update: resets.get(tree)!.previousCommit }, configuration);
       await expect(resetControl()).rejects.toThrow("Missing placement in reset inventory");

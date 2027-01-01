@@ -56,6 +56,10 @@ A tree placed since the node-roots reset now syncs, and no longer stops Story Sy
 (`reset-inventory.ts`, `service.ts`). Only a folder last synced before the reset must be in its
 inventory.
 
+Placing a tree again on a device that had synced it before starts afresh. It used to compare the
+new empty folder with the old one's state and publish a deletion of the whole tree. Story Sync
+also refuses to publish a folder that holds nothing at all over a tree that isn't empty.
+
 ## Invitation pages on converted hosts — 2027-01-01
 
 A browser at a reserved address on a converted host got a JSON `404` in place of the invitation
