@@ -39,16 +39,17 @@ export function viewBlocks(markdown: string): ViewBlock[] {
 }
 
 /** Moves every position in `value` down by `lines`. */
-function shift<T>(value: T, lines: number): T {
+function shift(value: unknown, lines: number, shifted = new Set<unknown>()): void {
+  if (!value || typeof value !== "object" || shifted.has(value)) return;
+  shifted.add(value); // parts of a file share spans
   if (Array.isArray(value)) {
-    for (const item of value) shift(item, lines);
-  } else if (value && typeof value === "object") {
+    for (const item of value) shift(item, lines, shifted);
+  } else {
     const record = value as Record<string, unknown>;
     if (typeof record.line === "number") record.line += lines;
     if (typeof record.endLine === "number") record.endLine += lines;
-    for (const [key, child] of Object.entries(record)) if (key !== "line" && key !== "endLine") shift(child, lines);
+    for (const [key, child] of Object.entries(record)) if (key !== "line" && key !== "endLine") shift(child, lines, shifted);
   }
-  return value;
 }
 
 /** A page's view blocks as one source. */
@@ -58,8 +59,7 @@ export function pageSource(markdown: string): PageSource {
   const blocks: PageSource["blocks"] = [];
   for (const block of viewBlocks(markdown)) {
     const parsed = parseView(block.text);
-    shift(parsed.file, block.line - 1);
-    shift(parsed.diagnostics, block.line - 1);
+    shift(parsed, block.line - 1);
     file.declarations.push(...parsed.file.declarations);
     diagnostics.push(...parsed.diagnostics);
     const lineCount = block.text.split("\n").length;

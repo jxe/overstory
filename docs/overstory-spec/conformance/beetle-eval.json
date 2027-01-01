@@ -3836,7 +3836,10 @@
                 {
                   "type": "Button",
                   "props": {
-                    "action": false
+                    "action": {
+                      "set": "running",
+                      "value": true
+                    }
                   },
                   "children": [
                     "Start"
@@ -5951,7 +5954,7 @@
             {
               "type": "Toggle",
               "props": {
-                "action": false
+                "value": true
               },
               "children": [
                 "Open"
@@ -5961,7 +5964,10 @@
             {
               "type": "Button",
               "props": {
-                "action": false
+                "action": {
+                  "set": "open",
+                  "value": false
+                }
               },
               "children": [
                 "Close"

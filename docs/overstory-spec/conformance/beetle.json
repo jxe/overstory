@@ -3894,7 +3894,7 @@
           "events": [],
           "plan": {
             "type": "Timer",
-            "at": "16:1",
+            "at": "9:1",
             "draws": {
               "view": "Timer",
               "from": "/supplies/Timer.beetle",

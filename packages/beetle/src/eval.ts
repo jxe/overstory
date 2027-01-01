@@ -1030,7 +1030,9 @@ export class Evaluator {
       for (const a of el.attributes) if (!LANGUAGE.has(a.name)) args[a.name] = this.attribute(a, env);
       const inner: Env = new Map();
       for (const p of view.decl.params) inner.set(p.name, this.coerce(p, args[p.name] ?? null));
-      for (const node of this.fileOf(view.from).drawView(view.decl, inner)) {
+      // Its file's own copy of it, which is the one that file's checker knows the actions and controls of.
+      const owner = this.fileOf(view.from);
+      for (const node of owner.drawView(owner.declaredView(view.decl.name ?? "") ?? view.decl, inner)) {
         if (typeof node !== "string" && ownKey !== null && node.key === null) node.key = ownKey;
         out.push(node);
       }
