@@ -3,8 +3,8 @@
 **Order:** Joe's own widgets can be built and tried while
 [Apps 010](../later/apps-010-activation-and-lending.md) lands. Widgets from other people wait
 for Apps 010. Apps 019 (Beetle in Story) was folded in on 2026-11-16 (Joe): Story shows views
-only once it can draw them as widgets, so until step 2 a view block shows as its source, and a
-browser sees the host's plain HTML.
+only once it can draw them as widgets. View blocks in pages draw now; a browser sees the host's
+HTML.
 
 **Why and when:** Joe wants to embed small apps in Story pages, drawn natively, not in a web
 view and not with React (Joe, 2026-11-05, in the apps discussion). Since 2026-11-11 they are
@@ -22,7 +22,7 @@ discussion. Where it says *query* or *endpoint*, read *view*
 - **A widget is a Beetle view**, from a `.beetle` file or a page's view blocks, plus the
   mutations it names as actions.
   - Story first draws the host's evaluated `tree` answer, then evaluates on the device with
-    a Swift evaluator once a widget needs state or offline drawing (step 4); no JavaScript
+    a Swift evaluator once a widget needs state or offline drawing (step 3); no JavaScript
     runs for widgets. (Client plugins, [Apps 014](../later/apps-014-client-plugins.md), are the
     only place Story would ever run code, and they are a later, separate decision.)
   - A SwiftUI renderer draws the `{type, props, children, key}` tree.
@@ -82,37 +82,26 @@ discussion. Where it says *query* or *endpoint*, read *view*
 - **Mutations offline** (Joe, 2026-11-17): on a placed tree, a mutation applies to Story
   Sync's local copy at once and is sent when back online, like a row edit, and a refusal then
   shows as its error. On a tree that isn't placed, actions are disabled while offline. Until
-  step 4 every tree works like one that isn't placed.
+  step 3 every tree works like one that isn't placed.
 
-## 1. Highlighting in pages
+Story draws a page's view blocks from the host's answer
+([status](../../status.md#view-blocks-in-story-pages--2027-01-01)); the steps below go on from
+there.
 
-Story colors a `.beetle` file's source ([status](../../status.md#drawing-view-trees-in-storykit--2027-01-01)).
-Code blocks and view blocks on a page are still plain text: Quagmire's code row needs a way for
-the app to color its source, built with the hook step 2 needs for drawing a block. Use
-`BeetleSource` in StoryKit.
+## 1. What drawing the host's answer still lacks
 
-## 2. The SwiftUI renderer, drawing the host's answer
-
-- The renderer is built (`ViewTreeView` in StoryKit) and nothing in the app uses it yet. Left in it:
-  a long native `Rows` should build only the lines on screen. An `invalid` error's messages are in
-  its `details.fields`, by parameter.
-- Draw the answer on the Mac and on the iPhone, from the `QUERY /@@T` subscription’s `tree` answer
-  ([answer forms](../../docs/overstory-spec/2.2-calling-views-and-mutations.md#answer-forms)),
-  kept current by its stream. No evaluator on the device yet, so state can't change.
-- A `view` block on a page draws in place (a block's unnamed view is `#n`, its named views
-  without parameters draw too; the host already serves both), with a menu for its settings;
-  Story shows the source while editing.
-- Actions post to the declaring resource’s live `?mutation=name` URL with the expected version, mutation ID and input and show pending and error states.
+- A long native `Rows` builds every line; it should build only the lines on screen.
+- A page that is a `.beetle` file still opens as its source, so a link to one shows code.
 - Snapshot-test the conformance fixtures on both platforms.
 
-## 3. Placement and page state
+## 2. Placement and page state
 
 - Placement identity and page properties (read as `page`, edited in a settings sheet), as
   decided above.
 - Port Supplies' List, Practice and search screens as widgets. They are the acceptance
   corpus.
 
-## 4. The evaluator in Story, the `rows` answer and reader state
+## 3. The evaluator in Story, the `rows` answer and reader state
 
 - The views route answers the `rows` form for a Beetle view (refused today with
   `unsupported-operation`): the plan's rows without evaluating.
@@ -134,7 +123,7 @@ the app to color its source, built with the hook step 2 needs for drawing a bloc
 
 **Verify:** the fixtures pass in both stacks; a state change redraws without a request.
 
-## 5. Collections drawn from Beetle views (was Apps 012)
+## 4. Collections drawn from Beetle views (was Apps 012)
 
 - On a placed tree, Story Sync answers the same views request from its own SQLite stores, so
   Story asks for a collection's view the same way whether the tree is placed or not.
@@ -154,7 +143,7 @@ the app to color its source, built with the hook step 2 needs for drawing a bloc
 **Verify:** the People directory and the games sandbox look and edit the same before and
 after.
 
-## 6. Checking and editor tooling (from Apps 003)
+## 5. Checking and editor tooling (from Apps 003)
 
 - `beetle` checks and formats, and `packages/beetle/editors` has tree-sitter, Zed and VS Code
   support. Later, one language service for VS Code and Zed over the same checker, with

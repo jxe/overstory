@@ -558,9 +558,10 @@ private struct ViewPicker: View {
                     pending = nil
                 }
             })) {
-                // A value that isn't an option still shows, and nothing chosen shows as nothing.
+                // A value that isn't an option still shows, and nothing chosen says so.
                 if !options.contains(where: { $0.value == shown }) {
-                    Text(ViewValue.text(element.props["value"] ?? shown, people: context.host.personName)).tag(-1)
+                    let text = ViewValue.text(element.props["value"] ?? shown, people: context.host.personName)
+                    Text(text.isEmpty ? "Choose…" : text).tag(-1)
                 }
                 ForEach(options) { Text($0.label).tag($0.id) }
             } label: {

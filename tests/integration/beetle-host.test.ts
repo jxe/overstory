@@ -388,6 +388,13 @@ describe.serial("Beetle on the host", () => {
       expect(receipt.status).toBe(200);
       expect(nodes((await nextResult(stream)).value).find((n) => n.type === "Button").children.join("")).not.toBe(before);
       expect((await run("sha256:0", "beetle-old-button")).status).toBe(404);
+      // A collection's address is its folder's, and its mutations are its schema's.
+      const schema = await handle("/supplies/data/schema.beetle", "nope");
+      const missing = await fetch(`${host.url}/@@${tree}/supplies/data?mutation=nope`, {
+        method: "POST", headers: { authorization: `Bearer ${session}`, "content-type": "application/json" },
+        body: JSON.stringify({ version: schema.version, mutationID: "beetle-no-such", input: {} }),
+      });
+      expect(await missing.json()).toMatchObject({ message: "There is no mutation nope" });
       expect((await run(button.version, "beetle-button-undo")).status).toBe(200);
     } finally { controller.abort(); }
   }, 30_000);

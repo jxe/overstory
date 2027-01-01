@@ -243,7 +243,11 @@ export class BeetleHost implements AsyncDisposable {
     if (!node) return undefined;
     const at = canonicalNodePath(path), parent = at.slice(0, at.lastIndexOf("/"));
     if (node.kind === "file") return nodeBodyName(node.objectName) !== null ? `${parent}/${node.objectName}` : undefined;
-    if (!node.bodyName) return undefined;
+    if (!node.bodyName) {
+      // A typed node's code is its schema's.
+      const schema = `${at === "/" ? "" : at}/schema.beetle`;
+      return await this.textAt(root, schema) === undefined ? undefined : schema;
+    }
     return node.bodyOrigin === "index" ? `${at === "/" ? "" : at}/${node.bodyName}` : `${parent}/${node.bodyName}`;
   }
 

@@ -76,7 +76,8 @@ private final class AnsweringURLProtocol: URLProtocol, @unchecked Sendable {
             while case let count = stream.read(&buffer, maxLength: buffer.count), count > 0 { body.append(contentsOf: buffer[..<count]) }
             stream.close()
         }
-        Self.sent.withLock { $0 = Sent(method: request.httpMethod ?? "", path: request.url!.path(), body: request.httpBody ?? body) }
+        let sent = Sent(method: request.httpMethod ?? "", path: request.url!.path(), body: request.httpBody ?? body)
+        Self.sent.withLock { $0 = sent }
         let answer = Self.answer.withLock { $0 }
         client?.urlProtocol(self, didReceive: HTTPURLResponse(url: request.url!, statusCode: answer.status, httpVersion: "HTTP/1.1",
             headerFields: ["Content-Type": answer.type])!, cacheStoragePolicy: .notAllowed)

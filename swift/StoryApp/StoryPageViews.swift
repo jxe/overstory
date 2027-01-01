@@ -118,7 +118,7 @@ struct StoryPageViewsScope<Content: View>: View {
 
 private struct StoryPageViewsFollower: View {
     let views: StoryPageViews
-    let document: Document
+    let document: Quagmire.Document
     let reference: WorkspaceReference
     let workspace: StoryWorkspaceState
     @Environment(\.scenePhase) private var scenePhase
@@ -144,7 +144,7 @@ struct StoryViewBlock: View {
     let id: BlockID
     let source: String
     let views: StoryPageViews
-    let document: Document
+    let document: Quagmire.Document
     let host: StoryEditorHost
     let reference: WorkspaceReference
     let workspace: StoryWorkspaceState
@@ -309,7 +309,7 @@ private struct StoryViewImage: View {
     let source: String
     let description: String?
     let host: StoryEditorHost
-    let document: Document
+    let document: Quagmire.Document
     @State private var image: Image?
     @State private var failed = false
 

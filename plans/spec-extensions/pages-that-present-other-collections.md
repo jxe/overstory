@@ -19,4 +19,4 @@ schema's `~views`) and on pages that present it; views in a schema are defaults 
 override (Joe, 2026-10-13). Formerly milestone 2 of Schema language 002, moved here on
 2026-10-28. The view such a page presents is a declared view
 ([views](../../docs/overstory-spec/2.1-beetle.md#views)), drawn
-as any view is ([Apps 011](../soon/apps-011-widgets-in-story.md) step 6; Joe, 2026-11-06).
+as any view is ([Apps 011](../soon/apps-011-widgets-in-story.md) step 4; Joe, 2026-11-06).

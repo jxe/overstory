@@ -65,8 +65,8 @@ HTML renderer. The host has no portraits yet, so a browser shows a person's init
 StoryKit draws a host's `tree` answer natively: `swift/Packages/StoryKit/Sources/StoryKit/Beetle`
 has the tree and its values (`ViewTree`), the layout attributes and wrapping rows (`ViewLayout`),
 and a SwiftUI view for every element type in the Beetle chapter, with actions, forms and controls
-(`ViewTreeView`). The app supplies mutations, links, Markdown, images and portraits. Nothing in
-Story uses the renderer yet ([Apps 011 §2](plans/soon/apps-011-widgets-in-story.md)). A control bound
+(`ViewTreeView`). The app supplies mutations, links, Markdown, images and portraits. Pages use it
+for [view blocks](#view-blocks-in-story-pages--2027-01-01). A control bound
 to state shows its value and can't change it. Opening a `.beetle` file in Story shows its source,
 colored.
 
@@ -685,7 +685,7 @@ the iPhone simulator; nothing was tried by hand. Plan: [Sharing 005](plans/featu
   rewrite to USL; types are `Schema…` (`SchemaCheckResult`, `schemaLayout`, …). Presented
   views went (`PresentedView`, `PresentedViewEdits`, `StoryPresentedCollection`,
   `conformance/presented-views.json`): Story lists a collection's main table as plain rows
-  until [Apps 011 §5](plans/soon/apps-011-widgets-in-story.md) draws Beetle views (Joe:
+  until [Apps 011 §4](plans/soon/apps-011-widgets-in-story.md) draws Beetle views (Joe:
   reduced function is fine meanwhile). `~views` is still accepted and ignored. Swift tests
   read the Beetle fixtures in `tests/fixtures/tables`. Story Sync still drops a leftover
   `schema.usl` beside `schema.beetle`.

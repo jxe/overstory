@@ -62,7 +62,7 @@ extension ViewTreeItem: Decodable {
 }
 
 /// A mutation call in an element's `action` or `then` (Beetle, "Actions, forms and events").
-/// `set` actions change state, which needs an evaluator on the device (Apps 011 §4),
+/// `set` actions change state, which needs an evaluator on the device (Apps 011 §3),
 /// so they are not actions Story can run yet.
 public struct ViewAction: Sendable, Equatable {
     public var name: String

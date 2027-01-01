@@ -12,7 +12,7 @@ public enum PageViewBlocks {
             let lines = source.split(whereSeparator: \.isNewline)
             return lines.indices.compactMap { index -> String? in
                 let line = lines[index]
-                if line.first == "<", line.dropFirst().first?.isLetter == true || line.wholeMatch(of: /view\s*[(:].*/) != nil {
+                if (line.first == "<" && line.dropFirst().first?.isLetter == true) || line.wholeMatch(of: /view\s*[(:].*/) != nil {
                     unnamed += 1
                     return "#\(unnamed)"
                 }
