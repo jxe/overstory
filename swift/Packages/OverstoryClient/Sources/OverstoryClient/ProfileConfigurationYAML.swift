@@ -293,7 +293,7 @@ public enum TreeConfigurationYAML {
         try change(&changed)
         let keys = Set(original.keys).union(changed.keys).filter { original[$0] != changed[$0] }
         if keys.isEmpty { return source }
-        if original.isEmpty || changed.isEmpty { return changed.isEmpty ? "{}\n" : try YAMLEncoder().encode(changed) }
+        if original.isEmpty || changed.isEmpty || isFlowYAML(source) { return changed.isEmpty ? "{}\n" : try YAMLEncoder().encode(changed) }
         var result = source
         for key in keys.sorted() {
             let replacement = try changed[key].map { try YAMLEncoder().encode([key: $0]) } ?? ""
@@ -337,7 +337,7 @@ public enum TreeConfigurationYAML {
         changed = changed.filter { !$0.value.isEmpty }
         let keys = Set(original.keys).union(changed.keys).filter { original[$0] != changed[$0] }
         if keys.isEmpty { return source }
-        if original.isEmpty || changed.isEmpty { return changed.isEmpty ? "{}\n" : try YAMLEncoder().encode(changed) }
+        if original.isEmpty || changed.isEmpty || isFlowYAML(source) { return changed.isEmpty ? "{}\n" : try YAMLEncoder().encode(changed) }
         var result = source
         for key in keys.sorted() {
             let replacement = try changed[key].map { try YAMLEncoder().encode([key: $0]) } ?? ""
@@ -377,7 +377,7 @@ public enum ProfileConfigurationYAML {
         var changed = original
         try change(&changed)
         let keys = Set(original.keys).union(changed.keys).filter { original[$0] != changed[$0] }
-        guard keys.count == 1, let key = keys.first else {
+        guard keys.count == 1, let key = keys.first, !isFlowYAML(source) else {
             return try YAMLEncoder().encode(changed)
         }
         if let range = topLevelYAMLBlock(named: key, in: source) {
@@ -686,12 +686,20 @@ public enum LocalPlacementsYAML {
             return try YAMLEncoder().encode(placements)
         }
         placements[configurationTree, default: [:]][path] = entry
-        if placements.count == 1 {
+        if placements.count == 1 || isFlowYAML(source) {
             return try YAMLEncoder().encode(placements)
         }
         let prefix = source.hasSuffix("\n") ? source : source + "\n"
         return prefix + (try YAMLEncoder().encode([configurationTree: [path: entry]]))
     }
+}
+
+/// Whether a mapping is written in braces, as the command line leaves one it started from `{}`.
+/// An entry can't be added to it as a line of its own, so it is written again in block form.
+func isFlowYAML(_ source: String) -> Bool {
+    source.split(whereSeparator: \.isNewline).lazy
+        .map { $0.trimmingCharacters(in: .whitespaces) }
+        .first { !$0.isEmpty && !$0.hasPrefix("#") && $0 != "---" }?.hasPrefix("{") == true
 }
 
 func topLevelYAMLBlock(named key: String, in source: String) -> Range<String.Index>? {

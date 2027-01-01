@@ -85,6 +85,13 @@ struct NativeAccountPairingTests {
         #expect(try TreeConfigurationYAML.mounts(from: moved) == [
             "notes": "tr_aaaaaaaaaaaaaaaaaaaaaaaaaa", "archive/private": "tr_bbbbbbbbbbbbbbbbbbbbbbbbbb",
         ])
+        // The command line keeps the braces of a file that began as `{}`.
+        let added = try TreeConfigurationYAML.replacingMounts(in: "{ notes: tr_aaaaaaaaaaaaaaaaaaaaaaaaaa }\n") { mounts in
+            mounts["directory"] = "tr_bbbbbbbbbbbbbbbbbbbbbbbbbb"
+        }
+        #expect(try TreeConfigurationYAML.mounts(from: added) == [
+            "notes": "tr_aaaaaaaaaaaaaaaaaaaaaaaaaa", "directory": "tr_bbbbbbbbbbbbbbbbbbbbbbbbbb",
+        ])
         for invalid in ["/notes: tr_aaaa\n", "notes/: tr_aaaa\n", "a/../b: tr_aaaa\n", "a: tr_aaaa\nb: tr_aaaa\n", "a: notatree\n"] {
             #expect(throws: (any Error).self) { try TreeConfigurationYAML.mounts(from: invalid) }
         }
