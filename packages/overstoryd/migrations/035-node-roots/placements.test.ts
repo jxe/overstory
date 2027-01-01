@@ -178,6 +178,16 @@ table List:
     await resumed.install();
     expect((await resumed.scan(after)).root).toBe(after.root);
 
+    // A table that had no rows, and so no file here, gets its first.
+    const filled = rows("Chess", "Favorites"), none = collectionTree(schema, { Game: [idRow("a", { name: "Chess" }), idRow("b", { name: "Go" })] });
+    const without = convertRoot(none.root, none.objects, 1), withRows = convertRoot(filled.root, filled.objects, 1);
+    const folder = join(home, "absent", "folder"), state = join(home, "absent", "state");
+    await mkdir(state, { recursive: true });
+    await writeNodePlacement(folder, without, (dir, node, read) => projections.writeNode(dir, node, read));
+    await rm(join(folder, "items", "List.jsonl"));
+    await installNodeChanges(folder, state, without, withRows, projections);
+    expect((await scanNodePlacement(folder, 100, projections.readNode.bind(projections), withRows)).root).toBe(withRows.root);
+
     // A row someone really changed, and a file that can't be read, are never replaced.
     for (const [name, edit] of [["edited", (text: string) => text.replace('"Go"', '"Go II"')], ["broken", (text: string) => text + "{"]] as const) {
       const held = await place(name);

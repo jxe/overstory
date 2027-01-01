@@ -92,7 +92,10 @@ export async function installNodeChanges(directory: string, state: string, befor
       }
       const held = await inspect(directory, path);
       if (held === next.get(path)) continue;
-      if (held !== undefined || prior.has(path)) {
+      // A table without rows reads the same with no file at all.
+      const absent = held === undefined && prior.get(path) === hashObject(new Uint8Array()) &&
+        older.get(dirname(path) === "." ? "" : dirname(path))?.node.schema;
+      if (!absent && (held !== undefined || prior.has(path))) {
         const from = await accepted(held === undefined ? backup : directory, path);
         if (from === undefined) throw new Error("Concurrent local edit at " + path);
         if (held !== undefined) replaced.set(path, from);
