@@ -274,7 +274,7 @@ mutation setListGame(l: List, g: Game, included: Bool):
   if not included and g in l.games:
     not l.games(g)
 
-// Likes. Games themselves are edited in their table.
+// Likes. Games themselves are edited in the folder's `Game.jsonl`.
 mutation toggleGameLike(g: Game):
   if me == null:
     unauthorized "Sign in to like a game"
