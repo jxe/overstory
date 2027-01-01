@@ -206,3 +206,83 @@ func nodeListStorage() throws {
         #expect(layout.count == 2)
     }
 }
+
+/// Lists of practices: an ordered connection with fields of its own, in an existing database's names.
+private let listsWithFields = """
+    table Practice as "practices":
+      name: Text as "title"
+
+    table List:
+      name: Text
+      kind: Kind (inverse Kind.lists[]) = Plain
+      items: ordered Practice[] (inverse Practice.lists[]):
+        note: Text?
+        since: Date = today
+        tags: Text[]
+      index name, created
+
+    enum Kind:
+      Plain as "plain"
+      Special
+
+    re List as "lists":
+      items.since as "added_on"
+      items as "list_practices" (items as "practice_id", lists as "list_id", position as "place")
+    """
+
+@Test("A connection's own fields are read, laid out and turned into rows and back")
+func connectionFields() throws {
+    let schema = compileCollectionSchema(listsWithFields)
+    try #require(schema.diagnostics == [])
+    #expect(schema.models.first { $0.name == "List" }?.indexes == [["name", "created"]])
+    #expect(schema.models.first { $0.name == "Kind" }?.schemaRows.map(\.stored) == ["plain", nil])
+    let database = try schemaLayout(schema, store: .database)
+    #expect(database.map(\.name) == ["practices", "lists", "list_practices"])
+    let join = try #require(database.last)
+    #expect(join.columns.map(\.name) == ["list_id", "practice_id", "place", "note", "added_on", "tags", "created", "modified"])
+
+    func member(_ key: String, _ fields: [String: JSONValue]) -> JSONValue { .object(["key": .string(key), "fields": .object(fields)]) }
+    func row(_ id: String, _ fields: [String: JSONValue]) -> SchemaLogicalRow {
+        SchemaLogicalRow(key: [SchemaKeyPart(name: "id", value: .string(id))], fields: fields, created: "2026-01-01T00:00:00.000Z", modified: "2026-01-02T00:00:00.000Z")
+    }
+    let items: [JSONValue] = [
+        member("q", ["since": .string("2026-12-31"), "tags": .array([.string("a"), .string("b")])]),
+        member("p", ["since": .string("2026-12-30"), "note": .string("first")]),
+    ]
+    let tables: SchemaLogicalTables = [
+        "Practice": [row("p", ["name": .string("P")]), row("q", ["name": .string("Q")])],
+        "List": [row("l", ["name": .string("L"), "kind": .string("Plain"), "items": .array(items)])],
+    ]
+    for store in [SchemaStore.database, .files] {
+        let layout = try schemaLayout(schema, store: store)
+        let rows = try schemaRowsFromLogical(schema, layout: layout, tables: tables)
+        #expect(try schemaLogicalFromRows(schema, layout: layout, rows: rows, now: "") == tables)
+    }
+    let files = try schemaLayout(schema, store: .files)
+    let rows = try schemaRowsFromLogical(schema, layout: files, tables: tables)
+    #expect(try checkRows(schema, rows).isEmpty)
+
+    // A pair is named by its key, from a bare key or a whole member.
+    let key = #"[["id","l"]]"#
+    let moved = try applyRowEdits(schema, rows, [.move(table: "List", row: key, field: "items", member: .string("p"), after: nil, at: nil)])
+    #expect(moved["lists"]?.first?["items"] == .array([items[1], items[0]]))
+    let removed = try applyRowEdits(schema, rows, [.disconnect(table: "List", row: key, field: "items", member: member("q", [:]), at: nil)])
+    #expect(removed["lists"]?.first?["items"] == .array([items[1]]))
+    #expect(throws: RowEditError.self) {
+        try applyRowEdits(schema, rows, [.connect(table: "List", row: key, field: "items", member: member("p", ["since": .string("2027-01-01")]), at: nil)])
+    }
+    let bare = try applyRowEdits(schema, removed, [.connect(table: "List", row: key, field: "items", member: .string("q"), at: nil)])
+    #expect(try checkRows(schema, bare).map(\.code) == ["bad-value"]) // `since` is required, and a row edit adds no defaults
+}
+
+@Test("Storage words and connection fields in the wrong place are reported")
+func misplacedStorage() {
+    func codes(_ source: String) -> [String] { compileCollectionSchema(source).diagnostics.map(\.code) }
+    let tables = "table A:\n  name: Text\n  bs: unordered B[] (inverse B.as[])\n\ntable B:\n  name: Text\n"
+    #expect(codes(tables + "\nre A:\n  bs as array \"b_ids\"\n") == [])
+    #expect(codes(tables + "\nre B:\n  as as array \"a_ids\"\n") == ["invalid-array"])
+    #expect(codes(tables + "\nre A:\n  bs as \"t\" (nope as \"x\")\n") == ["invalid-join-column"])
+    #expect(codes(tables.replacingOccurrences(of: "unordered ", with: "")) == ["syntax"])
+    #expect(codes("table A:\n  name: Text\n  b: B (inverse B.as[]):\n    since: Date\n\ntable B:\n  name: Text\n") == ["connection-fields"])
+    #expect(codes("enum E:\n  A as \"x\"\n  B as \"x\"\n") == ["duplicate-stored"])
+}

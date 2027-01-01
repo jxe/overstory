@@ -25,6 +25,8 @@ public struct SchemaColumn: Sendable, Equatable {
     public var profile = false
     /// For a folded connection: each item names a row of `table` by its key columns.
     public var references: SchemaColumnReferences?
+    /// For an n:m connection with fields of its own: each item is `{ key, fields }`, and these are the fields.
+    public var pair: [SchemaColumn]?
 }
 
 public struct SchemaForeignKey: Sendable, Equatable {
@@ -63,7 +65,7 @@ public struct SchemaTable: Sendable, Equatable {
     public var uniques: [[String]]
     public var foreignKeys: [SchemaForeignKey]
     public var indexes: [[String]]
-    /// For a model's table: which columns hold each field.
+    /// Which columns hold each field of a model, or of a connection with fields of its own.
     public var fields: [SchemaStoredField]
     /// For a join table: its two sides.
     public var ends: [SchemaJoinEnd]?
@@ -72,9 +74,11 @@ public struct SchemaTable: Sendable, Equatable {
 }
 
 public enum SchemaStore: Sendable {
-    /// Every n:m connection in a join table.
+    /// Every n:m connection in a join table, and enum values by name: the database a host keeps
+    /// and snapshots (`host` in layout.ts). Databases laid out otherwise are never Story's to read.
     case database
-    /// `@fold` connections as arrays, as data files store them.
+    /// `@fold` connections as arrays, as data files store them, except that a member with fields
+    /// of its own stays `{ key, fields }`: Story reads rows from the tree, never the files.
     case files
 }
 
@@ -87,6 +91,10 @@ public struct SchemaLayoutError: Error, Sendable {
 private let valueColumn: [String: SchemaColumnType] = [
     "Text": .text, "Markdown": .text, "Int": .int, "Number": .number, "Bool": .bool, "Date": .date,
 ]
+
+private func columnFor(_ field: SchemaResolvedField) -> SchemaColumn {
+    SchemaColumn(name: field.column ?? field.name, type: valueColumn[field.type]!, array: field.arity == .many, nullable: field.arity == .optional)
+}
 
 private struct LayoutContext {
     var models: [String: SchemaResolvedModel] = [:]
@@ -138,25 +146,27 @@ private struct LayoutContext {
         [SchemaColumn(name: "created", type: .timestamp, array: false, nullable: false), SchemaColumn(name: "modified", type: .timestamp, array: false, nullable: false)]
     }
 
-    func joinTable(_ a: SchemaResolvedEnd, _ b: SchemaResolvedEnd) throws -> SchemaTable {
-        let nameA = lowerFirst(a.model)
-        let nameB = a.model == b.model ? a.field : lowerFirst(b.model)
+    func joinTable(_ connection: SchemaResolvedConnection, join: SchemaJoinNames?) throws -> SchemaTable {
+        let a = connection.a, b = connection.b
+        let nameA = join?.first ?? lowerFirst(a.model)
+        let nameB = join?.second ?? (a.model == b.model ? a.field : lowerFirst(b.model))
+        func position(_ end: SchemaResolvedEnd) -> String { (end == a ? join?.position : nil) ?? "\(end.field)_position" }
         let colsA = try referenceColumns(a.model, nameA, false)
         let colsB = try referenceColumns(b.model, nameB, false)
-        let positions = [a, b].filter(\.ordered).map { SchemaColumn(name: "\($0.field)_position", type: .position, array: false, nullable: false) }
+        let positions = [a, b].filter(\.ordered).map { SchemaColumn(name: position($0), type: .position, array: false, nullable: false) }
         let foreignKeys = try foreignKey(a.model, colsA, .cascade) + foreignKey(b.model, colsB, .cascade)
         return SchemaTable(
-            name: "\(tableName(a.model))_\(a.field)",
+            name: join?.table ?? "\(tableName(a.model))_\(a.field)",
             stores: "\(a.model).\(a.field)",
-            columns: colsA + colsB + positions + timestamps(),
+            columns: colsA + colsB + positions + connection.fields.map(columnFor) + timestamps(),
             primaryKey: (colsA + colsB).map(\.name),
             uniques: [],
             foreignKeys: foreignKeys,
             indexes: [],
-            fields: [],
+            fields: connection.fields.map { SchemaStoredField(name: $0.name, columns: [$0.column ?? $0.name], target: nil) },
             ends: [
-                SchemaJoinEnd(model: a.model, field: a.field, columns: colsA.map(\.name), position: a.ordered ? "\(a.field)_position" : nil, fold: a.fold),
-                SchemaJoinEnd(model: b.model, field: b.field, columns: colsB.map(\.name), position: b.ordered ? "\(b.field)_position" : nil, fold: b.fold),
+                SchemaJoinEnd(model: a.model, field: a.field, columns: colsA.map(\.name), position: a.ordered ? position(a) : nil, fold: a.fold),
+                SchemaJoinEnd(model: b.model, field: b.field, columns: colsB.map(\.name), position: b.ordered ? position(b) : nil, fold: b.fold),
             ],
             seed: []
         )
@@ -175,7 +185,6 @@ public func schemaLayout(_ result: SchemaCheckResult, store: SchemaStore = .data
     func referenceColumns(_ target: String, _ name: String, _ nullable: Bool) throws -> [SchemaColumn] { try context.referenceColumns(target, name, nullable) }
     func foreignKey(_ target: String, _ columns: [SchemaColumn], _ onDelete: SchemaForeignKey.OnDelete) throws -> [SchemaForeignKey] { try context.foreignKey(target, columns, onDelete) }
     func timestamps() -> [SchemaColumn] { context.timestamps() }
-    func joinTable(_ a: SchemaResolvedEnd, _ b: SchemaResolvedEnd) throws -> SchemaTable { try context.joinTable(a, b) }
 
     var tables = OrderedMap<SchemaTable>()
     for model in result.models {
@@ -263,11 +272,16 @@ public func schemaLayout(_ result: SchemaCheckResult, store: SchemaStore = .data
                 column = try referenceColumns(other.model, name, false)[0]
                 column.array = true
             }
+            if !connection.fields.isEmpty { column.pair = connection.fields.map { field in
+                var own = columnFor(field)
+                own.name = field.name
+                return own
+            } }
             insertBeforeTimestamps(&table, [column])
             table.fields.append(SchemaStoredField(name: holder.field, columns: [name], target: other.model))
             tables[holder.model] = table
         case .array:
-            tables["\(a.model).\(a.field)"] = try joinTable(a, b)
+            tables["\(a.model).\(a.field)"] = try context.joinTable(connection, join: store == .files ? nil : connection.join)
         case .table, .fold:
             break
         }
@@ -300,7 +314,7 @@ public func schemaLayout(_ result: SchemaCheckResult, store: SchemaStore = .data
                     continue
                 }
                 guard let stored = table.fields.first(where: { $0.name == f }) else {
-                    throw SchemaLayoutError(message: "`@index` names `\(f)`, which `\(table.name)` doesn't store; index the model that holds it", location: model!.name)
+                    throw SchemaLayoutError(message: "`index` names `\(f)`, which `\(table.name)` doesn't store; index the table that holds it", location: model!.name)
                 }
                 columns += stored.columns
             }
@@ -317,7 +331,7 @@ public func schemaLayout(_ result: SchemaCheckResult, store: SchemaStore = .data
     for (location, table) in tables.items {
         var seen = Set<String>()
         for c in table.columns {
-            if seen.contains(c.name) { throw SchemaLayoutError(message: "Table `\(table.name)` would have two columns named `\(c.name)`; rename one with @column", location: location) }
+            if seen.contains(c.name) { throw SchemaLayoutError(message: "Table `\(table.name)` would have two columns named `\(c.name)`; give one another name with `as \"…\"`", location: location) }
             seen.insert(c.name)
         }
     }
@@ -362,6 +376,15 @@ public func schemaFitsColumn(_ value: JSONValue, _ column: SchemaColumn, item: B
     if column.array && !item {
         guard case .array(let items) = value else { return false }
         return items.allSatisfy { schemaFitsColumn($0, column, item: true) }
+    }
+    if item, let pair = column.pair {
+        // A member of a connection with fields of its own: the far row's key, and the fields.
+        guard case .object(let member) = value, let key = member["key"], case .object(let fields)? = member["fields"], member.count == 2 else { return false }
+        var plain = column
+        plain.pair = nil
+        return schemaFitsColumn(key, plain, item: true)
+            && fields.keys.allSatisfy { name in pair.contains { $0.name == name } }
+            && pair.allSatisfy { own in fields[own.name].map { schemaFitsColumn($0, own) } ?? (own.nullable || own.array) }
     }
     if item, let references = column.references {
         // A folded connection's item is the target's key: one value, or an object of its key columns.

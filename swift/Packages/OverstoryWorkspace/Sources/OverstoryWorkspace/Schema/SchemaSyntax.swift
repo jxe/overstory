@@ -1,9 +1,10 @@
 import Foundation
 
 // A collection's `schema.beetle` (spec 2.3), read for its data tables: `table`,
-// `connection table`, `enum` and `re`, as the syntax tree the table checker
-// (SchemaCheck.swift) reads; a connection field (`owner: Person <-> ownedLists[]`)
-// becomes a connection with two ends. Views, rules, mutations, imports and state tables
+// `enum` and `re`, as the syntax tree the table checker (SchemaCheck.swift) reads; a
+// connection field (`owner: Person (inverse Person.ownedLists[])`) becomes a connection
+// with two ends, and the fields indented under it are the connection's own. Stored
+// schemas may still write `<->`, `connection table` and `@` attributes. Views, rules, mutations, imports and state tables
 // (`my table`, `session table`) are skipped, and so is a field's default: Story reads
 // only the data layer here, and a seed row may leave a defaulted field out. The
 // TypeScript reference is `tablesFileOf` in packages/beetle/src/schema.ts with the
@@ -123,8 +124,24 @@ public struct SchemaRowsBlock: Sendable, Equatable {
 /// In a `re` block: a field or enum value named again, with attributes.
 public struct SchemaMention: Sendable, Equatable {
     public var name: String
+    /// The connection's own field named, in `editors.since`.
+    public var own: String?
+    /// `as "table" (field as "column", …)`: a connection's join table.
+    public var join: SchemaJoinMention?
+    /// `as array "column"`: the column holding an n:m connection's member keys.
+    public var array: String?
     public var attrs: [SchemaAttribute]
     public var at: SchemaPosition
+}
+
+public struct SchemaJoinMention: Sendable, Equatable {
+    public var table: String
+    public var columns: [SchemaJoinColumn]
+}
+
+public struct SchemaJoinColumn: Sendable, Equatable {
+    public var field: String
+    public var column: String
 }
 
 public enum SchemaMember: Sendable, Equatable {
@@ -171,11 +188,13 @@ public struct SchemaReDecl: Sendable, Equatable {
     public var at: SchemaPosition
 }
 
-/// A connection declared by a field (`owner: Person <-> ownedLists[]`), as its two ends. (`braces` is no longer written.)
+/// A connection declared by a field (`owner: Person (inverse Person.ownedLists[])`), as its two ends. (`braces` is no longer written.)
 public struct SchemaConnectionDecl: Sendable, Equatable {
     public enum Spelling: String, Sendable { case braces, arrow }
     public var spelling: Spelling
     public var members: [SchemaMember]
+    /// The connection's own fields, which an n:m connection keeps for each pair.
+    public var fields: [SchemaFieldDecl] = []
     public var at: SchemaPosition
 }
 
@@ -328,7 +347,7 @@ private func lex(_ source: String) throws -> (tokens: [Token], scalars: [Unicode
 
 
 /// Keywords that may come between a field's name and its type.
-private let modifierKeywords = ["ordered", "unique", "path"]
+private let modifierKeywords = ["ordered", "unordered", "unique", "path"]
 
 private func describe(_ token: Token) -> String {
     switch token.kind {
@@ -428,10 +447,11 @@ private struct Parser {
         if `is`("re") && peek().kind == .ident {
             next()
             let name = next()
-            let members = try body(.re, column: start.column)
+            let storage = storageName("table")
+            let members = tableAttribute(storage) + (try body(.re, column: start.column))
             return .re(SchemaReDecl(name: name.text, members: members, at: at(name)))
         }
-        if startsEnd() { throw fail("a connection as a field of one of its tables: `owner: Person <-> ownedLists[]`") }
+        if startsEnd() { throw fail("a connection as a field of one of its tables: `owner: Person (inverse Person.ownedLists[])`") }
         throw fail("`table`, `enum` or `re`")
     }
 
@@ -453,7 +473,8 @@ private struct Parser {
             next()
             if let first = fields.first { key = SchemaHeaderKey(fields: fields, at: first.at) }
         }
-        let members = try body(.table, column: main?.column ?? column, owner: Owner(name: name.text, connectionTable: connectionTable))
+        let storage = storageName("table")
+        let members = tableAttribute(storage) + (try body(.table, column: main?.column ?? column, owner: Owner(name: name.text, connectionTable: connectionTable)))
         return SchemaModelDecl(form: .model, name: name.text, main: main, key: key, members: members, at: at(name))
     }
 
@@ -463,7 +484,24 @@ private struct Parser {
         return token.kind == .ident && `is`(".", peek())
     }
 
-    enum BlockContext { case table, `enum`, re }
+    /// ` as "name"`: what a store calls a table or column.
+    mutating func storageName(_ name: String) -> SchemaAttribute? {
+        guard `is`("as"), peek().kind == .string else { return nil }
+        next()
+        let start = here
+        return SchemaAttribute(sigil: .storage, name: name, args: [.string(next().stringValue ?? "", at: start)], at: start)
+    }
+
+    func tableAttribute(_ storage: SchemaAttribute?) -> [SchemaMember] {
+        storage.map { [.modelAttribute(SchemaModelAttribute(sigil: $0.sigil, name: $0.name, args: $0.args, at: $0.at))] } ?? []
+    }
+
+    mutating func string(_ what: String) throws -> String {
+        if token.kind != .string { throw fail(what) }
+        return next().stringValue ?? ""
+    }
+
+    enum BlockContext { case table, `enum`, re, connection }
 
     /// Where a block's connection fields go: a connection table's become its ends, any other's its connections.
     struct Owner {
@@ -494,7 +532,7 @@ private struct Parser {
     /// In an enum, a value rather than a field: a name not followed by a type.
     func startsValue() -> Bool {
         if token.kind == .string { return true }
-        return token.kind == .ident && peek().kind != .ident && !`is`(":", peek())
+        return token.kind == .ident && (peek().kind != .ident || `is`("as", peek())) && !`is`(":", peek())
     }
 
     /// One member line (a `seed:` block takes the lines below it too), through its end of line.
@@ -505,15 +543,53 @@ private struct Parser {
             try endOfLine()
             return [.modelAttribute(SchemaModelAttribute(sigil: attr.sigil, name: attr.name, args: attr.args, at: attr.at))]
         }
+        if (context == .table || context == .re) && `is`("index") && peek().kind == .ident {
+            next()
+            var fields: [SchemaExpr] = []
+            repeat {
+                if !fields.isEmpty { next() }
+                let at = here
+                fields.append(.ident(try ident("an indexed field").text, attrs: [], at: at))
+            } while `is`(",")
+            try endOfLine()
+            return [.modelAttribute(SchemaModelAttribute(sigil: .storage, name: "index", args: fields, at: start))]
+        }
         if context == .re {
             let name: String
             if token.kind == .ident { name = next().text }
             else if token.kind == .string { name = next().stringValue ?? "" }
             else { throw fail("a field or value to annotate, or an attribute") }
-            let attributes = try attrs()
+            var own: String?
+            if `is`(".") {
+                next()
+                own = try ident("a field of the connection").text
+            }
+            if own == nil, `is`("as"), `is`("array", peek()) {
+                next()
+                next()
+                let array = try string("the column that holds the member keys: `as array \"column\"`")
+                try endOfLine()
+                return [.mention(SchemaMention(name: name, array: array, attrs: [], at: start))]
+            }
+            let storage = storageName("column")
+            if own == nil, case .string(let table, _)? = storage?.args.first, `is`("(") {
+                next()
+                var columns: [SchemaJoinColumn] = []
+                _ = separators()
+                while !`is`(")") {
+                    let field = try ident("a connection end or position").text
+                    try expect("as")
+                    columns.append(SchemaJoinColumn(field: field, column: try string("a column name")))
+                    if !`is`(")") && !separators() { throw fail("`,` or `)`") }
+                }
+                next()
+                try endOfLine()
+                return [.mention(SchemaMention(name: name, join: SchemaJoinMention(table: table, columns: columns), attrs: [], at: start))]
+            }
+            let attributes = (storage.map { [$0] } ?? []) + (try attrs())
             if attributes.isEmpty { throw fail("an attribute for `\(name)` (`re` blocks only annotate)") }
             try endOfLine()
-            return [.mention(SchemaMention(name: name, attrs: attributes, at: start))]
+            return [.mention(SchemaMention(name: name, own: own, attrs: attributes, at: start))]
         }
         if context == .table && `is`("seed") && `is`(":", peek()) && (peek(2).kind == .newline || peek(2).kind == .eof) {
             let column = token.column
@@ -527,31 +603,46 @@ private struct Parser {
             }
             return [.rows(SchemaRowsBlock(mode: .seed, rows: rows, at: start))]
         }
-        if startsEnd() { throw fail("a connection as a field: `list: List <-> ordered items[]`") }
+        if startsEnd() { throw fail("a connection as a field: `list: List (inverse ordered List.items[])`") }
         if token.kind == .ident {
             let name = next().text
             if !`is`(":") { throw SchemaSyntaxError(message: "Write a field with a colon: \(name): Type", at: here) }
             next()
             var modifiers: [SchemaName] = []
-            while token.kind == .ident && (modifierKeywords.contains(token.text) || (nodeSchema && token.text == "unordered")) && peek().kind == .ident {
+            while token.kind == .ident && modifierKeywords.contains(token.text) && peek().kind == .ident {
                 modifiers.append(SchemaName(name: token.text, at: start))
                 next()
             }
             let type = try ident("a type for field `\(name)`").text
             let arity = try arityChecked()
             var link: (inverse: String, arity: SchemaArity, ordered: SchemaPosition?, array: Bool, at: SchemaPosition)?
-            let direct = nodeSchema && arity == .many && modifiers.contains { $0.name == "ordered" || $0.name == "unordered" }
-            if nodeSchema && `is`("(") && peek().text == "inverse" {
+            let orders = modifiers.filter { $0.name == "ordered" || $0.name == "unordered" }
+            let direct = nodeSchema && arity == .many && !orders.isEmpty
+            var qualified = false
+            if `is`("(") {
+                next()
+                try expect("inverse")
+                qualified = true
                 let linkAt = here
-                next()
-                next()
-                guard try ident("the inverse table").text == type, `is`(".") else { throw fail("the inverse on " + type) }
-                next()
-                let inverse = try ident("the inverse field").text
+                var ordered: SchemaPosition?
+                if `is`("ordered") && peek().kind == .ident {
+                    ordered = here
+                    next()
+                }
+                if try ident("the inverse table").text != type { throw SchemaSyntaxError(message: "The inverse must name \(type)", at: here) }
+                try expect(".")
+                let inverse = try ident("the field \(type) gains").text
                 let inverseArity = try arityChecked()
-                guard `is`(")") else { throw fail("the end of the inverse declaration") }
-                next()
-                link = (inverse, inverseArity, nil, direct && inverseArity == .many, linkAt)
+                try expect(")")
+                let manyToMany = arity == .many && inverseArity == .many
+                if manyToMany && (orders.count != 1 || ordered != nil) {
+                    throw SchemaSyntaxError(message: "Specify ordered or unordered once on the declaring side of a many-to-many connection", at: here)
+                }
+                if ordered != nil && inverseArity != .many { throw SchemaSyntaxError(message: "An ordered inverse must be many-valued", at: here) }
+                if !manyToMany && modifiers.contains(where: { $0.name == "unordered" }) {
+                    throw SchemaSyntaxError(message: "Only a many-to-many connection can be unordered", at: here)
+                }
+                link = (inverse, inverseArity, ordered, manyToMany, linkAt)
             } else if `is`("<->") {
                 next()
                 let linkAt = here
@@ -573,10 +664,37 @@ private struct Parser {
             }
             if `is`("=") {
                 skipDefault()
-                defaulted.insert(name)
+                if context != .connection { defaulted.insert(name) }
             }
-            let attributes = try attrs()
-            try endOfLine()
+            var attributes: [SchemaAttribute] = []
+            if let storage = storageName("column") { attributes.append(storage) }
+            if `is`("as") {
+                if link != nil { throw fail("a new line: page roles apply to value fields") }
+                var roles = Set<String>()
+                repeat {
+                    next()
+                    let role = try ident("a page role").text
+                    guard ["title", "body", "path"].contains(role), roles.insert(role).inserted else {
+                        throw SchemaSyntaxError(message: "Expected a distinct title, body or path role", at: here)
+                    }
+                    if role == "path" { modifiers.append(SchemaName(name: role, at: start)) }
+                    else { attributes.append(SchemaAttribute(sigil: .storage, name: role, args: [], at: start)) }
+                } while `is`("and")
+            }
+            attributes += try attrs()
+            var own: [SchemaFieldDecl] = []
+            if context != .connection && `is`(":") {
+                // The connection's own fields, indented under it.
+                if !qualified { throw SchemaSyntaxError(message: "Only a connection, written with its (inverse …), has fields of its own under it", at: start) }
+                next()
+                try endOfLine()
+                if atEnd || token.column <= start.column { throw fail("the connection's fields below it, indented") }
+                while !atEnd && token.column > start.column {
+                    for case .field(let f) in try member(.connection, owner: nil) { own.append(f) }
+                }
+            } else {
+                try endOfLine()
+            }
             if let link {
                 guard let owner else { throw SchemaSyntaxError(message: "A connection is a field of a table or enum", at: start) }
                 var far = SchemaEndDecl(model: type, field: link.inverse, arity: link.arity, ordered: link.ordered, as: nil, attrs: [], at: link.at)
@@ -596,7 +714,7 @@ private struct Parser {
                     attrs: attributes + (link.array ? [SchemaAttribute(sigil: .storage, name: "fold", args: [], at: link.at)] : []),
                     at: start
                 )
-                pendingConnections.append(SchemaConnectionDecl(spelling: .arrow, members: [.end(near), .end(far)], at: start))
+                pendingConnections.append(SchemaConnectionDecl(spelling: .arrow, members: [.end(near), .end(far)], fields: own, at: start))
                 // The field also stands where it is written, so the table's fields keep their written order.
                 return [.field(SchemaFieldDecl(name: name, modifiers: [], type: type, arity: arity, attrs: [], at: start))]
             }
@@ -605,13 +723,15 @@ private struct Parser {
         throw fail("a field, a connection end `Table.field`, or an attribute")
     }
 
-    /// `= value`: up to the field's first attribute or the end of the line, outside brackets.
+    /// `= value`: up to the field's storage, first attribute, block of fields or the end of the line, outside brackets.
     mutating func skipDefault() {
         next()
         var nesting = 0
         while !atEnd {
             if nesting == 0 && token.kind == .newline { return }
             if nesting == 0 && (`is`("@") || `is`("~")) && peek().kind == .ident { return }
+            if nesting == 0 && `is`("as") { return }
+            if nesting == 0 && `is`(":") && (peek().kind == .newline || peek().kind == .eof) { return }
             if token.kind == .punct {
                 if ["(", "[", "{"].contains(token.text) { nesting += 1 }
                 if [")", "]", "}"].contains(token.text) { nesting = max(0, nesting - 1) }
@@ -686,7 +806,7 @@ private struct Parser {
             next()
             values = try entries("}")
         }
-        let attributes = try attrs()
+        let attributes = (storageName("stored").map { [$0] } ?? []) + (try attrs())
         return SchemaRowDecl(name: name, values: values, attrs: attributes, at: start)
     }
 

@@ -119,7 +119,7 @@ public func checkRows(_ schema: SchemaCheckResult, _ rows: SchemaRowsByTable) th
                 out.append(SchemaRowsDiagnostic(code: d.code.rawValue, table: table.name, row: key, column: d.column, message: d.message))
             }
             for column in table.columns where column.array {
-                if let items = row[column.name]?.arrayValue, Set(items.map(\.jsonText)).count != items.count {
+                if let items = row[column.name]?.arrayValue, Set(items.map { schemaMemberKey($0, pair: column.pair != nil).jsonText }).count != items.count {
                     out.append(SchemaRowsDiagnostic(code: "duplicate-member", table: table.name, row: key, column: column.name, message: "`\(column.name)` lists a member twice"))
                 }
             }
@@ -138,7 +138,7 @@ public func checkRows(_ schema: SchemaCheckResult, _ rows: SchemaRowsByTable) th
             guard let key = schemaRowKey(table, row) else { continue }
             for column in table.columns {
                 guard let ref = column.references, let items = row[column.name]?.arrayValue else { continue }
-                for item in items {
+                for item in items.map({ schemaMemberKey($0, pair: column.pair != nil) }) {
                     let values: [JSONValue?] = ref.columns.count == 1 ? [item] : ref.columns.map { c in
                         if case .object(let o) = item { return o[c.name] }
                         return nil
@@ -161,6 +161,11 @@ public func checkRows(_ schema: SchemaCheckResult, _ rows: SchemaRowsByTable) th
 }
 
 // MARK: - Applying row operations: cranberries' `apply`
+
+private func isMember(_ value: JSONValue) -> Bool {
+    if case let .object(m) = value { return m["key"] != nil }
+    return false
+}
 
 private let systemColumns = ["created", "modified"]
 
@@ -190,6 +195,11 @@ public func applyRowEdits(_ schema: SchemaCheckResult, _ rows: SchemaRowsByTable
             if systemColumns.contains(field) { throw fail("\(field) is set only by an operation's time") }
             return (index, list[index])
         }
+        /// Whether two members of `field` are the same one: in a connection with fields of its own, by key.
+        func same(_ field: String, _ a: JSONValue, _ b: JSONValue) -> Bool {
+            let pair = table.columns.contains { $0.name == field && $0.pair != nil }
+            return sameJSON(schemaMemberKey(a, pair: pair), schemaMemberKey(b, pair: pair))
+        }
         func membersOf(_ row: SchemaRow, _ field: String) throws -> [JSONValue] {
             guard let current = row[field], !current.isNull else { return [] }
             guard let members = current.arrayValue else { throw fail("\(field) isn't many-valued") }
@@ -218,15 +228,15 @@ public func applyRowEdits(_ schema: SchemaCheckResult, _ rows: SchemaRowsByTable
             let (i, found) = try editable(field)
             var row = found
             let members = try membersOf(row, field)
-            if members.contains(where: { sameJSON($0, member) }) { throw fail("the member is already present") }
-            row[field] = .array(members + [member])
+            if members.contains(where: { same(field, $0, member) }) { throw fail("the member is already present") }
+            row[field] = .array(members + [table.columns.contains { $0.name == field && $0.pair != nil } && !isMember(member) ? .object(["key": member, "fields": .object([:])]) : member])
             stamp(&row, at, created: false)
             list[i] = row
         case .disconnect(_, _, let field, let member, let at):
             let (i, found) = try editable(field)
             var row = found
             var members = try membersOf(row, field)
-            guard let at0 = members.firstIndex(where: { sameJSON($0, member) }) else { throw fail("the member is absent") }
+            guard let at0 = members.firstIndex(where: { same(field, $0, member) }) else { throw fail("the member is absent") }
             members.remove(at: at0)
             row[field] = members.isEmpty ? nil : .array(members)
             stamp(&row, at, created: false)
@@ -235,12 +245,12 @@ public func applyRowEdits(_ schema: SchemaCheckResult, _ rows: SchemaRowsByTable
             let (i, found) = try editable(field)
             var row = found
             let members = try membersOf(row, field)
-            guard let from = members.firstIndex(where: { sameJSON($0, member) }) else { throw fail("the member is absent") }
+            guard let from = members.firstIndex(where: { same(field, $0, member) }) else { throw fail("the member is absent") }
             var rest = members
             rest.remove(at: from)
             var after = -1
             if let anchor {
-                guard let found = rest.firstIndex(where: { sameJSON($0, anchor) }) else { throw fail("the anchor member is absent") }
+                guard let found = rest.firstIndex(where: { same(field, $0, anchor) }) else { throw fail("the anchor member is absent") }
                 after = found
             }
             rest.insert(members[from], at: after + 1)

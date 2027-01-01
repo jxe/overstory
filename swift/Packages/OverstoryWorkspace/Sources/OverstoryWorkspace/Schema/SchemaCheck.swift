@@ -183,6 +183,19 @@ public struct SchemaResolvedConnection: Sendable, Equatable {
     public var a: SchemaResolvedEnd
     public var b: SchemaResolvedEnd
     public var storage: SchemaStorage
+    /// The fields an n:m connection keeps for each pair it connects; empty when it declares none.
+    public var fields: [SchemaResolvedField] = []
+    /// `as array "column"`: in a database Story never reads, `a`'s rows hold the member keys there.
+    public var array: String?
+    public var join: SchemaJoinNames?
+}
+
+/// A connection's join table as a `re` block names it. `first` is the column of the declaring end's row.
+public struct SchemaJoinNames: Sendable, Equatable {
+    public var table: String
+    public var first: String?
+    public var second: String?
+    public var position: String?
 }
 
 public struct SchemaCheckResult: Sendable, Equatable {
@@ -324,7 +337,48 @@ public func checkSchema(_ parsed: SchemaFile) -> SchemaCheckResult {
         ends[key] = EndInfo(decl: decl, target: target, owner: owner)
     }
 
-    var unnamed: [(a: SchemaEndDecl, b: SchemaEndDecl)] = []
+    /// A connection's own fields: value fields, kept for each pair of an n:m connection.
+    let pairFields = { (fields: [SchemaFieldDecl], a: SchemaEndDecl, b: SchemaEndDecl) -> [SchemaResolvedField] in
+        guard let first = fields.first else { return [] }
+        if a.arity != .many || b.arity != .many {
+            report("connection-fields", first.at, "Only a connection that is many on both sides has fields of its own; put them on `\(a.arity == .many ? b.model : a.model)`")
+            return []
+        }
+        var out = OrderedMap<SchemaResolvedField>()
+        for field in fields {
+            if schemaImplicitFields.contains(field.name) {
+                report("reserved-field", field.at, "`\(field.name)` can't be declared on a connection")
+            } else if out.has(field.name) {
+                report("duplicate-field", field.at, "Field `\(field.name)` is declared twice in `\(a.model).\(a.field)`")
+            } else if !isValueType(field.type) {
+                report("connection-fields", field.at, "A connection's own field holds a value, and `\(field.type)` isn't a value type")
+            } else {
+                for m in field.modifiers {
+                    if m.name != "ordered" {
+                        report("connection-fields", m.at, m.name == "path" ? "A connected pair has no page for `as path` to name" : "`\(m.name)` doesn't apply to a connection's own field")
+                    } else if field.arity != .many {
+                        report("ordered-single", m.at, "`ordered` only applies to a many-valued field (`[]`)")
+                    }
+                }
+                for (i, attr) in field.attrs.enumerated() {
+                    if attr.name != "column" {
+                        report("misplaced-attribute", attr.at, "`\(attr.name)` doesn't apply to a connection's own field")
+                    } else if field.attrs.firstIndex(where: { $0.name == "column" }) != i {
+                        report("duplicate-attribute", attr.at, "The stored name of `\(a.field).\(field.name)` is set twice")
+                    } else if (columnOf([attr]) ?? "").isEmpty {
+                        report("attribute-arguments", attr.at, "Name the stored column: `as \"added_on\"`")
+                    }
+                }
+                out[field.name] = SchemaResolvedField(
+                    name: field.name, type: field.type, arity: field.arity, origin: .declared,
+                    ordered: hasModifier(field, "ordered"), unique: false, color: false, column: columnOf(field.attrs)
+                )
+            }
+        }
+        return out.values
+    }
+
+    var unnamed: [(a: SchemaEndDecl, b: SchemaEndDecl, fields: [SchemaResolvedField])] = []
     for case .connection(let decl) in file.declarations {
         var connectionEnds: [SchemaEndDecl] = []
         for member in decl.members {
@@ -340,7 +394,7 @@ public func checkSchema(_ parsed: SchemaFile) -> SchemaCheckResult {
         if a.ordered != nil, let second = b.ordered { report("ordered-ends", second, "At most one end of a connection is `ordered`") }
         declareEnd(a, b.model, nil)
         declareEnd(b, a.model, nil)
-        if modelExists(a.model) && modelExists(b.model) { unnamed.append((a, b)) }
+        if modelExists(a.model) && modelExists(b.model) { unnamed.append((a, b, pairFields(decl.fields, a, b))) }
     }
     for model in models.values {
         for case .end(let end) in model.members { declareEnd(end, model.name, model) }
@@ -416,7 +470,7 @@ public func checkSchema(_ parsed: SchemaFile) -> SchemaCheckResult {
             if isValueType(decl.type) || !modelExists(decl.type) { continue }
             let written = "\(decl.name) \(decl.type)\(arityText(decl.arity))"
             guard let info = ends["\(name).\(decl.name)"] else {
-                report("undeclared-connection", decl.at, "`\(decl.name)` is a \(decl.type), so it is a connection: name the field \(decl.type) gains, as in `\(decl.name): \(decl.type)\(arityText(decl.arity)) <-> <field>[]`")
+                report("undeclared-connection", decl.at, "`\(decl.name)` is a \(decl.type), so it is a connection: name the field \(decl.type) gains, as in `\(decl.name): \(decl.type)\(arityText(decl.arity)) (inverse \(decl.type).<field>[])`")
                 continue
             }
             let declaredEnd = "\(name).\(decl.name)\(arityText(info.decl.arity))"
@@ -637,11 +691,11 @@ public func checkSchema(_ parsed: SchemaFile) -> SchemaCheckResult {
             } else if attr.name == "views" {
                 checkViews(attr, model.name, fields, sortable, report) { fieldMaps[$0] }
             } else if attr.name == "index" {
-                if attr.args.isEmpty { report("attribute-arguments", attr.at, "`@index` names at least one field") }
+                if attr.args.isEmpty { report("attribute-arguments", attr.at, "`index` names at least one field") }
                 var index: [String] = []
                 for arg in attr.args {
                     guard case .ident(let argName, _, _) = arg else {
-                        report("attribute-arguments", arg.at, "`@index` takes field names")
+                        report("attribute-arguments", arg.at, "`index` takes field names")
                         continue
                     }
                     let field = fields[argName]
@@ -696,7 +750,7 @@ public func checkSchema(_ parsed: SchemaFile) -> SchemaCheckResult {
     // 6. Storage of unnamed connections: never on a model without a table.
     let hasTable = { (name: String) in name != "Person" && !isFixed(name) }
     var connections: [SchemaResolvedConnection] = []
-    for (a, b) in unnamed {
+    for (a, b, fields) in unnamed {
         let label = ["\(a.model).\(a.field)\(arityText(a.arity))", "\(b.model).\(b.field)\(arityText(b.arity))"]
         let nm = a.arity == .many && b.arity == .many
         let candidates = nm ? [a, b] : [a, b].filter { $0.arity != .many }
@@ -714,20 +768,21 @@ public func checkSchema(_ parsed: SchemaFile) -> SchemaCheckResult {
             guard let column = end.attrs.first(where: { $0.name == "column" }), let on else { continue }
             let isFolded = folded.first.map { $0 == end } ?? false
             if nm && !isFolded {
-                report("column-placement", column.at, "An n:m connection is stored in its own table; name its columns in a named connection model, or `@fold` this end")
+                report("column-placement", column.at, "An n:m connection is stored in its own table; name its columns in a `re` block, or write `as array` with the column's name")
             } else if !nm && end != on {
-                report("column-placement", column.at, "This connection is stored as a column on `\(on.model).\(on.field)`; put `@column` there")
+                report("column-placement", column.at, "This connection is stored as a column on `\(on.model).\(on.field)`; write `as` there")
             }
         }
         guard let on else {
             var seenModels: [String] = []
             for e in candidates where !seenModels.contains(e.model) { seenModels.append(e.model) }
-            report("stored-on-fixed", a.at, "`\(label[0]) <-> \(label[1])` would be stored on \(seenModels.joined(separator: " or ")), which \(candidates.count > 1 ? "have" : "has") no table (Person and enums don't)")
+            report("stored-on-fixed", a.at, "`\(label[0]) (inverse \(label[1]))` would be stored on \(seenModels.joined(separator: " or ")), which \(candidates.count > 1 ? "have" : "has") no table (Person and enums don't)")
             continue
         }
         let storage: SchemaStorage = nm ? .array(on: on.model, field: on.field) : .column(on: on.model, field: on.field)
-        connections.append(SchemaResolvedConnection(ends: label, a: resolvedEnd(a), b: resolvedEnd(b), storage: storage))
+        connections.append(SchemaResolvedConnection(ends: label, a: resolvedEnd(a), b: resolvedEnd(b), storage: storage, fields: fields))
     }
+    applyJoinNames(file, &connections, report)
 
     // Names that only clash once stored (two fields given one @column, or a key column and a field).
     var result = SchemaCheckResult(diagnostics: diagnostics, models: resolved.values, connections: connections)
@@ -932,7 +987,15 @@ private func checkRows(_ model: SchemaModelDecl, _ block: SchemaRowsBlock, _ mod
         }
     }
     var names = Set<String>()
+    var texts: [String: String] = [:]
+    for row in block.rows where !hasAttr(row.attrs, "stored") { texts[row.name] = row.name }
     for row in block.rows {
+        let stored = row.attrs.filter { $0.name == "stored" }
+        if stored.count > 1 { report("duplicate-attribute", stored[1].at, "The stored text of `\(row.name)` is set twice") }
+        if case .string(let text, _)? = stored.first?.args.first {
+            if let other = texts[text] { report("duplicate-stored", stored[0].at, "`\(row.name)` and `\(other)` would both be stored as \(jsonString(text))") }
+            else { texts[text] = row.name }
+        }
         if names.contains(row.name) { report("duplicate-row", row.at, "Row \"\(row.name)\" appears twice") }
         names.insert(row.name)
         for attr in row.attrs {
@@ -1021,10 +1084,29 @@ private func mergeRe(_ file: inout SchemaFile, _ models: inout OrderedMap<Schema
                 continue
             }
             guard case .mention(let mention) = member else { continue }
+            if let own = mention.own {
+                // `editors.since`: a field of the connection this table declares.
+                var found = false
+                for (i, d) in file.declarations.enumerated() {
+                    guard case .connection(var c) = d, case .end(let near)? = c.members.first, near.model == decl.name, near.field == mention.name,
+                          let f = c.fields.firstIndex(where: { $0.name == own }) else { continue }
+                    c.fields[f].attrs += mention.attrs
+                    file.declarations[i] = .connection(c)
+                    found = true
+                    break
+                }
+                if !found { report("unknown-field", mention.at, "`\(decl.name).\(mention.name)` declares no connection with a field `\(own)`") }
+                continue
+            }
             // The value, then the field or end, then a connection end declared outside the model.
             if let m = model.members.firstIndex(where: { if case .rows(let r) = $0 { r.mode == .fixed } else { false } }),
                case .rows(var block) = model.members[m], let r = block.rows.firstIndex(where: { $0.name == mention.name }) {
-                block.rows[r].attrs += mention.attrs
+                // `Public as "public"` is the value's stored text.
+                block.rows[r].attrs += mention.attrs.map { attr in
+                    var attr = attr
+                    if attr.name == "column" { attr.name = "stored" }
+                    return attr
+                }
                 model.members[m] = .rows(block)
                 continue
             }
@@ -1052,6 +1134,52 @@ private func mergeRe(_ file: inout SchemaFile, _ models: inout OrderedMap<Schema
         models[decl.name] = model
     }
     return person
+}
+
+/// The join tables and array columns that `re` blocks name for n:m connections.
+private func applyJoinNames(_ file: SchemaFile, _ connections: inout [SchemaResolvedConnection], _ report: Report) {
+    for case .re(let decl) in file.declarations {
+        for case .mention(let mention) in decl.members where mention.join != nil || mention.array != nil {
+            let i = connections.firstIndex { $0.a.model == decl.name && $0.a.field == mention.name }
+            var holder: String?
+            if let i, case .array(let on, _) = connections[i].storage { holder = on }
+            if let array = mention.array {
+                guard let i, holder == connections[i].a.model else {
+                    report("invalid-array", mention.at, "`as array` goes on the declaring end of a many-to-many connection, on a table with rows")
+                    continue
+                }
+                let c = connections[i]
+                if c.join != nil || c.array != nil {
+                    report("duplicate-attribute", mention.at, "How `\(decl.name).\(mention.name)` is stored is set twice")
+                } else if !c.fields.isEmpty {
+                    report("invalid-array", mention.at, "A connection with fields of its own can't be stored `as array`")
+                } else if c.b.ordered {
+                    report("invalid-array", mention.at, "An array on `\(decl.name)` can't hold the order of `\(c.b.model).\(c.b.field)`")
+                } else {
+                    connections[i].array = array
+                }
+                continue
+            }
+            guard let named = mention.join else { continue }
+            guard let i, holder != nil, connections[i].join == nil, connections[i].array == nil, !named.table.isEmpty else {
+                report("invalid-join", mention.at, "Name a join table once on the declaring end of a many-to-many connection")
+                continue
+            }
+            let c = connections[i]
+            var join = SchemaJoinNames(table: named.table)
+            for entry in named.columns {
+                // List.games names the Game key, while the inverse names the List key.
+                let key: WritableKeyPath<SchemaJoinNames, String?>? =
+                    entry.field == c.a.field ? \.second : entry.field == c.b.field ? \.first : entry.field == "position" && c.a.ordered ? \.position : nil
+                if let key, join[keyPath: key] == nil, !entry.column.isEmpty {
+                    join[keyPath: key] = entry.column
+                } else {
+                    report("invalid-join-column", mention.at, "Invalid or repeated join mapping for \(entry.field)")
+                }
+            }
+            connections[i].join = join
+        }
+    }
 }
 
 /// Adds attributes to the end `model.field` declared by an unnamed connection or another model.

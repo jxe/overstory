@@ -47,6 +47,8 @@ private struct LogicalField {
     var kind: Kind
     /// `members` and value arrays: a sequence rather than a set.
     var ordered = false
+    /// `members` of a connection with fields of its own: each is `{ key, fields }`, and these are the fields.
+    var pair: [LogicalField]?
 }
 
 private struct LogicalModel {
@@ -98,12 +100,47 @@ private func logicalModels(_ result: SchemaCheckResult) -> [LogicalModel] {
             } else if f.origin == .end {
                 fields.append(LogicalField(name: f.name, type: f.type, kind: .reference))
             } else if holdsHere(result, model, f.name) {
-                fields.append(LogicalField(name: f.name, type: f.type, kind: f.arity == .many ? .members : .reference, ordered: f.ordered))
+                let own = result.connections.first { c in [c.a, c.b].contains { $0.model == model.name && $0.field == f.name } }?.fields ?? []
+                fields.append(LogicalField(
+                    name: f.name, type: f.type, kind: f.arity == .many ? .members : .reference, ordered: f.ordered,
+                    pair: own.isEmpty ? nil : own.map { LogicalField(name: $0.name, type: $0.type, kind: .value, ordered: $0.ordered) }
+                ))
             }
         }
         out.append(LogicalModel(name: model.name, keyFields: keyFields, fields: fields))
     }
     return out
+}
+
+/// What tells a many-valued field's members apart: the far row's key, or the value itself. In a
+/// connection with fields of its own (`pair`), a member is `{ key, fields }`.
+func schemaMemberKey(_ member: JSONValue, pair: Bool) -> JSONValue {
+    if pair, case let .object(m) = member, let key = m["key"] { return key }
+    return member
+}
+
+/// A connection's own fields for `member`, or none.
+private func memberFields(_ member: JSONValue) -> JSONValue {
+    if case let .object(m) = member, let fields = m["fields"] { return fields }
+    return .object([:])
+}
+
+private func pairMember(_ key: JSONValue, _ fields: JSONValue) -> JSONValue { .object(["key": key, "fields": fields]) }
+
+/// A pair's own fields as logical values: empty ones left out, sets sorted.
+private func pairValues(_ fields: [LogicalField], _ values: JSONValue) -> JSONValue {
+    guard case let .object(given) = values else { return .object([:]) }
+    var out: [String: JSONValue] = [:]
+    for f in fields {
+        guard let value = given[f.name], !value.isNull else { continue }
+        if case let .array(list) = value {
+            if list.isEmpty { continue }
+            out[f.name] = f.ordered ? value : .array(schemaSet(list))
+        } else {
+            out[f.name] = value
+        }
+    }
+    return .object(out)
 }
 
 /// A record being built: a model's fields by name, shared while the n:m ends and positions are filled in.
@@ -158,7 +195,9 @@ public func schemaRowsFromLogical(_ result: SchemaCheckResult, layout: [SchemaTa
                 guard let value = row.fields[f.name] else { continue }
                 switch f.kind {
                 case .reference: record.values[f.name] = try referenceOut(f.type, value)
-                case .members: record.values[f.name] = .array(try (value.arrayValue ?? []).map { try referenceOut(f.type, $0) })
+                case .members: record.values[f.name] = .array(try (value.arrayValue ?? []).map {
+                    f.pair == nil ? try referenceOut(f.type, $0) : pairMember(try referenceOut(f.type, schemaMemberKey($0, pair: true)), memberFields($0))
+                })
                 case .value: record.values[f.name] = value
                 }
             }
@@ -179,8 +218,9 @@ public func schemaRowsFromLogical(_ result: SchemaCheckResult, layout: [SchemaTa
             for row in tables[end.model] ?? [] {
                 let selfValue = try referenceOut(end.model, row.keyValue)
                 for member in row.fields[end.field]?.arrayValue ?? [] {
-                    guard let record = others[member.jsonText], case var .array(list)? = record.values[other.field] else { continue }
-                    list.append(selfValue)
+                    let pair = !conn.fields.isEmpty
+                    guard let record = others[schemaMemberKey(member, pair: pair).jsonText], case var .array(list)? = record.values[other.field] else { continue }
+                    list.append(pair ? pairMember(selfValue, memberFields(member)) : selfValue)
                     record.values[other.field] = .array(list)
                 }
             }
@@ -274,7 +314,10 @@ public func schemaRowsFromRecords(_ tables: [SchemaTable], records: [String: [[S
                 for (i, member) in members.enumerated() {
                     var row: SchemaRow = [:]
                     writeKey(&row, end.columns, t.keyColumns(end.model), key)
-                    writeKey(&row, other.columns, t.keyColumns(other.model), member)
+                    writeKey(&row, other.columns, t.keyColumns(other.model), schemaMemberKey(member, pair: !join.fields.isEmpty))
+                    if case let .object(own) = memberFields(member) {
+                        for field in join.fields { if let value = own[field.name] { row[field.columns[0]] = value } }
+                    }
                     if let position = end.position { row[position] = .number(Double(i)) }
                     let id = JSONValue.array(join.primaryKey.map { row[$0] ?? .null }).jsonText
                     // A connection's times are its holder's, the latest it can have changed.
@@ -348,6 +391,12 @@ public func schemaLogicalFromRows(_ result: SchemaCheckResult, layout: [SchemaTa
                 guard let list = record[end.field]?.arrayValue else { continue }
                 let selfValue = try keyValue(model, record)
                 for item in list {
+                    if !conn.fields.isEmpty {
+                        let far = try referenceIn(other.model, schemaMemberKey(item, pair: true))
+                        add("\(end.model).\(end.field)", selfValue, pairMember(far, memberFields(item)))
+                        add("\(other.model).\(other.field)", far, pairMember(selfValue, memberFields(item)))
+                        continue
+                    }
                     let member = try referenceIn(other.model, item)
                     add("\(end.model).\(end.field)", selfValue, member)
                     add("\(other.model).\(other.field)", member, selfValue)
@@ -380,11 +429,14 @@ public func schemaLogicalFromRows(_ result: SchemaCheckResult, layout: [SchemaTa
                 var value = record[f.name]
                 if f.kind == .members {
                     // The row's own array keeps its order; otherwise the pairs the other end carries.
-                    var list = try value?.arrayValue.map { try $0.map { try referenceIn(f.type, $0) } }
+                    var list = try value?.arrayValue.map { try $0.map {
+                        f.pair == nil ? try referenceIn(f.type, $0) : pairMember(try referenceIn(f.type, schemaMemberKey($0, pair: true)), memberFields($0))
+                    } }
                         ?? members["\(model.name).\(f.name)"]?[keyText] ?? []
+                    if let pair = f.pair { list = list.map { pairMember(schemaMemberKey($0, pair: true), pairValues(pair, memberFields($0))) } }
                     if f.ordered {
                         var seen = Set<String>()
-                        list = list.filter { seen.insert($0.jsonText).inserted }
+                        list = list.filter { seen.insert(schemaMemberKey($0, pair: f.pair != nil).jsonText).inserted }
                     }
                     value = .array(list)
                 } else if f.kind == .reference, let held = value, !held.isNull {
@@ -393,7 +445,7 @@ public func schemaLogicalFromRows(_ result: SchemaCheckResult, layout: [SchemaTa
                 guard let value, !value.isNull else { continue }
                 if case let .array(list) = value {
                     if list.isEmpty { continue }
-                    fields[f.name] = f.ordered ? value : .array(schemaSet(list))
+                    fields[f.name] = f.ordered ? value : .array(schemaSet(list, pair: f.pair != nil))
                 } else {
                     fields[f.name] = value
                 }
@@ -417,10 +469,10 @@ public func schemaKeyText(_ key: [SchemaKeyPart]) -> String {
     JSONValue.array(key.map { .array([.string($0.name), $0.value]) }).jsonText
 }
 
-/// Sorts and dedupes a set's members by their canonical JSON.
-private func schemaSet(_ values: [JSONValue]) -> [JSONValue] {
+/// Sorts and dedupes a set's members by the canonical JSON of what tells them apart.
+private func schemaSet(_ values: [JSONValue], pair: Bool = false) -> [JSONValue] {
     var byText: [String: JSONValue] = [:]
-    for value in values { byText[value.jsonText] = value }
+    for value in values { byText[schemaMemberKey(value, pair: pair).jsonText] = value }
     return byText.keys.sorted { compareText($0, $1) < 0 }.map { byText[$0]! }
 }
 
@@ -499,7 +551,15 @@ public func schemaRecordsFromRows(_ tables: [SchemaTable], rows: SchemaRowsByTab
             for row in joinRows {
                 guard let record = records[JSONValue.array(end.columns.map { row[$0] ?? .null }).jsonText],
                       case var .array(list)? = record.values[end.field] else { continue }
-                list.append(readKey(row, other.columns, t.keyColumns(other.model)))
+                let key = readKey(row, other.columns, t.keyColumns(other.model))
+                if join.fields.isEmpty { list.append(key) } else {
+                    var own: [String: JSONValue] = [:]
+                    for field in join.fields {
+                        guard let column = join.columns.first(where: { $0.name == field.columns[0] }), let value = row[column.name] else { continue }
+                        own[field.name] = fromStored(value, column)
+                    }
+                    list.append(pairMember(key, .object(own)))
+                }
                 record.values[end.field] = .array(list)
             }
         }
