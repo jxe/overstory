@@ -1,6 +1,5 @@
 // One game: who wrote it, how it is played, and the lists it is on.
 import schema.beetle
-import parts/cards.beetle
 
 view(id):
   <Column spacing="large"

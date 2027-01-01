@@ -1,6 +1,5 @@
 // One list: its games in the list's own order.
 import schema.beetle
-import parts/cards.beetle
 
 view(id):
   <Column spacing="large"

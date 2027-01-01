@@ -3377,6 +3377,13 @@ struct StoryRootView: View {
                 } else {
                     StoryDelayedProgressView()
                 }
+            } else if case .collection = node.surface {
+                StoryCollectionScreen(node: node, workspace: workspace, titled: { title in
+                    if let title { model.viewTitle = (node.location, title) }
+                }, open: { destination in Task { await model.navigate(to: destination) } }) {
+                    WorkspaceSurfaceView(node: node, workspace: workspace)
+                }
+                .id(node.location)
             } else if case let .file(name, _, _) = node.surface, name.hasSuffix(".beetle") {
                 StoryViewScreen(node: node, workspace: workspace, titled: { title in
                     if let title { model.viewTitle = (node.location, title) }

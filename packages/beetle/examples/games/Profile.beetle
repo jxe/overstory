@@ -1,6 +1,5 @@
 // A person's page: the games they wrote, and the lists those are on.
 import schema.beetle
-import parts/cards.beetle
 
 view(id):
   <Column spacing="large"

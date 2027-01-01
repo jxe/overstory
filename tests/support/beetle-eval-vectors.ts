@@ -94,6 +94,11 @@ const CASES: Case[] = [
   { path: "/supplies/Notes.md", view: "#2", input: { who: BOB } },
   { path: "/supplies/Notes.md", view: "Shared" },
   { path: "/supplies/Notes.md", view: "#3" },
+  { path: "/games/schema.beetle", view: "" },
+  { path: "/games/Games.beetle", view: "", me: ALICE },
+  { path: "/games/Game.beetle", view: "", me: BOB, input: { id: "G1" } },
+  { path: "/games/List.beetle", view: "", input: { id: "L1" } },
+  { path: "/games/Profile.beetle", view: "", input: { id: ALICE } },
 ];
 
 /** What a file's code version covers: itself, the schema above it and everything it uses. */
@@ -103,6 +108,27 @@ const USES: Record<string, string[]> = {
   "/supplies/Notes.md": ["/supplies/Notes.md", SCHEMA, "/supplies/drawing.beetle", "/supplies/more.beetle", "/supplies/parts/cards.beetle"],
 };
 
+const GAMES = "/games/schema.beetle";
+
+/** A collection whose schema has views of its own, some games in it liked. */
+function gameRows(): RowsByTable {
+  const at = { created: T, modified: T };
+  return {
+    Game: [
+      { id: "G1", name: "Chess", status: "Polished", description: "For *two*", tags: [], ...at },
+      { id: "G2", name: "Go", status: "Draft", description: null, tags: ["board"], ...at },
+    ],
+    List: [{ id: "L1", name: "Favorites", ...at }],
+    List_games: [
+      { list: "L1", game: "G2", games_position: 0, ...at },
+      { list: "L1", game: "G1", games_position: 1, ...at },
+    ],
+    Game_authors: [{ game: "G1", person: ALICE, ...at }, { game: "G1", person: "contact:p1", ...at }],
+    Game_likes: [{ game: "G2", person: BOB, ...at }],
+    List_likes: [],
+  };
+}
+
 export async function beetleEvalVectors() {
   const files = evalFiles();
   const read = (path: string) => files[path];
@@ -110,7 +136,7 @@ export async function beetleEvalVectors() {
   const cases = CASES.map((one) => {
     const program = compileProgram(files[one.path]!, { path: one.path, read });
     if (program.check.diagnostics.length) throw new Error(`${one.path}: ${JSON.stringify(program.check.diagnostics)}`);
-    const evaluator = new Evaluator(program, { [SCHEMA]: rows() }, { me: one.me ?? null, now: new Date(NOW), page, community: "tr_commons", person: (id) => people[id] ?? null });
+    const evaluator = new Evaluator(program, { [SCHEMA]: rows(), [GAMES]: gameRows() }, { me: one.me ?? null, now: new Date(NOW), page, community: "tr_commons", person: (id) => people[id] ?? null });
     const isData = Boolean(evaluator.declaredView(one.view)?.data);
     try {
       return { ...one, ...(isData ? { data: evaluator.data(one.view, one.input ?? {}) } : { tree: evaluator.view(one.view, one.input ?? {}) }) };
@@ -128,7 +154,7 @@ export async function beetleEvalVectors() {
     community: "tr_commons",
     people,
     files,
-    rows: { [SCHEMA]: rows() },
+    rows: { [SCHEMA]: rows(), [GAMES]: gameRows() },
     cases,
     versions,
   };

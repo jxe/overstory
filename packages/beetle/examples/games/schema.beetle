@@ -27,3 +27,87 @@ enum Status:
 
 re Game:
   ~views([{ label: "By game", line: [status ~bullet, name, authors, description], sort: modified }, { label: "By author", group: authors }, { label: "By list", group: lists, sort: modified }])
+
+// What the folder opens as: the most liked lists, then the most liked games.
+view():
+  <Column spacing="large">
+    <Text style="heading">Games</Text>
+    <Link to="Games.beetle">All games</Link>
+
+    <Text style="heading">Popular lists</Text>
+    <Row>
+      <ListCard l={l}
+        for={l in List}
+        orderBy={count(l.likes) desc, l.name}
+        limit={12}
+      />
+    </Row>
+
+    <Text style="heading">Popular games</Text>
+    <Row>
+      <GameCard g={g}
+        for={g in Game}
+        orderBy={count(g.likes) desc, g.name}
+        limit={12}
+      />
+    </Row>
+  </Column>
+
+// Cards, and the people beside them, for this folder's other views too.
+view GameCard(g: Game):
+  <Column top style="card" minWidth="20em" maxWidth="20em">
+    <Link style="heading" to="Game.beetle?id={g.id}">{g.name}</Link>
+    <Authors g={g} />
+    <Markdown source={g.description} lines={6} />
+    <Row>
+      <GameLike g={g} />
+      <Bullet value={g.status} />
+    </Row>
+  </Column>
+
+view ListCard(l: List):
+  <Column top style="card" minWidth="20em" maxWidth="20em">
+    <Link style="heading" to="List.beetle?id={l.id}">{l.name}</Link>
+    <Text style="secondary">{count(l.games)} {count(l.games) == 1 ? "game" : "games"}</Text>
+    <ListLike l={l} />
+  </Column>
+
+view Authors(g: Game):
+  <Row if={count(g.authors) > 0}>
+    <Text style="secondary">by</Text>
+    <Avatar person={a}
+      for={a in g.authors}
+      orderBy={a.name}
+    />
+  </Row>
+
+view Avatar(person: Person):
+  <Link to="Profile.beetle?id={person.id}">
+    <Row spacing="small">
+      <Image person={person} />
+      <Text>{person.name}</Text>
+    </Row>
+  </Link>
+
+view GameLike(g: Game):
+  <Button action={toggleGameLike(g: g)}>👍 {count(g.likes)}</Button>
+
+view ListLike(l: List):
+  <Button action={toggleListLike(l: l)}>👍 {count(l.likes)}</Button>
+
+// Likes. Games and lists themselves are edited in their tables.
+mutation toggleGameLike(g: Game):
+  if me == null:
+    unauthorized "Sign in to like a game"
+  if me in g.likes:
+    not g.likes(me)
+  if g.likes excludes me:
+    g.likes(me)
+
+mutation toggleListLike(l: List):
+  if me == null:
+    unauthorized "Sign in to like a list"
+  if me in l.likes:
+    not l.likes(me)
+  if l.likes excludes me:
+    l.likes(me)

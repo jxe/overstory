@@ -1,6 +1,5 @@
 // Every game: search by name, pick a status, and sort.
 import schema.beetle
-import parts/cards.beetle
 
 view():
   state q = ""

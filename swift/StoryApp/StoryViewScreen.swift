@@ -4,7 +4,8 @@ import StoryKit
 import SwiftUI
 
 /// A `.beetle` file opened by itself (Beetle, "View addresses"): what its view draws for the
-/// link's query, or its source when it has no such view, or no host draws it.
+/// link's query, or its source when it has no such view, or no host draws it. A collection folder
+/// whose schema has a view of its own opens as that, or as its plain table.
 struct StoryViewScreen: View {
     let node: WorkspaceNode
     let workspace: StoryWorkspaceState
@@ -15,6 +16,11 @@ struct StoryViewScreen: View {
     @State private var showsSource = false
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.openURL) private var openURL
+
+    private var isCollection: Bool { if case .collection = node.surface { true } else { false } }
+    /// The folder the view's links are written from, which for a schema is the one it describes.
+    private var folder: String { isCollection ? node.reference.path : node.reference.parent?.path ?? "/" }
+    private var file: String { isCollection ? (folder == "/" ? "" : folder) + "/schema.beetle" : node.reference.path }
 
     private var address: ViewAddress { ViewAddress(query: node.reference.query) }
 
@@ -34,17 +40,24 @@ struct StoryViewScreen: View {
                         StoryViewAnswer(answer: answer, isDisconnected: views.isDisconnected, host: treeHost)
                             .accessibilityElement(children: .contain)
                     }
-                    if !canDraw || showsSource { StoryBeetleSourceView(node: node, workspace: workspace) }
+                    if !canDraw || showsSource {
+                        if case let .collection(kind, rowCount) = node.surface {
+                            StoryCollectionView(node: node, workspace: workspace, kind: kind, rowCount: rowCount)
+                        } else {
+                            StoryBeetleSourceView(node: node, workspace: workspace)
+                        }
+                    }
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
                 if canDraw {
-                    Button(showsSource ? "Show View" : "Show Source", systemImage: showsSource ? "rectangle.on.rectangle" : "chevron.left.forwardslash.chevron.right") {
+                    let name = showsSource ? "Show View" : isCollection ? "Show Table" : "Show Source"
+                    Button(name, systemImage: showsSource ? "rectangle.on.rectangle" : isCollection ? "tablecells" : "chevron.left.forwardslash.chevron.right") {
                         showsSource.toggle()
                     }
                     .labelStyle(.iconOnly)
                     .buttonStyle(.plain)
                     .foregroundStyle(.secondary)
-                    .help(showsSource ? "Show View" : "Show Source")
+                    .help(name)
                 }
             }
             .font(StoryStyle.editorTheme.body())
@@ -61,15 +74,13 @@ struct StoryViewScreen: View {
 
     private var localRequest: StoryPageViews.LocalRequest? {
         request.map {
-            workspace.localViewRequest($0, tree: node.reference.tree, file: node.reference.path,
+            workspace.localViewRequest($0, tree: node.reference.tree, file: file,
                                        spot: "\($0.tree)\(node.reference.path)?\(node.reference.query ?? "")")
         }
     }
 
     private var treeHost: ViewTreeHost {
-        let workspace = workspace, reference = node.reference, open = open, openURL = openURL
-        // Its links are written from the folder that holds it.
-        let folder = reference.parent?.path ?? "/"
+        let workspace = workspace, reference = node.reference, open = open, openURL = openURL, folder = folder
         func target(_ link: String) -> WorkspaceReference? {
             let addresses = workspace.canonicalTreeAddresses
             guard let target = resolveNodeTarget(sourceDirectory: folder, href: link) ?? resolveCanonicalWebURL(link, among: addresses) else { return nil }
@@ -84,5 +95,41 @@ struct StoryViewScreen: View {
             guard let target = target(source) else { return nil }
             return try? await workspace.provider.readFile(target)
         })
+    }
+}
+
+/// A collection folder: what its schema's unnamed view draws, or `table` when it declares none.
+struct StoryCollectionScreen<Table: View>: View {
+    let node: WorkspaceNode
+    let workspace: StoryWorkspaceState
+    let titled: @MainActor (String?) -> Void
+    let open: @MainActor (WorkspaceReference) -> Void
+    @ViewBuilder let table: Table
+    @State private var hasView: Bool?
+
+    private struct LoadKey: Hashable {
+        var generation: Int
+        var providerRevision: Int
+    }
+
+    var body: some View {
+        Group {
+            switch hasView {
+            case true?: StoryViewScreen(node: node, workspace: workspace, titled: titled, open: open)
+            case false?: table
+            case nil: StoryDelayedProgressView()
+            }
+        }
+        .task(id: LoadKey(generation: workspace.generation, providerRevision: workspace.providerRevision)) {
+            let folder = node.reference.path == "/" ? "" : node.reference.path
+            let schema = WorkspaceReference(tree: node.reference.tree, path: folder + "/schema.beetle")
+            for await _ in await workspace.provider.changes() {
+                let source = (try? await workspace.provider.readFile(schema)).map { String(decoding: $0, as: UTF8.self) }
+                guard !Task.isCancelled else { return }
+                let found = source.map(PageViewBlocks.hasUnnamedView) ?? false
+                if hasView != found { hasView = found }
+                try? await Task.sleep(for: .milliseconds(200))
+            }
+        }
     }
 }

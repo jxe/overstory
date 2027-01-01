@@ -23,6 +23,11 @@ public struct ViewAddress: Equatable, Sendable {
 /// named views without parameters go by name. It goes by the shape of the text, as the host's
 /// own parser splits declarations: each starts in a line's first column.
 public enum PageViewBlocks {
+    /// Whether a `.beetle` file's text declares an unnamed view.
+    public static func hasUnnamedView(_ source: String) -> Bool {
+        source.split(whereSeparator: \.isNewline).contains { $0.hasPrefix("view(") }
+    }
+
     /// The views each block draws, in order, for the page's `view` blocks from the top.
     public static func names(in sources: [String]) -> [[String]] {
         var unnamed = 0

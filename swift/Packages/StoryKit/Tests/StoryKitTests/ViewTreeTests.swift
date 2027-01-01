@@ -60,6 +60,12 @@ struct ViewTreeTests {
         #expect(node.id == file.id)
     }
 
+    @Test("A schema's own view is found beside its named ones")
+    func unnamedView() {
+        #expect(PageViewBlocks.hasUnnamedView("main table Game:\n  name: Text\n\nview():\n  <Text>a</Text>\n"))
+        #expect(!PageViewBlocks.hasUnnamedView("main table Game:\n  name: Text\n\nview ByName():\n  <Text>view(</Text>\n"))
+    }
+
     @Test("A page's blocks are numbered as the host numbers them")
     func pageBlocks() {
         #expect(PageViewBlocks.names(in: [

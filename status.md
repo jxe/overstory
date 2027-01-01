@@ -16,7 +16,9 @@ in Joe's Mac and iPhone builds), **deployed** (running on the public host),
 
 A `.beetle` file opens in Story as the screen its view draws for the link's query, and links go
 from screen to screen (`StoryViewScreen`). Its window is named by the view's first heading, and
-its source is one button away.
+its source is one button away. A collection folder whose `schema.beetle` declares an unnamed
+`view():` opens as that view, with its plain table one button away. In a browser it still opens as
+the table. `packages/beetle/examples/games` is such a folder: a games library with likes.
 
 Story has a Beetle evaluator in Swift (`BeetleViews` in
 `swift/Packages/OverstoryWorkspace/Sources/OverstoryWorkspace/Beetle`). It reads the files and

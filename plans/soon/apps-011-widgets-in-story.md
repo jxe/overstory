@@ -94,6 +94,8 @@ go on from there.
 
 - A long native `Rows` builds every line; it should build only the lines on screen.
 - Source loses its colors while it is edited in a block.
+- Screens lay out every card at once: 133 took about a second in a debug build.
+- In a browser, a collection whose schema has a view of its own still opens as its table.
 - In a browser, one mistake in a page's view blocks still fails the whole page.
 - Snapshot-test the conformance fixtures on both platforms.
 
