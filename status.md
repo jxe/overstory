@@ -12,6 +12,35 @@ States used below: **implemented** (built and tested), **installed** (running
 in Joe's Mac and iPhone builds), **deployed** (running on the public host),
 **verified** (exercised by hand against live data).
 
+## Beetle caught up with its chapter — 2027-01-01
+
+Implemented and tested. The parser, checker, both evaluators, the host and the Swift schema
+reader accept everything the [Beetle chapter](docs/overstory-spec/2.1-beetle.md) describes.
+
+- **Connections with fields of their own.** The fields are indented under an n:m connection,
+  read as `for={(person, pair) in g.editors}`, and written by `g.editors(person, since: today)`
+  and `pair.since = value`. In the tree a member is `{ key, fields }`, and its key alone tells
+  it from the others ([Field values](docs/overstory-spec/1.1-data-model.md#field-values)). In a
+  database the fields are columns of the connection's table. An edit made through a data file,
+  a SQLite file or a row operation keeps the fields of the pairs that stay. Two edits to
+  different fields of one pair merge, and removing a pair someone else changed conflicts.
+- **Storage words.** `as array "column"`, an enum value's stored text, and the column name of a
+  connection's own field. A host's own database and its snapshots keep a table for every n:m
+  connection and enum values by name, whatever a placement's database does.
+- **Data views and formatting** are written like elements, and `beetle fmt` gives each row
+  attribute its own line.
+- **Smaller fixes:** renaming an imported table, the order of a call's arguments, and a retried
+  mutation answering with its receipt after its code changed.
+- **Editors:** the tree-sitter, Zed and VS Code grammars follow.
+- **Known limits:** two schemas a file imports can't both have a table of the same name, even
+  when one is renamed. `from schema import X` doesn't hide the schema's other tables. Story's
+  row edits name a field stored under another name by the stored name.
+
+Supplies now keeps its list items, likes and contributors as connections. The older spellings
+are still read: see [Schema language 011](plans/soon/schema-language-011-retire-the-older-beetle-spellings.md).
+
+CHECKS
+
 ## Editor publication on node roots
 
 **Implemented locally.** TypeScript editors can pass UTF-8 captures to
