@@ -102,8 +102,11 @@ final class LogicalURLTests: XCTestCase {
         let cases = try conformance([NodeTargetFixture].self, "node-targets.json")
         XCTAssertGreaterThan(cases.count, 10)
         for fixture in cases {
+            // The fixtures name the node alone; a view's input is Story's own addition.
+            var resolved = resolveNodeTarget(sourceDirectory: fixture.sourceDirectory, href: fixture.href)
+            resolved?.query = nil
             XCTAssertEqual(
-                resolveNodeTarget(sourceDirectory: fixture.sourceDirectory, href: fixture.href),
+                resolved,
                 fixture.expected,
                 "\(fixture.sourceDirectory) + \(fixture.href)"
             )
@@ -456,7 +459,10 @@ final class LogicalURLTests: XCTestCase {
         // Under the root tree, but not under the tree whose name it merely starts with.
         XCTAssertEqual(target("https://example.com/~joe/notes-old/x"), ResolvedNodeTarget(tree: "tr_root", path: "/~joe/notes-old/x"))
 
-        // Only a `.beetle` file's view takes a query.
+        // Only a view takes a query: a `.beetle` file's, or one a collection's link names.
+        XCTAssertEqual(resolveNodeTarget(sourceDirectory: "/", href: "?view=GamePage&id=G1"), ResolvedNodeTarget(path: "/", query: "view=GamePage&id=G1"))
+        XCTAssertEqual(resolveNodeTarget(sourceDirectory: "/games", href: "?view=GamePage&id=G1"), ResolvedNodeTarget(path: "/games", query: "view=GamePage&id=G1"))
+        XCTAssertEqual(target("https://example.com/~joe/notes/games?view=AllGames"), ResolvedNodeTarget(tree: "tr_notes", path: "/games", query: "view=AllGames"))
         XCTAssertEqual(target("https://example.com/~joe/notes/List.beetle?id=a"), ResolvedNodeTarget(tree: "tr_notes", path: "/List.beetle", query: "id=a"))
         XCTAssertNil(target("https://example.com/~joe/notes/Ideas?id=a")?.query)
         XCTAssertEqual(resolveNodeTarget(sourceDirectory: "/supplies", href: "../List.beetle?id=a%20b"), ResolvedNodeTarget(path: "/List.beetle", query: "id=a%20b"))

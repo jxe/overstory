@@ -630,14 +630,16 @@ public struct ResolvedNodeTarget: Sendable, Equatable, Codable {
     public var tree: String?
     public var path: String
     public var stableKey: String?
-    /// The query of a link to a `.beetle` file, which is its view's input.
+    /// The input of the view a link opens: the query of a link to a `.beetle` file, or of one that
+    /// names a view of a collection folder (`?view=ByOwner`).
     public var query: String?
 
     public init(tree: String? = nil, path: String, stableKey: String? = nil, query: String? = nil) {
         self.tree = tree
         self.path = path
         self.stableKey = stableKey
-        self.query = path.hasSuffix(".beetle") ? query : nil
+        let namesView = query?.split(separator: "&").contains { $0.hasPrefix("view=") } ?? false
+        self.query = path.hasSuffix(".beetle") || namesView ? query : nil
     }
 }
 
