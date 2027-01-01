@@ -15,6 +15,7 @@ import {
   Evaluator,
   isSchemaPath,
   pageSource, withoutBroken,
+  type BlockProblem,
   parseView,
   resolvePath,
   editedLogical,
@@ -295,11 +296,18 @@ export class BeetleHost implements AsyncDisposable {
     let program = compileProgram(own, { path, read });
     const broken = new Map<string, string>();
     if (partly && path.endsWith(".md")) {
-      // Leaving one out can break what used it, which goes in the next round.
+      // Leaving one out can break what used it, which goes in the next round and says so. A
+      // failed import already leaves its names unknown in the round that finds it.
+      let cause: BlockProblem | undefined;
       for (let text = own; program.check.diagnostics.length;) {
         const rest = withoutBroken(text, program.check.diagnostics.filter((d) => !d.path || d.path === path));
         if (rest.text === text) break;
-        for (const [name, d] of rest.broken) if (!broken.has(name)) broken.set(name, `Line ${d.line}: ${d.message}`);
+        cause ??= rest.shared.find((problem) => problem.isImport);
+        for (const [name, own] of rest.broken) {
+          const problem = cause ?? own;
+          broken.set(name, `${problem.block === own.block ? "Line" : `View block ${problem.block}, line`} ${problem.line}: ${problem.message}`);
+        }
+        cause ??= rest.shared[0];
         text = rest.text;
         program = compileProgram(text, { path, read });
       }

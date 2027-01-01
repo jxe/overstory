@@ -86,10 +86,15 @@ page's code without knowing it, and each call in an answer carries the version t
 ([following a view's code](docs/overstory-spec/2.2-calling-views-and-mutations.md)). View streams
 send keepalives. A mutation posts to its file's or collection's own address on every host.
 
-Checked: the TypeScript suite; the StoryKit, Overstory, StoryEditor and Quagmire suites and the
-Swift client against a converted host; Mac and iOS builds. Against a lab host, adding, ticking,
-renaming and removing rows updated an open stream in under 50 ms. Not yet seen in the running app,
-and the protocol gate's app-hosted tests did not launch on a locked Mac.
+A mistake in one view costs only that view and those that use it, and its message says which
+line of which block. In a browser it still fails the whole page.
+
+Checked: the TypeScript suite; the StoryKit, Overstory, StoryEditor and Quagmire suites; the
+protocol gate, whose app now has its own bundle ID and runs beside an open Story; Mac and iOS
+builds. In a lab copy of the Mac app (the conflict lab's Views page), adding, ticking, renaming and
+removing rows, form errors, editing a block's source, and typing in a form without moving the
+page all worked. On iOS the app launched in a simulator; drawing views there is
+[Joe's to check](plans/joe.md#view-blocks-in-story-pages).
 
 ## Drawing view trees in StoryKit — 2027-01-01
 

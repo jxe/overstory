@@ -20,6 +20,14 @@ Story reports older pending work. After January 3, 2027, remove the Railway
 volume backup `/data/backups/20261220T000822Z` once rollback is no longer
 needed. See [the migration procedure](../packages/overstoryd/migrations/README.md#the-procedure).
 
+### View blocks in Story pages
+
+Built 2027-01-01 ([status](../status.md#view-blocks-in-story-pages--2027-01-01)). Tried in a lab
+copy on the Mac; no live tree has a view block yet.
+
+- [ ] Add a `view` block to a page of a tree with a collection, and use it on the iPhone: it
+  draws, a button or form works, and the keyboard stays with the form.
+
 ### Beetle views on the host (Apps 015 and 012)
 
 Deployed with the Protocol 003 flag day (2026-11-16), which carried the Beetle host; the
