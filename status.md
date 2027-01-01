@@ -39,7 +39,13 @@ only read it can't like a list.
 A text field bound to state sets it as the reader types
 ([controls](docs/overstory-spec/2.1-beetle.md#actions-forms-and-events)).
 
-CHECKED
+Checked: the TypeScript suite; the OverstoryWorkspace, OverstoryWorkingTree, StoryKit and
+StoryEditor suites on a Mac; Mac and iOS builds. In a lab copy of the Mac app, on Supplies and on a
+copy of the games tree with its 133 games: links, Back and Forward, search, the tag toggle, likes,
+window titles, a contact's name on a game, and collections with and without a view. Turning the
+games copy into the app by file changes in its folder kept every row's id, dates, authors and
+order. Not checked: choosing from a picker and coming back to a kept sort, clicking Home in the
+sidebar, and drawing on an iPhone ([Joe's to check](plans/joe.md#view-blocks-in-story-pages)).
 
 ## Invitation pages on converted hosts — 2027-01-01
 
