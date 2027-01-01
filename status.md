@@ -52,6 +52,10 @@ order. The live `games-sandbox` tree became the app the same day (update 33947),
 unchanged. Not checked: choosing from a picker and coming back to a kept sort, clicking Home in the
 sidebar, and drawing on an iPhone ([Joe's to check](plans/joe.md#view-blocks-in-story-pages)).
 
+The games example can also make, rename and fill lists: a New list field on the home and All lists
+screens, and add and remove buttons on a game's page. Anyone who may write in the folder may change
+any list. Checked in the lab app on a copy of the games tree; the live tree doesn't have these yet.
+
 A tree placed since the node-roots reset now syncs, and no longer stops Story Sync from starting
 (`reset-inventory.ts`, `service.ts`). Only a folder last synced before the reset must be in its
 inventory.
