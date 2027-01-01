@@ -95,10 +95,10 @@ const CASES: Case[] = [
   { path: "/supplies/Notes.md", view: "Shared" },
   { path: "/supplies/Notes.md", view: "#3" },
   { path: "/games/schema.beetle", view: "" },
-  { path: "/games/Games.beetle", view: "", me: ALICE },
-  { path: "/games/Game.beetle", view: "", me: BOB, input: { id: "G1" } },
-  { path: "/games/List.beetle", view: "", input: { id: "L1" } },
-  { path: "/games/Profile.beetle", view: "", input: { id: ALICE } },
+  { path: "/games/schema.beetle", view: "AllGames", me: ALICE },
+  { path: "/games/schema.beetle", view: "GamePage", me: BOB, input: { id: "G1" } },
+  { path: "/games/schema.beetle", view: "ListPage", input: { id: "L1" } },
+  { path: "/games/schema.beetle", view: "ProfilePage", input: { id: ALICE } },
 ];
 
 /** What a file's code version covers: itself, the schema above it and everything it uses. */

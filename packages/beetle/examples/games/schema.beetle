@@ -32,7 +32,7 @@ re Game:
 view():
   <Column spacing="large">
     <Text style="heading">Games</Text>
-    <Link to="Games.beetle">All games</Link>
+    <Link to="?view=AllGames">All games</Link>
 
     <Text style="heading">Popular lists</Text>
     <Row>
@@ -53,10 +53,108 @@ view():
     </Row>
   </Column>
 
-// Cards, and the people beside them, for this folder's other views too.
+// The other screens, each at this folder's own address: `?view=AllGames`.
+
+// Every game: search by name, pick a status, and sort.
+view AllGames():
+  state q = ""
+  state status = "All"
+  keep sortBy = "name"
+
+  <Column>
+    <Text style="heading">All games</Text>
+    <Row>
+      <TextField value={q} placeholder="Search" />
+      <Picker value={status} options={["All", "Draft", "Playtested", "Polished"]}>Status</Picker>
+      <Picker value={sortBy} options={["name", "likes"]}>Sort by</Picker>
+    </Row>
+    <Row>
+      <GameCard g={g}
+        for={g in Game}
+        where={q == "" or lower(q) in lower(g.name), status == "All" or g.status == status}
+        orderBy={sortBy == "likes" ? count(g.likes) : 0 desc, g.name}
+        fallback={<Text style="secondary">No games match.</Text>}
+      />
+    </Row>
+  </Column>
+
+// One game: who wrote it, how it is played, and the lists it is on.
+view GamePage(id):
+  <Column spacing="large"
+    for={g in Game}
+    where={g.id == id}
+    fallback={<Text style="heading">Game unavailable</Text>}
+  >
+    <Text style="heading">{g.name}</Text>
+    <Authors g={g} />
+    <Row>
+      <GameLike g={g} />
+      <Bullet value={g.status} />
+    </Row>
+    <Markdown source={g.description} />
+
+    <Column if={count(g.lists) > 0}>
+      <Text style="heading">On these lists</Text>
+      <Row>
+        <ListCard l={l}
+          for={l in g.lists}
+          orderBy={l.name}
+        />
+      </Row>
+    </Column>
+  </Column>
+
+// One list: its games in the list's own order.
+view ListPage(id):
+  <Column spacing="large"
+    for={l in List}
+    where={l.id == id}
+    fallback={<Text style="heading">List unavailable</Text>}
+  >
+    <Text style="heading">{l.name}</Text>
+    <ListLike l={l} />
+    <Row>
+      <GameCard g={g}
+        for={g in l.games}
+        fallback={<Text style="secondary">No games yet.</Text>}
+      />
+    </Row>
+  </Column>
+
+// A person's page: the games they wrote, and the lists those are on.
+view ProfilePage(id):
+  <Column spacing="large"
+    for={person in Person}
+    where={person.id == id}
+    fallback={<Text style="heading">Profile not found</Text>}
+  >
+    <Text style="heading">{person.name}</Text>
+
+    <Text style="heading">Games</Text>
+    <Row>
+      <GameCard g={g}
+        for={g in person.games}
+        orderBy={g.name}
+        fallback={<Text style="secondary">None yet.</Text>}
+      />
+    </Row>
+
+    <Column if={count(l in List where person in l.games.authors) > 0}>
+      <Text style="heading">Lists featuring their games</Text>
+      <Row>
+        <ListCard l={l}
+          for={l in List}
+          where={person in l.games.authors}
+          orderBy={l.name}
+        />
+      </Row>
+    </Column>
+  </Column>
+
+// Cards, and the people beside them.
 view GameCard(g: Game):
   <Column top style="card" minWidth="20em" maxWidth="20em">
-    <Link style="heading" to="Game.beetle?id={g.id}">{g.name}</Link>
+    <Link style="heading" to="?view=GamePage&id={g.id}">{g.name}</Link>
     <Authors g={g} />
     <Markdown source={g.description} lines={6} />
     <Row>
@@ -67,7 +165,7 @@ view GameCard(g: Game):
 
 view ListCard(l: List):
   <Column top style="card" minWidth="20em" maxWidth="20em">
-    <Link style="heading" to="List.beetle?id={l.id}">{l.name}</Link>
+    <Link style="heading" to="?view=ListPage&id={l.id}">{l.name}</Link>
     <Text style="secondary">{count(l.games)} {count(l.games) == 1 ? "game" : "games"}</Text>
     <ListLike l={l} />
   </Column>
@@ -82,7 +180,7 @@ view Authors(g: Game):
   </Row>
 
 view Avatar(person: Person):
-  <Link to="Profile.beetle?id={person.id}">
+  <Link to="?view=ProfilePage&id={person.id}">
     <Row spacing="small">
       <Image person={person} />
       <Text>{person.name}</Text>

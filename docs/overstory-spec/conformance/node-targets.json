@@ -1,4 +1,6 @@
 [
+  {"sourceDirectory": "/", "href": "?view=GamePage&id=G1", "expected": {"tree": null, "path": "/", "stableKey": null}},
+  {"sourceDirectory": "/games", "href": "?view=GamePage&id=G1", "expected": {"tree": null, "path": "/games", "stableKey": null}},
   {"sourceDirectory": "/", "href": "overstory://tr_7k3m~aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/notes", "expected": null},
   {
     "sourceDirectory": "/",

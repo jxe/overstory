@@ -18,7 +18,9 @@ A `.beetle` file opens in Story as the screen its view draws for the link's quer
 from screen to screen (`StoryViewScreen`). Its window is named by the view's first heading, and
 its source is one button away. A collection folder whose `schema.beetle` declares an unnamed
 `view():` opens as that view, with its plain table one button away. In a browser it still opens as
-the table. `packages/beetle/examples/games` is such a folder: a games library with likes.
+the table. `packages/beetle/examples/games` is such a folder: a games library with likes. Its other
+screens are named views in that same schema, linked as `?view=AllGames`, because a typed node holds
+only its schema and rows: Story Sync refuses a folder with a `.beetle` file beside them.
 
 Story has a Beetle evaluator in Swift (`BeetleViews` in
 `swift/Packages/OverstoryWorkspace/Sources/OverstoryWorkspace/Beetle`). It reads the files and
