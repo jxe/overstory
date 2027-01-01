@@ -965,10 +965,14 @@ private func exerciseTwoReplicas(client: ProtocolClient, id: String) async throw
     try #require(snapshot.decisions.count == 1)
     let choice = try #require(snapshot.decisions.first)
     let version = try #require(choice.alternatives.first { $0.id != choice.selected })
+    let body = try #require(ProtocolPage.parse(Data(visible.source.utf8))).body
+    let wordStart = body.count - "Hi 🌱".utf8.count
+    #expect(choice.sourceRange == wordStart..<(wordStart + 2))
+    #expect(version.value.text == "Good evening!")
     try await reviewer.applyReviewDraft(.init(snapshot: snapshot, decision: choice, alternative: version.id))
     _ = try await online.recoverWatchGap()
-    #expect(try await live.snapshot().source == edited.source)
-    #expect(try await reviewer.sourceSnapshot(note).source == edited.source)
+    #expect(try await live.snapshot().source == edited.source + "!")
+    #expect(try await reviewer.sourceSnapshot(note).source == edited.source + "!")
     #expect(try await reviewer.inspectChoices().decisions.isEmpty)
     await live.close()
     await close(back)

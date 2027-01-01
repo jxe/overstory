@@ -382,10 +382,10 @@ test("reset a stopped host copy including a typed collection, preserving the sou
           const reviewText = (await inspect(raced.head)).decisions.find(d =>
             (d as { kind?: string }).kind === "text")!;
           expect(reviewText).toMatchObject({
-            affected: [{ path: ["renamed"], range: [0, 13] }],
+            affected: [{ path: ["renamed"], range: [2, 6] }],
             alternatives: [
-              { value: { text: "éleftRoadmap" }, contributions: [{ changeId: left.updates[0]!.changeId, operation: 0 }] },
-              { value: { text: "érightRoadmap" }, contributions: [{ changeId: right.updates[0]!.changeId, operation: 0 }] },
+              { value: { text: "left" }, contributions: [{ changeId: left.updates[0]!.changeId, operation: 0 }] },
+              { value: { text: "right" }, contributions: [{ changeId: right.updates[0]!.changeId, operation: 0 }] },
             ],
           });
           const hidden = { commitId: raced.head.commitId, conflict: reviewText.id, alternative: reviewText.alternatives[1]!.id };
@@ -395,23 +395,58 @@ test("reset a stopped host copy including a typed collection, preserving the sou
           }]);
           expect((await post(copyHidden("missing"))).status).toBe(409);
           const copied = await resumed.submitNodeUpdates(community, copyHidden(hidden.alternative));
-          expect(await (await markdown("/%40x7")).text()).toEndWith("LiteralérightRoadmap");
+          expect(await (await markdown("/%40x7")).text()).toEndWith("Literalright");
           expect(copied.head.conflicted).toBe(true);
           const acceptRight = prepareNodeUpdates(community, copied.head.commitId, [{ authoredAt,
             operations: [{ kind: "replace", at: { path: ["renamed"], range: [2, 6] }, value: "right",
-              lineage: [{ from: { ...hidden, range: [2, 7] }, range: [0, 5] }] }],
+              lineage: [{ from: { ...hidden, range: [0, 5] }, range: [0, 5] }] }],
             resolves: [{ commitId: raced.head.commitId, conflict: reviewText.id, alternatives: reviewText.alternatives.map(a => a.id) }],
           }]);
           const resolvedText = await resumed.submitNodeUpdates(community, acceptRight);
           expect(await (await markdown("/@x7")).text()).toEndWith("érightRoadmap");
           expect((await inspect(resolvedText.head)).decisions.map(d => d.id)).not.toContain(reviewText.id);
           expect(resolvedText.head.conflicted).toBe(true); // the unrelated row choice remains
+          // A stale insertion after a bullet marker races a rewrite and move.
+          // The resolution must not restore the old page or replace byte zero.
+          const pageEdit = (range: [number, number], value: string) => ({
+            kind: "replace" as const, at: { path: ["renamed"], range }, value,
+          });
+          const seed = await resumed.submitNodeUpdates(community, prepareNodeUpdates(community, resolvedText.head.commitId,
+            [{ authoredAt, operations: [pageEdit([0, 14], "é\n- old\nend\n")] }]));
+          await resumed.submitNodeUpdates(community, prepareNodeUpdates(community, seed.head.commitId, [{
+            authoredAt, operations: [pageEdit([5, 8], "new"), {
+              kind: "move", from: { path: ["renamed"], range: [3, 9] },
+              to: { path: ["renamed"], range: [9, 13], edge: "after" },
+            }, pageEdit([3, 6], "ending")],
+          }]));
+          const bullet = await resumed.submitNodeUpdates(community, prepareNodeUpdates(community, seed.head.commitId,
+            [{ authoredAt, operations: [pageEdit([5, 5], "\n\n- ")] }]));
+          const bulletChoice = (await inspect(bullet.head)).decisions.find(d => d.kind === "text")!;
+          expect(bulletChoice).toMatchObject({ affected: [{ range: [12, 12] }],
+            alternatives: [{ value: { text: "" } }, { value: { text: "\n\n- " } }] });
+          const shifted = await resumed.submitNodeUpdates(community, prepareNodeUpdates(community, bullet.head.commitId,
+            [{ authoredAt, operations: [pageEdit([0, 0], "top\n")] }]));
+          const shiftedChoice = (await inspect(shifted.head)).decisions.find(d => d.id === bulletChoice.id)!;
+          expect(shiftedChoice.affected[0].range).toEqual([16, 16]);
+          expect(shiftedChoice.alternatives).toEqual(bulletChoice.alternatives);
+          const insertBullet = (commitId: string) => prepareNodeUpdates(community, shifted.head.commitId, [{
+            authoredAt, operations: [pageEdit([16, 16], "\n\n- ")],
+            resolves: [{ commitId, conflict: bulletChoice.id, alternatives: bulletChoice.alternatives.map(a => a.id) }],
+          }]);
+          expect((await post(insertBullet(bullet.head.commitId))).status).toBe(409);
+          const legacy = prepareNodeUpdates(community, shifted.head.commitId, [{
+            authoredAt, operations: [pageEdit([0, 0], "\n\n- ")],
+            resolves: insertBullet(shifted.head.commitId).updates[0]!.resolves!,
+          }]);
+          expect((await post(legacy)).status).toBe(409);
+          const settled = await resumed.submitNodeUpdates(community, insertBullet(shifted.head.commitId));
+          expect(await (await markdown("/@x7")).text()).toEndWith("top\né\nending\n- \n\n- new\n");
           const binary = (value: number) => {
             const bytes = new Uint8Array([255, value]);
             return { file: hashObject(bytes), supply: [{ bytes }] };
           };
           const at = { path: ["binary"] };
-          const initialFile = await resumed.submitNodeUpdates(community, prepareNodeUpdates(community, resolvedText.head.commitId,
+          const initialFile = await resumed.submitNodeUpdates(community, prepareNodeUpdates(community, settled.head.commitId,
             [{ authoredAt, operations: [{ kind: "create", at, value: binary(0) }] }]));
           const changeFile = (value: number) => resumed.submitNodeUpdates(community,
             prepareNodeUpdates(community, initialFile.head.commitId, [{ authoredAt, operations: [

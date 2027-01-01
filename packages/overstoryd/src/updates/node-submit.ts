@@ -1,3 +1,4 @@
+import { continuedRange, differingWindow, fragment } from "./node-text.ts";
 import { NodeIntentHistory, projectedBindings } from "./node-intent.ts";
 import type { MergeTool } from "../merge-tool.ts";
 import { MergeRefusal, nodeMergeRules } from "@ovst/merge-protocol";
@@ -122,9 +123,19 @@ export async function submitNodes(db: Database, store: AcceptedUpdateStore, vaul
       const past = await readNodeEntry(vault, hash, tree);
       const match = past.decisions.find(d => d.id === decision.id);
       if (!match || canonicalCBORHash(match) !== canonicalCBORHash(decision)) return reject("Stale resolution");
+      // Older Story versions address a replacement at zero even when the
+      // reviewed fragment starts later. Never overwrite the page prefix.
+      const { path = [], range } = decision.affected[0];
+      if (decision.kind === "text" && range && range[0] > 0 && update.operations.length === 1) {
+        const op = update.operations[0]!;
+        if (op.kind === "replace" && op.at.range?.[0] === 0 && op.at.range[1] === range[1] - range[0] &&
+            JSON.stringify(op.at.path ?? []) === JSON.stringify(path)) return reject("Incorrect resolution range");
+      }
       open.delete(decision.id);
     }
     const decisions = structuredClone([...open.values()]);
+    const draftRanges = { ...prior.draftRanges };
+    for (const id of Object.keys(draftRanges)) if (!open.has(id)) delete draftRanges[id];
     const objects = await walkNodeObjects(basis, hash => vault.read(hash));
     let candidate;
     let applyProfile: () => void;
@@ -139,16 +150,36 @@ export async function submitNodes(db: Database, store: AcceptedUpdateStore, vaul
     let resultsAtRoot = encodeCanonicalCBOR(record);
     const authored = candidate;
     const drafts = hiddenDrafts(decisions, prefix);
-    for (const [key, { path, draft }] of drafts) {
+    for (const [key, { decision, path, draft }] of drafts) {
       const scope = { path, property: "" };
       const before = await decisionValue(basis, scope, async hash => objects.get(hash)!);
-      if (canonicalCBORHash(before) !== canonicalCBORHash(draft.value)) {
+      const range = draftRanges[decision.id];
+      const priorValue = range && "text" in before ? { text: fragment(before.text, range) } : before;
+      if (canonicalCBORHash(priorValue) !== canonicalCBORHash(draft.value)) {
         drafts.delete(key);
         continue;
       }
       const next = await decisionValue(authored.root, scope, async hash => authored.objects.get(hash)!);
       if (!("text" in next)) return reject("Requires retained alternatives");
-      if (canonicalCBORHash(next) !== canonicalCBORHash(before)) continueDraft(draft, path, update, next);
+      if (canonicalCBORHash(next) === canonicalCBORHash(before)) continue;
+      if (!range) {
+        continueDraft(draft, path, update, next);
+        continue;
+      }
+      let nextRange = continuedRange(range, path, record.edits, true);
+      if (!nextRange) {
+        // A suffix reaching outside the original draft needs a wider pair.
+        const current = await decisionValue(head.root, scope, hash => vault.read(hash));
+        if (!("text" in current)) return reject("Missing visible text");
+        const window = differingWindow(current.text, next.text);
+        const selected = decision.alternatives.find(a => a.id === decision.selected)!;
+        decision.affected[0].range = window.visible;
+        selected.value = { text: fragment(current.text, window.visible) };
+        selected.revision = canonicalCBORHash([selected.value, selected.contributions, {}]);
+        nextRange = window.authored;
+      }
+      draftRanges[decision.id] = nextRange;
+      continueDraft(draft, path, update, { text: fragment(next.text, nextRange) });
     }
     // A committed reorder may have identical bytes, even identical metadata.
     const intent = basisCommit !== head.id || basis !== head.root ? history.question(prefix, record) : undefined;
@@ -170,7 +201,7 @@ export async function submitNodes(db: Database, store: AcceptedUpdateStore, vaul
         for (const scope of [...merged.answer.nodeProperties ?? [], ...merged.answer.nodeChildren ?? [], ...merged.answer.nodeFiles ?? []]) {
           if ("property" in scope && scope.property === "" && drafts.has(JSON.stringify(scope.path))) continue;
           const value = await decisionValue(authored.root, scope, async hash => authored.objects.get(hash)!);
-          decisions.push(await nodeDecision(vault, prior, scope, update, value));
+          decisions.push(await nodeDecision(vault, prior, scope, update, value, draftRanges, intent));
         }
       } catch (error) {
         if (error instanceof MergeRefusal) return reject("Requires retained alternatives");
@@ -188,6 +219,23 @@ export async function submitNodes(db: Database, store: AcceptedUpdateStore, vaul
         : decision.kind === "text" ? { path, property: "" } : decision.property ? { path, property: decision.property } : { path, child: decision.child ?? null };
       const visible = await decisionValue(candidate.root, scope, async hash => candidate.objects.get(hash)!);
       const selected = decision.alternatives.find(a => a.id === decision.selected)!;
+      if (draftRanges[decision.id] && "text" in visible) {
+        // New decisions already address the merged projection. Existing
+        // decisions follow accepted edits, never a hidden branch's offsets.
+        if (!open.has(decision.id) || drafts.has(JSON.stringify(path))) continue;
+        const previous = await decisionValue(head.root, scope, hash => vault.read(hash));
+        if (!("text" in previous)) return reject("Missing visible text");
+        if (basisCommit !== head.id || basis !== head.root) {
+          if (previous.text === visible.text) continue;
+          return reject("Unreviewed decision");
+        }
+        const range = continuedRange(decision.affected[0].range!, path, record.edits);
+        if (!range) return reject("Unreviewed decision");
+        decision.affected[0].range = range;
+        const text = fragment(visible.text, range);
+        if (!("text" in selected.value) || text !== selected.value.text) continueDraft(selected, path, update, { text });
+        continue;
+      }
       if (canonicalCBORHash(visible) === canonicalCBORHash(selected.value)) continue;
       // A writer editing the current projection continues the selected text.
       // A stale basis, even with identical root bytes, cannot establish that.
@@ -200,7 +248,8 @@ export async function submitNodes(db: Database, store: AcceptedUpdateStore, vaul
       (edit.move.start !== edit.move.offset || JSON.stringify(edit.path) !== JSON.stringify(edit.move.to)));
     const changed = reordered || candidate.root !== head.root || canonicalCBORHash(decisions) !== canonicalCBORHash(prior.decisions);
     const outcome = changed ? "accepted" : "unchanged";
-    const bytes = encodeNodeEntry({ tree, previous, root: candidate.root, authoredRoot: authored.root, update, decisions });
+    const bytes = encodeNodeEntry({ tree, previous, root: candidate.root, authoredRoot: authored.root, update, decisions,
+      ...(Object.keys(draftRanges).length ? { draftRanges } : {}) });
     const hash = hashObject(bytes);
     const additions = new Map([...authored.objects, ...candidate.objects]);
     for (const key of objects.keys()) additions.delete(key);

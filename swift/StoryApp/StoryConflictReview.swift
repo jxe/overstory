@@ -214,7 +214,7 @@ final class StoryConflictReviewModel {
             } catch { message = "Current contents could not be compared: \(error.localizedDescription)" }
         } else if let path = decision.path, let snapshot {
             // What the page holds now, beside the versions as they were when they conflicted.
-            do { contents["current:" + path] = try await coordinator.reviewCurrentText(at: path, root: snapshot.root) }
+            do { contents["current:" + path] = try await coordinator.reviewCurrentText(at: path, root: snapshot.root, bodyOnly: decision.kind == "text") }
             catch { message = "Current contents could not be loaded: \(error.localizedDescription)" }
         }
         return (contents, directories, differences, message)
@@ -275,6 +275,8 @@ final class StoryConflictReviewModel {
         // A property choice's empty text is the property left out.
         if decision.kind == "property", text.isEmpty { return .removed }
         // A range reduced to its separating whitespace removed the content.
+        if decision.kind == "text", text.isEmpty, decision.sourceRange?.isEmpty == true { return .text("No insertion") }
+        if decision.kind == "text", !text.isEmpty, text.allSatisfy(\.isWhitespace) { return .text(text.debugDescription) }
         if decision.sourceRange != nil, text.allSatisfy(\.isWhitespace) { return .removed }
         if text.isEmpty { return .emptyFile }
         return .text(text)
@@ -606,6 +608,16 @@ struct StoryChoiceVersionCards: View {
             if review.draft?.supportsKeepingCurrent == true,
                decision.alternatives.allSatisfy({ review.directoryDifferences["current:" + $0.id] != nil }) {
                 currentContents
+            } else if decision.kind == "text", let range = decision.sourceRange, let path = decision.path,
+                      let bytes = review.contents["current:" + path], range.upperBound <= bytes.count {
+                let before = String(decoding: bytes.prefix(range.lowerBound).suffix(512), as: UTF8.self)
+                let after = String(decoding: bytes.dropFirst(range.upperBound).prefix(512), as: UTF8.self)
+                let leading = before.components(separatedBy: "\n").suffix(4).joined(separator: "\n").suffix(140)
+                let trailing = after.components(separatedBy: "\n").prefix(4).joined(separator: "\n").prefix(140)
+                if !leading.isEmpty || !trailing.isEmpty {
+                    Text(verbatim: "\(leading)⟦\(range.isEmpty ? "insert here" : "selection")⟧\(trailing)")
+                        .font(.callout.monospaced()).foregroundStyle(.secondary)
+                }
             } else if review.draft?.supportsKeepingCurrent == true, let path = decision.path,
                       let current = review.contents["current:" + path].flatMap({ String(data: $0, encoding: .utf8) }) {
                 currentPage(current, texts: texts)
@@ -771,6 +783,9 @@ struct StoryChoiceVersionCards: View {
                 baselineEntries: listings.enumerated().first { $0.offset != index && $0.element != nil }?.element ?? nil,
                 directoryDifferences: review.directoryDifferences[alternative.id],
                 keepTitle: {
+                    if decision.kind == "text", decision.sourceRange?.isEmpty == true {
+                        return alternative.id == decision.selected ? "Skip insertion" : "Insert here"
+                    }
                     if case .removed = contents[index] { return decision.sourceRange != nil ? "Keep removed" : "Keep deleted" }
                     return restoresWholeTree ? "Restore this version…" : "Keep this"
                 }(),

@@ -1,6 +1,7 @@
 import type { NodeDecision } from "@ovst/protocol";
 import { compileLogicalSchema, loadChildState, plainTables } from "@ovst/collection-schema";
-import type { NodeChildScope } from "@ovst/merge-protocol";
+import { fragment, textWindow } from "./node-text.ts";
+import type { NodeChildScope, NodeIntent } from "@ovst/merge-protocol";
 import type { ObjectStore } from "@ovst/object-store";
 import { canonicalCBORHash, logicalRowKey, type Hash, decodeCanonicalCBOR, decodeNodeDirectory, decodeNodeProperties, decodeNodeRoot,
   encodeCanonicalCBOR, hashObject, nodeAuthoredOperation, pageValueJSON, type SubmittedNodeUpdate } from "@ovst/protocol";
@@ -11,6 +12,8 @@ type Source = NodeDecision["alternatives"][number]["contributions"][number];
 type Entry = {
   tree: string; root: string; previous: string | null; authoredRoot: string; update: SubmittedNodeUpdate;
   decisions: NodeDecision[];
+  // The unselected fragment has coordinates in its own authored branch.
+  draftRanges?: Record<string, [number, number]>;
 };
 
 export function encodeNodeEntry(entry: Entry) {
@@ -75,9 +78,9 @@ function source(update: SubmittedNodeUpdate, scope: Scope): Source {
 }
 
 export async function nodeDecision(vault: ObjectStore, current: Entry, scope: Scope, update: SubmittedNodeUpdate,
-  proposed: Value): Promise<NodeDecision> {
+  proposed: Value, draftRanges: Record<string, [number, number]>, intent?: NodeIntent): Promise<NodeDecision> {
   const read = (hash: string) => vault.read(hash);
-  const visible = await decisionValue(current.root, scope, read);
+  let visible = await decisionValue(current.root, scope, read);
   const digest = canonicalCBORHash(visible);
   if (digest === canonicalCBORHash(proposed)) throw new Error("False decision");
   let origin = current;
@@ -93,9 +96,15 @@ export async function nodeDecision(vault: ObjectStore, current: Entry, scope: Sc
     return { id: canonicalCBORHash([id, index]), revision: canonicalCBORHash([value, contributions, placement]),
       value, contributions, ...placement };
   }
-  const selected = alternative(visible, origin.update, 0);
   const affected: NodeDecision["affected"][0] = scope.path.length ? { path: scope.path } : {};
-  if ("text" in visible) affected.range = [0, new TextEncoder().encode(visible.text).length];
+  if ("text" in visible && "text" in proposed) {
+    const window = textWindow(visible.text, proposed.text, scope.path, intent);
+    affected.range = window.visible;
+    draftRanges[id] = window.authored;
+    visible = { text: fragment(visible.text, window.visible) };
+    proposed = { text: fragment(proposed.text, window.authored) };
+  }
+  const selected = alternative(visible, origin.update, 0);
   const target = "file" in scope ? { kind: "file" as const }
     : "property" in scope && scope.property === "" ? { kind: "text" as const }
     : "property" in scope ? { kind: "property" as const, property: scope.property }
@@ -108,14 +117,14 @@ export async function nodeDecision(vault: ObjectStore, current: Entry, scope: Sc
 // latest contributor can establish lineage. Replaying an older prefix must
 // never overwrite an alternative that another branch has since extended.
 export function hiddenDrafts(decisions: NodeDecision[], prefix: ReadonlySet<string>) {
-  const drafts = new Map<string, { path: string[]; draft: NodeDecision["alternatives"][number] }>();
+  const drafts = new Map<string, { decision: NodeDecision; path: string[]; draft: NodeDecision["alternatives"][number] }>();
   for (const decision of decisions) {
     if (decision.kind !== "text") continue;
     for (const alternative of decision.alternatives) {
       const last = alternative.contributions.at(-1);
       if (alternative.id !== decision.selected && last && prefix.has(last.changeId)) {
         const path = decision.affected[0].path ?? [];
-        drafts.set(JSON.stringify(path), { path, draft: alternative });
+        drafts.set(JSON.stringify(path), { decision, path, draft: alternative });
       }
     }
   }

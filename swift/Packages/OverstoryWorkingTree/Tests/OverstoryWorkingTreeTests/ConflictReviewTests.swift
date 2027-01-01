@@ -25,6 +25,34 @@ struct ConflictReviewTests {
         })
     }
 
+    @Test("Node review inserts at the exact UTF-8 gap and rejects an invalid or stale range")
+    func scopedInsertion() throws {
+        let properties = try #require(try ProtocolPage(body: Data("é🌱tail".utf8)).encodedNodeProperties())
+        let root = try NodeObjectCodec.encodeRoot(.init(meta: .init(created: 1, modified: 2),
+                                                       properties: ProtocolObjectCodec.hash(properties)))
+        let graph = ProtocolSnapshot(root: ProtocolObjectCodec.hash(root), objects: [root, properties].map {
+            .init(hash: ProtocolObjectCodec.hash($0), bytes: $0)
+        })
+        func preview(_ range: [Int]) throws -> ConflictReviewPreview {
+            let raw: [String: Any] = [
+                "id": "bullet", "kind": "text", "affected": [["path": [String](), "range": range]],
+                "selected": "empty", "dependencies": [String](), "alternatives": [
+                    ["id": "empty", "revision": "a", "value": ["text": ""]],
+                    ["id": "insert", "revision": "b", "value": ["text": "\n\n- "]]
+                ]
+            ]
+            let decision = try JSONDecoder().decode(ConflictReviewDecision.self, from: JSONSerialization.data(withJSONObject: raw))
+            let snapshot = ConflictReviewSnapshot(tree: "tr_review", state: "1", root: graph.root, decisions: [decision])
+            let draft = ConflictReviewDraft(snapshot: snapshot, decision: decision, alternative: "insert")
+            return try draft.nodePreview(graph, files: [:])
+        }
+        let operations = try preview([6, 6]).nodeOperations
+        #expect(operations == [.object(["kind": .string("replace"), "at": .object(["range": .array([.number(6), .number(6)])]),
+                                        "value": .string("\n\n- ")])])
+        #expect(throws: ConflictReviewError.self) { try preview([3, 3]) }
+        #expect(throws: ConflictReviewError.self) { try preview([6, 7]) }
+    }
+
     @Test("Review exposes all alternatives and complete nested scope")
     func alternatives() throws {
         let snapshot = try inspection()

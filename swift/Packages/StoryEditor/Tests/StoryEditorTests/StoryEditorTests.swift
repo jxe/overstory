@@ -1758,6 +1758,41 @@ struct StoryEditorTests {
     }
 
     @MainActor
+    @Test("A clean editor catches up after a failed read or observation without another event",
+          arguments: [LiveUpdateSession.Failure.read, .subscribe, .stream, .ended])
+    fileprivate func recoverLiveObservation(_ failure: LiveUpdateSession.Failure) async throws {
+        let reference = WorkspaceReference(tree: "tr_live", path: "/")
+        let initial = WorkspaceDocumentSnapshot(reference: reference, source: "# Original\n", contentRevision: "r1")
+        let session = LiveUpdateSession(snapshot: initial, failure: failure)
+        let binding = try await StoryDocumentBinding.open(reference: reference, session: session)
+        await session.publish(source: "# Updated\n", revision: "r2")
+        for _ in 0..<100 where binding.ledger.revision != "r2" {
+            try await Task.sleep(for: .milliseconds(20))
+        }
+        #expect(binding.ledger.source == "# Updated\n")
+        #expect(binding.lastError == nil)
+        #expect(await session.subscriptions == (failure == .read ? 1 : 2))
+        await session.publish(source: "# Later\n", revision: "r3")
+        for _ in 0..<100 where binding.ledger.revision != "r3" {
+            try await Task.sleep(for: .milliseconds(20))
+        }
+        #expect(binding.ledger.source == "# Later\n")
+        await binding.close()
+    }
+
+    @MainActor
+    @Test("Closing an editor cancels a pending observation retry")
+    func closeDuringObservationRetry() async throws {
+        let reference = WorkspaceReference(tree: "tr_live", path: "/")
+        let session = LiveUpdateSession(snapshot: .init(reference: reference, source: "Original", contentRevision: "r1"),
+                                        failure: .subscribe)
+        let binding = try await StoryDocumentBinding.open(reference: reference, session: session)
+        await binding.close()
+        try await Task.sleep(for: .milliseconds(200))
+        #expect(await session.subscriptions == 1)
+    }
+
+    @MainActor
     @Test("A live authoritative update cannot replace unadmitted editor text")
     func liveAuthoritativeUpdatePreservesDirtyEditor() async throws {
         let reference = WorkspaceReference(tree: "tr_livedirty", path: "/", stableKey: markdownStableKey("pg_live_dirty"))
@@ -1918,19 +1953,36 @@ private actor RecordingAdmissionSession: WorkspaceDocumentSession {
 private actor LiveUpdateSession: WorkspaceDocumentSession {
     nonisolated let identity: WorkspaceIdentity
     private var current: WorkspaceDocumentSnapshot
-    private let stream: AsyncThrowingStream<WorkspaceDocumentSnapshot, Error>
-    private let continuation: AsyncThrowingStream<WorkspaceDocumentSnapshot, Error>.Continuation
+    enum Failure: Error { case subscribe, stream, ended, read }
+    private var failure: Failure?
+    private(set) var subscriptions = 0
+    private var continuation: AsyncThrowingStream<WorkspaceDocumentSnapshot, Error>.Continuation?
 
-    init(snapshot: WorkspaceDocumentSnapshot) {
+    init(snapshot: WorkspaceDocumentSnapshot, failure: Failure? = nil) {
         identity = snapshot.reference.identity
         current = snapshot
-        let pair = AsyncThrowingStream<WorkspaceDocumentSnapshot, Error>.makeStream()
-        stream = pair.stream
-        continuation = pair.continuation
+        self.failure = failure
     }
 
-    func snapshot() -> WorkspaceDocumentSnapshot { current }
-    func updates() async throws -> AsyncThrowingStream<WorkspaceDocumentSnapshot, Error> { stream }
+    func snapshot() throws -> WorkspaceDocumentSnapshot {
+        if failure == .read && subscriptions > 0 {
+            failure = nil
+            throw Failure.read
+        }
+        return current
+    }
+
+    func updates() throws -> AsyncThrowingStream<WorkspaceDocumentSnapshot, Error> {
+        subscriptions += 1
+        if failure == .subscribe {
+            failure = nil
+            throw Failure.subscribe
+        }
+        let pair = AsyncThrowingStream<WorkspaceDocumentSnapshot, Error>.makeStream()
+        continuation = pair.continuation
+        if failure == .ended { continuation?.yield(current) }
+        return pair.stream
+    }
 
     func publish(source: String, revision: String) {
         current = WorkspaceDocumentSnapshot(
@@ -1938,7 +1990,15 @@ private actor LiveUpdateSession: WorkspaceDocumentSession {
             source: source,
             contentRevision: revision
         )
-        continuation.yield(current)
+        if failure == .stream {
+            failure = nil
+            continuation?.finish(throwing: Failure.stream)
+        } else if failure == .ended {
+            failure = nil
+            continuation?.finish()
+        } else {
+            continuation?.yield(current)
+        }
     }
 
     func admit(source: String, baseContentRevision: String) throws -> WorkspaceDocumentSnapshot {
@@ -1956,7 +2016,7 @@ private actor LiveUpdateSession: WorkspaceDocumentSession {
     func flush() {}
     func history() -> [WorkspaceHistoryEntry] { [] }
     func recover(revision: String) -> WorkspaceDocumentSnapshot { current }
-    func close() { continuation.finish() }
+    func close() { continuation?.finish() }
 }
 
 private actor InterleavingLiveUpdateSession: WorkspaceDocumentSession {

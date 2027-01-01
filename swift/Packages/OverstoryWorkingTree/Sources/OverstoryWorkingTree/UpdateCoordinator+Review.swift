@@ -115,7 +115,7 @@ extension UpdateCoordinator {
 
     /// The text at `path` in `root` as it is written (a page as its file), or
     /// nil when no file or page is there.
-    public func reviewCurrentText(at path: String, root: String) async throws -> Data? {
+    public func reviewCurrentText(at path: String, root: String, bodyOnly: Bool = false) async throws -> Data? {
         let tree = await workingTree.treeID().rawValue
         func load(_ hash: String) async throws -> Data {
             let bytes = try await transport.object(tree: tree, hash: hash)
@@ -134,8 +134,9 @@ extension UpdateCoordinator {
                 default: return nil
                 }
             }
-            guard let properties = node.properties else { return nil }
-            return try ProtocolPage.decodeNodeProperties(await load(properties), id: node.id).canonicalFile
+            guard let properties = node.properties else { return bodyOnly ? Data() : nil }
+            let page = try ProtocolPage.decodeNodeProperties(await load(properties), id: node.id)
+            return bodyOnly ? page.body : page.canonicalFile
         }
         var directory = root
         for (index, name) in names.enumerated() {
@@ -401,14 +402,30 @@ extension ConflictReviewDraft {
     func nodePreview(_ base: ProtocolSnapshot, files: [String: Data]) throws -> ConflictReviewPreview {
         guard base.root == snapshot.root else { throw ConflictReviewError.changed }
         _ = try NodeObjectCodec.verifyBundle(base, path: nil)
+        let objects = Dictionary(uniqueKeysWithValues: base.objects.map { ($0.hash, $0.bytes) })
+        func read(_ hash: String) throws -> Data {
+            guard let bytes = objects[hash] else { throw ConflictReviewError.unavailable }
+            return bytes
+        }
+        func body(at path: String) throws -> Data {
+            var node = try NodeObjectCodec.decodeRoot(read(base.root))
+            for component in path.split(separator: "/") {
+                guard node.schema == nil, let directory = node.children,
+                      case let .node(child) = try NodeObjectCodec.decodeDirectory(read(directory))[String(component)]
+                else { throw ConflictReviewError.changed }
+                node = child
+            }
+            guard let properties = node.properties else { return Data() }
+            return try ProtocolPage.decodeNodeProperties(read(properties), id: node.id).body
+        }
         var operations: [ProtocolReadValue] = []
         var changes: [ConflictReviewChange] = []
         for choice in decisions {
             guard let selection = selection(for: choice.id), let path = choice.path,
                   let selected = choice.alternatives.first(where: { $0.id == selection.alternative }),
                   let visible = choice.alternatives.first(where: { $0.id == choice.selected }),
-                  selection.destination == nil, selection.remove != true else { throw ConflictReviewError.unsupported }
-            if selected.id == visible.id && selection.source == nil { continue }
+                  selection.destination == nil, selection.remove != true || choice.kind == "text" else { throw ConflictReviewError.unsupported }
+            if selected.id == visible.id && selection.source == nil && selection.remove != true { continue }
             var address: [String: ProtocolReadValue] = [:]
             if path != "/" { address["path"] = .array(path.split(separator: "/").map { .string(String($0)) }) }
             let absent = selected.value.absent == true
@@ -435,10 +452,15 @@ extension ConflictReviewDraft {
                 }
                 continue
             case "text":
-                let length = visible.value.text?.utf8.count ?? 0
-                address["range"] = .array([.number(0), .number(Double(length))])
+                guard let range = choice.sourceRange, let current = visible.value.text,
+                      let replacement = selection.source ?? selected.value.text else { throw ConflictReviewError.unsupported }
+                let bytes = try body(at: path)
+                guard range.upperBound <= bytes.count, bytes[range].elementsEqual(current.utf8),
+                      String(data: bytes.prefix(range.lowerBound), encoding: .utf8) != nil
+                else { throw ConflictReviewError.changed }
+                address["range"] = .array([.number(Double(range.lowerBound)), .number(Double(range.upperBound))])
                 kind = "replace"
-                value = .string(selection.source ?? selected.value.text ?? "")
+                value = .string(selection.remove == true ? "" : replacement)
             case "property", "field":
                 if let child = choice.child {
                     address["row"] = .object(["table": .string(child.table), "key": .string(child.key)])

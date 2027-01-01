@@ -606,32 +606,66 @@ public final class StoryDocumentBinding {
     }
 
     private func observeAuthoritativeUpdates() async {
-        let updates: AsyncThrowingStream<WorkspaceDocumentSnapshot, Error>
+        // Subscribe before returning the open binding. A failed subscription
+        // must not delay the first frame or disable local editing.
+        let initial: AsyncThrowingStream<WorkspaceDocumentSnapshot, Error>?
         do {
-            updates = try await session.updates()
+            initial = try await session.updates()
         } catch {
             trace("live updates unavailable: \(String(describing: error))")
-            return
+            initial = nil
         }
-        updatesTask = Task { @MainActor [weak self] in
-            do {
-                for try await snapshot in updates {
-                    guard let self else { return }
-                    await self.receiveAuthoritativeUpdate(snapshot)
+        let refresh: @MainActor (String?) async -> Void = { [weak self] revision in
+            var delay = 100
+            while self != nil && !Task.isCancelled {
+                do {
+                    try await self?.receiveAuthoritativeUpdate(revision)
+                    return
+                } catch {
+                    guard !Task.isCancelled else { return }
+                    self?.trace("authoritative update not read: \(String(describing: error))")
+                    try? await Task.sleep(for: .milliseconds(delay))
+                    delay = min(delay * 2, 5_000)
                 }
-            } catch is CancellationError {
-            } catch {
-                // Observation reconnect and resync belong to the provider. A
-                // failed live view must not turn an otherwise durable editor
-                // session into a save failure.
-                self?.trace("live updates ended: \(String(describing: error))")
+            }
+        }
+        updatesTask = Task { @MainActor [weak self, session] in
+            var stream = initial
+            var delay = 100
+            while self != nil && !Task.isCancelled {
+                do {
+                    if stream == nil {
+                        try await Task.sleep(for: .milliseconds(delay))
+                        delay = min(delay * 2, 5_000)
+                        stream = try await session.updates()
+                        // The provider may have changed while disconnected
+                        // and may only send events for future changes.
+                        await refresh(nil)
+                    }
+                    guard let updates = stream else { return }
+                    var receivedUpdate = false
+                    for try await snapshot in updates {
+                        guard self != nil, !Task.isCancelled else { return }
+                        receivedUpdate = true
+                        if snapshot.contentRevision != self?.source.basis.contentRevision { delay = 100 }
+                        await refresh(snapshot.contentRevision)
+                    }
+                    // The default session supplies an empty, finished stream.
+                    // A previously live stream can also end on provider cancellation.
+                    guard receivedUpdate else { return }
+                    stream = nil
+                } catch {
+                    guard !Task.isCancelled else { return }
+                    self?.trace("live updates interrupted: \(String(describing: error))")
+                    stream = nil
+                }
             }
         }
     }
 
-    private func receiveAuthoritativeUpdate(_ snapshot: WorkspaceDocumentSnapshot) async {
+    private func receiveAuthoritativeUpdate(_ revision: String?) async throws {
         // A received transfer is adopted when the editor inserts its blocks.
-        guard receipt == nil, snapshot.contentRevision != source.basis.contentRevision else { return }
+        guard receipt == nil, revision != source.basis.contentRevision else { return }
         // Captured work reads its own writes when its append returns. A live
         // update never replaces it, and never replaces a keystroke Quagmire has
         // not committed yet: neither has reached the change log.
@@ -639,14 +673,8 @@ public final class StoryDocumentBinding {
         let anchor = (source.acknowledgements, generation)
         // Read through the session so read-your-writes holds; suspending here
         // is safe because the anchor discards a result an edit overtook.
-        let current: WorkspaceDocumentSnapshot
-        do {
-            current = try await session.snapshot()
-        } catch {
-            trace("authoritative update not read: \(String(describing: error))")
-            return
-        }
-        guard receipt == nil, anchor == (source.acknowledgements, generation), source.isSettled,
+        let current = try await session.snapshot()
+        guard !Task.isCancelled, receipt == nil, anchor == (source.acknowledgements, generation), source.isSettled,
               mountedSource == source.latestSource,
               current.contentRevision != source.basis.contentRevision else { return }
         if current.source.utf8.elementsEqual(source.latestSource.utf8) {
