@@ -214,6 +214,20 @@ struct ViewActionTests {
         #expect(model.errorText == "You can't add here")
     }
 
+    @Test("A refusal about the whole form stays until a value changes")
+    func refusalStays() async throws {
+        let calls = Calls(), model = ViewFormModel()
+        calls.failure = ViewActionError(code: "invalid", message: "Give the list a name")
+        model.update(try element(form), host: host(calls))
+        model.values["name"] = .string("")
+        await model.submit()
+        // The text field gives the same text again when Return ends editing.
+        model.values["name"] = .string("")
+        #expect(model.errorText == "Give the list a name")
+        model.values["name"] = .string("S")
+        #expect(model.errorText == nil)
+    }
+
     /// Set STORY_VIEW_IMAGE to a path to look at the drawing.
     @Test("The element types draw")
     func draws() throws {

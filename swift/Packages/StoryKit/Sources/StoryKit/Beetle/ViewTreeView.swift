@@ -95,8 +95,9 @@ final class ViewActionRun {
 final class ViewFormModel {
     var values: [String: JSONValue] = [:] {
         // A field's error goes once the reader changes the field, and the form's with any change.
+        // A text field gives its text again when editing ends, which changes nothing.
         didSet {
-            guard let error = run.error, !values.isEmpty else { return }
+            guard let error = run.error, !values.isEmpty, values != oldValue else { return }
             let left = error.fields.filter { values[$0.key] == oldValue[$0.key] }
             if left.count < error.fields.count || error.fields.isEmpty {
                 run.error = left.isEmpty ? nil : ViewActionError(code: error.code, message: error.message, fields: left)
