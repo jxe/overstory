@@ -162,6 +162,10 @@ a mutation retried after its code changed, which the host refuses. Joe asked on
 One stream per tree in place of two, with presence as an option on the watch and its POSTs at the
 tree's own address. Joe decided on 2026-12-31. The spec already describes it.
 
+**[Protocol 004: objects and conflicts at their new addresses](soon/protocol-004-objects-and-conflicts-at-their-new-addresses.md).**
+Objects are read by hash alone, and conflicts at the tree's own address; then the old routes go. With
+or after Live 003. Joe decided on 2027-01-01. The spec already describes it.
+
 **[Filesystem 030 compatibility checks after cutover](soon/filesystem-030-node-cutover.md).**
 Check additional configurations and node object collection.
 
