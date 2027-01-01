@@ -39,7 +39,11 @@ reader accept everything the [Beetle chapter](docs/overstory-spec/2.1-beetle.md)
 Supplies now keeps its list items, likes and contributors as connections. The older spellings
 are still read: see [Schema language 011](plans/soon/schema-language-011-retire-the-older-beetle-spellings.md).
 
-CHECKS
+Checked with typecheck and the affected TypeScript tests. On a Mac, the OverstoryWorkspace,
+Overstory, OverstoryWorkingTree and OverstoryClient tests, the Swift replica test and the Story
+app's Debug build passed. The fingerprints and layouts of the three stored schemas found in
+older spellings are the same before and after. `recover.test.ts` in the 035 migration fails now
+and then, as it does without this work.
 
 ## Drawing view trees in StoryKit — 2027-01-01
 

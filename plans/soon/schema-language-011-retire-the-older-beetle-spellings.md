@@ -17,9 +17,17 @@ Joe's go-ahead, which is in [Joe's to-do](../joe.md#go-aheads).
 
 The older forms are `<->`, `connection table`, `@table`, `@column`, `@index`, `@stored`, `as array`
 after a connection, a data view whose attributes follow its record, and a data view's header
-without a colon.
+without a colon. `~views` is older still: a view in the schema replaces it.
 
-LIVE_LIST
+Found on Joe's Mac on 2027-01-01, all readable today:
+
+- `games-sandbox`: `schema.beetle` uses `<->` and `~views`.
+- Joe's `directory`: the `people` and `trees` schemas use `<->` and `~views`.
+
+Trees that exist only on the host weren't looked at. List their schemas before step 3.
+Other people's directories were made from the same seed, so they need the same conversion.
+The seed in `tools/directory-seed` now uses `(inverse …)`, with its version still 5, because a
+directory with a lower version than the seed is replaced (`PersonalDirectory.open`).
 
 For each one: write the new source, check that its schema fingerprint is unchanged, and
 submit the schema and its data as one update. An n:m connection that had no `as array` was a
