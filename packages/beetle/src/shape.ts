@@ -6,7 +6,7 @@
 
 import type { Attribute, Binding, DataRecord, Element, Expr, ViewDecl } from "./ast.ts";
 import type { Checker } from "./check.ts";
-import { ruleCondition } from "./plan.ts";
+import { boundNames, ruleCondition } from "./plan.ts";
 
 /**
  * A `for` over a table nested where an outer row is bound, whose conditions use that row
@@ -100,7 +100,7 @@ class Walker {
    */
   private correlate(b: Binding, bindings: Binding[], filter: Filter, aliases: Aliases): ReadShape | null {
     if (b.source.kind !== "name" || aliases.has(b.source.name) || this.checker.models.get(b.source.name)?.kind !== "data") return null;
-    const bound = new Set(bindings.map((x) => x.name));
+    const bound = new Set(bindings.flatMap(boundNames));
     const used = new Set<string>();
     const visit = (e: Expr) => namesOf(e, used);
     filter.where.forEach(visit);
@@ -127,6 +127,8 @@ class Walker {
       const shape = this.chain(b.source, inner) ?? (i === 0 && filter ? this.correlate(b, bindings, filter, inner) : null) ?? this.tableShape(b.source, inner);
       if (shape) inner.set(b.name, shape);
       else inner.delete(b.name);
+      // A connection's own fields come with the rows it reaches.
+      if (b.pair) inner.delete(b.pair.name);
     }
     return inner;
   }

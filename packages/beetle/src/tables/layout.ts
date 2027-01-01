@@ -10,7 +10,8 @@
 //   another model expands to that model's key columns: one column named after
 //   the field when the target has a one-column key, else `field_part` each.
 // - A 1:1 or 1:n connection is a column (or columns) on the single side; an
-//   n:m connection is a join table named `Model_field` after its first end.
+//   n:m connection is a join table named `Model_field` after its first end, with
+//   a column for each of the connection's own fields.
 // - `ordered` on a many end adds a `field_position` column where the
 //   connection is stored.
 // - Every table has `created` and `modified`. In data files they are optional:
@@ -18,11 +19,12 @@
 // - `@table("…")` and `@column("…")` rename what is stored, so a schema can
 //   describe a database it didn't create.
 // - In data files, an n:m connection with a `@fold` end is an array on that
-//   end's rows instead of a file of its own. Databases always use a join table.
+//   end's rows instead of a file of its own: of keys, or of records of a key and
+//   the connection's own fields when it has any. Databases use a join table.
 // - Database tables index the columns rows are looked up by: references not
 //   leading the primary key (profile ids included) and each `@index`.
 
-import type { CheckResult, ResolvedEnd, ResolvedModel, RowValue } from "./check.ts";
+import type { CheckResult, ResolvedEnd, ResolvedField, ResolvedModel, RowValue } from "./check.ts";
 
 export type ColumnType = "text" | "int" | "number" | "bool" | "date" | "timestamp" | "position";
 
@@ -38,6 +40,11 @@ export interface Column {
   profile?: boolean;
   /** For a folded connection: each item names a row of `table` by its key columns (one value, or an object of them). */
   references?: { table: string; columns: Column[] };
+  /**
+   * For a folded connection with fields of its own: each item is a record of `columns`,
+   * where `key` are those naming the row at the other end and `fields` the connection's.
+   */
+  record?: { key: string[]; columns: Column[]; fields: StoredField[] };
 }
 
 export interface ForeignKey {
@@ -77,7 +84,7 @@ export interface Table {
   foreignKeys: ForeignKey[];
   /** Columns to look rows up by, beyond the primary key: references, and `@index`. */
   indexes: string[][];
-  /** For a model's table: which columns hold each field. Other columns (timestamps, positions) hold themselves. */
+  /** Which columns hold each field of a model, or of a connection with fields of its own. Other columns (timestamps, positions) hold themselves. */
   fields: StoredField[];
   /** For a join table: its two sides. */
   ends?: [JoinEnd, JoinEnd];
@@ -238,10 +245,14 @@ export function layoutOf(result: CheckResult, options: LayoutOptions = {}): Tabl
       } else {
         column = { ...referenceColumns(other.model, name, false)[0]!, array: true };
       }
+      if (connection.fields) {
+        const key = referenceColumns(other.model, sideName(other, holder, connection), false);
+        column.record = { key: key.map((c) => c.name), columns: [...key, ...connection.fields.map(valueColumn)], fields: connection.fields.map(storedValue) };
+      }
       table.columns.splice(table.columns.length - 2, 0, column);
       table.fields.push({ name: holder.field, columns: [name], target: other.model });
     } else if (storage.kind === "array") {
-      tables.set(`${a.model}.${a.field}`, joinTable(a, b, options.store === "files" ? undefined : connection.join));
+      tables.set(`${a.model}.${a.field}`, joinTable(connection, options.store === "files" ? undefined : connection.join));
     }
   }
 
@@ -278,17 +289,25 @@ export function layoutOf(result: CheckResult, options: LayoutOptions = {}): Tabl
   }
 
   for (const [where, table] of tables) {
-    const seen = new Set<string>();
-    for (const c of table.columns) {
-      if (seen.has(c.name)) throw new LayoutError(`Table \`${table.name}\` would have two columns named \`${c.name}\`; rename one with @column`, where);
-      seen.add(c.name);
+    for (const columns of [table.columns, ...table.columns.flatMap((c) => (c.record ? [c.record.columns] : []))]) {
+      const seen = new Set<string>();
+      for (const c of columns) {
+        if (seen.has(c.name)) throw new LayoutError(`Table \`${table.name}\` would have two columns named \`${c.name}\`; give one another name with \`as "…"\``, where);
+        seen.add(c.name);
+      }
     }
   }
 
-  function joinTable(a: ResolvedEnd, b: ResolvedEnd, join: CheckResult["connections"][number]["join"]): Table {
+  /** What `end`'s rows are called in a connection's join table: their table's name, or the other end's field when both are one table. */
+  function sideName(end: ResolvedEnd, other: ResolvedEnd, connection: CheckResult["connections"][number]): string {
+    return end === connection.b && end.model === other.model ? other.field : lowerFirst(end.model);
+  }
+
+  function joinTable(connection: CheckResult["connections"][number], join: CheckResult["connections"][number]["join"]): Table {
+    const { a, b, fields = [] } = connection;
     const position = (end: ResolvedEnd) => (end === a ? join?.position : undefined) ?? `${end.field}_position`;
-    const nameA = join?.first ?? lowerFirst(a.model);
-    const nameB = join?.second ?? (a.model === b.model ? a.field : lowerFirst(b.model));
+    const nameA = join?.first ?? sideName(a, b, connection);
+    const nameB = join?.second ?? sideName(b, a, connection);
     const colsA = referenceColumns(a.model, nameA, false);
     const colsB = referenceColumns(b.model, nameB, false);
     const positions: Column[] = [a, b]
@@ -301,6 +320,7 @@ export function layoutOf(result: CheckResult, options: LayoutOptions = {}): Tabl
         ...colsA,
         ...colsB,
         ...positions,
+        ...fields.map(valueColumn),
         { name: "created", type: "timestamp", array: false, nullable: false },
         { name: "modified", type: "timestamp", array: false, nullable: false },
       ],
@@ -308,7 +328,7 @@ export function layoutOf(result: CheckResult, options: LayoutOptions = {}): Tabl
       uniques: [],
       foreignKeys: [...foreignKey(a.model, colsA, "cascade"), ...foreignKey(b.model, colsB, "cascade")],
       indexes: [],
-      fields: [],
+      fields: fields.map(storedValue),
       ends: [
         { model: a.model, field: a.field, columns: colsA.map((c) => c.name), fold: a.fold, ...(a.ordered ? { position: position(a) } : {}) },
         { model: b.model, field: b.field, columns: colsB.map((c) => c.name), fold: b.fold, ...(b.ordered ? { position: `${b.field}_position` } : {}) },
@@ -319,6 +339,10 @@ export function layoutOf(result: CheckResult, options: LayoutOptions = {}): Tabl
 
   return [...tables.values()];
 }
+
+const valueColumn = (field: ResolvedField): Column =>
+  ({ name: field.column ?? field.name, type: VALUE_COLUMN[field.type]!, array: field.arity === "many", nullable: field.arity === "optional" });
+const storedValue = (field: ResolvedField): StoredField => ({ name: field.name, columns: [field.column ?? field.name] });
 
 const lowerFirst = (s: string) => s.charAt(0).toLowerCase() + s.slice(1);
 

@@ -4,7 +4,7 @@
 // formatting refuses a source with syntax errors rather than lose any text.
 
 import type {
-  Attribute, Binding, Child, DataEntry, DataRecord, Declaration, DeclarationEntry, Element, Expr, Line, OrderTerm, Param,
+  Arg, Attribute, Binding, Child, DataEntry, DataRecord, Declaration, DeclarationEntry, Element, Expr, Line, OrderTerm, Param,
   RuleLine, SchemaAttribute, TableMember, TextPart, TypeRef, ViewLine,
 } from "./ast.ts";
 import { parseView } from "./parse.ts";
@@ -56,7 +56,7 @@ export function expr(e: Expr): string {
     case "list": return `[${e.items.map(expr).join(", ")}]`;
     case "record": return e.entries.length ? `{ ${e.entries.map((x) => `${/^[A-Za-z_][A-Za-z0-9_]*$/.test(x.name) ? x.name : quote(x.name)}: ${expr(x.value)}`).join(", ")} }` : "{}";
     case "field": return `${wrap(e.object, 9)}.${e.name}`;
-    case "call": return `${e.callee}(${e.args.map((a) => (a.name ? `${a.name}: ` : "") + expr(a.value)).join(", ")})`;
+    case "call": return e.callee + argsText(e.args);
     case "unary": return e.operator === "not" ? `not ${wrap(e.operand, 8)}` : `-${wrap(e.operand, 8)}`;
     case "binary": {
       const p = PRECEDENCE[e.operator]!;
@@ -67,10 +67,14 @@ export function expr(e: Expr): string {
     case "element": return elementLines(e.element, "      ").join("\n");
     case "comprehension": {
       const where = e.where.length ? ` where ${e.where.map(expr).join(", ")}` : "";
-      return `${e.binding.name} in ${expr(e.binding.source)}${where}`;
+      return `${bindingsText([e.binding])}${where}`;
     }
     case "annotated": return expr(e.value) + attrsText(e.attrs);
   }
+}
+
+function argsText(args: Arg[]): string {
+  return `(${args.map((a) => (a.name ? `${a.name}: ` : "") + expr(a.value)).join(", ")})`;
 }
 
 function orderBy(terms: OrderTerm[]): string {
@@ -93,7 +97,7 @@ function attribute(a: Attribute): string {
     case "bare": return a.name;
     case "text": return `${a.name}=${expr(a.value.text)}`;
     case "expr": return `${a.name}={${expr(a.value.expr)}}`;
-    case "for": return `for={${a.value.bindings.map((b) => `${b.name} in ${expr(b.source)}`).join(", ")}}`;
+    case "for": return `for={${bindingsText(a.value.bindings)}}`;
     case "where":
     case "if": return `${a.value.kind}={${a.value.conditions.map(expr).join(", ")}}`;
     case "orderBy": return `orderBy={${orderBy(a.value.terms)}}`;
@@ -178,8 +182,8 @@ function withComments(lines: string[], comments: string[], indent: string): stri
 }
 
 /** A call on lines of its own: its arguments fill lines, continuing under the first one. */
-function callLines(head: string, call: Extract<Expr, { kind: "call" }>, indent: string): string[] {
-  const single = `${indent}${head}${expr(call)}`;
+function callLines(head: string, call: Pick<Extract<Expr, { kind: "call" }>, "callee" | "args">, indent: string): string[] {
+  const single = `${indent}${head}${call.callee}${argsText(call.args)}`;
   if (fits("", single) || call.args.length < 2) return [single];
   const args = call.args.map((a, i) => `${a.name ? `${a.name}: ` : ""}${expr(a.value)}${i < call.args.length - 1 ? "," : ")"}`);
   const lines: string[] = [];
@@ -198,7 +202,7 @@ function callLines(head: string, call: Extract<Expr, { kind: "call" }>, indent: 
 }
 
 function bindingsText(bindings: Binding[]): string {
-  return bindings.map((b) => `${b.name} in ${expr(b.source)}`).join(", ");
+  return bindings.map((b) => `${b.pair ? `(${b.name}, ${b.pair.name})` : b.name} in ${expr(b.source)}`).join(", ");
 }
 
 function mutationLine(line: Line, indent: string): string[] {
@@ -213,6 +217,8 @@ function mutationLine(line: Line, indent: string): string[] {
       const head = `${line.name ? `let ${line.name} = ` : ""}${line.negated ? "not " : ""}`;
       return withComments(callLines(head, line.call, indent), line.comments, indent);
     }
+    case "pair":
+      return withComments(callLines(line.negated ? "not " : "", { callee: expr(line.target), args: line.args }, indent), line.comments, indent);
     case "if":
     case "for": {
       const header = line.kind === "if"
@@ -294,7 +300,8 @@ function memberLines(members: TableMember[], indent: string): string[] {
             ? ` (inverse ${order}${m.type}.${end})`
             : ` <-> ${order}${end}${m.link.array ? " as array" : ""}`;
         }
-        lines.push(...withComments([`${indent}${name} ${modifiers}${m.type}${arityText(m.arity)}${link}${value}${attrsText(m.attrs.filter(attr => attr.asName))}${roles}${attrsText(m.attrs.filter(attr => !attr.asName))}`], m.comments, indent));
+        lines.push(...withComments([`${indent}${name} ${modifiers}${m.type}${arityText(m.arity)}${link}${value}${attrsText(m.attrs.filter(attr => attr.asName))}${roles}${attrsText(m.attrs.filter(attr => !attr.asName))}${m.fields ? ":" : ""}`], m.comments, m.fields ? indent + "  " : indent));
+        if (m.fields) lines.push(...memberLines(m.fields, indent + "  "));
         return;
       }
       case "attribute":
@@ -313,7 +320,11 @@ function memberLines(members: TableMember[], indent: string): string[] {
           lines.push(...withComments([`${indent}${m.name} as ${quote(m.join.table)} (${columns.join(", ")})`], m.comments, indent));
           return;
         }
-        lines.push(...withComments([`${indent}${/^[A-Za-z_][A-Za-z0-9_]*$/.test(m.name) ? m.name : quote(m.name)}${attrsText(m.attrs)}`], m.comments, indent));
+        if (m.array !== undefined) {
+          lines.push(...withComments([`${indent}${m.name} as array ${quote(m.array)}`], m.comments, indent));
+          return;
+        }
+        lines.push(...withComments([`${indent}${/^[A-Za-z_][A-Za-z0-9_]*$/.test(m.name) ? m.name : quote(m.name)}${m.own ? `.${m.own}` : ""}${attrsText(m.attrs)}`], m.comments, indent));
         return;
     }
   });

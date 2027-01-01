@@ -291,6 +291,27 @@ export class Store {
     return this.schema.enums.get(enumName)?.find((v) => v.name === name) ?? null;
   }
 
+  /**
+   * The rows an n:m connection reaches from `row`, in its order, each with the pair that
+   * connects it: a row of the connection, holding the connection's own fields.
+   */
+  pairs(row: Row, relationship: Relationship): { row: Row; pair: Row }[] {
+    const through = relationship.through;
+    if (!through) return [];
+    const out = this.joins(row, relationship).flatMap((pair) =>
+      this.match(relationship.target, through.target.map((p) => p.target), through.target.map((p) => pair.data[p.through] ?? null)).map((far) => ({ row: far, pair })));
+    return this.schema.positionOf(relationship) ? out : out.sort((a, b) => compareRows(a.row, b.row));
+  }
+
+  /** A join table's rows for `row`, in position order when this end is ordered. */
+  private joins(row: Row, relationship: Relationship): Row[] {
+    const through = relationship.through!;
+    const joins = [...this.match(through.relation, through.source.map((p) => p.through), through.source.map((p) => row.data[p.source] ?? null))];
+    const position = this.schema.positionOf(relationship);
+    if (position) joins.sort((a, b) => Number(a.data[position.column]) - Number(b.data[position.column]) || compareRows(a, b));
+    return joins;
+  }
+
   /** The rows a relationship reaches from `row`, in its order. */
   follow(row: Row, relationship: Relationship): Row[] {
     const source = (c: string) => row.data[c] ?? null;
@@ -303,9 +324,8 @@ export class Store {
       return found;
     }
     const through = relationship.through!;
-    const joins = [...this.match(through.relation, through.source.map((p) => p.through), through.source.map((p) => source(p.source)))];
+    const joins = this.joins(row, relationship);
     const position = this.schema.positionOf(relationship);
-    if (position) joins.sort((a, b) => Number(a.data[position.column]) - Number(b.data[position.column]) || compareRows(a, b));
     const out: Row[] = [];
     const seen = new Set<string>();
     for (const join of joins) {

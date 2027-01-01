@@ -5,7 +5,7 @@
 // no hashing of its own.
 
 import type { Arity } from "./ast.ts";
-import type { CheckResult, ResolvedEnd, RowValue } from "./check.ts";
+import type { CheckResult, ResolvedEnd, ResolvedField, RowValue } from "./check.ts";
 
 export interface ModelLayer {
   models: {
@@ -18,7 +18,8 @@ export interface ModelLayer {
     /** The rows written in the schema: an enum's values or a model's seed rows. */
     written: { name: string; values: [string, RowValue][] }[];
   }[];
-  connections: { ends: [ModelLayerEnd, ModelLayerEnd] }[];
+  /** `fields` are the connection's own, only when it has any. */
+  connections: { ends: [ModelLayerEnd, ModelLayerEnd]; fields?: ModelLayer["models"][number]["fields"] }[];
 }
 
 export interface ModelLayerEnd {
@@ -39,6 +40,9 @@ const byName = <T extends { name: string }>(a: T, b: T) => utf8(a.name, b.name);
 const endName = (e: ModelLayerEnd) => `${e.model}.${e.field}`;
 const end = (e: ResolvedEnd): ModelLayerEnd => ({ model: e.model, field: e.field, arity: e.arity, ordered: e.ordered, as: e.as });
 
+const fields = (list: ResolvedField[]) =>
+  list.map((f) => ({ name: f.name, type: f.type, arity: f.arity, ordered: f.ordered, unique: f.unique })).sort(byName);
+
 /** The model layer of a schema that checked clean. */
 export function modelLayer(result: CheckResult): ModelLayer {
   if (result.diagnostics.length > 0) throw new Error("A schema with diagnostics has no model layer");
@@ -50,16 +54,14 @@ export function modelLayer(result: CheckResult): ModelLayer {
       rows: m.rows,
       key: m.key,
       path: m.path ?? null,
-      fields: m.fields
-        .map((f) => ({ name: f.name, type: f.type, arity: f.arity, ordered: f.ordered, unique: f.unique }))
-        .sort(byName),
+      fields: fields(m.fields),
       written: m.schemaRows
         .map((r) => ({ name: r.name, values: Object.entries(r.values).sort(([a], [b]) => utf8(a, b)) }))
         .sort(byName),
     }))
     .sort(byName);
   const connections = result.connections
-    .map((c) => ({ ends: [end(c.a), end(c.b)].sort((x, y) => utf8(endName(x), endName(y))) as [ModelLayerEnd, ModelLayerEnd] }))
+    .map((c) => ({ ends: [end(c.a), end(c.b)].sort((x, y) => utf8(endName(x), endName(y))) as [ModelLayerEnd, ModelLayerEnd], ...(c.fields ? { fields: fields(c.fields) } : {}) }))
     .sort((x, y) => utf8(endName(x.ends[0]), endName(y.ends[0])));
   return { models, connections };
 }

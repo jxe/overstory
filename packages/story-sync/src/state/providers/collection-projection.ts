@@ -328,7 +328,10 @@ function owningRows(logical: LogicalSchema, layout: readonly Table[], rows: Rows
       if (!field.target || !models.has(field.target)) continue;
       if (field.columns.length !== 1) { unnamed = true; continue; }
       const value = row[field.columns[0]!];
-      for (const member of Array.isArray(value) ? value : [value]) add(field.target, member);
+      // A member with fields of its own is a map, its key in the column of the same name.
+      const key = table.columns.find((c) => c.name === field.columns[0])?.record?.key;
+      if (key && key.length !== 1) { unnamed = true; continue; }
+      for (const member of Array.isArray(value) ? value : [value]) add(field.target, key ? (member as Row | null)?.[key[0]!] : member);
     }
   };
   for (const table of layout) {

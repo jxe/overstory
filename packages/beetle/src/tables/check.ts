@@ -7,6 +7,7 @@ import { LayoutError, layoutOf } from "./layout.ts";
 import type {
   Arity,
   Attribute,
+  ConnectionDecl,
   Diagnostic,
   EndDecl,
   Expr,
@@ -141,6 +142,8 @@ export interface ResolvedConnection {
   a: ResolvedEnd;
   b: ResolvedEnd;
   storage: Storage;
+  /** The fields an n:m connection keeps for each pair it connects, when it declares any. */
+  fields?: ResolvedField[];
   join?: { table: string; first?: string; second?: string; position?: string };
 }
 
@@ -239,7 +242,37 @@ export function checkTables(parsed: SchemaFile): CheckResult {
     ends.set(key, { decl, target, owner });
   };
 
-  const unnamed: { a: EndDecl; b: EndDecl }[] = [];
+  /** A connection's own fields: value fields, kept for each pair of an n:m connection. */
+  const pairFields = (fields: FieldDecl[] | undefined, a: EndDecl, b: EndDecl): { fields?: ResolvedField[] } => {
+    if (!fields?.length) return {};
+    if (a.arity !== "many" || b.arity !== "many") {
+      report("connection-fields", fields[0]!.at, `Only a connection that is many on both sides has fields of its own; put them on \`${a.arity === "many" ? b.model : a.model}\``);
+      return {};
+    }
+    const out = new Map<string, ResolvedField>();
+    for (const field of fields) {
+      if ((IMPLICIT_FIELDS as readonly string[]).includes(field.name)) report("reserved-field", field.at, `\`${field.name}\` can't be declared on a connection`);
+      else if (out.has(field.name)) report("duplicate-field", field.at, `Field \`${field.name}\` is declared twice in \`${a.model}.${a.field}\``);
+      else if (!isValueType(field.type)) report("connection-fields", field.at, `A connection's own field holds a value, and \`${field.type}\` isn't a value type`);
+      else {
+        for (const m of field.modifiers) {
+          if (m.name !== "ordered") report("connection-fields", m.at, m.name === "path" ? "A connected pair has no page for `as path` to name" : `\`${m.name}\` doesn't apply to a connection's own field`);
+          else if (field.arity !== "many") report("ordered-single", m.at, "`ordered` only applies to a many-valued field (`[]`)");
+        }
+        for (const attr of field.attrs) {
+          if (attr.name !== "column") report("misplaced-attribute", attr.at, `\`${attr.name}\` doesn't apply to a connection's own field`);
+          else if (field.attrs.find((x) => x.name === "column") !== attr) report("duplicate-attribute", attr.at, `The stored name of \`${a.field}.${field.name}\` is set twice`);
+          else if (attr.args[0]?.kind !== "string" || attr.args[0].value === "") report("attribute-arguments", attr.at, 'Name the stored column: `as "added_on"`');
+        }
+        out.set(field.name, {
+          name: field.name, type: field.type, arity: field.arity, origin: "declared", ordered: hasModifier(field, "ordered"), unique: false, color: false, ...columnOf(field.attrs),
+        });
+      }
+    }
+    return { fields: [...out.values()] };
+  };
+
+  const unnamed: { a: EndDecl; b: EndDecl; fields?: ResolvedField[] }[] = [];
   for (const decl of file.declarations) {
     if (decl.kind !== "connection") continue;
     const connectionEnds = decl.members.filter((m): m is EndDecl => m.kind === "end");
@@ -256,7 +289,7 @@ export function checkTables(parsed: SchemaFile): CheckResult {
     if (a.ordered && b.ordered) report("ordered-ends", b.ordered, "At most one end of a connection is `ordered`");
     declareEnd(a, b.model, null);
     declareEnd(b, a.model, null);
-    if (modelExists(a.model) && modelExists(b.model)) unnamed.push({ a, b });
+    if (modelExists(a.model) && modelExists(b.model)) unnamed.push({ a, b, ...pairFields(decl.fields, a, b) });
   }
   for (const model of models.values()) {
     for (const member of model.members) {
@@ -635,7 +668,7 @@ export function checkTables(parsed: SchemaFile): CheckResult {
   // 6. Storage of unnamed connections: never on a model without a table.
   const hasTable = (name: string) => name !== "Person" && !isFixed(name);
   const connections: ResolvedConnection[] = [];
-  for (const { a, b } of unnamed) {
+  for (const { a, b, fields } of unnamed) {
     const label: [string, string] = [`${a.model}.${a.field}${arityText(a.arity)}`, `${b.model}.${b.field}${arityText(b.arity)}`];
     let storage: Storage | null = null;
     const nm = a.arity === "many" && b.arity === "many";
@@ -671,7 +704,7 @@ export function checkTables(parsed: SchemaFile): CheckResult {
       );
       continue;
     }
-    connections.push({ ends: label, a: resolvedEnd(a), b: resolvedEnd(b), storage });
+    connections.push({ ends: label, a: resolvedEnd(a), b: resolvedEnd(b), storage, ...(fields ? { fields } : {}) });
   }
 
   applyJoinNames(file, connections, report);
@@ -977,6 +1010,14 @@ function mergeRe(file: SchemaFile, models: Map<string, ModelDecl>, report: Repor
         continue;
       }
       if (member.kind !== "mention") continue;
+      if (member.own) {
+        // `editors.since`: a field of the connection this table declares.
+        const connection = file.declarations.find((d): d is ConnectionDecl => d.kind === "connection" && d.members.some((m, i) => i === 0 && m.kind === "end" && m.model === decl.name && m.field === member.name));
+        const own = connection?.fields?.find((f) => f.name === member.own);
+        if (own) own.attrs.push(...member.attrs);
+        else report("unknown-field", member.at, `\`${decl.name}.${member.name}\` declares no connection with a field \`${member.own}\``);
+        continue;
+      }
       const field = model.members.find((m): m is FieldDecl | EndDecl => (m.kind === "field" && m.name === member.name) || (m.kind === "end" && m.field === member.name));
       const value = model.members.find((m): m is RowsBlock => m.kind === "rows" && m.mode === "fixed")?.rows.find((r) => r.name === member.name);
       // A field the model gains from a connection declared outside it is annotated on that end.

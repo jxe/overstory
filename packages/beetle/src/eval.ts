@@ -9,12 +9,12 @@
 // doesn't, and a path through null is null (§3.4).
 
 import type { Attribute, Binding, Child, DataRecord, Element, Expr, OrderTerm, Param, TextPart, ViewDecl } from "./ast.ts";
-import { ruleCondition } from "./plan.ts";
+import { boundNames, ruleCondition } from "./plan.ts";
 import { translateWhere, type LeafValue } from "./sql.ts";
 import { bindingShape, comprehensionShape, ReadShape, viewShapes, type ViewShapes } from "./shape.ts";
 import { compileProgram, type Checker, type Program } from "./check.ts";
 import { canonical, compareRows, EnumValue, Row, Store, StoreSchema, type PersonFields, type PrefetchRead, type RowQuery } from "./store.ts";
-import type { RowsByTable } from "./tables/index.ts";
+import type { Relationship, RowsByTable } from "./tables/index.ts";
 
 /** A mutation call or a `set` an attribute or event holds, which a client runs. */
 export class Action {
@@ -384,15 +384,39 @@ export class Evaluator {
     return Array.isArray(source) ? source : [source];
   }
 
+  /** One environment per row a binding ranges over, with its second name's pair when it has one. */
+  private bound(b: Binding, env: Env): Env[] {
+    if (!b.pair || b.source.kind !== "field") return this.members(this.expr(b.source, env)).map((m) => new Map(env).set(b.name, m));
+    const { name } = b.source;
+    const out: Env[] = [];
+    for (const owner of this.members(this.expr(b.source.object, env))) {
+      if (!(owner instanceof Row)) continue;
+      const found = this.connection(owner, name);
+      if (!found) continue;
+      for (const { row, pair } of found.store.pairs(owner, found.relationship)) out.push(new Map(env).set(b.name, row).set(b.pair.name, pair));
+    }
+    return out;
+  }
+
+  /** The relationship a row's to-many field follows, and the store it is in. */
+  connection(row: Row, field: string): { store: Store; relationship: Relationship } | null {
+    for (const store of row.model === "Person" ? this.stores.values() : [this.storeOf(row.model)]) {
+      const table = store?.schema.tableOf(row.model);
+      const relationship = table ? store!.schema.relationship(table, field) : undefined;
+      if (relationship) return { store: store!, relationship };
+    }
+    return null;
+  }
+
   private call(e: Extract<Expr, { kind: "call" }>, env: Env): Value {
     const first = e.args[0]?.value;
     const aggregate = ["count", "exists", "sum", "min", "max"].includes(e.callee);
     if (aggregate && first?.kind === "comprehension") {
-      const matches = this.over(first, env).filter((m) => {
-        const inner = new Map(env).set(first.binding.name, m);
-        return first.where.every((c) => truthy(this.expr(c, inner)));
-      });
-      return this.aggregate(e.callee, matches);
+      const inner = first.binding.pair
+        ? this.bound(first.binding, env)
+        : this.over(first, env).map((m) => new Map(env).set(first.binding.name, m));
+      const matches = inner.filter((x) => first.where.every((c) => truthy(this.expr(c, x))));
+      return this.aggregate(e.callee, matches.map((x) => x.get(first.binding.name)!));
     }
     if (aggregate) return this.aggregate(e.callee, first ? this.members(this.expr(first, env)) : []);
     const arg = (i: number) => (e.args[i] ? this.expr(e.args[i]!.value, env) : null);
@@ -606,7 +630,10 @@ export class Evaluator {
     const narrowed = this.narrowed(bindings, where, order, limit, env, shape);
     for (const [i, b] of bindings.entries()) {
       const next: Env[] = [];
-      for (const e of envs) for (const m of i === 0 && narrowed ? narrowed.rows : this.members(this.expr(b.source, e))) next.push(new Map(e).set(b.name, m));
+      for (const e of envs) {
+        if (i === 0 && narrowed) for (const m of narrowed.rows) next.push(new Map(e).set(b.name, m));
+        else next.push(...this.bound(b, e));
+      }
       envs = next;
     }
     // A store that answered an exact translation kept exactly the rows the conditions keep.
@@ -671,7 +698,7 @@ export class Evaluator {
       rules: this.checker.rules,
       model: first.source.name,
       self: name,
-      bound: new Set(bindings.map((b) => b.name)),
+      bound: new Set(bindings.flatMap(boundNames)),
       leaf: (e) => {
         if (!env) return { value: null, type: "any" };
         const v = value(e);
@@ -890,7 +917,7 @@ export class Evaluator {
     const envs = this.matches(forValue.bindings, where?.kind === "where" ? where.conditions : [],
       order?.kind === "orderBy" ? order.terms : [], limit?.kind === "expr" ? limit.expr : undefined, env, this.tableShape(forValue.bindings[0]!, () => bindingShape(this.checker, el, forValue.bindings[0]!)));
     if (!envs.length) return fallback();
-    const introduced = forValue.bindings.map((b) => b.name);
+    const introduced = forValue.bindings.flatMap(boundNames);
     const used = new Set<string>();
     usedNames(el, used);
     const expandsBy = introduced.filter((n) => used.has(n));

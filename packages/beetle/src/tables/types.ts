@@ -15,6 +15,7 @@ const TS: Record<Column["type"], string> = {
 
 function tsType(column: Column): string {
   const base = column.allowed ? column.allowed.map((a) => JSON.stringify(a)).join(" | ") : TS[column.type];
+  if (column.record) return `{ ${column.record.columns.map((c) => `${identifier(c.name)}: ${tsType(c)}`).join("; ")} }[]`;
   const type = column.array ? (column.allowed ? `(${base})[]` : `${base}[]`) : base;
   return column.nullable ? `${type} | null` : type;
 }

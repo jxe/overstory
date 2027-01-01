@@ -1,5 +1,5 @@
-import { applyRowChanges, checkLogicalTables, compileLogicalSchema, loadChildState, plainTables, rowChangesTo, treeTables, type CollectionState } from "@ovst/collection-schema";
-import { compareUTF8, canonicalCBORHash, decodeNodeDirectory, decodeNodeRoot, encodeCanonicalCBOR, logicalRowKey, parseCanonicalStableKey, type EditRow, type Hash, type LogicalRow, type NodeState, type ProtocolNode } from "@ovst/protocol";
+import { applyRowChanges, canonicalMany, canonicalMember, checkLogicalTables, compileLogicalSchema, loadChildState, memberOf, plainTables, rowChangesTo, treeTables, type CollectionState } from "@ovst/collection-schema";
+import { canonicalCBORHash, decodeNodeDirectory, decodeNodeRoot, encodeCanonicalCBOR, logicalRowKey, parseCanonicalStableKey, type EditRow, type Hash, type JSONValue, type LogicalRow, type NodeState, type ProtocolNode } from "@ovst/protocol";
 
 /** Each successive edit sees the staged child graph. Collapse intermediate
  * log entries so an accepted update appends at most one per collection. */
@@ -22,20 +22,26 @@ export function childEditor(): EditRow {
     const field = op.at.field;
     const reference = key.length === 1 ? key[0]![1] : key;
     if (field !== undefined && "member" in op.at && !model.fields.some(f => f.name === field)) {
-      // A plain n:m connection stores each pair on one end only.
-      if (!old || (op.kind !== "create" && op.kind !== "remove")) throw new Error("Invalid reverse membership");
+      // An n:m connection stores each pair on one end only.
+      if (!old || op.kind === "reorder") throw new Error("Invalid reverse membership");
       const other = schema.result.connections.flatMap(({ a, b }) => [[a, b], [b, a]] as const)
         .find(([a, b]) => a.model === model.name && a.field === field && a.arity === "many" && b.arity === "many")?.[1];
       const holder = schema.models.find(m => m.name === other?.model);
       if (!other || !holder?.fields.some(f => f.name === other.field && f.kind === "members")) {
         throw new Error("No stored connection");
       }
-      const otherKey = holder.key.length === 1 ? [[holder.key[0], op.at.member]] : op.at.member;
+      // The member names the holder's row, with the pair's own fields when the connection has any.
+      const spec = holder.fields.find(f => f.name === other.field)!;
+      const named = memberOf(spec, op.at.member as JSONValue);
+      const otherKey = holder.key.length === 1 ? [[holder.key[0], named]] : named;
       const encoded = JSON.stringify(otherKey);
       if (!encoded || !parseCanonicalStableKey(encoded)) throw new Error("Invalid member key");
-      return edit(entry, { kind: op.kind, at: {
-        row: { table: holder.name, key: encoded }, field: other.field, member: reference,
-      } }, modified, read, store);
+      const there = (member: unknown) => spec.pair ? { ...canonicalMember(spec, member as JSONValue) as object, key: reference } : reference;
+      const at = { row: { table: holder.name, key: encoded }, field: other.field, member: there(op.at.member) };
+      if (op.kind !== "replace") return edit(entry, { kind: op.kind, at }, modified, read, store);
+      // From here a replacement gives the same pair other fields; another member is another holder's.
+      if (!spec.pair || canonicalCBORHash(memberOf(spec, op.value as JSONValue)) !== canonicalCBORHash(named)) throw new Error("Invalid reverse membership");
+      return edit(entry, { kind: "replace", at, value: there(op.value) }, modified, read, store);
     }
     if (field === undefined) {
       if ((op.kind === "create") === !!old || op.kind === "reorder") throw new Error("Wrong row presence");
@@ -50,7 +56,7 @@ export function childEditor(): EditRow {
             for (const [index, record] of records.entries()) {
               const values = record.fields[spec.name];
               if (!Array.isArray(values)) continue;
-              const remaining = values.filter(v => canonicalCBORHash(v) !== canonicalCBORHash(reference));
+              const remaining = values.filter(v => canonicalCBORHash(memberOf(spec, v as JSONValue)) !== canonicalCBORHash(reference));
               if (remaining.length === values.length) continue;
               const fields = { ...record.fields };
               if (remaining.length) fields[spec.name] = remaining;
@@ -75,7 +81,7 @@ export function childEditor(): EditRow {
       if ("member" in op.at) {
         if (spec.arity !== "many") throw new Error("Expected list");
         const list = [...((fields[field] ?? []) as LogicalRow["fields"][string][])];
-        const position = (v: unknown) => list.findIndex(item => canonicalCBORHash(item) === canonicalCBORHash(v));
+        const position = (v: unknown) => list.findIndex(item => canonicalCBORHash(memberOf(spec, item as JSONValue)) === canonicalCBORHash(memberOf(spec, v as JSONValue)));
         const index = position(op.at.member);
         if ((op.kind === "create") === (index >= 0)) throw new Error("Wrong membership presence");
         if (op.kind === "create") list.push(op.at.member as typeof list[number]);
@@ -90,8 +96,8 @@ export function childEditor(): EditRow {
             list.splice(after + 1, 0, member!);
           }
         }
-        if (!spec.ordered) list.sort((a, b) => compareUTF8(JSON.stringify(a), JSON.stringify(b)));
-        if (list.length) fields[field] = list;
+        const members = canonicalMany(spec, list as JSONValue[]);
+        if (members) fields[field] = members as LogicalRow["fields"][string];
         else delete fields[field];
       } else {
         if ((op.kind === "create") === Object.hasOwn(fields, field) || op.kind === "reorder") throw new Error("Wrong field presence");

@@ -12,7 +12,8 @@ export { logicalChildName, RESERVED_CHILD_NAMES } from "./names.ts";
 export { CollectionSchemaCache, sharedCollectionSchemaCache } from "./cache.ts";
 export * from "./collection-file.ts";
 export { checkStateChanges, markChecked, requireChecked, stateLookup } from "./changed-rows.ts";
-export { applyRowOperations, canonicalMany, canonicalSet, replayCollectionRows } from "./row-replay.ts";
+export { applyRowOperations, replayCollectionRows } from "./row-replay.ts";
+export { canonicalMany, canonicalMember, canonicalSet, memberOf } from "./members.ts";
 export { spliceCollectionFile, type CollectionRowSplice } from "./splice.ts";
 export {
   collectionRowName,
@@ -27,7 +28,7 @@ export {
   type CollectionRowNode,
   type DirectoryCollection,
 } from "./directory-collection.ts";
-export { mergeCollectionRows, mergeMembers, type RowFieldConflict, type TextMerge } from "./row-merge.ts";
+export { mergeCollectionRows, mergeFieldMembers, mergeMembers, type RowFieldConflict, type TextMerge } from "./row-merge.ts";
 export { deriveRowOperations, rowOperationsBetween } from "./row-diff.ts";
 export { changedCollectionRows, checkChangedRows, compileLogicalSchema, checkLogicalTables, type ChangedRow, type ChangedRowLookup, encodeCollection, loadCollection, LogicalCollectionError, plainRows, plainTables, treeTables, type EncodedCollection, type LogicalDiagnostic, type LogicalSchema } from "./logical.ts";
 export {

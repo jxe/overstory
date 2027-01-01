@@ -4,7 +4,7 @@
 // orderings that read state are split off for the client, which evaluates them over the
 // rows the host returns.
 
-import type { DataRecord, Element, Expr, RuleDecl, TextPart } from "./ast.ts";
+import type { Binding, DataRecord, Element, Expr, RuleDecl, TextPart } from "./ast.ts";
 import type { Checker } from "./check.ts";
 
 /** An expression in a plan: the source's expression with every name resolved. */
@@ -24,10 +24,20 @@ export type PlanExpr =
   | { record: Record<string, PlanExpr> }
   | { op: string; args: PlanExpr[] }
   | { call: string; args: PlanExpr[] }
-  | { call: string; over: { name: string; source: PlanExpr }; where: PlanExpr[] }
+  | { call: string; over: BindingPlan; where: PlanExpr[] }
   | { action: string; args: Record<string, PlanExpr> }
   | { set: string; value: PlanExpr }
   | { element: string };
+
+/** A name bound to each of `source`'s rows, and `pair` to the connection's own fields for it. */
+export interface BindingPlan {
+  name: string;
+  pair?: string;
+  source: PlanExpr;
+}
+
+/** Every name a binding binds. */
+export const boundNames = (b: Binding): string[] => (b.pair ? [b.name, b.pair.name] : [b.name]);
 
 export interface OrderPlan {
   value: PlanExpr;
@@ -38,7 +48,7 @@ export interface ElementPlan {
   type: string;
   /** Where the element starts, `line:column`. */
   at: string;
-  for?: { name: string; source: PlanExpr }[];
+  for?: BindingPlan[];
   /** Conditions the host evaluates. */
   where?: PlanExpr[];
   /** Conditions that read state, which the client evaluates. */
@@ -74,7 +84,7 @@ export type DataPlanEntry =
   | { key: string; path: PlanExpr; record: DataPlan }
   /** A record: with `for`, one per match; with `if`, only when the conditions hold. */
   | {
-      key: string; record: DataPlan; for?: { name: string; source: PlanExpr }[]; where?: PlanExpr[]; if?: PlanExpr[];
+      key: string; record: DataPlan; for?: BindingPlan[]; where?: PlanExpr[]; if?: PlanExpr[];
       orderBy?: OrderPlan[]; limit?: PlanExpr;
     };
 
@@ -137,8 +147,8 @@ export class ElementPlanner {
           const forValue = get("for");
           const bound = forValue?.kind === "for" ? forValue.bindings.map((b) => {
             const source = this.expr(b.source, inner, innerLookup);
-            inner.kinds.set(b.name, "binding");
-            return { name: b.name, source };
+            for (const name of boundNames(b)) inner.kinds.set(name, "binding");
+            return { name: b.name, ...(b.pair ? { pair: b.pair.name } : {}), source };
           }) : undefined;
           const where = get("where");
           const ifValue = get("if");
@@ -175,9 +185,10 @@ export class ElementPlanner {
       result.for = forValue.bindings.map((b) => {
         const innerSoFar = (name: string) => inner.kinds.get(name) ?? lookup(name);
         const source = this.expr(b.source, inner, innerSoFar);
-        inner.kinds.set(b.name, this.readsState(b.source, innerSoFar) ? "stateBinding" : "binding");
-        introduced.push(b.name);
-        return { name: b.name, source };
+        const kind = this.readsState(b.source, innerSoFar) ? "stateBinding" : "binding";
+        for (const name of boundNames(b)) inner.kinds.set(name, kind);
+        introduced.push(...boundNames(b));
+        return { name: b.name, ...(b.pair ? { pair: b.pair.name } : {}), source };
       });
     }
     const innerLookup = (name: string) => inner.kinds.get(name) ?? lookup(name);
@@ -370,11 +381,11 @@ export class ElementPlanner {
       case "call": {
         const first = e.args[0]?.value;
         if (AGGREGATES.has(e.callee) && first?.kind === "comprehension") {
-          const inner: Env = { ...env, kinds: new Map(env.kinds).set(first.binding.name, "binding") };
+          const inner: Env = { ...env, kinds: new Map([...env.kinds, ...boundNames(first.binding).map((n) => [n, "binding"] as const)]) };
           const innerLookup = (name: string) => inner.kinds.get(name) ?? lookup(name);
           return {
             call: e.callee,
-            over: { name: first.binding.name, source: this.expr(first.binding.source, env, lookup) },
+            over: { name: first.binding.name, ...(first.binding.pair ? { pair: first.binding.pair.name } : {}), source: this.expr(first.binding.source, env, lookup) },
             where: first.where.map((c) => this.expr(c, inner, innerLookup)),
           };
         }

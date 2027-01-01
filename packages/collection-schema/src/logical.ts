@@ -20,6 +20,7 @@ import { isPersonValue, logicalModels, modelLayer, type CheckResult, type Logica
 import { compileSchema } from "@ovst/beetle";
 import { COLLECTION_SCHEMA_LIMITS, CollectionSchemaError, pointer, type ValueDiagnostic } from "./diagnostics.ts";
 import { decodeSchemaSource } from "./compile.ts";
+import { memberOf } from "./members.ts";
 
 /** A compiled schema's logical side: the models whose rows the tree holds. */
 export interface LogicalSchema {
@@ -164,14 +165,41 @@ class Validator {
     });
   }
 
+  /** One member of a connection with fields of its own: `{ key, fields }`. */
+  member(field: LogicalField, value: Value, path: string): boolean {
+    if (typeof value !== "object" || value === null || Array.isArray(value) || Object.keys(value).some((k) => k !== "key" && k !== "fields")
+      || value.key === undefined || typeof value.fields !== "object" || value.fields === null || Array.isArray(value.fields)) {
+      return this.report("type-mismatch", path, "Expected a member as its key and fields");
+    }
+    const before = this.diagnostics.length;
+    this.one(field, value.key, pointer(path, "key"));
+    this.fields(field.pair!, value.fields, pointer(path, "fields"));
+    return this.diagnostics.length === before;
+  }
+
+  /** Values by name for `declared` fields: the required ones there, no others, each valid. */
+  fields(declared: readonly LogicalField[], values: Record<string, Value>, path: string): void {
+    for (const field of declared) {
+      this.step();
+      const at = pointer(path, field.name);
+      if (Object.hasOwn(values, field.name)) this.field(field, values[field.name]!, at);
+      else if (field.arity === "one") this.report("missing-member", at, `Missing required field ${JSON.stringify(field.name)}`);
+    }
+    const names = new Set(declared.map((f) => f.name));
+    for (const name of Object.keys(values)) {
+      this.step();
+      if (!names.has(name)) this.report("unknown-member", pointer(path, name), `Field ${JSON.stringify(name)} is not declared`);
+    }
+  }
+
   field(field: LogicalField, value: Value, path: string): boolean {
     if (field.arity !== "many") return this.one(field, value, path);
     if (!Array.isArray(value)) return this.report("type-mismatch", path, "Expected an array");
     if (value.length === 0) return this.report("type-mismatch", path, "An empty array is absent, not empty");
     let valid = true;
-    for (const [i, member] of value.entries()) valid = this.one(field, member, pointer(path, i)) && valid;
+    for (const [i, member] of value.entries()) valid = (field.pair ? this.member(field, member, pointer(path, i)) : this.one(field, member, pointer(path, i))) && valid;
     if (!valid) return false;
-    const texts = value.map(canonicalText);
+    const texts = value.map((member) => canonicalText(memberOf(field, member)));
     if (field.ordered || field.kind === "members") {
       if (new Set(texts).size !== texts.length) return this.report("type-mismatch", path, "A member appears twice");
     }
@@ -196,20 +224,7 @@ class Validator {
         else this.one(key, pair[1], `/key/${i}/1`);
       });
     }
-    const declared = new Map(model.fields.map((f) => [f.name, f]));
-    for (const field of model.fields) {
-      this.step();
-      const path = pointer("/fields", field.name);
-      if (!Object.hasOwn(row.fields, field.name)) {
-        if (field.arity === "one") this.report("missing-member", path, `Missing required field ${JSON.stringify(field.name)}`);
-        continue;
-      }
-      this.field(field, row.fields[field.name]!, path);
-    }
-    for (const name of Object.keys(row.fields)) {
-      this.step();
-      if (!declared.has(name)) this.report("unknown-member", pointer("/fields", name), `Field ${JSON.stringify(name)} is not declared`);
-    }
+    this.fields(model.fields, row.fields, "/fields");
   }
 }
 
@@ -326,9 +341,23 @@ export interface EncodedCollection {
   state: CollectionState;
 }
 
-/** The Date fields of a model, by name: the tree tags their values (collections §2). */
-function dateFields(model: LogicalModel): Set<string> {
-  return new Set([...model.keyFields, ...model.fields].filter((field) => field.type === "Date").map((field) => field.name));
+/** The fields that hold Dates, by name, as themselves or in their members' own fields: the tree tags them (collections §2). */
+function dateFields(fields: readonly LogicalField[]): Map<string, LogicalField> {
+  return new Map(fields.filter((field) => field.type === "Date" || field.pair?.some((own) => own.type === "Date")).map((field) => [field.name, field]));
+}
+/** `values` with the Dates among `dates`' fields converted. */
+function convertFields(dates: ReadonlyMap<string, LogicalField>, values: Record<string, Value>, convert: (value: unknown) => unknown): Record<string, Value> {
+  return Object.fromEntries(Object.entries(values).map(([name, value]) => {
+    const field = dates.get(name);
+    if (!field) return [name, value];
+    if (!field.pair) return [name, convert(value)];
+    if (!Array.isArray(value)) return [name, value];
+    const own = dateFields(field.pair);
+    return [name, value.map((member) => {
+      const fields = (member as { fields?: unknown } | null)?.fields;
+      return typeof fields === "object" && fields !== null ? { ...(member as Record<string, Value>), fields: convertFields(own, fields as Record<string, Value>, convert) } : member;
+    })];
+  })) as Record<string, Value>;
 }
 
 /** A Date value as the tree holds it: tag 1004 around a date, tag 0 around a UTC date-time. */
@@ -345,12 +374,12 @@ function untagDate(value: unknown): unknown {
 }
 /** Rows with their Date fields tagged, or untagged; rows of a model with none are the same objects. */
 function convertDates(model: LogicalModel, rows: readonly LogicalRow[], convert: (value: unknown) => unknown): LogicalRow[] {
-  const dates = dateFields(model);
+  const dates = dateFields([...model.keyFields, ...model.fields]);
   if (!dates.size) return rows as LogicalRow[];
   return rows.map((row) => ({
     ...row,
     key: row.key.map(([name, value]) => [name, dates.has(name) ? convert(value) : value]) as LogicalRow["key"],
-    fields: Object.fromEntries(Object.entries(row.fields).map(([name, value]) => [name, dates.has(name) ? convert(value) : value])) as LogicalRow["fields"],
+    fields: convertFields(dates, row.fields, convert),
   }));
 }
 

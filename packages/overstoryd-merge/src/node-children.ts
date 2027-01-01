@@ -1,4 +1,4 @@
-import { applyRowChanges, checkLogicalTables, compileLogicalSchema, loadChildState, plainTables, rowChangesTo } from "@ovst/collection-schema";
+import { applyRowChanges, checkLogicalTables, compileLogicalSchema, loadChildState, mergeFieldMembers, plainTables, rowChangesTo } from "@ovst/collection-schema";
 import { canonicalCBORHash, encodeCanonicalCBOR, type Hash, type LogicalRow } from "@ovst/protocol";
 import type { NodeChildScope } from "@ovst/merge-protocol";
 
@@ -15,7 +15,7 @@ export async function mergeChildren(schemaHash: string, path: string[], roots: (
   const [base, left, right] = await Promise.all([load(roots[0]), load(roots[1]), load(roots[2])]);
   const tables: Record<string, LogicalRow[]> = {};
   const conflicts: NodeChildScope[] = [];
-  for (const { name: table } of schema.models) {
+  for (const { name: table, fields: declared } of schema.models) {
     const before = base.tables.get(table), current = left.tables.get(table), proposed = right.tables.get(table);
     const rows: LogicalRow[] = [];
     tables[table] = rows;
@@ -31,8 +31,14 @@ export async function mergeChildren(schemaHash: string, path: string[], roots: (
       const fields: LogicalRow["fields"] = Object.create(null);
       for (const field of new Set([...Object.keys(l.fields), ...Object.keys(r.fields)])) {
         const prior = b?.fields[field], a = l.fields[field], c = r.fields[field];
-        const value = same(a, prior) ? c : a;
-        if (!same(a, c) && !same(a, prior) && !same(c, prior)) conflicts.push({ path, child: { table, key, field } });
+        let value = same(a, prior) ? c : a;
+        if (!same(a, c) && !same(a, prior) && !same(c, prior)) {
+          // Two changes to a many-valued field merge member by member.
+          const spec = declared.find(f => f.name === field && f.arity === "many");
+          const merged = spec ? mergeFieldMembers(spec, (prior ?? []) as never, (c ?? []) as never, (a ?? []) as never) : null;
+          if (merged === null) conflicts.push({ path, child: { table, key, field } });
+          else value = merged as typeof value;
+        }
         if (value !== undefined) fields[field] = value;
       }
       rows.push({ key: l.key, fields, created: Math.min(l.created, r.created), modified: Math.max(l.modified, r.modified) });

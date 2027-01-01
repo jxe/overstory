@@ -7,7 +7,7 @@
 import type { Line, MutationDecl } from "./ast.ts";
 import { Action, BeetleError, equal, Evaluator, identity, truthy, type Value } from "./eval.ts";
 import { canonical, derivedID, EnumValue, OverlayStore, Row, Store, StoreRefusal, type RowData } from "./store.ts";
-import type { RowsByTable } from "./tables/index.ts";
+import type { Relationship, RowsByTable } from "./tables/index.ts";
 
 type Env = Map<string, Value>;
 
@@ -15,7 +15,9 @@ type Env = Map<string, Value>;
 type Fact =
   | { kind: "row"; model: string; fields: Record<string, Value>; row: Row; inserts: boolean }
   | { kind: "not"; model: string; fields: Record<string, Value> }
-  | { kind: "set"; row: Row; field: string; value: Value };
+  | { kind: "set"; row: Row; field: string; value: Value }
+  /** `row.field` has (or hasn't) `member`, with these of the connection's own fields. */
+  | { kind: "pair"; row: Row; field: string; member: Row; negated: boolean; fields: Record<string, Value> };
 
 export interface MutationOptions {
   /** The mutation's identity: new rows' ids derive from it, so an exact retry makes the same rows. */
@@ -84,6 +86,25 @@ class MutationRun {
           if (row === null) break;
           if (!(row instanceof Row)) throw new BeetleError("invalid", `${line.target.name} is set on something that isn't a row`);
           this.facts.push({ kind: "set", row, field: line.target.name, value: this.ev.expr(line.value, env) });
+          break;
+        }
+        case "pair": {
+          const row = this.ev.expr(line.target.object, env);
+          const field = line.target.name;
+          if (row === null) break;
+          const found = row instanceof Row ? this.ev.connection(row, field) : null;
+          if (!(row instanceof Row) || !found?.relationship.through) throw new BeetleError("invalid", `${field} isn't a connection with members to name`);
+          const value = line.args[0] ? this.ev.expr(line.args[0].value, env) : null;
+          const model = found.store.schema.modelOfTable(found.relationship.target);
+          const member = value instanceof Row ? value : value === null ? null : this.ev.resolveRow(model, value);
+          if (!member) {
+            if (line.negated) break;
+            throw new BeetleError(value === null ? "invalid" : "missing", `${row.model}.${field} needs a member`);
+          }
+          this.facts.push({
+            kind: "pair", row, field, member, negated: line.negated,
+            fields: Object.fromEntries(line.args.slice(1).map((a) => [a.name ?? "", this.ev.expr(a.value, env)])),
+          });
           break;
         }
         case "fact": {
@@ -221,7 +242,14 @@ class MutationRun {
       p.fields.add(field);
     };
     const deleted = new Map<string, { store: Store; row: Row }>();
+    const pairs: { store: Store; relationship: Relationship; fact: Extract<Fact, { kind: "pair" }>; columns: RowData }[] = [];
     for (const fact of this.facts) {
+      if (fact.kind === "pair") {
+        const { store, relationship } = this.ev.connection(fact.row, fact.field)!;
+        const model = store.schema.modelOfTable(relationship.through!.relation);
+        pairs.push({ store, relationship, fact, columns: Object.assign({}, ...Object.entries(fact.fields).map(([f, v]) => this.columns(store, model, f, v))) as RowData });
+        continue;
+      }
       if (fact.kind === "row") {
         const store = this.store(fact.model);
         const exists = store.match(fact.row.table, fact.row.key, fact.row.key.map((k) => fact.row.data[k]))[0] !== undefined;
@@ -267,11 +295,36 @@ class MutationRun {
           wrote(table, row.keyValue);
         }
       }
+      for (const p of pairs) this.pair(copy(p.store), p.relationship, p.fact, p.columns, wrote);
+      const links: { store: Store; row: Row; field: string; value: Value }[] = [];
       for (const p of pending.values()) {
         const c = copy(p.store);
         const row = c.match(p.row.table, p.row.key, p.row.key.map((k) => p.row.data[k]))[0];
         if (!row) continue;
-        for (const [field, value] of p.links) this.link(c, row, field, value, wrote);
+        for (const [field, value] of p.links) {
+          this.link(c, row, field, value, wrote);
+          links.push({ store: c, row, field, value });
+        }
+      }
+      // Facts about one connection, from either end, all hold together or the mutation is a conflict.
+      for (const p of pairs) {
+        const found = this.joinRow(copy(p.store), p.relationship, p.fact.row, p.fact.member);
+        if (!found === p.fact.negated && Object.entries(p.columns).every(([c, v]) => canonical(found?.data[c] ?? null) === canonical(v ?? null))) continue;
+        throw conflict(`Two facts disagree about a member of ${p.fact.row.model}.${p.fact.field}`);
+      }
+      for (const p of pending.values()) {
+        if (this.ev.checker.models.get(p.row.model)?.kind !== "connection") continue;
+        const now = copy(p.store).match(p.row.table, p.row.key, p.row.key.map((k) => p.row.data[k]))[0];
+        if (!now || Object.entries(p.columns).some(([c, v]) => canonical(now.data[c] ?? null) !== canonical(v ?? null))) throw conflict(`Two facts disagree about a member of ${p.row.model}`);
+      }
+      if (pairs.length || links.length > 1) {
+        for (const l of links) {
+          const relationship = l.store.schema.relationship(l.row.table, l.field);
+          if (!relationship?.through) continue;
+          const held = new Set(l.store.pairs(l.row, relationship).map((x) => x.row.keyText));
+          const given = this.targets(l.store, relationship, l.value);
+          if (new Set(given.map((t) => t.keyText)).size !== held.size || given.some((t) => !held.has(t.keyText))) throw conflict(`Two facts disagree about the members of ${l.row.model}.${l.field}`);
+        }
       }
     } catch (error) {
       if (error instanceof StoreRefusal) throw new BeetleError(error.code, error.message);
@@ -335,11 +388,73 @@ class MutationRun {
     const t = store.schema.byName.get(table);
     for (const column of t?.columns ?? []) {
       if (column.type !== "position" || data[column.name] !== undefined && data[column.name] !== null) continue;
+      const end = t?.ends?.find((e) => e.position === column.name);
+      if (end) {
+        const joined = store.match(table, end.columns, end.columns.map((c) => data[c]));
+        data[column.name] = joined.reduce((max, j) => Math.max(max, Number(j.data[column.name] ?? -1)), -1) + 1;
+        continue;
+      }
       const r = store.schema.relationships.find((x) => x.target === table && x.direct && `${x.name}_position` === column.name);
       if (!r?.direct) { data[column.name] = 0; continue; }
       const siblings = store.match(table, r.direct.map((p) => p.target), r.direct.map((p) => data[p.target]));
       data[column.name] = siblings.reduce((max, s) => Math.max(max, Number(s.data[column.name] ?? -1)), -1) + 1;
     }
+  }
+
+  /** The rows a to-many field is given, from rows or their keys. */
+  private targets(store: Store, r: Relationship, value: Value): Row[] {
+    const model = store.schema.modelOfTable(r.target);
+    return (Array.isArray(value) ? value : value === null ? [] : [value])
+      .map((v) => (v instanceof Row ? v : this.ev.resolveRow(model, v)))
+      .filter((v): v is Row => v !== null);
+  }
+
+  /** The join row's key columns for `row` and `member` of an n:m connection. */
+  private joinKey(r: Relationship, row: Row, member: Row): RowData {
+    const through = r.through!;
+    return {
+      ...Object.fromEntries(through.source.map((p) => [p.through, row.data[p.source] ?? null])),
+      ...Object.fromEntries(through.target.map((p) => [p.through, member.data[p.target] ?? null])),
+    };
+  }
+
+  private joinRow(store: Store, r: Relationship, row: Row, member: Row): Row | undefined {
+    const key = this.joinKey(r, row, member);
+    return store.match(r.through!.relation, Object.keys(key), Object.values(key))[0];
+  }
+
+  /** Connects a new member, last in an ordered connection, its own fields at their defaults where not given. */
+  private connect(store: Store, r: Relationship, row: Row, member: Row, columns: RowData): Row {
+    const table = r.through!.relation;
+    const model = store.schema.modelOfTable(table);
+    const data: RowData = { ...this.defaults(model, new Set(), store), ...this.joinKey(r, row, member), ...columns };
+    this.appendPositions(store, table, data);
+    return this.insert(store, table, data);
+  }
+
+  /** `row.field(member, …)`: the member's own fields updated, or a missing member added; `not`, removed. */
+  private pair(store: Store, r: Relationship, fact: Extract<Fact, { kind: "pair" }>, columns: RowData, wrote: (table: string, key: unknown, deleted?: boolean) => void): void {
+    const table = r.through!.relation;
+    const existing = this.joinRow(store, r, fact.row, fact.member);
+    if (fact.negated) {
+      if (!existing) return;
+      store.delete([existing]);
+      wrote(table, existing.keyValue, true);
+      return;
+    }
+    if (!existing) {
+      // Its row may have been deleted by another fact; then there is nothing to connect.
+      if (fact.row.model !== "Person" && !store.match(fact.row.table, fact.row.key, fact.row.key.map((k) => fact.row.data[k])).length) throw new BeetleError("conflict", "A row must both exist and not exist");
+      wrote(table, this.connect(store, r, fact.row, fact.member, columns).keyValue);
+      return;
+    }
+    const changed = Object.fromEntries(Object.entries(columns).filter(([c, v]) => canonical(existing.data[c] ?? null) !== canonical(v ?? null)));
+    for (const [c, v] of Object.entries(changed)) {
+      if (v === null && !store.schema.byName.get(table)!.columns.find((x) => x.name === c)?.nullable) throw new BeetleError("invalid", `${fact.row.model}.${fact.field} requires ${c}`);
+    }
+    if (!Object.keys(changed).length) return;
+    store.update(existing, changed);
+    wrote(table, existing.keyValue);
   }
 
   /** A to-many connection written as a whole: the far-end rows it reaches, in order for an `ordered` end (§4.1). */
@@ -351,9 +466,7 @@ class MutationRun {
     const position = store.schema.positionOf(r);
     if (r.through) {
       const through = r.through;
-      const targetModel = store.schema.modelOfTable(r.target);
-      const desired = values.map((v) => (v instanceof Row ? v : this.ev.resolveRow(targetModel, v)))
-        .filter((v): v is Row => v !== null);
+      const desired = this.targets(store, r, value);
       const existing = [...store.match(through.relation, through.source.map((p) => p.through), through.source.map((p) => row.data[p.source] ?? null))];
       const targetKey = (join: Row) => canonical(through.target.map((p) => join.data[p.through] ?? null));
       const wantKey = (t: Row) => canonical(through.target.map((p) => t.data[p.target] ?? null));
@@ -366,17 +479,12 @@ class MutationRun {
       const have = new Set(existing.filter((j) => want.has(targetKey(j))).map(targetKey));
       desired.forEach((t, i) => {
         const k = wantKey(t);
-        const data: RowData = {
-          ...Object.fromEntries(through.source.map((p) => [p.through, row.data[p.source] ?? null])),
-          ...Object.fromEntries(through.target.map((p) => [p.through, t.data[p.target] ?? null])),
-        };
-        if (position) data[position.column] = i;
         if (!have.has(k)) {
-          const inserted = this.insert(store, through.relation, data);
+          const inserted = this.connect(store, r, row, t, position ? { [position.column]: i } : {});
           wrote(through.relation, inserted.keyValue);
           have.add(k);
         } else if (position) {
-          const join = store.match(through.relation, Object.keys(data).filter((c) => c !== position.column), Object.entries(data).filter(([c]) => c !== position.column).map(([, v]) => v))[0];
+          const join = this.joinRow(store, r, row, t);
           if (join && Number(join.data[position.column]) !== i) {
             store.update(join, { [position.column]: i });
             wrote(through.relation, join.keyValue);

@@ -390,6 +390,12 @@ function primary(c: Cursor): Expr {
 }
 
 function call(c: Cursor, callee: string, calleeSpan: Span, start: number): Expr {
+  const args = callArguments(c, callee);
+  return { kind: "call", callee, calleeSpan, args, span: c.span(start) };
+}
+
+/** `(a, name: b)`, the cursor at its opening parenthesis. */
+function callArguments(c: Cursor, callee: string): Arg[] {
   c.pos += 1;
   const args: Arg[] = [];
   if (!c.accept(")")) {
@@ -397,12 +403,22 @@ function call(c: Cursor, callee: string, calleeSpan: Span, start: number): Expr 
     while (c.accept(","));
     c.expect(")", "',' or ')'");
   }
-  return { kind: "call", callee, calleeSpan, args, span: c.span(start) };
+  return args;
 }
 
 function argument(c: Cursor, callee: string): Arg {
   c.ws();
   const start = c.pos;
+  if (c.peek() === "(" && (COMPREHENSION_FUNCTIONS as readonly string[]).includes(callee)) {
+    const m = c.mark();
+    const names = pairNames(c);
+    if (names && c.keyword("in")) {
+      const source = postfix(c);
+      const where = c.keyword("where") ? conditions(c) : [];
+      return { value: { kind: "comprehension", binding: { ...names, source }, where, span: c.span(start) } };
+    }
+    c.reset(m);
+  }
   const name = c.identAt();
   if (name && !KEYWORDS.has(name)) {
     const m = c.mark();
@@ -509,9 +525,31 @@ function conditions(c: Cursor): Expr[] {
   return result;
 }
 
+/** `(name, pair)`, the cursor at its parenthesis; null when it is something else. */
+function pairNames(c: Cursor): Pick<Binding, "name" | "nameSpan" | "pair"> | null {
+  const names: { name: string; span: Span }[] = [];
+  c.pos += 1;
+  for (const end of [",", ")"]) {
+    c.ws();
+    const start = c.pos;
+    const name = c.identAt();
+    if (!name || KEYWORDS.has(name)) return null;
+    c.pos += name.length;
+    names.push({ name, span: c.span(start) });
+    if (!c.accept(end)) return null;
+  }
+  return { name: names[0]!.name, nameSpan: names[0]!.span, pair: names[1]! };
+}
+
 function binding(c: Cursor): Binding {
   c.ws();
   const start = c.pos;
+  if (c.peek() === "(") {
+    const names = pairNames(c);
+    if (!names) c.fail("Expected two names, such as (person, pair)", start, c.pos);
+    if (!c.keyword("in")) c.fail("Expected 'in'");
+    return { ...names, source: postfix(c) };
+  }
   const name = c.ident("a name to bind");
   const nameSpan = c.span(start);
   if (!c.keyword("in")) c.fail("Expected 'in'");
@@ -1098,8 +1136,14 @@ function mutationLine(src: Source, item: Item, diagnostics: Diagnostic[]): Mutat
     finish(c, "the value");
     return { kind: "set", target: target as Extract<Expr, { kind: "field" }>, value, span, comments: comments(), ...base };
   }
+  if (!name && target.kind === "field" && c.peek() === "(") {
+    const args = callArguments(c, target.name);
+    const span = c.span(start);
+    finish(c, "the fact");
+    return { kind: "pair", negated, target, args, span, comments: comments(), ...base };
+  }
   if (target.kind !== "call") {
-    c.fail("Expected a fact (Table(…), not Table(…), row.field = value), a mutation call, if, for or an error", start, c.pos);
+    c.fail("Expected a fact (Table(…), not Table(…), row.field = value, row.connection(member)), a mutation call, if, for or an error", start, c.pos);
   }
   const span = c.span(start);
   finish(c, "the fact");
@@ -1325,6 +1369,12 @@ function field(c: Cursor): Extract<TableMember, { kind: "field" }> {
   };
 }
 
+/** ` as "text"` after an enum's value: what a store holds for it. */
+function storedText(c: Cursor): SchemaAttribute | undefined {
+  const storage = storageName(c, "column");
+  return storage && { ...storage, name: "stored" };
+}
+
 function value(c: Cursor): Extract<TableMember, { kind: "value" }> {
   c.ws();
   const start = c.pos;
@@ -1332,7 +1382,9 @@ function value(c: Cursor): Extract<TableMember, { kind: "value" }> {
   const name = quoted ? plainString(c) : c.ident("a value name");
   c.inlineWs();
   const values = c.peek() === "{" ? record(c) : undefined;
+  const stored = storedText(c);
   const attrs = schemaAttributes(c);
+  if (stored) attrs.unshift(stored);
   return { kind: "value", name, quoted, ...(values ? { values } : {}), attrs, span: c.span(start), blankBefore: false, comments: [] };
 }
 
@@ -1351,12 +1403,12 @@ function atValue(c: Cursor): boolean {
   }
   c.pos += name.length;
   c.inlineWs();
-  const result = c.atLineEnd() || c.peek() === "{" || c.peek() === "@" || c.peek() === "~";
+  const result = c.atLineEnd() || c.peek() === "{" || c.peek() === "@" || c.peek() === "~" || c.keyword("as");
   c.reset(m);
   return result;
 }
 
-function tableMembers(src: Source, first: number, last: number, diagnostics: Diagnostic[], context: "table" | "enum" | "re" | "seed"): TableMember[] {
+function tableMembers(src: Source, first: number, last: number, diagnostics: Diagnostic[], context: "table" | "enum" | "re" | "seed" | "connection"): TableMember[] {
   return each(src, items(src, first, last, diagnostics), diagnostics, (item): TableMember => {
     const line = src.lines[item.first]!;
     if (item.comment !== undefined) {
@@ -1405,9 +1457,22 @@ function tableMembers(src: Source, first: number, last: number, diagnostics: Dia
     if (context === "re") {
       c.ws();
       const name = c.peek() === '"' ? plainString(c) : c.ident("a field or value name");
+      let own: string | undefined;
+      if (c.peek() === "." && IDENT_START.test(c.peek(1))) {
+        c.pos += 1;
+        own = c.ident("a field of the connection");
+      }
+      const mark = c.mark();
+      if (!own && c.keyword("as") && c.keyword("array")) {
+        c.ws();
+        if (c.peek() !== '"') c.fail('Name the column that holds the member keys: as array "column"');
+        const array = plainString(c);
+        return finishMember({ kind: "mention", name, attrs: [], array, span: c.span(start), blankBefore: false, comments: [] });
+      }
+      c.reset(mark);
       const storage = storageName(c, "column");
       const table = storage?.args?.[0];
-      if (table?.kind === "literal" && typeof table.value === "string" && c.accept("(")) {
+      if (table?.kind === "literal" && typeof table.value === "string" && !own && c.accept("(")) {
         const columns = [];
         do {
           c.ws();
@@ -1421,11 +1486,21 @@ function tableMembers(src: Source, first: number, last: number, diagnostics: Dia
       }
       const attrs = schemaAttributes(c);
       if (storage) attrs.unshift(storage);
-      return finishMember({ kind: "mention", name, attrs, span: c.span(start), blankBefore: false, comments: [] });
+      return finishMember({ kind: "mention", name, ...(own ? { own } : {}), attrs, span: c.span(start), blankBefore: false, comments: [] });
     }
     if (context === "seed" || (context === "enum" && atValue(c))) return finishMember(value(c));
-    if (context === "table" && atEnd(c)) c.fail("A connection is a field: `list: List <-> ordered items[]`");
-    return finishMember(field(c));
+    if (context === "table" && atEnd(c)) c.fail("A connection is a field: `list: List (inverse ordered List.items[])`");
+    const member = field(c);
+    if (context !== "connection" && c.accept(":")) {
+      // The connection's own fields, indented under it.
+      if (!member.link?.qualified) c.fail("Only a connection, written with its (inverse …), has fields of its own under it", start, c.pos);
+      headerEnd(c);
+      if (item.last === item.first) c.fail("Expected the connection's fields below it, indented", start, line.end);
+      const comments = src.comments.slice(commentsBefore).map((x) => x.text);
+      const fields = tableMembers(src, item.first + 1, item.last, diagnostics, "connection");
+      return { ...member, fields, blankBefore: item.blankBefore, comments };
+    }
+    return finishMember(member);
   });
 }
 

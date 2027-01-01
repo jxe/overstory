@@ -13,6 +13,12 @@ export interface RowDiagnostic {
 /** Whether `value` is a valid value for `column`. Null is never valid here; callers decide whether a column may be empty. */
 export function fitsColumn(value: unknown, column: Column, item = false): boolean {
   if (column.array && !item) return Array.isArray(value) && value.every((v) => fitsColumn(v, column, true));
+  if (item && column.record) {
+    if (typeof value !== "object" || value === null || Array.isArray(value)) return false;
+    const record = value as Record<string, unknown>;
+    return Object.keys(record).every((name) => column.record!.columns.some((c) => c.name === name))
+      && column.record.columns.every((c) => (record[c.name] === undefined || record[c.name] === null ? c.nullable || c.array : fitsColumn(record[c.name], c)));
+  }
   if (item && column.references) {
     // A folded connection's item is the target's key: one value, or an object of its key columns.
     const keys = column.references.columns;
@@ -55,7 +61,9 @@ export function fromCell(cell: string, column: Column): unknown {
 }
 
 export const describeColumn = (column: Column) =>
-  column.references
+  column.record
+    ? `a list of records of ${column.record.columns.map((c) => c.name).join(", ")}`
+    : column.references
     ? `a list of ${column.references.table} keys`
     : column.profile
     ? `${column.array ? "a list of " : ""}a profile id or contact:<key>`

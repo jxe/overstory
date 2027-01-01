@@ -61,12 +61,17 @@ export interface FieldInfo {
   arity: "one" | "optional" | "many";
   ordered: boolean;
   implicit: boolean;
+  /** For either end of an n:m connection: the connection's model, which has its own fields. */
+  connection?: string;
 }
 
 export interface ModelInfo {
   name: string;
-  /** `state` is a `my` or `session` table. */
-  kind: "data" | "enum" | "person" | "state";
+  /**
+   * `state` is a `my` or `session` table. `connection` is an n:m connection, named
+   * `Table.field` after its declaring end: its rows are the pairs a second name binds.
+   */
+  kind: "data" | "enum" | "person" | "state" | "connection";
   state?: "my" | "session";
   key: string[];
   fields: Map<string, FieldInfo>;
@@ -111,6 +116,17 @@ function modelsOf(path: string, result: TablesResult, defaults: Record<string, R
         person.fields.set(end.field, { name: end.field, type: other.model, arity: end.arity, ordered: end.ordered, implicit: false });
       }
     }
+    if (c.a.arity !== "many" || c.b.arity !== "many") continue;
+    const name = `${c.a.model}.${c.a.field}`;
+    for (const end of [c.a, c.b]) {
+      const field = (end.model === "Person" ? person : models.find((m) => m.name === end.model))?.fields.get(end.field);
+      if (field) field.connection = name;
+    }
+    models.push({
+      name, kind: "connection", key: [], ends: [], values: [], schema: path,
+      fields: new Map((c.fields ?? []).map((f) => [f.name, { name: f.name, type: f.type, arity: f.arity, ordered: f.ordered, implicit: false }])),
+      defaults: new Set(Object.keys(defaults[name] ?? {})),
+    });
   }
   return [...models, person];
 }
@@ -573,7 +589,10 @@ export class Checker {
       const isState = decl.kind === "table" && (decl.tableKind === "my" || decl.tableKind === "session");
       if (!isState && this.isSchema) {
         // The schema's data tables and enums are checked by the table checker (./tables); only defaults here.
-        for (const m of decl.members) if (m.kind === "field" && m.default) this.defaultValue(m.default, m.type);
+        for (const m of decl.members) {
+          if (m.kind !== "field") continue;
+          for (const f of [m, ...(m.fields ?? [])]) if (f.kind === "field" && f.default) this.defaultValue(f.default, f.type);
+        }
         continue;
       }
       if (!isState && decl.kind === "table") continue; // reported as data-table-outside-schema
@@ -714,10 +733,14 @@ export class Checker {
       case "annotated":
         this.error("syntax", "A name takes attributes only in a schema attribute's arguments", e.span);
         return ANY;
-      case "name": return this.nameType(e, scope, ctx);
+      case "name": {
+        const ty = this.nameType(e, scope, ctx);
+        if (this.isPair(ty)) this.error("pair-value", `${e.name} stands for a connection's own fields, not a row; read one of them${this.pairExample(e.name, ty)}`, e.span);
+        return this.isPair(ty) ? ANY : ty;
+      }
       case "field": {
-        const object = this.typeOf(e.object, scope, ctx);
-        if (object.k === "row" && ctx.reads && !object.model.startsWith("#")) ctx.reads.add(object.model);
+        const object = this.objectType(e.object, scope, ctx);
+        if (object.k === "row" && ctx.reads && !object.model.startsWith("#") && !this.isPair(object)) ctx.reads.add(object.model);
         return this.field(object, e.name, e.nameSpan);
       }
       case "call": return this.callType(e, scope, ctx);
@@ -733,6 +756,21 @@ export class Checker {
       }
       case "binary": return this.binaryType(e, scope, ctx);
     }
+  }
+
+  /** True for what a binding's second name stands for. */
+  private isPair(ty: Ty): boolean {
+    return ty.k === "row" && this.models.get(ty.model)?.kind === "connection";
+  }
+
+  private pairExample(name: string, ty: Ty): string {
+    const field = ty.k === "row" ? [...(this.models.get(ty.model)?.fields.keys() ?? [])][0] : undefined;
+    return field ? `, such as ${name}.${field}` : "";
+  }
+
+  /** The type of what a field is read from or set on, where a binding's second name may stand. */
+  private objectType(e: Expr, scope: Scope, ctx: Context): Ty {
+    return e.kind === "name" ? this.nameType(e, scope, ctx) : this.typeOf(e, scope, ctx);
   }
 
   /** True when nothing a name could name has the name `name`. */
@@ -795,8 +833,7 @@ export class Checker {
     if (!arg) return { ty: ANY, scope };
     if (arg.value.kind === "comprehension") {
       const inner = scope.child();
-      const source = this.bindingType(arg.value.binding, scope, inner, ctx);
-      inner.set(arg.value.binding.name, { ty: source, kind: "binding" });
+      const source = this.bindNames(arg.value.binding, scope, inner, ctx);
       for (const condition of arg.value.where) this.condition(condition, inner, ctx);
       return { ty: { ...source, many: true } as Ty, scope: inner };
     }
@@ -1012,10 +1049,40 @@ export class Checker {
     this.error("not-a-condition", `A condition is true or false, and this is ${describe(ty)}`, e.span);
   }
 
+  /** Binds a binding's names in `inner`, and gives the type of its first: one row of its source. */
+  private bindNames(b: Binding, outer: Scope, inner: Scope, ctx: Context): Ty {
+    for (const { name, span } of [{ name: b.name, span: b.nameSpan }, ...(b.pair ? [b.pair] : [])]) {
+      if (inner.get(name) || outer.get(name)) this.error("duplicate-name", `${name} is already bound here`, span);
+      if ((BUILTIN_NAMES as readonly string[]).includes(name)) this.error("builtin-name", `${name} is a built-in name`, span);
+    }
+    if (b.pair?.name === b.name) this.error("duplicate-name", `${b.name} is already bound here`, b.pair.span);
+    const ty = this.bindingType(b, inner, ctx);
+    const pair = b.pair ? this.pairType(b, inner) : null;
+    inner.set(b.name, { ty, kind: "binding" });
+    if (b.pair) inner.set(b.pair.name, { ty: pair!, kind: "binding" });
+    return ty;
+  }
+
+  /** What a binding's second name stands for: the fields of the n:m connection it ranges over. */
+  private pairType(b: Binding, scope: Scope): Ty {
+    const connection = b.source.kind === "field" ? this.connectionOf(b.source, scope) : undefined;
+    if (connection) return { k: "row", model: connection };
+    if (connection === undefined) this.error("pair-source", "A second name goes with a connection that is many on both sides, as in (person, pair) in g.editors", b.pair!.span);
+    return ANY;
+  }
+
+  /** The n:m connection a path ends at: its name, undefined when it ends at something else, and null when its row isn't known. */
+  private connectionOf(e: Extract<Expr, { kind: "field" }>, scope: Scope): string | null | undefined {
+    const reported = this.diagnostics.length;
+    const object = this.objectType(e.object, scope, { mutation: true, action: false });
+    this.diagnostics.length = reported; // what it holds is reported where it is read
+    if (object.k === "any" || (object.k === "row" && object.model.startsWith("#"))) return null;
+    const field = object.k === "row" ? this.models.get(object.model)?.fields.get(e.name) : undefined;
+    return field ? field.connection : object.k === "row" && object.model !== "Person" ? null : undefined;
+  }
+
   /** The type of one row of a binding's source. */
-  bindingType(b: Binding, outer: Scope, inner: Scope, ctx: Context): Ty {
-    if (inner.get(b.name) || outer.get(b.name)) this.error("duplicate-name", `${b.name} is already bound here`, b.nameSpan);
-    if ((BUILTIN_NAMES as readonly string[]).includes(b.name)) this.error("builtin-name", `${b.name} is a built-in name`, b.nameSpan);
+  private bindingType(b: Binding, inner: Scope, ctx: Context): Ty {
     const source = this.typeOf(b.source, inner, ctx);
     switch (source.k) {
       case "row": return { k: "row", model: source.model };
@@ -1048,7 +1115,7 @@ export class Checker {
     const inner = scope.child();
     const forAttribute = get("for");
     if (forAttribute?.value.kind === "for") {
-      for (const b of forAttribute.value.bindings) inner.set(b.name, { ty: this.bindingType(b, scope, inner, ctx), kind: "binding" });
+      for (const b of forAttribute.value.bindings) this.bindNames(b, scope, inner, ctx);
     }
     const where = get("where");
     if (where && !forAttribute) {
@@ -1268,10 +1335,8 @@ export class Checker {
           const forAttribute = get("for");
           if (!forAttribute && !get("if") && !get("where")) this.error("list-without-for", "A list of records needs for={…}", entry.keySpan);
           if (forAttribute?.value.kind === "for") {
-            for (const b of forAttribute.value.bindings) {
-              row = this.bindingType(b, scope, inner, ctx);
-              inner.set(b.name, { ty: row, kind: "binding" });
-            }
+            // The record is about the first name's row.
+            row = forAttribute.value.bindings.map((b) => this.bindNames(b, scope, inner, ctx))[0]!;
           }
           const where = get("where");
           if (where && !forAttribute) this.error("where-without-for", "where narrows a for's matches; without for, write if={…}", where.nameSpan);
@@ -1398,7 +1463,7 @@ export class Checker {
           break;
         case "for": {
           const inner = scope.child();
-          for (const b of line.bindings) inner.set(b.name, { ty: this.bindingType(b, scope, inner, ctx), kind: "binding" });
+          for (const b of line.bindings) this.bindNames(b, scope, inner, ctx);
           for (const c of line.where) this.condition(c, inner, ctx);
           this.lines(line.body, inner, ctx, decl, "for", lets);
           break;
@@ -1416,18 +1481,55 @@ export class Checker {
         case "fact":
           this.fact(line, scope, ctx, decl);
           break;
+        case "pair":
+          this.pairFact(line, scope, ctx);
+          break;
       }
     }
   }
 
+  /** `row.connection(member, field: value)` or `not row.connection(member)`. */
+  private pairFact(line: Extract<Line, { kind: "pair" }>, scope: Scope, ctx: Context): void {
+    const { target, args } = line;
+    const object = this.objectType(target.object, scope, ctx);
+    const name = pathText(target);
+    const owner = object.k === "row" ? this.models.get(object.model) : undefined;
+    const field = owner?.fields.get(target.name);
+    const connection = field?.connection ? this.models.get(field.connection) : undefined;
+    const member = args[0];
+    if (object.k !== "any") {
+      if (isMany(object)) this.error("not-a-row", `A fact about a connection names one row, and this is ${describe(object)}`, target.object.span);
+      else if (owner && !field) this.error("unknown-field", `${owner.name} has no field ${target.name}`, target.nameSpan);
+      else if (!connection) this.error("not-a-connection", `${name} isn't a connection that is many on both sides, so it has no members to name`, target.span);
+    }
+    if (!member || member.name) this.error("fact-argument", `Name the member first: ${name}(${field?.type === "Person" ? "person" : "row"}${line.negated ? "" : ", field: value"})`, member?.nameSpan ?? target.span);
+    const given = new Set<string>();
+    args.forEach((arg, i) => {
+      const own = arg.name ? connection?.fields.get(arg.name) : undefined;
+      const ty = this.valueOf(arg.value, scope, ctx, own && own.arity !== "many" ? this.fieldType(own, false) : undefined);
+      if (!arg.name) {
+        if (i > 0) this.error("fact-argument", `After the member, name each field: ${name}(…, field: value)`, arg.value.span);
+        else if (isMany(ty) || ty.k === "list") this.error("type-mismatch", `${name}(…) names one member, and this is many`, arg.value.span);
+        else if (field) this.compatible(this.fieldType({ ...field, arity: "one" }, false), ty, arg.value);
+        return;
+      }
+      if (line.negated) this.error("fact-argument", `not ${name}(…) takes only the member`, arg.nameSpan);
+      if (given.has(arg.name)) this.error("duplicate-field", `${arg.name} is given twice`, arg.nameSpan);
+      given.add(arg.name);
+      if (!connection) return;
+      if (!own) this.error("unknown-field", `${connection.name} has no field ${arg.name} of its own`, arg.nameSpan);
+      else this.fieldValue(connection, own, ty, arg.value);
+    });
+  }
+
   private setLine(line: Extract<Line, { kind: "set" }>, scope: Scope, ctx: Context): void {
     const { target } = line;
-    const object = this.typeOf(target.object, scope, ctx);
+    const object = this.objectType(target.object, scope, ctx);
     const known = object.k === "row" ? this.models.get(object.model)?.fields.get(target.name) : undefined;
     const value = this.valueOf(line.value, scope, ctx, known && known.arity !== "many" ? this.fieldType(known, false) : undefined);
     if (object.k === "any") return;
     const model = object.k === "row" && !object.model.startsWith("#") ? this.models.get(object.model) : undefined;
-    if (!model || isMany(object) || (model.kind !== "data" && model.kind !== "state")) {
+    if (!model || isMany(object) || !["data", "state", "connection"].includes(model.kind)) {
       this.error("not-a-row", `A field line sets a field of one row, and this is ${describe(object)}`, target.object.span);
       return;
     }
@@ -1547,6 +1649,11 @@ export class Checker {
       }
       return undefined;
     };
+    // Writing a connection's own field, or a pair, updates a connection field of a row.
+    const update = (table: string, field: string): Write => {
+      const connection = this.models.get(table)?.kind === "connection" ? table.split(".") : null;
+      return connection ? { op: "update", table: connection[0]!, fields: [connection[1]!] } : { op: "update", table, fields: [field] };
+    };
     const visit = (list: Line[]) => {
       for (const line of list) {
         if (line.kind === "fact" && line.name && this.models.has(line.call.callee)) tables.set(line.name, line.call.callee);
@@ -1563,12 +1670,20 @@ export class Checker {
             for (const b of line.bindings) {
               const table = tableOf(b.source);
               if (table) tables.set(b.name, table);
+              const owner = b.pair && b.source.kind === "field" ? tableOf(b.source.object) : undefined;
+              const connection = owner && b.source.kind === "field" ? this.models.get(owner)?.fields.get(b.source.name)?.connection : undefined;
+              if (b.pair && connection) tables.set(b.pair.name, connection);
             }
             visit(line.body);
             break;
           case "set": {
             const table = tableOf(line.target.object);
-            if (table) writes.push({ op: "update", table, fields: [line.target.name] });
+            if (table) writes.push(update(table, line.target.name));
+            break;
+          }
+          case "pair": {
+            const table = tableOf(line.target.object);
+            if (table) writes.push(update(table, line.target.name));
             break;
           }
           case "fact": {
@@ -1677,7 +1792,7 @@ export class Checker {
     }
     const tables: ViewCheck["tables"] = {};
     for (const [name, model] of [...this.models].sort(([a], [b]) => a.localeCompare(b))) {
-      if (model.kind === "person") continue;
+      if (model.kind === "person" || model.kind === "connection") continue;
       tables[name] = { from: model.schema, kind: model.kind === "state" ? model.state! : model.kind };
     }
     this.diagnostics.sort((a, b) => (a.path ?? "").localeCompare(b.path ?? "") || a.line - b.line || a.column - b.column);

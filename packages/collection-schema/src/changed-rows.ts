@@ -6,12 +6,14 @@
 import { CBORTag, logicalRowKey, type LogicalRow } from "@ovst/protocol";
 import type { CollectionState } from "./collection-log.ts";
 import { checkChangedRowNames, checkCollectionNames, collectionRowName, ProtocolCollectionError } from "./directory-collection.ts";
+import { memberOf } from "./members.ts";
 import { checkChangedRows, checkLogicalTables, LogicalCollectionError, plainTables, type ChangedRow, type ChangedRowLookup, type LogicalSchema } from "./logical.ts";
 
 /** A value as plain JSON: a tagged Date as its text. */
 function plain(value: unknown): unknown {
   if (value instanceof CBORTag) return value.value;
   if (Array.isArray(value)) return value.map(plain);
+  if (typeof value === "object" && value !== null) return Object.fromEntries(Object.entries(value).map(([name, v]) => [name, plain(v)]));
   return value;
 }
 const text = (value: unknown) => JSON.stringify(plain(value));
@@ -84,7 +86,7 @@ export function stateLookup(schema: LogicalSchema, state: CollectionState, chang
         for (const [rowKey, row] of rows(referring.name)) {
           const refers = fields.some((f) => {
             const held = row.fields[f.name];
-            return Array.isArray(held) && f.arity === "many" ? held.some((member) => text(member) === reference) : held !== undefined && text(held) === reference;
+            return Array.isArray(held) && f.arity === "many" ? held.some((member) => text(memberOf(f, member)) === reference) : held !== undefined && text(held) === reference;
           }) || keyFields.some((f) => text(row.key.find(([field]) => field === f.name)?.[1]) === reference);
           if (refers && !overlay.has(`${referring.name}\0${rowKey}`)) out.push({ model: referring.name, row: rowKey });
         }

@@ -19,6 +19,7 @@ import type { LogicalField, LogicalModel, LogicalTables } from "@ovst/beetle/tab
 import { directoryCollectionSchema, ProtocolCollectionError } from "./directory-collection.ts";
 import { plainRows, treeTables, type ChangedRow, type LogicalSchema } from "./logical.ts";
 import { appendRowChanges, loadCollectionState, type CollectionState } from "./collection-log.ts";
+import { canonicalMany, memberOf } from "./members.ts";
 import { checkStateChanges, markChecked, requireChecked } from "./changed-rows.ts";
 
 function invalid(message: string): never {
@@ -29,18 +30,6 @@ const json = (value: unknown) => stableJSONString(value ?? null);
 const same = (left: unknown, right: unknown) => json(left) === json(right);
 /** A row time in the logical form's precision: RFC 3339 UTC with milliseconds. */
 const TIME = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/;
-
-/** A set's members sorted by canonical JSON, each once. */
-export function canonicalSet(values: readonly JSONValue[]): JSONValue[] {
-  const byText = new Map(values.map((v) => [JSON.stringify(v), v]));
-  return [...byText.keys()].sort(compareUTF8).map((k) => byText.get(k)!);
-}
-
-/** A many-valued field's value in canonical form: a set sorted, absent when empty. */
-export function canonicalMany(field: Pick<LogicalField, "ordered">, values: readonly JSONValue[]): JSONValue[] | undefined {
-  if (!values.length) return undefined;
-  return field.ordered ? [...values] : canonicalSet(values);
-}
 
 type Rows = Map<string, LogicalRow | null>;
 
@@ -100,7 +89,7 @@ function applyRowOperation(model: LogicalModel, rows: Rows, operation: RowOperat
   } else {
     if (field.arity !== "many") invalid(`${field.name} is not many-valued`);
     const list = (row.fields[field.name] ?? []) as JSONValue[];
-    const index = list.findIndex((item) => same(item, operation.member));
+    const index = list.findIndex((item) => same(memberOf(field, item), memberOf(field, operation.member)));
     if (operation.kind === "connect") {
       if (index >= 0) invalid("member is already present");
       setField(row, field, [...list, operation.member]);
@@ -111,7 +100,7 @@ function applyRowOperation(model: LogicalModel, rows: Rows, operation: RowOperat
       else if (operation.kind === "move") {
         if (!field.ordered) invalid(`${field.name} is a set, so its members don't move`);
         const anchor = operation.after;
-        const after = anchor === null ? -1 : rest.findIndex((item) => same(item, anchor));
+        const after = anchor === null ? -1 : rest.findIndex((item) => same(memberOf(field, item), memberOf(field, anchor)));
         if (anchor !== null && after < 0) invalid("anchor member is absent");
         rest.splice(after + 1, 0, list[index]!);
         if (rest.every((item, i) => same(item, list[i]))) invalid("move changes nothing");

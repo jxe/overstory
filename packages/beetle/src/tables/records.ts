@@ -9,9 +9,10 @@
 //   on both ends when neither is folded. An `ordered` end's array is in order.
 // - The many side of a 1:n connection isn't part of a record; it is the rows
 //   whose reference names this one.
+// - A connection with fields of its own gives each member as `{ key, fields }`.
 // - Columns that hold no field (timestamps, positions) keep their names.
 
-import type { JoinEnd, StoredField, Table } from "./layout.ts";
+import type { Column, JoinEnd, StoredField, Table } from "./layout.ts";
 
 /** A model's fields by name. */
 export type StoredRecord = Record<string, unknown>;
@@ -41,6 +42,28 @@ function writeKey(row: Record<string, unknown>, columns: string[], keyColumns: s
   }
   const value = isObject(key) ? key : {};
   columns.forEach((c, i) => (row[c] = key === null ? null : value[keyColumns[i]!]));
+}
+
+/** A member of a connection with fields of its own: the far row's key, and the fields by name. */
+export interface StoredMember {
+  key: unknown;
+  fields: StoredRecord;
+}
+
+/** The connection's own fields that `row` holds in `columns`. */
+function pairFields(row: Record<string, unknown>, columns: Column[], fields: StoredField[]): StoredRecord {
+  const out: StoredRecord = {};
+  for (const field of fields) {
+    const column = columns.find((c) => c.name === field.columns[0])!;
+    if (row[column.name] !== undefined) out[field.name] = fromStored(row[column.name], column.type, column.array);
+  }
+  return out;
+}
+
+/** Writes a member's own fields into the columns that store them. */
+function writePairFields(row: Record<string, unknown>, fields: StoredField[], member: unknown) {
+  const values = (member as StoredMember).fields ?? {};
+  for (const field of fields) if (field.name in values) row[field.columns[0]!] = values[field.name];
 }
 
 class Tables {
@@ -73,7 +96,15 @@ export function rowOf(tables: Table[] | Tables, table: Table, record: StoredReco
     field.columns.forEach((c) => held.add(c));
     if (!(field.name in record)) continue;
     const value = record[field.name];
-    if (field.target && !Array.isArray(value)) writeKey(row, field.columns, t.keyColumnsOf(field), value);
+    const pair = table.columns.find((c) => c.name === field.columns[0])?.record;
+    if (pair && Array.isArray(value)) {
+      row[field.columns[0]!] = value.map((member) => {
+        const item: Record<string, unknown> = {};
+        writeKey(item, pair.key, t.keyColumns(field.target), (member as StoredMember).key);
+        writePairFields(item, pair.fields, member);
+        return item;
+      });
+    } else if (field.target && !Array.isArray(value)) writeKey(row, field.columns, t.keyColumnsOf(field), value);
     else row[field.columns[0]!] = value;
   }
   for (const column of table.columns) {
@@ -102,6 +133,13 @@ export function recordOf(tables: Table[] | Tables, table: Table, row: Record<str
     const field = table.fields.find((f) => f.columns.length === 1 && f.columns[0] === column.name);
     const name = field?.name ?? column.name;
     if (name in record) record[name] = fromStored(record[name], column.type, column.array);
+    const item = column.record;
+    if (item && Array.isArray(record[name])) {
+      record[name] = (record[name] as unknown[]).map((v) => {
+        const stored = isObject(v) ? v : {};
+        return { key: readKey(stored, item.key, t.keyColumns(field?.target)), fields: pairFields(stored, item.columns, item.fields) } satisfies StoredMember;
+      });
+    }
   }
   return record;
 }
@@ -128,7 +166,8 @@ export function joinRowsOf(tables: Table[] | Tables, join: Table, end: JoinEnd, 
   return members.map((member, i) => {
     const row: Record<string, unknown> = {};
     writeKey(row, end.columns, t.keyColumns(end.model), key);
-    writeKey(row, other.columns, t.keyColumns(other.model), member);
+    writeKey(row, other.columns, t.keyColumns(other.model), join.fields.length ? (member as StoredMember).key : member);
+    if (join.fields.length) writePairFields(row, join.fields, member);
     if (end.position) row[end.position] = i;
     return row;
   });
@@ -179,7 +218,8 @@ export function recordsFromRows(tables: Table[], rows: RowsByTable, options: Rec
       if (end.position) joinRows.sort((x, y) => Number(x[end.position!]) - Number(y[end.position!]));
       for (const row of joinRows) {
         const record = records.get(JSON.stringify(end.columns.map((c) => row[c])));
-        (record?.[end.field] as unknown[] | undefined)?.push(readKey(row, other.columns, t.keyColumns(other.model)));
+        const key = readKey(row, other.columns, t.keyColumns(other.model));
+        (record?.[end.field] as unknown[] | undefined)?.push(join.fields.length ? { key, fields: pairFields(row, join.columns, join.fields) } satisfies StoredMember : key);
       }
     }
   }

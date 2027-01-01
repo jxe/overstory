@@ -7,7 +7,8 @@
 // - A connection is held once. An end marked `ordered` holds the sequence of
 //   its members' keys. Otherwise a 1:1 or 1:n connection is a reference on
 //   its single side, and a plain n:m connection is the set of member keys on
-//   its first end that has rows. The other end's field is derived.
+//   its first end that has rows. The other end's field is derived. In a connection
+//   with fields of its own, a member is `{ key, fields }`.
 // - A connection model's rows hold their ends as references; the models they
 //   connect derive their fields, unless the end is `ordered`.
 // - A reference is the target's key value: its one key field's value, or its
@@ -46,6 +47,19 @@ export interface LogicalField {
   ordered: boolean;
   /** No two rows hold the same value. */
   unique: boolean;
+  /** `members` of a connection with fields of its own: each member is `{ key, fields }`, and these are the fields. */
+  pair?: LogicalField[];
+}
+
+/** A member of a connection with fields of its own. */
+export interface LogicalMember {
+  key: LogicalValue;
+  fields: Record<string, LogicalValue>;
+}
+
+/** What tells a many-valued field's members apart: the far row's key, or the value itself. */
+export function memberKey(field: Pick<LogicalField, "pair">, member: LogicalValue): LogicalValue {
+  return field.pair && isObject(member) ? (member as { key: LogicalValue }).key : member;
 }
 
 export interface LogicalModel {
@@ -112,7 +126,11 @@ export function logicalModels(result: CheckResult): LogicalModel[] {
       } else if (f.origin === "end") {
         fields.push({ name: f.name, type: f.type, arity: "one", kind: "reference", ordered: false, unique: false });
       } else if (holding(result, model, f.name) === "here") {
-        fields.push({ name: f.name, type: f.type, arity: f.arity, kind: f.arity === "many" ? "members" : "reference", ordered: f.ordered, unique: f.unique });
+        const own = result.connections.find((c) => [c.a, c.b].some((e) => e.model === model.name && e.field === f.name))?.fields;
+        fields.push({
+          name: f.name, type: f.type, arity: f.arity, kind: f.arity === "many" ? "members" : "reference", ordered: f.ordered, unique: f.unique,
+          ...(own ? { pair: own.map((p) => ({ name: p.name, type: p.type, arity: p.arity, kind: "value", ordered: p.ordered, unique: false }) satisfies LogicalField) } : {}),
+        });
       }
     }
     out.push({ name: model.name, key: model.key, keyFields, fields, ...(model.path ? { path: model.path } : {}) });
@@ -122,10 +140,21 @@ export function logicalModels(result: CheckResult): LogicalModel[] {
 
 const isObject = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
 
-/** Sorts and dedupes a set's members by their canonical JSON. */
-function asSet(values: LogicalValue[]): LogicalValue[] {
-  const byText = new Map(values.map((v) => [JSON.stringify(v), v]));
+/** Sorts and dedupes a set's members by the canonical JSON of what tells them apart. */
+function asSet(values: LogicalValue[], field: Pick<LogicalField, "pair"> = {}): LogicalValue[] {
+  const byText = new Map(values.map((v) => [JSON.stringify(memberKey(field, v)), v]));
   return [...byText.keys()].sort(compareText).map((k) => byText.get(k)!);
+}
+
+/** A pair's own fields as logical values: empty ones left out, sets sorted. */
+function pairValues(fields: readonly LogicalField[], values: Record<string, unknown>): Record<string, LogicalValue> {
+  const out: Record<string, LogicalValue> = {};
+  for (const f of fields) {
+    const value = values[f.name] as LogicalValue | undefined;
+    if (value === undefined || value === null || (Array.isArray(value) && value.length === 0)) continue;
+    out[f.name] = Array.isArray(value) && !f.ordered ? asSet(value) : value;
+  }
+  return out;
 }
 
 export function compareLogicalRows(a: Pick<LogicalRow, "key">, b: Pick<LogicalRow, "key">): number {
@@ -229,6 +258,13 @@ export function logicalFromRows(result: CheckResult, layout: Table[], rows: Rows
         if (!Array.isArray(list)) continue;
         const self = c.keyValue(model, record);
         for (const item of list) {
+          if (conn.fields) {
+            const { key, fields } = item as LogicalMember;
+            const far = c.referenceIn(other.model, key);
+            add(`${end.model}.${end.field}`, self, { key: far, fields });
+            add(`${other.model}.${other.field}`, far, { key: self, fields });
+            continue;
+          }
           const member = c.referenceIn(other.model, item);
           add(`${end.model}.${end.field}`, self, member);
           add(`${other.model}.${other.field}`, member, self);
@@ -259,15 +295,18 @@ export function logicalFromRows(result: CheckResult, layout: Table[], rows: Rows
         let value: unknown = record[f.name];
         if (f.kind === "members") {
           // The row's own array keeps its order; otherwise the pairs the other end carries.
-          value = Array.isArray(value) ? value.map((v) => c.referenceIn(f.type, v)) : (members.get(`${model.name}.${f.name}`)?.get(keyText) ?? []);
-          if (f.ordered) value = [...new Map((value as LogicalValue[]).map((v) => [JSON.stringify(v), v])).values()];
+          value = Array.isArray(value)
+            ? value.map((v) => (f.pair ? { key: c.referenceIn(f.type, v.key), fields: v.fields } : c.referenceIn(f.type, v)))
+            : (members.get(`${model.name}.${f.name}`)?.get(keyText) ?? []);
+          if (f.pair) value = (value as LogicalMember[]).map((m) => ({ key: m.key, fields: pairValues(f.pair!, m.fields) }));
+          if (f.ordered) value = [...new Map((value as LogicalValue[]).map((v) => [JSON.stringify(memberKey(f, v)), v])).values()];
         } else if (f.kind === "reference") {
           value = value === undefined || value === null ? value : c.referenceIn(f.type, value);
         }
         if (value === undefined || value === null) continue;
         if (Array.isArray(value)) {
           if (value.length === 0) continue;
-          fields[f.name] = f.ordered ? (value as LogicalValue[]) : asSet(value as LogicalValue[]);
+          fields[f.name] = f.ordered ? (value as LogicalValue[]) : asSet(value as LogicalValue[], f);
         } else {
           fields[f.name] = value as LogicalValue;
         }
@@ -303,7 +342,7 @@ export function rowsFromLogical(result: CheckResult, layout: Table[], tables: Lo
         const value = row.fields[f.name];
         if (value === undefined) continue;
         if (f.kind === "reference") record[f.name] = c.referenceOut(f.type, value);
-        else if (f.kind === "members") record[f.name] = (value as LogicalValue[]).map((v) => c.referenceOut(f.type, v));
+        else if (f.kind === "members") record[f.name] = (value as LogicalValue[]).map((v) => (f.pair ? { key: c.referenceOut(f.type, memberKey(f, v)), fields: (v as unknown as LogicalMember).fields } : c.referenceOut(f.type, v)));
         else record[f.name] = value;
       }
       // Stores hold row times as RFC 3339 text.
@@ -327,7 +366,8 @@ export function rowsFromLogical(result: CheckResult, layout: Table[], tables: Lo
       for (const row of tables[end.model] ?? []) {
         const self = c.referenceOut(end.model, row.key.length === 1 ? row.key[0]![1] : row.key);
         for (const member of (row.fields[end.field] as LogicalValue[] | undefined) ?? []) {
-          (others.get(JSON.stringify(member))?.[other.field] as unknown[] | undefined)?.push(self);
+          const key = conn.fields ? (member as unknown as LogicalMember).key : member;
+          (others.get(JSON.stringify(key))?.[other.field] as unknown[] | undefined)?.push(conn.fields ? { key: self, fields: (member as unknown as LogicalMember).fields } : self);
         }
       }
     }

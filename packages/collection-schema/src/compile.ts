@@ -84,6 +84,14 @@ const CHECKS: Record<Column["type"], Check> = {
 
 /** The check for one stored value of `column` (an array column's items, when `item`). */
 function columnCheck(column: Column, item = false): Check {
+  if (column.record && item) {
+    // A member of a connection with fields of its own: its key, and the fields.
+    const members = [
+      ...column.record.key.map((name) => ({ name, optional: false, nullable: false, check: columnCheck(column.record!.columns.find((c) => c.name === name)!) })),
+      ...column.record.columns.filter((c) => !column.record!.key.includes(c.name)).map((c) => ({ name: c.name, optional: c.nullable || !!c.array, nullable: c.nullable, check: columnCheck(c) })),
+    ];
+    return { kind: "map", members, byName: new Map(members.map((m) => [m.name, m])), open: false };
+  }
   if (column.array && !item) return { kind: "array", element: columnCheck(column, true) };
   if (item && column.references && column.references.columns.length > 1) {
     const members = column.references.columns.map((key) => ({ name: key.name, optional: false, nullable: false, check: columnCheck({ ...key, array: false, nullable: false }) }));

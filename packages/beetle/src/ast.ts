@@ -62,10 +62,12 @@ export interface Arg {
   value: Expr;
 }
 
-/** `name in source`, in `for` and in comprehensions. */
+/** `name in source` or `(name, pair) in source`, in `for` and in comprehensions. */
 export interface Binding {
   name: string;
   nameSpan: Span;
+  /** The second name, bound to the n:m connection's own fields for the row `name` is bound to. */
+  pair?: { name: string; span: Span };
   source: Expr;
 }
 
@@ -270,14 +272,24 @@ export type TableMember = MemberBase & (
       roles?: string[];
       /** The other end of a connection. */
       link?: Link;
+      /** An n:m connection's own fields, indented under it, and comment lines. */
+      fields?: TableMember[];
     }
   /** A table-level attribute on a line of its own. */
   | { kind: "attribute"; attr: SchemaAttribute; indexLine?: boolean }
   /** An enum value or seed row: `Name`, `"Some name"`, with a record of its fields. */
   | { kind: "value"; name: string; quoted: boolean; values?: Extract<Expr, { kind: "record" }>; attrs: SchemaAttribute[] }
   | { kind: "seed"; rows: TableMember[] }
-  /** In a `re` block: a field or value named again, with attributes. */
-  | { kind: "mention"; join?: { table: string; columns: { field: string; column: string }[] }; name: string; attrs: SchemaAttribute[] }
+  /**
+   * In a `re` block: a field or value named again, with attributes. `own` is a connection's
+   * own field (`editors.since`), `join` its join table's names and `array` the column that
+   * holds its member keys instead of one.
+   */
+  | {
+      kind: "mention"; name: string; own?: string; attrs: SchemaAttribute[];
+      join?: { table: string; columns: { field: string; column: string }[] };
+      array?: string;
+    }
   | { kind: "comment"; text: string }
 );
 
@@ -336,6 +348,11 @@ export type LineBody =
    * mutation's facts. Which one a call is depends on what its name names.
    */
   | { kind: "fact"; negated: boolean; name?: string; nameSpan?: Span; call: Extract<Expr, { kind: "call" }> }
+  /**
+   * `row.connection(member, field: value)` or `not row.connection(member)`: whether a row is a
+   * member of an n:m connection, and the connection's own fields for the pair.
+   */
+  | { kind: "pair"; negated: boolean; target: Extract<Expr, { kind: "field" }>; args: Arg[] }
   /** `row.field = value`. */
   | { kind: "set"; target: Extract<Expr, { kind: "field" }>; value: Expr }
   | { kind: "comment"; text: string };

@@ -1,9 +1,10 @@
 import { stableJSONString, type JSONValue, type LogicalRow } from "@ovst/protocol";
-import type { LogicalModel } from "@ovst/beetle/tables";
-import { canonicalMany } from "./row-replay.ts";
+import type { LogicalField, LogicalModel } from "@ovst/beetle/tables";
+import { canonicalMany, canonicalSet, memberOf } from "./members.ts";
 
 type Row = Record<string, JSONValue>;
-type MergeKind = "many" | "ordered" | "markdown";
+/** A many-valued field merges by its members, Markdown by its lines. */
+type MergeKind = LogicalField | "markdown";
 
 /** Two sides changed one field (or, with `field: null`, one side deleted a
  * row the other changed) to different values. `current` is the value kept;
@@ -21,8 +22,6 @@ export type TextMerge = (base: string, candidate: string, current: string) => st
 const json = (value: unknown) => stableJSONString(value ?? null);
 const same = (left: unknown, right: unknown) => json(left) === json(right);
 
-/** Whether time `a` is after `b`, by instant and then by text. */
-
 function list(value: JSONValue | undefined): JSONValue[] | null {
   if (value === undefined || value === null) return [];
   return Array.isArray(value) ? value : null;
@@ -31,7 +30,49 @@ function list(value: JSONValue | undefined): JSONValue[] | null {
 /** Members in `order`, as their JSON, keeping only those in `keep`. */
 const relative = (order: JSONValue[], keep: Set<string>) => order.map(json).filter((m) => keep.has(m));
 
-/** Merge a many-valued field member by member; null on an order conflict. */
+/**
+ * Merge a many-valued field of a row member by member, and the fields of a member both sides
+ * kept one by one. Null when the two sides order the members differently, give one of a
+ * member's fields different values, or one removes a member whose fields the other changed.
+ */
+export function mergeFieldMembers(field: Pick<LogicalField, "ordered" | "pair">, base: JSONValue[], candidate: JSONValue[], current: JSONValue[]): JSONValue[] | undefined | null {
+  if (!field.pair) {
+    const merged = mergeMembers(base, candidate, current, field.ordered);
+    return merged && canonicalMany(field, merged);
+  }
+  const keys = (members: JSONValue[]) => members.map((m) => memberOf(field, m));
+  const byKey = (members: JSONValue[]) => new Map(members.map((m) => [json(memberOf(field, m)), (m as { fields: Row }).fields]));
+  const [b, c, u] = [byKey(base), byKey(candidate), byKey(current)];
+  const merged = mergeMembers(keys(base), keys(candidate), keys(current), field.ordered);
+  if (!merged) return null;
+  for (const [key, before] of b) {
+    const left = c.get(key), right = u.get(key);
+    if ((left === undefined) !== (right === undefined) && !same(left ?? right, before)) return null;
+  }
+  const out: JSONValue[] = [];
+  for (const key of merged) {
+    const before = b.get(json(key)) ?? {}, left = c.get(json(key)), right = u.get(json(key));
+    if (!left || !right) { out.push({ key, fields: (left ?? right)! }); continue; }
+    const fields: Row = {};
+    for (const own of field.pair) {
+      const was = before[own.name], theirs = left[own.name], ours = right[own.name];
+      let value: JSONValue | undefined;
+      if (same(theirs, ours) || same(theirs, was)) value = ours;
+      else if (same(ours, was)) value = theirs;
+      else {
+        const lists = [list(was), list(theirs), list(ours)];
+        const members = own.arity === "many" && lists.every((l) => l !== null) ? mergeFieldMembers(own, lists[0]!, lists[1]!, lists[2]!) : null;
+        if (members === null) return null;
+        value = members;
+      }
+      if (value !== undefined) fields[own.name] = value;
+    }
+    out.push({ key, fields });
+  }
+  return field.ordered ? out : canonicalSet(out, field);
+}
+
+/** Merge a list member by member; null on an order conflict. */
 export function mergeMembers(base: JSONValue[], candidate: JSONValue[], current: JSONValue[], ordered: boolean): JSONValue[] | null {
   const b = new Set(base.map(json)), c = new Set(candidate.map(json)), u = new Set(current.map(json));
   const value = new Map([...base, ...candidate, ...current].map((m) => [json(m), m]));
@@ -80,9 +121,8 @@ function mergeRow(
       const kind = merge.get(field);
       const lists = [list(b), list(c), list(u)];
       let merged: JSONValue | undefined | null = null;
-      if ((kind === "many" || kind === "ordered") && lists.every((l) => l !== null)) {
-        const members = mergeMembers(lists[0]!, lists[1]!, lists[2]!, kind === "ordered");
-        merged = members === null ? null : members.length ? members : undefined;
+      if (typeof kind === "object" && lists.every((l) => l !== null)) {
+        merged = mergeFieldMembers(kind, lists[0]!, lists[1]!, lists[2]!);
       } else if (kind === "markdown" && [b ?? "", c ?? "", u ?? ""].every((v) => typeof v === "string")) {
         merged = text?.((b ?? "") as string, (c ?? "") as string, (u ?? "") as string) ?? null;
       }
@@ -99,7 +139,7 @@ function mergeRow(
 /** How each field of a model merges (spec 10 §7): absent means as one value. */
 function mergeKinds(model: LogicalModel): Map<string, MergeKind> {
   return new Map(model.fields.flatMap((f): Array<[string, MergeKind]> =>
-    f.arity === "many" ? [[f.name, f.ordered ? "ordered" : "many"]] : f.type === "Markdown" ? [[f.name, "markdown"]] : []));
+    f.arity === "many" ? [[f.name, f]] : f.type === "Markdown" ? [[f.name, "markdown"]] : []));
 }
 
 const flat = (row: LogicalRow): Row => ({ ...row.fields, created: row.created, modified: row.modified });

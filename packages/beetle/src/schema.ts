@@ -9,7 +9,7 @@ import type { Diagnostic, EnumDecl, Expr, ReDecl, SchemaAttribute, Span, TableDe
 import { parseView } from "./parse.ts";
 
 export interface SchemaResult extends CheckResult {
-  /** Field defaults by table, then field (§2.1). */
+  /** Field defaults by table (or connection, `Table.field`), then field (§2.1). */
   defaults: Record<string, Record<string, Expr>>;
 }
 
@@ -70,6 +70,7 @@ function presentationAttributes(file: ViewFile): Diagnostic[] {
       if (m.kind === "field" || m.kind === "value" || m.kind === "mention") check(m.attrs);
       else if (m.kind === "attribute") check([m.attr]);
       else if (m.kind === "seed") walk(m.rows);
+      if (m.kind === "field" && m.fields) walk(m.fields);
     }
   };
   for (const { decl } of file.declarations) {
@@ -96,6 +97,16 @@ interface Owner {
   name: string;
   connectionTable: boolean;
   connections: Tables.ConnectionDecl[];
+}
+
+function valueField(m: Extract<TableMember, { kind: "field" }>, context: "table" | "enum" | "re"): Tables.FieldDecl {
+  return {
+    kind: "field", name: m.name, modifiers: [...m.modifiers, ...(m.roles?.includes("path") ? ["path"] : [])].map((name) => ({ name, at: at(m.span) })), type: m.type,
+    arity: m.arity, attrs: [...attributes(m.attrs),
+      ...(m.roles ?? []).filter(name => name !== "path").map(name => ({ sigil: "@" as const, name, args: [], at: at(m.span) })),
+      ...(context === "table" && isColorField(m) && !m.attrs.some((a) => a.name === COLOR) ? [colorAttribute(at(m.span))] : [])],
+    at: at(m.span),
+  };
 }
 
 function members(list: TableMember[], context: "table" | "enum" | "re", owner?: Owner, storage?: SchemaAttribute): Tables.Member[] {
@@ -125,19 +136,14 @@ function members(list: TableMember[], context: "table" | "enum" | "re", owner?: 
               attrs: [...attributes(m.attrs), ...(link.array ? [{ sigil: "@" as const, name: "fold", args: [], at: at(link.span) }] : [])],
               at: at(m.span),
             };
-            owner.connections.push({ kind: "connection", spelling: "arrow", members: [near, far], at: at(m.span) });
+            const fields = (m.fields ?? []).flatMap((f) => (f.kind === "field" ? [valueField(f, context)] : []));
+            owner.connections.push({ kind: "connection", spelling: "arrow", members: [near, far], ...(m.fields ? { fields } : {}), at: at(m.span) });
             // The field also stands where it is written, so the table's fields keep their written order.
             result.push({ kind: "field", name: m.name, modifiers: [], type: m.type, arity: m.arity, attrs: [], at: at(m.span) });
           }
           break;
         }
-        result.push({
-          kind: "field", name: m.name, modifiers: [...m.modifiers, ...(m.roles?.includes("path") ? ["path"] : [])].map((name) => ({ name, at: at(m.span) })), type: m.type,
-          arity: m.arity, attrs: [...attributes(m.attrs),
-            ...(m.roles ?? []).filter(name => name !== "path").map(name => ({ sigil: "@" as const, name, args: [], at: at(m.span) })),
-            ...(context === "table" && isColorField(m) && !m.attrs.some((a) => a.name === COLOR) ? [colorAttribute(at(m.span))] : [])],
-          at: at(m.span),
-        });
+        result.push(valueField(m, context));
         break;
       case "attribute":
         result.push({ kind: "modelAttribute", sigil: m.attr.sigil, name: m.attr.name, args: (m.attr.args ?? []).map(arg), at: at(m.attr.span) });
@@ -154,7 +160,7 @@ function members(list: TableMember[], context: "table" | "enum" | "re", owner?: 
         result.push({ kind: "rows", mode: "seed", rows: m.rows.flatMap((r) => (r.kind === "value" ? [row(r)] : [])), at: at(m.span) });
         break;
       case "mention":
-        result.push({ kind: "mention", join: m.join, name: m.name, attrs: attributes(m.attrs), at: at(m.span) });
+        result.push({ kind: "mention", ...(m.join ? { join: m.join } : {}), ...(m.array !== undefined ? { array: m.array } : {}), ...(m.own ? { own: m.own } : {}), name: m.name, attrs: attributes(m.attrs), at: at(m.span) });
         break;
       case "comment":
         break;
@@ -185,7 +191,10 @@ export function tablesFileOf(file: ViewFile, isSchema: boolean): { tables: Table
       case "table": {
         const table = decl as TableDecl;
         for (const m of table.members) {
-          if (m.kind === "field" && m.default) (defaults[table.name] ??= {})[m.name] = m.default;
+          if (m.kind !== "field") continue;
+          if (m.default) (defaults[table.name] ??= {})[m.name] = m.default;
+          // A connection's own fields' defaults go by the connection's name, `Table.field`.
+          for (const f of m.fields ?? []) if (f.kind === "field" && f.default) (defaults[`${table.name}.${m.name}`] ??= {})[f.name] = f.default;
         }
         const owner: Owner = { name: table.name, connectionTable: table.tableKind === "connection", connections: [] };
         declarations.push({

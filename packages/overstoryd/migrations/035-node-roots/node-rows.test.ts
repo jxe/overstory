@@ -74,3 +74,31 @@ test("direct and inverse membership change the same pair and deleting a game rem
   const deleted = await run(inverse, { kind: "remove", at: game });
   expect(log(deleted).changes.map(c => c.child?.fields ?? null)).toEqual([null, { name: "Favorites" }]);
 });
+
+test("a connection's own fields go with its members, from either end", async () => {
+  const tree = collectionTree(`table Guide:
+  name: Text
+  tags: ordered Tag[] (inverse Tag.guides[]):
+    since: Date
+    note:  Text?
+
+table Tag:
+  name: Text
+`, { Guide: [idRow("g", { name: "One" })], Tag: [idRow("a", { name: "A" }), idRow("b", { name: "B" })] });
+  const basis = convertRoot(tree.root, tree.objects, 1);
+  const from = (member: unknown) => ({ path: ["items"], row: { table: "Guide", key: JSON.stringify([["id", "g"]]) }, field: "tags", member }) as never;
+  const back = (tag: string, member: unknown) => ({ path: ["items"], row: { table: "Tag", key: JSON.stringify([["id", tag]]) }, field: "guides", member }) as never;
+  const since = (value: string) => ({ since: value });
+  const tags = (state: NodeState) => JSON.parse(JSON.stringify(log(state).changes.find(c => c.table === "Guide")!.child!.fields.tags ?? null));
+  const both = await run(basis, { kind: "create", at: from({ key: "a", fields: since("2026-01-01") }) }, { kind: "create", at: back("b", { key: "g", fields: since("2026-02-01") }) });
+  const tagged = (value: string) => ({ tag: 1004, value });
+  expect(tags(both)).toEqual([{ key: "a", fields: since(tagged("2026-01-01") as never) }, { key: "b", fields: since(tagged("2026-02-01") as never) }]);
+  // A member is named by its key, whatever its fields are now.
+  const moved = await run(both, { kind: "reorder", at: from("b"), after: null }, { kind: "replace", at: back("a", "g"), value: { key: "g", fields: { ...since("2026-03-01"), note: "x" } } as never });
+  expect(tags(moved)).toEqual([{ key: "b", fields: since(tagged("2026-02-01") as never) }, { key: "a", fields: { ...since(tagged("2026-03-01") as never), note: "x" } }]);
+  expect(tags(await run(both, { kind: "remove", at: from("a") }, { kind: "remove", at: back("b", "g") }))).toBeNull();
+  await expect(run(both, { kind: "create", at: from("a") })).rejects.toThrow("presence");
+  await expect(run(basis, { kind: "create", at: from("a") })).rejects.toThrow("Invalid typed children");
+  const deleted = await run(both, { kind: "remove", at: { path: ["items"], row: { table: "Tag", key: JSON.stringify([["id", "a"]]) } } });
+  expect(tags(deleted)).toEqual([{ key: "b", fields: since(tagged("2026-02-01") as never) }]);
+});

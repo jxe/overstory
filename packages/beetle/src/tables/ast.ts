@@ -78,7 +78,11 @@ export interface Row {
 export interface Mention {
   kind: "mention";
   join?: { table: string; columns: { field: string; column: string }[] };
+  /** `as array "column"`: the column holding an n:m connection's member keys. */
+  array?: string;
   name: string;
+  /** The connection's own field named, in `editors.since`. */
+  own?: string;
   attrs: Attribute[];
   at: Position;
 }
@@ -111,6 +115,8 @@ export interface ConnectionDecl {
   kind: "connection";
   spelling: "braces" | "arrow";
   members: Member[];
+  /** The connection's own fields, which an n:m connection keeps for each pair. */
+  fields?: FieldDecl[];
   at: Position;
 }
 
