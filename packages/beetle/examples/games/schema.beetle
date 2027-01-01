@@ -109,25 +109,22 @@ view GamePage(id):
       <GameLike g={g} />
       <Bullet value={g.status} />
     </Row>
-    <Markdown source={g.description} />
 
-    <Column>
-      <Text style="heading">On these lists</Text>
+    // Above the description, which can be long.
+    <Column spacing="small">
       <Row>
-        <Column
+        <Text style="secondary">On these lists:</Text>
+        <Row spacing="small"
           for={l in g.lists}
           orderBy={l.name}
-          fallback={<Text style="secondary">None yet.</Text>}
+          fallback={<Text style="secondary">none yet</Text>}
         >
-          <ListCard l={l} />
-          <Button action={setListGame(l: l, g: g, included: false)}>Remove from list</Button>
-        </Column>
+          <Link to="?view=ListPage&id={l.id}">{l.name}</Link>
+          <Button action={setListGame(l: l, g: g, included: false)}>Remove</Button>
+        </Row>
       </Row>
-    </Column>
-
-    <Column>
-      <Text style="heading">Add to a list</Text>
       <Row>
+        <Text style="secondary">Add to:</Text>
         <Button action={setListGame(l: l, g: g, included: true)}
           for={l in List}
           where={l.games excludes g}
@@ -135,9 +132,11 @@ view GamePage(id):
         >
           + {l.name}
         </Button>
+        <NewList g={g} />
       </Row>
-      <NewList g={g} />
     </Column>
+
+    <Markdown source={g.description} />
   </Column>
 
 // One list: its games in the list's own order.
