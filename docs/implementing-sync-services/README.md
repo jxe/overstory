@@ -7,8 +7,8 @@ filesystem synchronizer, with a separate loopback API for local clients.
 ## Shared contracts
 
 1. Start with the [data model](../overstory-spec/1.1-data-model.md) and [reading](../overstory-spec/1.3-reading.md) for objects, accepted updates, exact retries, and observation.
-2. Implement [accounts and federation](../overstory-spec/5.1-accounts-and-federation.md), [access control](../overstory-spec/4.3-access-control.md), and [locator resolution](../overstory-spec/1.2-urls.md).
-3. For synchronizing clients, follow [working trees](../overstory-spec/4.2-local-copies.md), the [update machine](update-machine.md), and [updates and merging](../overstory-spec/1.4-updates-and-merging.md).
+2. Implement [People, devices, and hosts](../overstory-spec/5.1-people-devices-and-hosts.md), [Placing and sharing a tree](../overstory-spec/4.2-placing-and-sharing.md), and [locator resolution](../overstory-spec/1.2-urls.md).
+3. For synchronizing clients, follow [working trees](../overstory-spec/4.3-local-copies.md), the [update machine](update-machine.md), and [updates and merging](../overstory-spec/1.4-updates-and-merging.md).
 4. Verify against the [portable conformance fixtures](../overstory-spec/conformance/README.md) and [cross-language protocol gate](../../DEVELOPMENT.md#verification).
 
 ## Implementation guides

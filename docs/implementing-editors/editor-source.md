@@ -2,7 +2,7 @@
 
 This guide describes the reference implementation, not additional portable
 requirements. The portable rules are in
-[changes from editors](../overstory-spec/4.2-local-copies.md#5-local-changes-from-editors).
+[changes from editors](../overstory-spec/4.3-local-copies.md#5-local-changes-from-editors).
 
 There is no state machine between an editor and its working tree. An editor
 is a **source**: it appends each generation it commits to its document

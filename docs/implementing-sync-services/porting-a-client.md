@@ -1,6 +1,6 @@
 # Porting the client library
 
-*Reference documentation, not part of the spec. The three ways a client holds a tree are in [Keeping a local copy](../overstory-spec/4.2-local-copies.md#1-three-ways-to-hold-a-tree); local placements are [local placements](../overstory-spec/4.2-local-copies.md#6-local-placements).*
+*Reference documentation, not part of the spec. The three ways a client holds a tree are in [Keeping a local copy](../overstory-spec/4.3-local-copies.md#1-three-ways-to-hold-a-tree); local placements are [local placements](../overstory-spec/4.2-placing-and-sharing.md#local-placements).*
 
 The client library exists once per language (TypeScript and Swift now), and
 every port has the same seven modules with the same interfaces and the same

@@ -22,7 +22,7 @@
 An `apps.yaml` entry applies only at its profile's home host. On a placement
 host nobody can approve an app for themselves or lend access to one, and code
 there uses only `everyone` rules and the host's own `app` rules
-([access control §1.1](../../docs/overstory-spec/4.3-access-control.md#11-execution-authority)).
+([Execution authority](../../docs/overstory-spec/4.2-placing-and-sharing.md#execution-authority)).
 
 ## The design
 

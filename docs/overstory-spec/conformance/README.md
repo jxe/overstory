@@ -18,7 +18,7 @@ more files, each run by both implementations:
 - `markdown-link-destinations.json`: which hrefs a Markdown source contains.
 
 `invitations.json` binds invitation codes
-([accounts and devices §1.2](../5.1-accounts-and-federation.md#12-claiming-an-account-with-the-profile-key)):
+([Claiming an account](../5.1-people-devices-and-hosts.md#claiming-an-account)):
 each code's `sha256:` digest, the form a community's `members` entry reserves, and its join
 link. TypeScript (`inviteCodeDigest`, `buildInviteLocator`) and Swift (`StoryInvitation`)
 check them.
@@ -116,9 +116,9 @@ authority for the implemented subset; the request grammar itself is in
 - `page-conversion-undo.json` checks paired Swift/TypeScript page-creation
   receipts, historical removal and redo target identities through queue restart.
 
-- `resource-policy.json`: shared valid/invalid `who` / `app` / `allow` / `within` grammar, `admin` and `apps.yaml` rules, a profile subject named by its locator at another host ([access control §1](../4.3-access-control.md#1-subjects-and-rules)), the locators' canonical spelling and origin (`locators`, [locators §1](../1.2-urls.md#1-forms)), whole `access.yaml` and `apps.yaml` rule lists (`validFiles` / `invalidFiles`: merge keys, which compare a locator in its canonical spelling), and the safe projection, which redacts a link and keeps a locator; consumed by `@ovst/protocol` and Swift `Overstory`.
+- `resource-policy.json`: shared valid/invalid `who` / `app` / `allow` / `within` grammar, `admin` and `apps.yaml` rules, a profile subject named by its locator at another host ([Access rules](../4.2-placing-and-sharing.md#access-rules)), the locators' canonical spelling and origin (`locators`, [locators §1](../1.2-urls.md#1-forms)), whole `access.yaml` and `apps.yaml` rule lists (`validFiles` / `invalidFiles`: merge keys, which compare a locator in its canonical spelling), and the safe projection, which redacts a link and keeps a locator; consumed by `@ovst/protocol` and Swift `Overstory`.
 - `tree-configuration.json`: derived configuration TreeIDs, the graph by tree kind, validation, invariants and merge, consumed by `@ovst/protocol` (derivation also by Swift `Overstory`).
-- `device-keys.json`: device `key` encodings and their DER public keys, and the device-session challenges ([accounts and devices §4](../5.1-accounts-and-federation.md#4-device-pairing)) with their exact canonical CBOR and signatures. Ed25519 signatures are deterministic and must match; the P-256 signature is one valid signature, to verify rather than reproduce. Consumed by `@ovst/protocol`, overstoryd and Swift `Overstory`.
+- `device-keys.json`: device `key` encodings and their DER public keys, and the device-session challenges ([Pairing a device](../5.1-people-devices-and-hosts.md#pairing-a-device)) with their exact canonical CBOR and signatures. Ed25519 signatures are deterministic and must match; the P-256 signature is one valid signature, to verify rather than reproduce. Consumed by `@ovst/protocol`, overstoryd and Swift `Overstory`.
 
 ## Index
 
@@ -156,6 +156,6 @@ authority for the implemented subset; the request grammar itself is in
 | `protocol-operations.json`, `protocol-update-intent.json` | Source operations and the update digest |
 | `protocol-path-reads.json` | Path reads: which objects a read of a path holds, the bundle's bytes, and bundles a reader must reject ([reading §5](../1.3-reading.md#5-reading-a-path)) |
 
-`protocol-account-challenges.json` covers community-address, exact-account and invitation-code challenge requests. All return the same complete account-bound challenge; placement accounts have none ([federation §2](../5.1-accounts-and-federation.md#2-placement-accounts)). Its `signing` section fixes the bytes a profile key signs for a challenge, with the signature. TypeScript and Swift clients consume these cases.
+`protocol-account-challenges.json` covers community-address, exact-account and invitation-code challenge requests. All return the same complete account-bound challenge; placement accounts have none ([Placement accounts](../5.1-people-devices-and-hosts.md#placement-accounts)). Its `signing` section fixes the bytes a profile key signs for a challenge, with the signature. TypeScript and Swift clients consume these cases.
 
-`errors.json` includes the two errors a placement host names the home host in, as `details.homeHost`: `permission-denied` for a route that belongs to the home host, and a retryable `internal-error` when the home host's device keys cannot be refreshed ([federation §4](../5.1-accounts-and-federation.md#4-published-device-keys)).
+`errors.json` includes the two errors a placement host names the home host in, as `details.homeHost`: `permission-denied` for a route that belongs to the home host, and a retryable `internal-error` when the home host's device keys cannot be refreshed ([Published device keys](../5.1-people-devices-and-hosts.md#published-device-keys)).

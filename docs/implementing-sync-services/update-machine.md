@@ -3,7 +3,7 @@
 This guide describes the reference implementation, not additional portable requirements.
 
 Every working tree runs one machine, specified in
-[working trees](../overstory-spec/4.2-local-copies.md). Its
+[working trees](../overstory-spec/4.3-local-copies.md). Its
 sources append **local changes** to a durable **change log**; the machine
 decides when and how the log is published; the **runner** performs what the
 machine decides. An editor generation, a structural action, a review
