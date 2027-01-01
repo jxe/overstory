@@ -240,6 +240,18 @@ struct LoopbackServicesTests {
         #expect(attached.status.instanceID == first.status.instanceID)
         await attacher.stop()
 
+        // Two windows that start it at the same moment, one asking twice, all get the same one.
+        await supervisor.stop()
+        let one = StorySyncProcessSupervisor(), other = StorySyncProcessSupervisor()
+        async let a = one.start(executable: executable, preferredPort: 45190)
+        async let b = one.start(executable: executable, preferredPort: 45190)
+        async let c = other.start(executable: executable, preferredPort: 45190)
+        let together = try await [a, b, c].map(\.status.instanceID)
+        #expect(Set(together).count == 1)
+        await one.stop()
+        await other.stop()
+        _ = try await supervisor.start(executable: executable, preferredPort: 45190)
+
         let restarted = try await supervisor.restartControl()
         #expect(restarted.attachedToExistingProcess == false)
         #expect(restarted.status.instanceID != first.status.instanceID)

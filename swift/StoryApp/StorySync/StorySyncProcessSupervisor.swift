@@ -84,6 +84,8 @@ actor StorySyncProcessSupervisor {
     private var preferredPort = StorySyncProcessSupervisor.defaultPort
     private var logURL: URL?
     private var controlRuntime: StorySyncControlRuntime?
+    /// The start under way, which a second caller shares.
+    private var starting: Task<StorySyncControlRuntime, Error>?
     private var serviceRegistrationFailure: String?
 
     init(launchPolicy: StorySyncLaunchPolicy = .automatic) {
@@ -102,7 +104,11 @@ actor StorySyncProcessSupervisor {
         if let controlRuntime { return controlRuntime }
         started = true
         self.preferredPort = preferredPort
-        let runtime = try await connect(explicitExecutable: explicitExecutable, preferredPort: preferredPort)
+        if let starting { return try await starting.value }
+        let starting = Task { try await connect(explicitExecutable: explicitExecutable, preferredPort: preferredPort) }
+        self.starting = starting
+        defer { self.starting = nil }
+        let runtime = try await starting.value
         controlRuntime = runtime
         return runtime
     }
@@ -209,6 +215,11 @@ actor StorySyncProcessSupervisor {
         var lastFailure = "Story Sync did not answer with this data home's token"
         for _ in 0..<100 {
             if !launched.isRunning {
+                // Another window started this data home's Story Sync first, and ours left it the port.
+                if let attached = try await attachOwn(preferredPort: preferredPort, recordedFirst: true) {
+                    process = nil
+                    return attached
+                }
                 lastFailure = logs()
                 break
             }
