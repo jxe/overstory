@@ -229,16 +229,18 @@ struct ViewColumnLayout: Layout {
 }
 
 /// `minWidth` and `maxWidth`: bounds on the width, without taking more than the content needs.
+/// Neither takes more than the element is offered, so one with a `minWidth` shrinks where
+/// there is less room than that.
 struct ViewWidthBounds: Layout {
     var minimum: CGFloat?
     var maximum: CGFloat?
 
-    private func bounded(_ width: CGFloat) -> CGFloat {
-        max(min(width, maximum ?? .infinity), minimum ?? 0)
+    private func bounded(_ width: CGFloat, offered: CGFloat?) -> CGFloat {
+        min(max(min(width, maximum ?? .infinity), minimum ?? 0), offered ?? .infinity)
     }
 
     private func proposal(_ proposal: ProposedViewSize) -> ProposedViewSize {
-        ProposedViewSize(width: proposal.width.map(bounded) ?? maximum, height: proposal.height)
+        ProposedViewSize(width: proposal.width.map { bounded($0, offered: $0) } ?? maximum, height: proposal.height)
     }
 
     func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache _: inout ()) -> CGSize {
@@ -246,10 +248,10 @@ struct ViewWidthBounds: Layout {
         // With no width offered, content narrower than the maximum keeps its own width.
         let own = only.sizeThatFits(.unspecified)
         if proposal.width == nil, own.width <= maximum ?? .infinity {
-            return CGSize(width: bounded(own.width), height: own.height)
+            return CGSize(width: bounded(own.width, offered: nil), height: own.height)
         }
         let size = only.sizeThatFits(self.proposal(proposal))
-        return CGSize(width: bounded(size.width), height: size.height)
+        return CGSize(width: bounded(size.width, offered: proposal.width), height: size.height)
     }
 
     func placeSubviews(in bounds: CGRect, proposal _: ProposedViewSize, subviews: Subviews, cache _: inout ()) {
