@@ -24,11 +24,14 @@ import { dirname, join } from "node:path";
 import { storySyncHeaders } from "@ovst/protocol";
 
 const repository = join(import.meta.dir, "../..");
-const lab = join(repository, ".story-lab/conflicts");
+// STORY_LAB_NODES=1: a second lab, whose host `convert` moves to node roots, the format the live host serves.
+const nodes = process.env.STORY_LAB_NODES === "1";
+const lab = join(repository, nodes ? ".story-lab/nodes" : ".story-lab/conflicts");
+const digestPath = join(lab, "reset-digest");
 const dataHome = join(lab, "data-home");
 const folder = join(lab, "tree");
 const statePath = join(lab, "state.json");
-const port = 4390;
+const port = nodes ? 4391 : 4390;
 const origin = `http://127.0.0.1:${port}`;
 process.env.STORY_HOME = dataHome;
 
@@ -279,7 +282,7 @@ async function up() {
     await control.service[Symbol.asyncDispose]();
   }
   const { loadLocalPlacements } = await import("@ovst/client");
-  const placed = (await loadLocalPlacements()).placements.find((candidate) => candidate.path === folder || candidate.path.endsWith("/conflicts/tree"));
+  const placed = (await loadLocalPlacements()).placements.find((candidate) => candidate.path === folder || candidate.path.endsWith(`/${nodes ? "nodes" : "conflicts"}/tree`));
   if (!placed) throw new Error("The lab tree was not placed");
   const state = { ...(await loadState()), tree: placed.tree };
   await writeFile(statePath, JSON.stringify(state));
@@ -296,7 +299,8 @@ async function serve(fresh: boolean) {
     const identity = await new ProfileIdentityStore().create(profile);
     community = { handle: "lab", name: "Conflict lab", firstWriter: { handle: "joe", profileTree: identity.profileTree } };
   }
-  await serveHost({ dataRoot: join(lab, "host"), publicOrigin: origin, hostname: "127.0.0.1", port, ...(community ? { community } : {}) });
+  await serveHost({ dataRoot: join(lab, "host"), publicOrigin: origin, hostname: "127.0.0.1", port, ...(community ? { community } : {}),
+    ...(existsSync(digestPath) ? { nodeRoots: true, resetDigest: await readFile(digestPath, "utf8") } : {}) });
   log(`conflict lab overstoryd on ${origin}`);
   await new Promise(() => {});
 }
@@ -376,6 +380,30 @@ async function resolve(decision: string) {
   out({ outcome: response.results[0]!.outcome, conflicted: response.results[0]!.update.conflicted });
 }
 
+/** Stop the lab host and run migration 035 on its data, as the live host was converted; `up` then serves node roots. */
+async function convert() {
+  if (!nodes) throw new Error("Only the STORY_LAB_NODES=1 lab converts");
+  const { hostPid } = await loadState();
+  await down();
+  while (alive(hostPid)) await Bun.sleep(100);
+  const { canonicalCBORHash } = await import("@ovst/protocol");
+  const { rehearseHost } = await import("../../packages/overstoryd/migrations/035-node-roots/run.ts");
+  const { applyReset } = await import("../../packages/overstoryd/migrations/035-node-roots/apply.ts");
+  let digest = "", inventory: unknown;
+  await rehearseHost(join(lab, "host"), async (_, __, resets) => {
+    digest = canonicalCBORHash(inventory = { from: 34, to: 35, heads: Array.from(resets, ([tree, head]) => ({ tree, ...head })) });
+  });
+  const report = await applyReset(join(lab, "host"), digest);
+  await writeFile(digestPath, digest);
+  // Story Sync's control process adopts the new heads from here, as the README's release startup does.
+  const { overstoryPrivateRoot } = await import("@ovst/protocol");
+  const bundle = join(overstoryPrivateRoot(), "reset-035");
+  await mkdir(bundle, { recursive: true, mode: 0o700 });
+  await writeFile(join(bundle, "reset.json"), JSON.stringify(inventory) + "\n", { mode: 0o600 });
+  await writeFile(join(bundle, "control.json"), JSON.stringify({ origin, digest }), { mode: 0o600 });
+  out({ converted: true, from: report.from, to: report.to });
+}
+
 async function down() {
   if (!existsSync(statePath)) return out({ stopped: [] });
   const state = await loadState(), stopped = [];
@@ -393,6 +421,7 @@ switch (command) {
   case "put": await put(rest[0]!, rest[1]); break;
   case "inspect": { const state = await loadState(); out(await inspect(await client(), state.tree)); break; }
   case "resolve": await resolve(rest[0]!); break;
+  case "convert": await convert(); break;
   case "down": await down(); break;
   case "reset": {
     // Everything but the app build, which is slow to redo and holds no lab state.
@@ -403,7 +432,7 @@ switch (command) {
     break;
   }
   default:
-    console.error("usage: conflict-lab.ts up | app [--build] | make <scenario> | edit <page> <find> <replace> | inspect | resolve <decision> <alternative> | down | reset");
+    console.error("usage: conflict-lab.ts up | app [--build] | make <scenario> | edit <page> <find> <replace> | inspect | resolve <decision> <alternative> | convert | down | reset");
     process.exit(2);
 }
 process.exit(0);
