@@ -60,6 +60,25 @@ and `missing` errors name the parameters at fault in `details.fields`. In a brow
 every type with flexbox; controls show but are disabled, since a form without script waits for the
 HTML renderer. The host has no portraits yet, so a browser shows a person's initial.
 
+## View blocks in Story pages — 2027-01-01
+
+A page's `view` blocks draw in place in Story (`StoryPageViews` in the app, `PageViewBlocks` in
+StoryKit). Story opens one stream for the page's views, redraws as they change, and runs the
+mutations that buttons, forms and controls name. A block's menu shows or edits its source. With
+no host, or while a page isn't on one, a block shows its source. `beetle` and `view` source is
+colored. Quagmire's `.codeBlocks(highlight:drawing:)` is the hook; the pinned release doesn't
+have it yet.
+
+With it came three changes to views. A handle may leave its version out, so a client follows a
+page's code without knowing it, and each call in an answer carries the version to send back
+([following a view's code](docs/overstory-spec/2.2-calling-views-and-mutations.md)). View streams
+send keepalives. A mutation posts to its file's or collection's own address on every host.
+
+Checked: the TypeScript suite; the StoryKit, Overstory, StoryEditor and Quagmire suites and the
+Swift client against a converted host; Mac and iOS builds. Against a lab host, adding, ticking,
+renaming and removing rows updated an open stream in under 50 ms. Not yet seen in the running app,
+and the protocol gate's app-hosted tests did not launch on a locked Mac.
+
 ## Drawing view trees in StoryKit — 2027-01-01
 
 StoryKit draws a host's `tree` answer natively: `swift/Packages/StoryKit/Sources/StoryKit/Beetle`
