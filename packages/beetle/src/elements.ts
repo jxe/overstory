@@ -1,0 +1,60 @@
+// The element types every client draws, and the attributes each takes (spec 2.1, "Element
+// types and layout" and "Actions, forms and events"). Any other type is a view in scope.
+
+/** What an attribute holds, as the checker tells them apart. */
+export type AttributeKind =
+  /** One value: text, a number, a date, an enum value. */
+  | "value"
+  /** One value, or a row or several: what a control shows or starts from. */
+  | "any"
+  | "bool" | "number" | "action"
+  /** A person's row. */
+  | "person"
+  /** People, one or many. */
+  | "people"
+  /** Rows or values to count. */
+  | "rows"
+  /** Values to choose among. */
+  | "options"
+  /** What follows an action's success: another action, or a link. */
+  | "then";
+
+export interface ElementType {
+  attributes: Readonly<Record<string, AttributeKind>>;
+  /** Groups of attributes of which one must be given. */
+  requires?: readonly (readonly string[])[];
+  /** What it holds: nothing, text alone, or any elements and text. */
+  holds: "nothing" | "text" | "elements";
+}
+
+const CONTROL = { value: "any", name: "value", initial: "any", action: "action", then: "then" } as const;
+
+export const ELEMENT_TYPES: Readonly<Record<string, ElementType>> = {
+  Text: { attributes: { editable: "bool", ...CONTROL }, holds: "text" },
+  Markdown: { attributes: { source: "value", lines: "number" }, requires: [["source"]], holds: "nothing" },
+  Link: { attributes: { to: "value" }, requires: [["to"]], holds: "elements" },
+  Image: { attributes: { src: "value", alt: "value", person: "person" }, requires: [["src", "person"]], holds: "nothing" },
+  Button: { attributes: { action: "action", then: "then" }, holds: "elements" },
+  TextField: { attributes: { ...CONTROL, placeholder: "value" }, holds: "nothing" },
+  Toggle: { attributes: CONTROL, holds: "elements" },
+  Picker: { attributes: { ...CONTROL, options: "options" }, holds: "elements" },
+  Form: { attributes: { action: "action", then: "then" }, requires: [["action"]], holds: "elements" },
+  Column: { attributes: {}, holds: "elements" },
+  Row: { attributes: {}, holds: "elements" },
+  Rows: { attributes: {}, holds: "elements" },
+  Bullet: { attributes: { value: "any", color: "value" }, requires: [["value"]], holds: "nothing" },
+  People: { attributes: { value: "people" }, requires: [["value"]], holds: "nothing" },
+  Count: { attributes: { of: "rows" }, requires: [["of"]], holds: "nothing" },
+  Date: { attributes: { value: "value" }, requires: [["value"]], holds: "nothing" },
+};
+
+export const CONTROLS: ReadonlySet<string> = new Set(["TextField", "Toggle", "Picker"]);
+
+export const STEPS = ["none", "small", "medium", "large"] as const;
+/** The containers whose children `spacing` sets apart. */
+export const SPACED: ReadonlySet<string> = new Set(["Column", "Row", "Rows"]);
+/** Where a child sits across its container: each word, and the containers it goes in. */
+export const PLACEMENTS: Readonly<Record<string, readonly string[]>> = {
+  top: ["Row"], bottom: ["Row"], left: ["Column"], right: ["Column"], center: ["Row", "Column"], stretch: ["Row", "Column"],
+};
+export const WIDTH = /^\d+(\.\d+)?em$/;

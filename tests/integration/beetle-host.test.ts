@@ -42,7 +42,7 @@ beforeAll(async () => {
   folder = join(sandbox, "tree");
   dataRoot = join(sandbox, "host");
   await mkdir(join(folder, "supplies", "data"), { recursive: true });
-  for (const name of ["List.beetle", "Home.beetle", "Feeds.beetle", "mutations.beetle", "parts"]) {
+  for (const name of ["List.beetle", "Practices.beetle", "Home.beetle", "Feeds.beetle", "mutations.beetle", "parts"]) {
     await cp(join(EXAMPLES, name), join(folder, "supplies", name), { recursive: true });
   }
   for (const name of ["schema.beetle", "_store.sqlite3"]) await cp(join(EXAMPLES, "data", name), join(folder, "supplies", "data", name));
@@ -162,7 +162,7 @@ describe.serial("Beetle on the host", () => {
       const stream = events(response);
       const latest = new Map<string, any>();
       const until = async (done: () => boolean) => { while (!done()) { const result = await nextResult(stream); latest.set(result.id, result); } };
-      const title = () => latest.get("list")?.value?.[0]?.props?.title;
+      const title = () => latest.get("list")?.value?.[0]?.children?.[0]?.children?.join("");
       const rows = () => JSON.stringify(latest.get("byOwner")?.value ?? null);
       await until(() => latest.has("list") && latest.has("byOwner"));
       expect(latest.get("byOwner").error).toBeUndefined();
@@ -254,6 +254,8 @@ describe.serial("Beetle on the host", () => {
     expect(missing.status).toBe(404);
     const invalid = await mutate("createList", { name: "x", visibility: "Everyone" }, "beetle-invalid");
     expect(invalid.status).toBe(422);
+    // The error names the parameter at fault, so a form can show it at its control.
+    expect(invalid.body).toMatchObject({ error: "invalid", details: { fields: { visibility: "Not a Visibility" } } });
     expect(host.overstoryd.acceptedUpdates(tree).length).toBe(before);
   }, 30_000);
 
@@ -267,15 +269,15 @@ describe.serial("Beetle on the host", () => {
       const stream = events(response);
       const first = await nextResult(stream);
       expect(first.error).toBeUndefined();
-      expect(first.value[0]).toMatchObject({ type: "Shell", props: { title: "Drawn in Beetle" } });
+      expect(first.value[0]).toMatchObject({ type: "Column", children: [{ type: "Text", children: ["Drawn in Beetle"] }, {}, {}, {}, {}, {}] });
       // Its owner's avatar shows their profile card's name.
-      expect(nodes(first.value).some((n) => n.type === "Portrait")).toBe(true);
+      expect(nodes(first.value).some((n) => n.type === "Image")).toBe(true);
       // The like button holds the mutation it runs, with the file that declares it.
       expect(nodes(first.value).find((n) => n.type === "Button").props.action).toEqual({ action: "toggleListReaction", from: "/supplies/mutations.beetle", args: { l: { row: "List", key: id } } });
 
       const renamed = await mutate("renameList", { l: id, name: "Renamed in Beetle" }, "beetle-rename");
       expect(renamed.status).toBe(200);
-      expect((await nextResult(stream)).value[0].props.title).toBe("Renamed in Beetle");
+      expect((await nextResult(stream)).value[0].children[0].children.join("")).toBe("Renamed in Beetle");
 
       const liked = await mutate("toggleListReaction", { l: id }, "beetle-like");
       expect(liked.body.rows).toEqual([{ table: "List_reactions", key: JSON.stringify({ list: id, person: me }) }]);
@@ -369,7 +371,14 @@ describe.serial("Beetle on the host", () => {
     expect(text).not.toContain("count(page.children)");
     const list = await get(`/supplies/List?id=${LIST}`);
     expect(list.status).toBe(200);
-    expect(await list.text()).toContain('class="v v-');
+    const drawn = await list.text();
+    expect(drawn).toContain('<h3 class="v v-Text v-heading">Community care</h3>');
+    expect(drawn).toContain('style="gap:16px"');
+    expect(drawn).toContain('style="min-width:calc(16 * var(--view-em));max-width:calc(24 * var(--view-em));align-self:flex-start"');
+    // Controls show what they hold; changing one needs a client.
+    const practices = await (await get("/supplies/Practices")).text();
+    expect(practices).toContain('<option selected>name</option><option>authors</option></select>');
+    expect(practices).toContain('disabled value="" placeholder="Search"');
     const data = await get("/supplies/Feeds?view=ListsByOwner&owner=tr_aaaaaaaaaaaaaaaaaaaaaaaaaa");
     expect(data.headers.get("content-type")).toContain("application/json");
     expect((await data.json() as any).lists.length).toBe(2);

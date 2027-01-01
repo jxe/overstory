@@ -58,38 +58,96 @@ interface RenderContext {
   viewIndex?: number;
 }
 
+/** How wide each layout step is, as Story draws it. */
+const STEP: Record<string, number> = { none: 0, small: 4, medium: 8, large: 16 };
+const isShown = (value: unknown): value is Record<string, unknown> => typeof value === "object" && value !== null && !Array.isArray(value);
+
+/** A value drawn itself: a row by its name or key, an enum value by its name. */
+function shownText(value: unknown): string {
+  if (value === null || value === undefined) return "";
+  if (Array.isArray(value)) return value.map(shownText).join(", ");
+  if (isShown(value)) return String(value.name ?? value.key ?? "");
+  return String(value);
+}
+
+/** An element's layout attributes as CSS; `inRow` when its container is a `Row`. */
+function layoutCSS(props: Record<string, unknown>, inRow: boolean): string {
+  const css: string[] = [];
+  const step = (name: string) => typeof props[name] === "string" && Object.hasOwn(STEP, props[name] as string) ? STEP[props[name] as string] : undefined;
+  const spacing = step("spacing"), padding = step("padding");
+  if (spacing !== undefined) css.push(`gap:${spacing}px`);
+  if (padding !== undefined) css.push(`padding:${padding}px`);
+  for (const [name, property] of [["minWidth", "min-width"], ["maxWidth", "max-width"]] as const) {
+    const width = props[name];
+    if (typeof width === "string" && /^\d+(\.\d+)?em$/.test(width)) css.push(`${property}:calc(${width.slice(0, -2)} * var(--view-em))`);
+  }
+  const grow = props.grow === true ? 1 : typeof props.grow === "number" && props.grow > 0 ? props.grow : 0;
+  if (grow) css.push(`flex:${grow} 1 0`);
+  const place = props.stretch === true ? "stretch" : props.center === true ? "center"
+    : props[inRow ? "top" : "left"] === true ? "flex-start" : props[inRow ? "bottom" : "right"] === true ? "flex-end" : null;
+  if (place) css.push(`align-self:${place}`);
+  return css.length ? ` style="${css.join(";")}"` : "";
+}
+
+/** A person's portrait, or their initial when they have none. */
+function portrait(person: unknown): string {
+  const name = shownText(person);
+  return isShown(person) && typeof person.portrait === "string" && person.portrait
+    ? `<img class="v-portrait" src="${escapeHTML(person.portrait)}" alt="${escapeHTML(name)}">`
+    : `<span class="v-portrait" role="img" aria-label="${escapeHTML(name)}" title="${escapeHTML(name)}">${escapeHTML([...name][0] ?? "")}</span>`;
+}
+
 /**
- * A view tree as HTML for a browser: a plain rendering of each element's type, its text
- * and its links, until Apps 011 writes down the element vocabulary. Nothing runs: a
- * button shows, but acting on it needs a client.
+ * A view tree as HTML for a browser (spec 2.1, "Element types and layout"), laid out with
+ * flexbox. Nothing runs: buttons and controls show, but changing one needs a client.
  */
-function renderViewTree(tree: ViewTree, context: RenderContext): string {
+function renderViewTree(tree: ViewTree, context: RenderContext, inRow = false): string {
   return tree.map((node) => {
     if (typeof node === "string") return escapeHTML(node);
-    const props = node.props ?? {}, inner = renderViewTree(node.children ?? [], context);
-    const style = typeof props.style === "string" ? ` v-${escapeHTML(props.style)}` : "";
-    const type = escapeHTML(node.type);
+    const props = node.props ?? {};
+    const inner = renderViewTree(node.children ?? [], context, node.type === "Row" || node.type === "#row");
+    const role = typeof props.style === "string" && ["heading", "secondary", "card", "tag"].includes(props.style) ? ` v-${props.style}` : "";
+    const open = (tag: string, attributes = "") => `<${tag} class="v v-${node.type.replace("#", "")}${role}"${layoutCSS(props, inRow)}${attributes}>`;
+    const box = (tag: string, content: string, attributes = "") => `${open(tag, attributes)}${content}</${tag}>`;
+    const shown = props.value ?? props.initial;
     switch (node.type) {
-      case "Text": return `<p class="v v-Text${style}">${inner}</p>`;
+      case "Text": return box(props.style === "heading" ? "h3" : "p", props.editable === true ? escapeHTML(shownText(shown)) : inner);
       case "Link": {
         const href = typeof props.to === "string" ? linkHref(props.to, context) : null;
-        return href ? `<a class="v v-Link${style}" href="${escapeHTML(href)}">${inner}</a>` : `<span class="v v-Link${style}">${inner}</span>`;
+        return href ? box("a", inner, ` href="${escapeHTML(href)}"`) : box("span", inner);
       }
       case "Markdown": {
-        const source = typeof props.source === "string" ? props.source : "";
-        return `<div class="v v-Markdown">${renderBlocks(parseMarkdown(source).blocks, context)}</div>`;
+        const drawn = renderBlocks(parseMarkdown(typeof props.source === "string" ? props.source : "").blocks, context);
+        return box("div", typeof props.lines === "number" && props.lines > 0
+          ? `<div class="v-lines" style="-webkit-line-clamp:${Math.round(props.lines)}">${drawn}</div>` : drawn);
       }
-      case "Image": return typeof props.src === "string" ? `<img class="v v-Image" src="${escapeHTML(props.src)}" alt="${escapeHTML(String(props.alt ?? ""))}">` : "";
-      case "Button": return `<button class="v v-Button${style}" type="button" disabled>${inner}</button>`;
-      case "Portrait": return typeof props.src === "string" && props.src
-        ? `<img class="v v-Portrait" src="${escapeHTML(props.src)}" alt="${escapeHTML(String(props.name ?? ""))}">`
-        : `<span class="v v-Portrait">${escapeHTML(String(props.name ?? ""))}</span>`;
-      default: {
-        // A container's own title and subtitle, then what it holds.
-        const title = typeof props.title === "string" ? `<h2>${escapeHTML(props.title)}</h2>` : "";
-        const subtitle = typeof props.subtitle === "string" ? `<p class="v-secondary">${escapeHTML(props.subtitle)}</p>` : "";
-        return `<div class="v v-${type}${style}">${title}${subtitle}${inner}</div>`;
+      case "Image": {
+        if (isShown(props.person)) return box("span", portrait(props.person));
+        const href = typeof props.src === "string" && props.src ? linkHref(props.src, context) : null;
+        return href ? open("img", ` src="${escapeHTML(href)}" alt="${escapeHTML(String(props.alt ?? ""))}"`) : "";
       }
+      case "Button": return box("button", inner, ` type="button" disabled`);
+      case "TextField":
+        return open("input", ` type="text" disabled value="${escapeHTML(shownText(shown))}" placeholder="${escapeHTML(shownText(props.placeholder))}"`);
+      case "Toggle": return box("label", `<input type="checkbox" disabled${shown === true ? " checked" : ""}>${inner}`);
+      case "Picker": {
+        const chosen = JSON.stringify(shown ?? null);
+        const options = Array.isArray(props.options) ? props.options : [];
+        return box("label", `${inner}<select disabled>${options.some((o) => JSON.stringify(o) === chosen) ? "" : `<option selected>${escapeHTML(shownText(shown))}</option>`}${
+          options.map((o) => `<option${JSON.stringify(o) === chosen ? " selected" : ""}>${escapeHTML(shownText(o))}</option>`).join("")}</select>`);
+      }
+      case "Form": return box("div", inner, ` role="form"`);
+      case "Bullet": {
+        const color = typeof props.color === "string" ? props.color : isShown(props.value) ? props.value.color : null;
+        const dot = typeof color === "string" && /^#[0-9a-f]{3,8}$/i.test(color) ? ` style="background:${color}"` : "";
+        return box("span", `<span class="v-dot"${dot}></span>${escapeHTML(shownText(props.value))}`);
+      }
+      case "People": return box("span", (Array.isArray(props.value) ? props.value : isShown(props.value) ? [props.value] : []).map(portrait).join(""));
+      case "Count": return box("span", escapeHTML(String(props.of ?? 0)));
+      case "Date": return typeof props.value === "string" ? box("time", escapeHTML(props.value.slice(0, 10)), ` datetime="${escapeHTML(props.value)}"`) : "";
+      case "#group": return box("div", `<h4>${escapeHTML(shownText(props.value))}</h4>${inner}`);
+      case "Column": case "Row": case "Rows": case "#row": return box("div", inner);
+      default: return inner;
     }
   }).join("");
 }
@@ -394,7 +452,7 @@ const PUBLIC_STYLES = `
 .story-document :is(ul,ol,details,a.child-page,.callout)+:is(ul,ol,details,a.child-page){margin-top:1px}.story-document :is(ul,ol,details,a.child-page)+.callout{margin-top:1px}.story-document :is(h1,h2,h3,h4,h5,h6)+:is(ul,ol,details,a.child-page,.callout){margin-top:7px}
 .story-bar{display:flex;justify-content:flex-end;gap:16px;padding:12px 20px;font-size:14px}.story-bar a{color:var(--muted);text-decoration:none}.story-bar a:hover{color:var(--fg)}.story-bar a.open-in-story{color:var(--link);font-weight:500}.story-bar .on-phone{display:none}@media(pointer:coarse){.story-bar .on-desktop{display:none}.story-bar .on-phone{display:inline}}
 .data-properties{margin:28px 0 0}.data-properties>div{display:grid;grid-template-columns:minmax(120px,1fr) minmax(0,2fr);gap:24px;padding:10px 0;border-top:1px solid var(--border)}.data-properties dt{color:var(--muted);font-size:14px}.data-properties dd{min-width:0;margin:0;overflow-wrap:anywhere}.data-properties pre{margin:0;overflow:auto;white-space:pre-wrap}.data-properties code{padding:0;background:none;color:var(--fg)}
-.view-block{margin:8px 0}.view-json{margin-top:8px;color:var(--muted);font-size:13px}.view-json pre{margin:4px 0 0;padding:8px 12px;overflow:auto;border-radius:6px;background:var(--code-panel);font:400 12px/1.4 ui-monospace,SFMono-Regular,Menlo,Consolas,monospace}.v-Column,.v-Stack,.v-Card{display:flex;flex-direction:column;gap:6px}.v-Row{display:flex;flex-wrap:wrap;align-items:baseline;gap:8px}.v-Card{padding:12px 16px;border:1px solid var(--border);border-radius:8px}.v-heading{font-weight:600;font-size:18px}.v-secondary{color:var(--muted)}.v.v-Text{margin:0;padding:0}.v-Button{font:inherit;padding:2px 10px;border:1px solid var(--border);border-radius:6px;background:none;color:var(--fg)}
+.view-block{margin:8px 0}.view-json{margin-top:8px;color:var(--muted);font-size:13px}.view-json pre{margin:4px 0 0;padding:8px 12px;overflow:auto;border-radius:6px;background:var(--code-panel);font:400 12px/1.4 ui-monospace,SFMono-Regular,Menlo,Consolas,monospace}.view-block{--view-em:15px}.v{box-sizing:border-box}.v.v-Column,.v.v-Rows,.v.v-group,.v.v-Form{display:flex;flex-direction:column;align-items:flex-start;gap:8px}.v.v-Row,.v.v-row{display:flex;flex-wrap:wrap;align-items:center;gap:8px}.v.v-Rows,.v.v-group,.v.v-row,.v.v-Markdown{align-self:stretch}.v.v-Text,.v-group h4{margin:0;padding:0}.v-group h4{font-size:14px;font-weight:600}.v-heading{font-weight:600;font-size:18px;line-height:1.35}.v-secondary{color:var(--muted)}.v.v-card{padding:12px 16px;border:1px solid var(--border);border-radius:8px}.v.v-tag{display:inline-block;padding:2px 7px;border-radius:99px;background:var(--code-panel);font-size:12px}.v-Button,.v-TextField,.v-Picker select{font:inherit;padding:2px 10px;border:1px solid var(--border);border-radius:6px;background:none;color:var(--fg)}.v-Toggle,.v-Picker,.v-Bullet,.v-People{display:inline-flex;align-items:center;gap:6px}.v-dot{width:8px;height:8px;border-radius:50%;background:var(--muted)}.v-portrait{display:inline-flex;align-items:center;justify-content:center;width:24px;height:24px;border-radius:50%;object-fit:cover;background:var(--code-panel);font-size:12px}img.v-Image{max-width:100%}.v-lines{display:-webkit-box;overflow:hidden;-webkit-box-orient:vertical}
 @media(max-width:760px){.public-page{width:auto;max-width:none;margin:42px 20px 72px}.data-properties>div{grid-template-columns:1fr;gap:3px}}
 `;
 

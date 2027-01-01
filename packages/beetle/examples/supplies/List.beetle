@@ -6,11 +6,12 @@ from mutations.beetle import toggleListReaction
 view(id):
   state showTags = true
 
-  <Shell title={l.name}
+  <Column spacing="large"
     for={l in List}
     where={l.id == id}
-    fallback={<Shell title="List unavailable" />}
+    fallback={<Text style="heading">List unavailable</Text>}
   >
+    <Text style="heading">{l.name}</Text>
 
     <Row>
       <Text style="secondary">a list by</Text>
@@ -29,17 +30,15 @@ view(id):
 
     <Markdown source={l.about} />
 
-    <Grid columns={3}>
-      <Column for={p in l.items}>
+    <Row spacing="large">
+      <Column top minWidth="16em" maxWidth="24em" for={p in l.items}>
         <PracticeCard p={p} />
         <Row if={showTags}>
-          <Badge color={t.color}
+          <Bullet value={t}
             for={t in p.tags}
             where={t.list == l}
-          >
-            {t.name}
-          </Badge>
+          />
         </Row>
       </Column>
-    </Grid>
-  </Shell>
+    </Row>
+  </Column>

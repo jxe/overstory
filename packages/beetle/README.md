@@ -28,7 +28,8 @@ mutations in `.beetle` files and in pages' fenced `view` blocks.
   for a schema), resolves `use` (all names, or a pick list with renames), every table,
   field, enum value and path, parameters, rules (alternatives, no recursion), state tables
   and local enums, elements (named views and their parameters; `where` only with `for`,
-  `if` only without; any capitalized type is the UI language's unless `uiTypes` is given),
+  `if` only without; any other type must be one of the spec's, with the attributes it
+  takes, as `elements.ts` lists them), controls and forms (which parameter each gives),
   actions, and mutation lines (facts and their keys, required fields and defaults, field
   lines, `let`, calls, `if`/`for` blocks, public errors only alone in an `if`, two values
   for one field). It returns diagnostics, and:

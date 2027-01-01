@@ -7,18 +7,18 @@ view():
   state q = ""
   keep sortBy = "name"
 
-  <Shell title="Practices">
+  <Column>
+    <Text style="heading">Practices</Text>
     <Row>
       <TextField value={q} placeholder="Search" />
-      <Button action={set(sortBy, "name")} selected={sortBy == "name"}>A–Z</Button>
-      <Button action={set(sortBy, "authors")} selected={sortBy == "authors"}>Most authors</Button>
+      <Picker value={sortBy} options={["name", "authors"]}>Sort by</Picker>
     </Row>
-    <Grid columns={3}>
+    <Row>
       <PracticeCard p={p}
         for={p in Practice}
         where={q == "" or q in p.name}
         orderBy={sortBy == "name" ? p.name : count(p.authors) desc}
         fallback={<Text style="secondary">No practices match “{q}”.</Text>}
       />
-    </Grid>
-  </Shell>
+    </Row>
+  </Column>

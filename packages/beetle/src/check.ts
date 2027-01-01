@@ -10,6 +10,7 @@ import type {
 } from "./ast.ts";
 import { parseView } from "./parse.ts";
 import { pageSource, type PageSource } from "./blocks.ts";
+import { CONTROLS, ELEMENT_TYPES, PLACEMENTS, SPACED, STEPS, WIDTH, type AttributeKind } from "./elements.ts";
 import { ElementPlanner, type DataPlan, type ElementPlan, type PlanExpr } from "./plan.ts";
 import { checkSchemaTables, tablesFileOf } from "./schema.ts";
 
@@ -220,8 +221,6 @@ export interface CheckOptions {
   path: string;
   /** Reads another file of the tree by logical path; `undefined` when there is none. */
   read?: (path: string) => string | undefined;
-  /** The UI language's element types. When given, any other type that isn't a view is an error. */
-  uiTypes?: readonly string[];
 }
 
 export const BUILTIN_NAMES = ["me", "community", "page", "now", "today"] as const;
@@ -385,6 +384,15 @@ interface Context {
 }
 
 type Fact = Extract<Line, { kind: "fact" }>;
+type Call = Extract<Expr, { kind: "call" }>;
+
+/** Where an element is written: the type it is a child of, when the source says, and the form around it. */
+interface Place {
+  parent?: string;
+  form?: { action: { decl: MutationDecl; call: Call } | null };
+  /** In a named view, which may be drawn in a form or container written elsewhere. */
+  drawnElsewhere?: boolean;
+}
 
 export class Checker {
   readonly diagnostics: Diagnostic[] = [];
@@ -398,6 +406,12 @@ export class Checker {
   private readonly uses: string[] = [];
   private readonly bound = new Set<string>();
   private readonly effectsMemo = new Map<string, { writes: Write[]; errors: ErrorCode[] }>();
+  /** The parameters a form's or a control's action is given by what the reader enters. */
+  private readonly supplied = new Map<Expr, ReadonlySet<string>>();
+  /** For the evaluator: the parameter each control's change gives its own action. */
+  readonly fills = new Map<Element, string>();
+  /** For the evaluator: the enum whose values a `Picker` without `options` offers. */
+  readonly pickerEnums = new Map<Element, string>();
   readonly planner: ElementPlanner;
   readonly isSchema: boolean;
   /** Each bound schema's checked tables and field defaults, by logical path, for the evaluator. */
@@ -921,10 +935,11 @@ export class Checker {
     return ANY;
   }
 
-  private mutationArguments(e: Extract<Expr, { kind: "call" }>, decl: MutationDecl, scope: Scope, ctx: Context): void {
+  private mutationArguments(e: Call, decl: MutationDecl, scope: Scope, ctx: Context): void {
     let position = 0;
     let named = false;
     const given = new Set<string>();
+    const supplied = this.supplied.get(e);
     for (const arg of e.args) {
       const param = arg.name ? decl.params.find((p) => p.name === arg.name) : decl.params[position++];
       if (!arg.name && named) this.error("arguments", "Arguments without names go before the named ones", arg.value.span);
@@ -937,7 +952,7 @@ export class Checker {
       if (param) this.compatible(this.paramType(param.type), ty, arg.value);
     }
     for (const p of decl.params) {
-      if (given.has(p.name) || p.type?.arity === "optional" || p.type?.arity === "many") continue;
+      if (given.has(p.name) || supplied?.has(p.name) || p.type?.arity === "optional" || p.type?.arity === "many") continue;
       this.error("missing-argument", `${decl.name} needs ${p.name}`, e.calleeSpan);
     }
   }
@@ -1098,7 +1113,7 @@ export class Checker {
 
   // ---------------------------------------------------------------- elements
 
-  checkElement(el: Element, scope: Scope, inMutation = false): void {
+  checkElement(el: Element, scope: Scope, inMutation = false, place: Place = { drawnElsewhere: true }): void {
     const ctx: Context = { mutation: inMutation, action: false };
     const seen = new Set<string>();
     for (const a of el.attributes) {
@@ -1110,7 +1125,7 @@ export class Checker {
     if (fallback) {
       if (fallback.value.kind !== "expr" || fallback.value.expr.kind !== "element") {
         this.error("fallback-element", "fallback takes an element: fallback={<Text>…</Text>}", fallback.span);
-      } else this.checkElement(fallback.value.expr.element, scope, inMutation);
+      } else this.checkElement(fallback.value.expr.element, scope, inMutation, place);
     }
     const inner = scope.child();
     const forAttribute = get("for");
@@ -1159,9 +1174,15 @@ export class Checker {
         this.error("syntax", `${a.name} takes {…}`, a.span);
       }
     }
-    this.elementType(el, inner, ctx);
+    this.elementType(el, inner, ctx, place);
+    const inside: Place = {
+      // A `Rows` draws its children as the cells of a line.
+      parent: el.type === "Rows" ? "Row" : el.type,
+      form: el.type === "Form" ? { action: this.calledMutation(el) } : place.form,
+      drawnElsewhere: place.drawnElsewhere,
+    };
     for (const child of el.children ?? []) {
-      if (child.kind === "element") this.checkElement(child.element, inner, inMutation);
+      if (child.kind === "element") this.checkElement(child.element, inner, inMutation, inside);
       else if (child.kind === "text") this.textParts(child.parts, inner, ctx);
     }
   }
@@ -1185,7 +1206,7 @@ export class Checker {
     }
   }
 
-  private elementType(el: Element, scope: Scope, ctx: Context): void {
+  private elementType(el: Element, scope: Scope, ctx: Context, place: Place): void {
     const own = el.attributes.filter((a) => !LANGUAGE_ATTRIBUTES.has(a.name));
     const view = this.views.get(el.type);
     if (view) {
@@ -1202,10 +1223,231 @@ export class Checker {
       }
       return;
     }
-    if (!/^[A-Z]/.test(el.type) || (this.options.uiTypes && !this.options.uiTypes.includes(el.type))) {
-      this.error("unknown-element", `${el.type} is neither a view in scope nor an element type of the UI language`, el.typeSpan);
+    const type = Object.hasOwn(ELEMENT_TYPES, el.type) ? ELEMENT_TYPES[el.type]! : undefined;
+    if (!type) {
+      this.error("unknown-element", `${el.type} is neither a view in scope nor an element type`, el.typeSpan);
+      for (const a of own) this.attributeType(a, scope, ctx);
+      return;
     }
-    for (const a of own) this.attributeType(a, scope, ctx);
+    if (el.type === "Form") this.form(el, place);
+    const isControl = CONTROLS.has(el.type) || (el.type === "Text" && own.some((a) => a.name === "editable"));
+    if (isControl) this.control(el, scope, ctx, place);
+    for (const a of own) {
+      const kind = Object.hasOwn(type.attributes, a.name) ? type.attributes[a.name] : undefined;
+      if (kind && (el.type !== "Text" || isControl)) this.attributeKind(el, a, kind, scope, ctx);
+      else this.layoutAttribute(el, a, scope, ctx, place);
+    }
+    for (const names of type.requires ?? []) {
+      if (!own.some((a) => names.includes(a.name))) this.error("missing-attribute", `${el.type} needs ${names.join(" or ")}`, el.typeSpan);
+    }
+    if (el.type === "Button" && !place.form && !place.drawnElsewhere && !own.some((a) => a.name === "action")) {
+      this.error("missing-attribute", "A Button outside a Form needs an action", el.typeSpan);
+    }
+    const stray = el.children?.find((c) => c.kind === "element" ? type.holds !== "elements" : c.kind === "text" && (type.holds === "nothing" || (el.type === "Text" && isControl)));
+    if (stray) {
+      this.error("unexpected-children", type.holds === "text" && !isControl ? "Text holds only text; put elements beside it in a Row" : `${el.type}${isControl && el.type === "Text" ? " with editable shows its value, and" : ""} holds nothing between its tags`,
+        stray.kind === "element" ? stray.element.typeSpan : stray.span);
+    }
+  }
+
+  /** What an attribute's value must be, by its kind. */
+  private attributeKind(el: Element, a: Attribute, kind: AttributeKind, scope: Scope, ctx: Context): void {
+    const acts = kind === "action" || kind === "then";
+    const expected = el.type === "Picker" && (a.name === "value" || a.name === "initial") ? this.pickerEnums.get(el) : undefined;
+    const ty = acts ? this.attributeType(a, scope, ctx)
+      : a.value.kind === "expr" ? this.valueOf(a.value.expr, scope, { ...ctx, action: false }, expected ? { k: "enum", name: expected } : undefined)
+        : this.attributeType(a, scope, ctx);
+    if (ty.k === "any") return;
+    const wrong = (wanted: string) => this.error("type-mismatch", `${a.name} takes ${wanted}, and this is ${describe(ty)}`, a.span);
+    switch (kind) {
+      case "any": return;
+      case "action": if (ty.k !== "action") this.error("not-an-action", `${a.name} takes a mutation call or set(…)`, a.span); return;
+      case "then": if (ty.k !== "action" && !(ty.k === "value" && !ty.many)) this.error("not-an-action", "then takes an action or a link", a.span); return;
+      case "value": if ((ty.k !== "value" && ty.k !== "enum" && ty.k !== "null") || isMany(ty) || a.value.kind === "bare") wrong("one value"); return;
+      case "bool": if (!(ty.k === "value" && ty.t === "Bool" && !ty.many)) wrong("true or false"); return;
+      case "number": if (!(ty.k === "value" && (ty.t === "Int" || ty.t === "Number") && !ty.many)) wrong("a number"); return;
+      case "person": if (ty.k !== "null" && !(ty.k === "row" && !ty.many && (ty.model === "Person" || ty.model.startsWith("#")))) wrong("a person"); return;
+      case "people": if (ty.k !== "null" && ty.k !== "list" && !(ty.k === "row" && (ty.model === "Person" || ty.model.startsWith("#")))) wrong("people"); return;
+      case "rows": if (!isMany(ty) && ty.k !== "list") wrong("rows or values to count"); return;
+      case "options": if (!isMany(ty) && ty.k !== "list") wrong("a list"); return;
+    }
+  }
+
+  /** An attribute that lays its element out, or one the element doesn't take. */
+  private layoutAttribute(el: Element, a: Attribute, scope: Scope, ctx: Context, place: Place): void {
+    const text = () => {
+      if (a.value.kind !== "text") return null;
+      const parts = a.value.text.parts;
+      return parts.every((p) => typeof p === "string") ? parts.join("") : null;
+    };
+    const ty = this.attributeType(a, scope, { ...ctx, action: false });
+    switch (a.name) {
+      case "spacing":
+        if (!SPACED.has(el.type)) break;
+      // falls through
+      case "padding": {
+        const step = text();
+        if (step === null || !(STEPS as readonly string[]).includes(step)) this.error("attribute-value", `${a.name} is one of ${STEPS.map((s) => `"${s}"`).join(", ")}`, a.span);
+        return;
+      }
+      case "minWidth":
+      case "maxWidth": {
+        const width = text();
+        if (width === null || !WIDTH.test(width)) this.error("attribute-value", `${a.name} is a width in em, such as "40em"`, a.span);
+        return;
+      }
+      case "style":
+        if (a.value.kind === "bare" || (ty.k !== "any" && ty.k !== "null" && !(ty.k === "value" && ty.t === "Text" && !ty.many))) this.error("attribute-value", "style names a role, such as \"heading\"", a.span);
+        return;
+      case "grow":
+        if (place.parent && place.parent !== "Row" && place.parent !== "Column") break;
+        if (a.value.kind !== "bare" && ty.k !== "any" && !(ty.k === "value" && (ty.t === "Int" || ty.t === "Number") && !ty.many)) this.error("attribute-value", "grow is bare or a number: grow={2}", a.span);
+        return;
+      default: {
+        const places = Object.hasOwn(PLACEMENTS, a.name) ? PLACEMENTS[a.name] : undefined;
+        if (!places) break;
+        if (place.parent && !places.includes(place.parent)) {
+          this.error("unknown-attribute", `${a.name} places a child of a ${places.join(" or ")}, and this is in a ${place.parent}`, a.nameSpan);
+        } else if (a.value.kind !== "bare" && ty.k !== "any" && !(ty.k === "value" && ty.t === "Bool" && !ty.many)) {
+          this.error("attribute-value", `${a.name} is bare, or true or false`, a.span);
+        }
+        return;
+      }
+    }
+    this.error("unknown-attribute", `${el.type} takes no ${a.name}`, a.nameSpan);
+  }
+
+  /** The mutation call an element's `action` holds. */
+  private calledMutation(el: Element): { decl: MutationDecl; call: Call } | null {
+    const value = el.attributes.find((a) => a.name === "action")?.value;
+    if (value?.kind !== "expr" || value.expr.kind !== "call") return null;
+    const mutation = this.mutations.get(value.expr.callee);
+    return mutation ? { decl: mutation.decl, call: value.expr } : null;
+  }
+
+  /** The parameters a call gives itself. */
+  private givenIn(call: Call, decl: MutationDecl): Set<string> {
+    return new Set(call.args.flatMap((a, i) => a.name ?? decl.params[i]?.name ?? []));
+  }
+
+  /** A form: its named controls give its action's parameters. */
+  private form(el: Element, place: Place): void {
+    if (place.form) this.error("nested-form", "A Form can't be inside another", el.typeSpan);
+    const action = el.attributes.find((a) => a.name === "action");
+    if (!action) return;
+    const called = this.calledMutation(el);
+    if (!called) {
+      this.error("form-action", "A Form's action is a call of one mutation: action={addPractice(guide: g)}", action.span);
+      return;
+    }
+    const names = new Set<string>();
+    const given = this.givenIn(called.call, called.decl);
+    const gather = (e: Element, drawnBy: Element | null, from: readonly string[]): void => {
+      const view = this.views.get(e.type)?.decl;
+      if (view) {
+        // A control can sit in a view the form draws.
+        if (view.body && !from.includes(e.type)) gather(view.body, drawnBy ?? e, [...from, e.type]);
+        return;
+      }
+      const name = this.controlName(e);
+      if (name) {
+        names.add(name);
+        const at = drawnBy?.typeSpan ?? e.attributes.find((a) => a.name === "name")!.span;
+        if (given.has(name)) this.error("arguments", `The form already gives ${name} in its action`, at);
+        else if (drawnBy && !called.decl.params.some((p) => p.name === name)) this.error("arguments", `${called.decl.name} has no parameter ${name}, which ${drawnBy.type} gives`, at);
+      }
+      inside(e, drawnBy, from);
+    };
+    const inside = (e: Element, drawnBy: Element | null, from: readonly string[]) => {
+      const fallback = e.attributes.find((a) => a.name === "fallback")?.value;
+      if (fallback?.kind === "expr" && fallback.expr.kind === "element") gather(fallback.expr.element, drawnBy, from);
+      for (const child of e.children ?? []) if (child.kind === "element") gather(child.element, drawnBy, from);
+    };
+    inside(el, null, []);
+    this.supplied.set(called.call, names);
+  }
+
+  /** The parameter a control names, when it is written as text. */
+  private controlName(el: Element): string | null {
+    if (!CONTROLS.has(el.type) && !(el.type === "Text" && el.attributes.some((a) => a.name === "editable"))) return null;
+    const value = el.attributes.find((a) => a.name === "name")?.value;
+    if (value?.kind !== "text" || !value.text.parts.every((p) => typeof p === "string")) return null;
+    return value.text.parts.join("");
+  }
+
+  /** A control: what its value is, and where a change goes. */
+  private control(el: Element, scope: Scope, ctx: Context, place: Place): void {
+    const get = (name: string) => el.attributes.find((a) => a.name === name);
+    const value = get("value"), name = get("name"), action = get("action"), initial = get("initial");
+    if (value && name) this.error("control-binding", "A control has a value, or a name in its form, not both", name.span);
+    if (!value && !name) this.error("missing-attribute", `${el.type} needs value or name`, el.typeSpan);
+    if (initial && !name) this.error("control-binding", "initial starts a form's control, which has a name", initial.span);
+    let ty: Ty = ANY;
+    if (name) {
+      if (action) this.error("control-binding", "A form's control gives its value to the form's action and has none of its own", action.span);
+      if (!place.form && !place.drawnElsewhere) this.error("control-binding", "name gives a Form's parameter, and this isn't in a Form", name.span);
+      const param = this.controlName(el);
+      if (param === null) this.error("attribute-value", "name is a parameter's name, written as text", name.span);
+      else if (place.form?.action) {
+        const { decl, call } = place.form.action;
+        const declared = decl.params.find((p) => p.name === param);
+        if (!declared) this.error("arguments", `${decl.name} has no parameter ${param}`, name.span);
+        // One the action already gives is reported with the form.
+        else if (!this.givenIn(call, decl).has(param)) ty = this.paramType(declared.type);
+      }
+    } else if (value?.value.kind === "expr") {
+      const shown = value.value.expr;
+      const reported = this.diagnostics.length;
+      ty = this.typeOf(shown, scope, { ...ctx, action: false });
+      this.diagnostics.length = reported; // reported with the attribute
+      const bound = shown.kind === "name" ? scope.get(shown.name) : undefined;
+      if (action) {
+        const called = this.calledMutation(el);
+        // Until the control is known to give a parameter, whichever is missing isn't the mistake.
+        if (called) this.supplied.set(called.call, new Set(called.decl.params.map((p) => p.name)));
+        if (bound?.kind === "state" || bound?.kind === "keep") {
+          this.error("control-binding", "A control bound to state only sets it; leave out its action", action.span);
+        } else if (shown.kind !== "field") {
+          this.error("control-binding", "A control with an action shows one of a row's fields, such as value={g.name}", value.span);
+        } else if (!called) {
+          this.error("control-action", "A control's action is a call of one mutation: action={rename(g)}", action.span);
+        } else this.fill(el, shown.name, ty, called);
+      }
+    }
+    if (get("then") && !action) this.error("control-binding", "then follows an action", get("then")!.span);
+    if (ty.k === "any") {
+      if (el.type === "Picker" && !get("options") && !place.form && name) this.error("missing-attribute", "Picker needs options here", el.typeSpan);
+      return;
+    }
+    const fits = el.type === "Toggle" ? ty.k === "value" && ty.t === "Bool" && !ty.many
+      : el.type === "Picker" ? !isMany(ty)
+        : ty.k === "null" || (ty.k === "value" && ty.t !== "Bool" && !ty.many);
+    if (!fits) this.error("type-mismatch", `A ${el.type === "Text" ? "Text with editable" : el.type} can't change ${describe(ty)}`, (name ?? value)!.span);
+    if (el.type === "Picker" && !get("options")) {
+      if (ty.k === "enum" && !ty.name.startsWith("#")) this.pickerEnums.set(el, ty.name);
+      else this.error("missing-attribute", "Picker needs options, unless its value is of an enum type", el.typeSpan);
+    }
+  }
+
+  /** A control on a row's field: its action has a parameter named after the field, which the change gives. */
+  private fill(el: Element, field: string, ty: Ty, called: { decl: MutationDecl; call: Call }): void {
+    const { decl, call } = called;
+    const param = decl.params.find((p) => p.name === field);
+    if (!param) {
+      this.error("control-action", `${decl.name} has no parameter ${field} to take the new value`, call.calleeSpan);
+      return;
+    }
+    if (this.givenIn(call, decl).has(field)) {
+      this.error("control-action", `The control gives ${field}; leave it out of the call`, call.span);
+      return;
+    }
+    const wanted = this.paramType(param.type);
+    if (wanted.k !== "any" && ty.k !== "any" && describe({ ...wanted, optional: false } as Ty) !== describe({ ...ty, optional: false } as Ty)) {
+      this.error("control-action", `${decl.name}'s ${field} is ${describe(wanted)}, and the control changes ${describe(ty)}`, call.calleeSpan);
+      return;
+    }
+    this.supplied.set(call, new Set([field]));
+    this.fills.set(el, field);
   }
 
   /** True when `e` reads state: a `state` or `keep` name, a state table, or a row of one. */
@@ -1253,7 +1495,7 @@ export class Checker {
       scope.set(line.name, { ty: { ...ty, many: false } as Ty, kind: line.kind });
       state.push({ name: line.name, kind: line.kind });
     }
-    if (decl.body) this.checkElement(decl.body, scope);
+    if (decl.body) this.checkElement(decl.body, scope, false, { drawnElsewhere: decl.name !== null });
     return {
       name,
       params: decl.params.map((p) => this.param(p)),

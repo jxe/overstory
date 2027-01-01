@@ -1,6 +1,7 @@
 // Drawing views, limits, conditions and state.
 import ../supplies/data/schema.beetle
 import ../supplies/parts/cards.beetle
+import ../supplies/mutations.beetle
 
 view():
   state q = ""
@@ -54,4 +55,68 @@ view():
     <Button action={set(p, 1)}>Go</Button>
     // expect: fallback-element
     <Text fallback="none">x</Text>
+    // expect: unknown-element
+    <Card />
+    // expect: unknown-attribute
+    <Column title="Practices" />
+    // expect: unknown-attribute
+    <Text spacing="small">x</Text>
+    // expect: attribute-value
+    <Column padding="huge" />
+    // expect: attribute-value
+    <Column maxWidth="40px" />
+    // expect: unknown-attribute
+    <Text top>x</Text>
+    // expect: missing-attribute
+    <Image />
+    // expect: missing-attribute
+    <Button>Go</Button>
+    // expect: unexpected-children
+    <Text>
+      <Row />
+    </Text>
+    // expect: type-mismatch
+    <Count of="three" />
+  </Column>
+
+// Controls and forms.
+view Controls(l: List):
+  state q = ""
+
+  <Column>
+    // expect: type-mismatch
+    <Toggle value={l.name} action={renameList(l)}>Name</Toggle>
+    // expect: control-action
+    <TextField value={l.about} action={renameList(l)} />
+    // expect: control-action
+    <TextField value={l.name} action={renameList(l, name: "x")} />
+    // expect: missing-argument
+    <TextField value={l.name} action={renameList()} />
+    // expect: control-binding
+    <TextField value={q} action={renameList(l)} />
+    // expect: control-binding
+    <TextField value={l.name} name="name" />
+    // expect: missing-attribute
+    <Picker value={l.name} />
+    // expect: missing-attribute
+    <TextField placeholder="Search" />
+    // expect: form-action
+    <Form action={set(q, "")} />
+    // expect: missing-argument
+    <Form action={renameList(l: l)} />
+
+    <Form action={renameList(l: l)}>
+      <TextField name="name" initial={l.name} />
+      // expect: arguments
+      <TextField name="title" />
+      // expect: arguments
+      <TextField name="l" />
+      <Button>Rename</Button>
+      // expect: nested-form
+      <Form action={renameList(l: l, name: q)} />
+    </Form>
+
+    // Nothing wrong here: an enum's values are a Picker's options.
+    <Text editable value={l.name} action={renameList(l)} />
+    <Picker value={l.visibility} action={setListSharing(l, openToEdits: l.openToEdits)} />
   </Column>

@@ -73,9 +73,34 @@ view Shapes():
   }
 
 view Owners():
-  <Stack for={l in List} orderBy={l.name}>
+  <Column for={l in List} orderBy={l.name}>
     <Text for={o in List} where={o.owner == l.owner, o != l}>{o.name} {count(o.items)}</Text>
-  </Stack>
+  </Column>
+
+mutation retitle(l: List, name: Text):
+  l.name = name
+mutation share(l: List, visibility: Visibility):
+  l.visibility = visibility
+mutation tagAll(l: List, tags: Tag[], since: Date?):
+  l.openToEdits = true
+
+view NameField():
+  <TextField name="name" />
+
+view Controls(l: List):
+  <Column>
+    <Text editable value={l.name} action={retitle(l)} />
+    <Picker value={l.visibility} action={share(l)} />
+    <Form action={share(l: l)}>
+      <Picker name="visibility" initial={Private}>Who sees it</Picker>
+      <Button>Save</Button>
+    </Form>
+    <Form action={retitle(l: l)}>
+      <NameField />
+    </Form>
+    <Count of={l.items} />
+    <Bullet value={l.owner} />
+  </Column>
 `;
 const read = (path: string) => files[path];
 const SCHEMA = "/supplies/data/schema.beetle";
@@ -134,31 +159,32 @@ describe("beetle views", () => {
   test("List draws its curators, likes, items in order and their tags", () => {
     const tree = evaluator("/supplies/List.beetle", BOB).view("", { id: "L1" });
     expect(tree).toHaveLength(1);
-    expect(tree[0]!.type).toBe("Shell");
-    expect(tree[0]!.props.title).toBe("Rituals");
+    expect(tree[0]!.type).toBe("Column");
+    expect(text(tree[0]!.children[0]!)).toBe("Rituals");
     const all = nodes(tree);
     // The owner's avatar, drawn from the Avatar view in place.
-    expect(all.filter((n) => n.type === "Portrait").map((n) => n.props.name)).toEqual(["Alice", "Bob", "Cara", "Alice"]);
+    expect(all.filter((n) => n.type === "Image").map((n) => (n.props.person as { name: string }).name)).toEqual(["Alice", "Bob", "Cara", "Alice"]);
+    expect(all.find((n) => n.type === "Image")!.props.person).toEqual({ row: "Person", key: ALICE, name: "Alice" });
     const like = all.find((n) => n.type === "Button")!;
     expect(text(like).trim()).toBe("👍 1");
     expect(like.props.action).toEqual({ action: "toggleListReaction", from: "/supplies/mutations.beetle", args: { l: { row: "List", key: "L1" } } });
     // One column per item, in the list's order; Walks first.
-    const columns = all.filter((n) => n.type === "Column");
+    const columns = all.filter((n) => n.type === "Column" && n.props.minWidth && !n.props.style);
     expect(columns.map((c) => nodes(c.children).find((n) => n.type === "Link")!.props.to)).toEqual(["Practice?id=P2", "Practice?id=P1"]);
     expect(columns.map((c) => c.key)).toEqual(['["P2"]', '["P1"]']);
-    const badges = all.filter((n) => n.type === "Badge");
-    expect(badges.map((b) => [text(b), b.props.color])).toEqual([["warm", "#f00"]]);
+    const tags = all.filter((n) => n.type === "Bullet");
+    expect(tags.map((b) => b.props.value)).toEqual([expect.objectContaining({ row: "Tag", name: "warm", color: "#f00" })]);
   });
 
   test("a missing row draws the fallback, and if hides what doesn't hold", () => {
-    expect(evaluator("/supplies/List.beetle", BOB).view("", { id: "nope" })[0]!.props.title).toBe("List unavailable");
+    expect(evaluator("/supplies/List.beetle", BOB).view("", { id: "nope" }).map(text)).toEqual(["List unavailable"]);
     const anonymous = nodes(evaluator("/supplies/List.beetle", null).view("", { id: "L1" }));
     expect(anonymous.some((n) => n.type === "Button")).toBe(false);
   });
 
   test("Home lists public lists, most liked first", () => {
     const all = nodes(evaluator("/supplies/Home.beetle", null).view("", {}));
-    const cards = all.filter((n) => n.type === "Card");
+    const cards = all.filter((n) => n.props.style === "card");
     expect(cards.map((c) => text(nodes(c.children).find((n) => n.type === "Link")!))).toEqual(["Rituals", "Open"]);
     expect(text(cards[0]!)).toContain("2 practices");
   });
@@ -166,13 +192,30 @@ describe("beetle views", () => {
   test("Profile expands by the names an element uses", () => {
     const all = nodes(evaluator("/supplies/Profile.beetle", null).view("", { id: BOB }));
     // One avatar per collaborator, one line per (practice, collaborator) pair.
-    const collaborators = all.filter((n) => n.type === "Section" && n.props.title === "Collaborators");
-    expect(nodes(collaborators).filter((n) => n.type === "Portrait").map((n) => n.props.name)).toEqual(["Cara"]);
+    const collaborators = all.filter((n) => n.type === "Column" && text(n.children[0] ?? "") === "Collaborators");
+    expect(nodes(collaborators).filter((n) => n.type === "Image").map((n) => (n.props.person as { name: string }).name)).toEqual(["Cara"]);
     const lines = all.filter((n) => n.type === "Text" && text(n).includes(" on "));
     expect(lines.map((n) => text(n).trim())).toEqual(["Cara on Walks"]);
     // Rules with two alternatives: lists Bob owns or contributed to.
-    const curated = all.find((n) => n.type === "Section" && n.props.title === "Lists they curate")!;
+    const curated = all.find((n) => n.type === "Column" && text(n.children[0] ?? "") === "Lists they curate")!;
     expect(nodes([curated]).filter((n) => n.type === "Link" && n.props.style === "heading").map(text)).toEqual(["Open", "Secret"]);
+  });
+
+  test("controls say which parameter a change gives, and an enum's Picker offers its values", () => {
+    const all = nodes(evaluator("/supplies/more.beetle", ALICE).view("Controls", { l: "L1" }));
+    const of = (type: string) => all.filter((n) => n.type === type).map((n) => n.props);
+    const l = { row: "List", key: "L1" };
+    expect(of("Text")[0]).toEqual({ editable: true, value: "Rituals", action: { action: "retitle", from: "/supplies/more.beetle", args: { l }, fills: "name" } });
+    const [bound, named] = of("Picker");
+    expect(bound!.action).toMatchObject({ args: { l }, fills: "visibility" });
+    expect((bound!.options as { name: string }[]).map((o) => o.name)).toEqual(["Public", "Private"]);
+    expect(bound!.options as unknown[]).toContainEqual(bound!.value);
+    expect(named).toMatchObject({ name: "visibility", initial: { enum: "Visibility", name: "Private" }, options: bound!.options });
+    expect(of("Form").map((f) => f.action)).toEqual([
+      { action: "share", from: "/supplies/more.beetle", args: { l } }, { action: "retitle", from: "/supplies/more.beetle", args: { l } },
+    ]);
+    expect(of("Count")).toEqual([{ of: 2 }]);
+    expect(of("Bullet")).toEqual([{ value: { row: "Person", key: ALICE, name: "Alice" } }]);
   });
 
   test("a data view answers JSON", () => {

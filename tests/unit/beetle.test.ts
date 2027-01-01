@@ -256,13 +256,13 @@ describe("beetle plans", () => {
     const plan = view!.plan!;
     expect(plan.for).toEqual([{ name: "person", source: { model: "Person" } }]);
     expect(plan.where).toEqual([{ op: "==", args: [{ path: { name: "person" }, fields: ["id"] }, { param: "id" }] }]);
-    expect(plan.reads).toEqual([{ path: { name: "person" }, fields: ["name"] }, { path: { name: "person" }, fields: ["handle"] }]);
+    expect(plan.children!.slice(0, 2).map((c) => c.reads)).toEqual([[{ path: { name: "person" }, fields: ["name"] }], [{ path: { name: "person" }, fields: ["handle"] }]]);
     const avatars = find(plan, "Avatar");
     // p joins without multiplying the avatar: it appears once per collaborator.
     expect(avatars[0]!.expandsBy).toEqual(["other"]);
     expect(avatars[0]!.draws).toMatchObject({ view: "Avatar", from: "/supplies/parts/cards.beetle", args: { person: { name: "other" } } });
     // The Text that shows both names expands by both.
-    expect(find(plan, "Text")[0]!.expandsBy).toEqual(["p", "other"]);
+    expect(find(plan, "Text").find((t) => t.for)!.expandsBy).toEqual(["p", "other"]);
     // A rule is expanded in place; its two declarations are alternatives.
     const curated = find(plan, "ListCard").find((c) => c.orderBy)!;
     expect(curated.where).toEqual([{

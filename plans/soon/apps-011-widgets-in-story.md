@@ -3,7 +3,7 @@
 **Order:** Joe's own widgets can be built and tried while
 [Apps 010](../later/apps-010-activation-and-lending.md) lands. Widgets from other people wait
 for Apps 010. Apps 019 (Beetle in Story) was folded in on 2026-11-16 (Joe): Story shows views
-only once it can draw them as widgets, so until step 3 a view block shows as its source, and a
+only once it can draw them as widgets, so until step 2 a view block shows as its source, and a
 browser sees the host's plain HTML.
 
 **Why and when:** Joe wants to embed small apps in Story pages, drawn natively, not in a web
@@ -22,7 +22,7 @@ discussion. Where it says *query* or *endpoint*, read *view*
 - **A widget is a Beetle view**, from a `.beetle` file or a page's view blocks, plus the
   mutations it names as actions.
   - Story first draws the host's evaluated `tree` answer, then evaluates on the device with
-    a Swift evaluator once a widget needs state or offline drawing (step 5); no JavaScript
+    a Swift evaluator once a widget needs state or offline drawing (step 4); no JavaScript
     runs for widgets. (Client plugins, [Apps 014](../later/apps-014-client-plugins.md), are the
     only place Story would ever run code, and they are a later, separate decision.)
   - A SwiftUI renderer draws the `{type, props, children, key}` tree.
@@ -82,39 +82,20 @@ discussion. Where it says *query* or *endpoint*, read *view*
 - **Mutations offline** (Joe, 2026-11-17): on a placed tree, a mutation applies to Story
   Sync's local copy at once and is sent when back online, like a row edit, and a refusal then
   shows as its error. On a tree that isn't placed, actions are disabled while offline. Until
-  step 5 every tree works like one that isn't placed.
+  step 4 every tree works like one that isn't placed.
 
 ## 1. Highlighting in pages
 
 Story colors a `.beetle` file's source ([status](../../status.md#drawing-view-trees-in-storykit--2027-01-01)).
 Code blocks and view blocks on a page are still plain text: Quagmire's code row needs a way for
-the app to color its source, built with the hook step 3 needs for drawing a block. Use
+the app to color its source, built with the hook step 2 needs for drawing a block. Use
 `BeetleSource` in StoryKit.
 
-## 2. The element types in Beetle
-
-- `@ovst/beetle` checks element types against
-  [views §9](../../docs/overstory-spec/2.1-beetle.md#9-element-types-and-layout) (it
-  accepts any capitalized type today), and the conformance fixtures and examples move to them
-  (Supplies' `Card`, `Avatar`, `Section`, `Grid` and `Badge`).
-- Conformance fixtures, each a view tree with the expected rendering facts, including layout.
-- The controls of [views §7](../../docs/overstory-spec/2.1-beetle.md#7-actions-forms-and-events)
-  (Joe, 2026-11-18): `Toggle`, `Picker`, `Text editable`, and `value={t.field}` with an `action`
-  whose parameter named after the field takes the new value. A `Form` also supplies its
-  action's parameters from its named controls, so `<Form action={rename(g: id)}>` with a
-  `name` field is complete; the checker reports `missing-argument` for all of these today
-  (2026-12-28). The checker rejects a missing or
-  mistyped parameter; clients show the new value while the action runs and put the old one back
-  on a public error.
-- The host's plain browser rendering (`renderViewTree` in `public-page.ts`) moves to these
-  types and draws the layout attributes with flexbox; `Portrait`, `Stack` and `Card` go.
-
-## 3. The SwiftUI renderer, drawing the host's answer
+## 2. The SwiftUI renderer, drawing the host's answer
 
 - The renderer is built (`ViewTreeView` in StoryKit) and nothing in the app uses it yet. Left in it:
-  a long native `Rows` should build only the lines on screen. It expects a control's action to say
-  which parameter a change fills (`fills`), an enum `Picker` to carry its `options`, and an
-  `invalid` error to name its fields; the host sends none of these, so step 2 adds them.
+  a long native `Rows` should build only the lines on screen. An `invalid` error's messages are in
+  its `details.fields`, by parameter.
 - Draw the answer on the Mac and on the iPhone, from the `QUERY /@@T` subscription’s `tree` answer
   ([answer forms](../../docs/overstory-spec/2.2-calling-views-and-mutations.md#answer-forms)),
   kept current by its stream. No evaluator on the device yet, so state can't change.
@@ -124,14 +105,14 @@ the app to color its source, built with the hook step 3 needs for drawing a bloc
 - Actions post to the declaring resource’s live `?mutation=name` URL with the expected version, mutation ID and input and show pending and error states.
 - Snapshot-test the conformance fixtures on both platforms.
 
-## 4. Placement and page state
+## 3. Placement and page state
 
 - Placement identity and page properties (read as `page`, edited in a settings sheet), as
   decided above.
 - Port Supplies' List, Practice and search screens as widgets. They are the acceptance
   corpus.
 
-## 5. The evaluator in Story, the `rows` answer and reader state
+## 4. The evaluator in Story, the `rows` answer and reader state
 
 - The views route answers the `rows` form for a Beetle view (refused today with
   `unsupported-operation`): the plan's rows without evaluating.
@@ -153,7 +134,7 @@ the app to color its source, built with the hook step 3 needs for drawing a bloc
 
 **Verify:** the fixtures pass in both stacks; a state change redraws without a request.
 
-## 6. Collections drawn from Beetle views (was Apps 012)
+## 5. Collections drawn from Beetle views (was Apps 012)
 
 - On a placed tree, Story Sync answers the same views request from its own SQLite stores, so
   Story asks for a collection's view the same way whether the tree is placed or not.
@@ -173,7 +154,7 @@ the app to color its source, built with the hook step 3 needs for drawing a bloc
 **Verify:** the People directory and the games sandbox look and edit the same before and
 after.
 
-## 7. Checking and editor tooling (from Apps 003)
+## 6. Checking and editor tooling (from Apps 003)
 
 - `beetle` checks and formats, and `packages/beetle/editors` has tree-sitter, Zed and VS Code
   support. Later, one language service for VS Code and Zed over the same checker, with
@@ -181,7 +162,7 @@ after.
 
 ## Later: the HTML renderer and the Supplies site (from Apps 001)
 
-A second renderer draws the same view trees as HTML, so a tree's widgets also work as a web
+A second renderer draws the same view trees as HTML, and runs a form with no script, so a tree's widgets also work as a web
 site, served by overstoryd and later from a host such as Vercel.
 - The rules carry over from Apps 001:
   - Pages advertise their source with `<link rel="overstory">`.

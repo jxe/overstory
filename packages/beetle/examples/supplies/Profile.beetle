@@ -9,42 +9,48 @@ rule curatedBy(l: List, person: Person):
   person in l.contributors
 
 view(id):
-  <Shell title={person.name} subtitle="@{person.handle}"
+  <Column spacing="large"
     for={person in Person}
     where={person.id == id}
-    fallback={<Shell title="Profile not found" />}
+    fallback={<Text style="heading">Profile not found</Text>}
   >
+    <Text style="heading">{person.name}</Text>
+    <Text style="secondary">@{person.handle}</Text>
 
-    <Section title="Practices">
-      <Grid columns={3}>
+    <Column>
+      <Text style="heading">Practices</Text>
+      <Row>
         <PracticeCard p={p}
           for={p in Practice}
           where={person in p.authors}
           orderBy={p.name}
         />
-      </Grid>
-    </Section>
+      </Row>
+    </Column>
 
-    <Section title="Lists featuring their practices">
-      <Grid columns={2}>
+    <Column>
+      <Text style="heading">Lists featuring their practices</Text>
+      <Row>
         <ListCard list={l}
           for={l in List}
           where={person in l.items.authors}
         />
-      </Grid>
-    </Section>
+      </Row>
+    </Column>
 
-    <Section title="Lists they curate">
-      <Grid columns={2}>
+    <Column>
+      <Text style="heading">Lists they curate</Text>
+      <Row>
         <ListCard list={l}
           for={l in List}
           where={curatedBy(l, person)}
           orderBy={l.name}
         />
-      </Grid>
-    </Section>
+      </Row>
+    </Column>
 
-    <Section title="Collaborators">
+    <Column>
+      <Text style="heading">Collaborators</Text>
       <Row>
         <Avatar person={other}
           for={p in Practice, other in p.authors}
@@ -52,14 +58,15 @@ view(id):
           orderBy={other.name}
         />
       </Row>
-    </Section>
+    </Column>
 
-    <Section title="Who wrote what with them">
+    <Column>
+      <Text style="heading">Who wrote what with them</Text>
       <Text
         for={p in Practice, other in p.authors}
         where={person in p.authors, other != person}
       >
         {other.name} on {p.name}
       </Text>
-    </Section>
-  </Shell>
+    </Column>
+  </Column>

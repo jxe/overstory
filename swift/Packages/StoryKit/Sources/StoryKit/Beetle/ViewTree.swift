@@ -62,7 +62,7 @@ extension ViewTreeItem: Decodable {
 }
 
 /// A mutation call in an element's `action` or `then` (Beetle, "Actions, forms and events").
-/// `set` actions change state, which needs an evaluator on the device (Apps 011 §5),
+/// `set` actions change state, which needs an evaluator on the device (Apps 011 §4),
 /// so they are not actions Story can run yet.
 public struct ViewAction: Sendable, Equatable {
     public var name: String
@@ -90,14 +90,14 @@ public struct ViewAction: Sendable, Equatable {
     }
 }
 
-/// How the values in an element's props read: a row is `{row, key}`, and an enum value
-/// `{enum, name, …fields}`.
+/// How the values in an element's props read: a row is `{row, key}`, with its `name`, `color`
+/// and `portrait` when the element draws it, and an enum value `{enum, name, …fields}`.
 public enum ViewValue {
     /// The value as a mutation's input takes it.
     public static func input(_ value: JSONValue) -> JSONValue {
         switch value {
         case let .object(fields):
-            if fields.count == 2, case .string? = fields["row"], let key = fields["key"] { return key }
+            if case .string? = fields["row"], let key = fields["key"] { return key }
             if case .string? = fields["enum"], let name = fields["name"] { return name }
             return .object(fields.mapValues(input))
         case let .array(items): return .array(items.map(input))
@@ -115,7 +115,8 @@ public enum ViewValue {
             return number == number.rounded() && abs(number) < 1e15 ? String(Int64(number)) : String(number)
         case let .array(items)?: return items.map { text($0, people: people) }.joined(separator: ", ")
         case let .object(fields)?:
-            if let person = person(value) { return people(person) ?? person }
+            if let person = person(value), let name = people(person) { return name }
+            if case .string? = fields["row"], case let .string(name)? = fields["name"] { return name }
             if case .string? = fields["row"], let key = fields["key"] { return text(key, people: people) }
             return text(fields["name"], people: people)
         }

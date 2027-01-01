@@ -62,9 +62,9 @@ view All():
   }
 
 view Drawn(g: Guide):
-  <Stack>
+  <Column>
     <Text for={(person, pair) in g.editors}>{person.id} since {pair.since}</Text>
-  </Stack>
+  </Column>
 
 mutation setEditors(g: Guide, people: Person[]):
   g.editors = people

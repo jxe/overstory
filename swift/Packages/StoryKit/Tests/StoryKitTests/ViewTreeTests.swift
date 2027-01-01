@@ -42,6 +42,10 @@ struct ViewTreeTests {
         let person = JSONValue.object(["row": .string("Person"), "key": .string("tr_a")])
         #expect(ViewValue.text(person) { $0 == "tr_a" ? "Ann" : nil } == "Ann")
         #expect(ViewValue.people(.array([person, .null])) == ["tr_a"])
+        // A row an element draws comes with its name, and is still its key as input.
+        let named = JSONValue.object(["row": .string("Tag"), "key": .string("t1"), "name": .string("warm"), "color": .string("#f00")])
+        #expect(ViewValue.text(named) == "warm")
+        #expect(ViewValue.input(named) == .string("t1"))
         #expect(ViewValue.count(.array([person, person])) == 2)
         #expect(ViewValue.count(.number(7)) == 7)
         #expect(ViewValue.count(nil) == 0)

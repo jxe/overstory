@@ -6267,7 +6267,7 @@ private struct WorkspaceSurfaceView: View {
     }
 }
 
-/// A `.beetle` file's text, colored, until Story draws its views (Apps 011 §3).
+/// A `.beetle` file's text, colored, until Story draws its views (Apps 011 §2).
 private struct StoryBeetleSourceView: View {
     let node: WorkspaceNode
     let workspace: StoryWorkspaceState

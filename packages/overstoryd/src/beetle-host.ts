@@ -69,14 +69,16 @@ const CACHED = 64;
 
 /** A refusal a caller may see: a public Beetle error, or a request the host can't answer. */
 export class BeetleRefusal extends Error {
-  constructor(readonly code: string, message: string, readonly status: number, readonly retryable = false) {
+  constructor(readonly code: string, message: string, readonly status: number, readonly retryable = false,
+    /** What is wrong with each parameter at fault, when the input is. */
+    readonly fields?: Readonly<Record<string, string>>) {
     super(message);
     this.name = "BeetleRefusal";
   }
 }
 
 const STATUS: Record<string, number> = { unauthorized: 401, forbidden: 403, missing: 404, invalid: 422, conflict: 409 };
-const refusalOf = (error: BeetleError) => new BeetleRefusal(error.code, error.message, STATUS[error.code] ?? 400);
+const refusalOf = (error: BeetleError) => new BeetleRefusal(error.code, error.message, STATUS[error.code] ?? 400, false, error.fields);
 
 /** Whether a handle's path names a Beetle file as written: a `.beetle` file or a page's view blocks. */
 export function isBeetlePath(path: string): boolean {

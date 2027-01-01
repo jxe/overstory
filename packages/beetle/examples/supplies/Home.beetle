@@ -3,15 +3,17 @@ import data/schema.beetle
 import parts/cards.beetle
 
 view():
-  <Shell title="Meaning Supplies" subtitle="a directory of social practices">
-    <Section title="Popular lists">
-      <Grid columns={2}>
-        <ListCard list={l}
-          for={l in List}
-          where={l.visibility == Public}
-          orderBy={count(l.reactions) desc}
-          limit={12}
-        />
-      </Grid>
-    </Section>
-  </Shell>
+  <Column spacing="large">
+    <Text style="heading">Meaning Supplies</Text>
+    <Text style="secondary">a directory of social practices</Text>
+
+    <Text style="heading">Popular lists</Text>
+    <Row>
+      <ListCard list={l}
+        for={l in List}
+        where={l.visibility == Public}
+        orderBy={count(l.reactions) desc}
+        limit={12}
+      />
+    </Row>
+  </Column>

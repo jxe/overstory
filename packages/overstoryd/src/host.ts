@@ -705,7 +705,7 @@ export async function serveHost(options: {
                 sourceDirectory: markdownSourceDirectory(logical, "sibling"), publicPath: url.pathname, storyDownloads: options.storyDownloads,
               }));
             } catch (error) {
-              if (error instanceof BeetleRefusal) return protocolError(error.code, error.message, error.status);
+              if (error instanceof BeetleRefusal) return protocolError(error.code, error.message, error.status, error.retryable, error.fields ? { fields: error.fields } : {});
               if (error instanceof BeetleError) return protocolError("invalid-request", error.message, 422);
               throw error;
             }

@@ -6,7 +6,7 @@ import { BeetleRefusal } from "./beetle-host.ts";
 
 function failed(error: unknown, fallback: string, tree: string): Response {
   const headers = { "cache-control": "no-store" };
-  if (error instanceof BeetleRefusal) return Response.json({ error: error.code, message: error.message, retryable: error.retryable, tree }, { status: error.status, headers });
+  if (error instanceof BeetleRefusal) return Response.json({ error: error.code, message: error.message, retryable: error.retryable, tree, ...(error.fields ? { details: { fields: error.fields } } : {}) }, { status: error.status, headers });
   return Response.json({ error: "invalid-request", message: error instanceof Error ? error.message : fallback, retryable: false, tree }, { status: 400, headers });
 }
 

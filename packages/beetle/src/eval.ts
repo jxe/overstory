@@ -34,7 +34,9 @@ export interface ViewNode {
 
 /** A failure the caller may see, with one of the public codes (§4.2). */
 export class BeetleError extends Error {
-  constructor(readonly code: "unauthorized" | "forbidden" | "missing" | "invalid" | "conflict", message: string) {
+  constructor(readonly code: "unauthorized" | "forbidden" | "missing" | "invalid" | "conflict", message: string,
+    /** What is wrong with each parameter at fault, when the input is: a client shows it at the control that gave it. */
+    readonly fields?: Readonly<Record<string, string>>) {
     super(message);
     this.name = "BeetleError";
   }
@@ -150,6 +152,19 @@ export function toJSON(v: Value): unknown {
   if (isRecord(v)) return Object.fromEntries(Object.entries(v).map(([k, x]) => [k, toJSON(x)]));
   return v;
 }
+
+/** A value that is itself drawn, as a dot, a portrait or a choice: a row comes with its name and color. */
+function toShown(v: Value): unknown {
+  if (Array.isArray(v)) return v.map(toShown);
+  if (!(v instanceof Row)) return toProp(v);
+  const own = (["name", "color", "portrait"] as const).flatMap((f) => typeof v.data[f] === "string" ? [[f, v.data[f]]] : []);
+  return { row: v.model, key: v.keyValue ?? null, ...Object.fromEntries(own) };
+}
+
+/** The attributes whose value is drawn itself, by element type. */
+const SHOWN: Readonly<Record<string, readonly string[]>> = {
+  Bullet: ["value"], People: ["value"], Image: ["person"], Picker: ["value", "initial", "options"],
+};
 
 /** A value as an element's property: a row as `{ row, key }`, an enum value with its fields. */
 export function toProp(v: Value): unknown {
@@ -503,7 +518,7 @@ export class Evaluator {
       return null;
     }
     if (arity === "many") {
-      if (!Array.isArray(raw)) throw new BeetleError("invalid", `${p.name} takes a list`);
+      if (!Array.isArray(raw)) throw new BeetleError("invalid", `${p.name} takes a list`, { [p.name]: "Not a list" });
       return raw.map((item) => this.one(p.name, type, item, shape));
     }
     return this.one(p.name, type, raw, shape);
@@ -513,36 +528,36 @@ export class Evaluator {
     const model = this.checker.models.get(type);
     if (model && model.kind !== "enum") {
       const row = this.resolveRow(type, raw, shape);
-      if (!row) throw new BeetleError("missing", `No ${type} has the key given for ${name}`);
+      if (!row) throw new BeetleError("missing", `No ${type} has the key given for ${name}`, { [name]: "Not found" });
       return row;
     }
     if (model?.kind === "enum") {
       const v = typeof raw === "string" ? this.enumValue(raw) : null;
-      if (!(v instanceof EnumValue) || (v.enumName && v.enumName !== type)) throw new BeetleError("invalid", `${name} is not a ${type}`);
+      if (!(v instanceof EnumValue) || (v.enumName && v.enumName !== type)) throw new BeetleError("invalid", `${name} is not a ${type}`, { [name]: `Not a ${type}` });
       return v;
     }
     switch (type) {
       case "Int": {
         const n = typeof raw === "string" ? Number(raw) : raw;
-        if (typeof n !== "number" || !Number.isInteger(n)) throw new BeetleError("invalid", `${name} is not a whole number`);
+        if (typeof n !== "number" || !Number.isInteger(n)) throw new BeetleError("invalid", `${name} is not a whole number`, { [name]: "Not a whole number" });
         return n;
       }
       case "Number": {
         const n = typeof raw === "string" ? Number(raw) : raw;
-        if (typeof n !== "number" || Number.isNaN(n)) throw new BeetleError("invalid", `${name} is not a number`);
+        if (typeof n !== "number" || Number.isNaN(n)) throw new BeetleError("invalid", `${name} is not a number`, { [name]: "Not a number" });
         return n;
       }
       case "Bool": {
         if (raw === "true" || raw === "false") return raw === "true";
-        if (typeof raw !== "boolean") throw new BeetleError("invalid", `${name} is not true or false`);
+        if (typeof raw !== "boolean") throw new BeetleError("invalid", `${name} is not true or false`, { [name]: "Not true or false" });
         return raw;
       }
       case "Date": {
-        if (typeof raw !== "string" || Number.isNaN(Date.parse(DATE_ONLY.test(raw) ? `${raw}T00:00:00Z` : raw))) throw new BeetleError("invalid", `${name} is not a date`);
+        if (typeof raw !== "string" || Number.isNaN(Date.parse(DATE_ONLY.test(raw) ? `${raw}T00:00:00Z` : raw))) throw new BeetleError("invalid", `${name} is not a date`, { [name]: "Not a date" });
         return raw;
       }
       default:
-        if (typeof raw !== "string") throw new BeetleError("invalid", `${name} is not text`);
+        if (typeof raw !== "string") throw new BeetleError("invalid", `${name} is not text`, { [name]: "Not text" });
         return raw;
     }
   }
@@ -1008,7 +1023,20 @@ export class Evaluator {
     const props: Record<string, unknown> = {};
     for (const a of el.attributes) {
       if (LANGUAGE.has(a.name)) continue;
-      props[a.name] = toProp(this.attribute(a, env));
+      const v = this.attribute(a, env);
+      if (el.type === "Count" && a.name === "of") props.of = Array.isArray(v) ? v.length : v === null ? 0 : 1;
+      else props[a.name] = SHOWN[el.type]?.includes(a.name) ? toShown(v) : toProp(v);
+    }
+    // What the checker knows and a client needs: the parameter a control's change gives,
+    // and the values an enum offers.
+    const fills = this.checker.fills.get(el);
+    if (fills) props.action = { ...props.action as object, fills };
+    const offered = this.checker.pickerEnums.get(el);
+    if (offered) {
+      for (const store of this.stores.values()) {
+        const values = store.schema.enums.get(offered);
+        if (values) { props.options = values.map(toProp); break; }
+      }
     }
     return props;
   }
