@@ -71,12 +71,12 @@ mutation setEditors(g: Guide, people: Person[]):
 
 mutation addEditor(g: Guide, person: Person, since: Date?):
   if since != null:
-    g.editors(person, since: since)
-  if since == null:
-    g.editors(person)
+    person in g.editors with since: since
+  if since = null:
+    person in g.editors
 
 mutation removeEditor(g: Guide, person: Person):
-  not g.editors(person)
+  not person in g.editors
 
 mutation restart(g: Guide):
   for (person, pair) in g.editors where pair.since < "2025-01-01":
@@ -86,22 +86,22 @@ mutation setTags(g: Guide, tags: Tag[]):
   g.tags = tags
 
 mutation addTag(g: Guide, t: Tag, weight: Int):
-  g.tags(t, weight: weight)
+  t in g.tags with weight: weight
 
 mutation addTagBare(g: Guide, t: Tag):
   g.name = "changed"
-  g.tags(t)
+  t in g.tags
 
 mutation fromTag(g: Guide, t: Tag, weight: Int):
-  t.guides(g, weight: weight)
+  g in t.guides with weight: weight
 
 mutation both(g: Guide, person: Person):
-  g.editors(person)
-  not g.editors(person)
+  person in g.editors
+  not person in g.editors
 
 mutation dropAndKeep(g: Guide, person: Person):
   g.editors = g.editors - person
-  for (p, pair) in g.editors where p == person:
+  for (p, pair) in g.editors where p = person:
     pair.since = today
 `;
 const A = "tr_alice", B = "tr_bob", C = "tr_cara";

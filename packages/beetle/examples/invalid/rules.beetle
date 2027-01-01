@@ -3,4 +3,4 @@ import ../supplies/data/schema.beetle
 
 // expect: rule-recursion
 rule above(a, b):
-  a == b or above(a, b)
+  a = b or above(a, b)

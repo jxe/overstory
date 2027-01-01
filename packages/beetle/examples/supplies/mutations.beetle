@@ -23,20 +23,20 @@
 import data/schema.beetle
 
 rule editor(l: List):
-  l.owner == me or l.openToEdits
+  l.owner = me or l.openToEdits
 
 // ------------------------------------------------------------- shared steps
 
 mutation recordContributor(l: List):
   if l.owner != me:
-    l.contributors(me, last: today)
+    me in l.contributors with last: today
 
 // ------------------------------------------------------------- lists
 
 mutation createList(name: Text, visibility: Visibility):
-  if me == null:
+  if me = null:
     unauthorized "This operation requires a Story user"
-  List(owner: me, name: name, visibility: visibility, kind: Standard, openToEdits: false)
+  new List(owner: me, name: name, visibility: visibility, kind: Standard, openToEdits: false)
 
 mutation renameList(l: List, name: Text):
   if l.owner != me:
@@ -55,33 +55,34 @@ mutation setListKind(l: List, kind: ListKind):
   l.kind = kind
 
 mutation toggleListReaction(l: List):
-  if me == null:
+  if me = null:
     unauthorized "This operation requires a Story user"
   if l.visibility != Public:
     missing "Only public lists can be liked"
   if me in l.reactions:
-    not l.reactions(me)
-  if l.reactions excludes me:
-    l.reactions(me, emoji: "👍")
+    not me in l.reactions
+  if not me in l.reactions:
+    me in l.reactions with emoji: "👍"
 
 mutation duplicateList(original: List):
-  if me == null:
+  if me = null:
     unauthorized "This operation requires a Story user"
   if original.visibility != Public and original.owner != me:
     missing "List not found"
-  List(owner: me, name: "Copy of " + original.name, about: original.about,
-       visibility: original.visibility, kind: Standard, openToEdits: false, items: original.items)
+  new List(owner: me, name: "Copy of " + original.name, about: original.about,
+           visibility: original.visibility, kind: Standard, openToEdits: false,
+           items: original.items)
 
 // ------------------------------------------------------------- membership and order
 
 mutation setListPractice(l: List, p: Practice, included: Bool):
   if not editor(l):
     forbidden "You cannot edit this list"
-  if included and l.items excludes p:
-    l.items(p)
+  if included and not p in l.items:
+    p in l.items
     recordContributor(l: l)
   if not included and p in l.items:
-    not l.items(p)
+    not p in l.items
     recordContributor(l: l)
 
 mutation reorderList(l: List, practices: Practice[]):
@@ -95,7 +96,7 @@ mutation reorderList(l: List, practices: Practice[]):
 mutation createListTag(l: List, name: Text, color: Text?):
   if l.owner != me:
     forbidden "Only the owner can create tags"
-  Tag(list: l, name: name, color: color)
+  new Tag(list: l, name: name, color: color)
 
 mutation deleteListTag(l: List, t: Tag):
   if l.owner != me:
@@ -107,10 +108,10 @@ mutation deleteListTag(l: List, t: Tag):
 mutation setPracticeTag(l: List, p: Practice, t: Tag, included: Bool):
   if not editor(l):
     forbidden "You cannot edit this list"
-  if l.items excludes p:
+  if not p in l.items:
     invalid "The practice is not on this list"
   // A connection may also be written as a whole.
-  if included and t.practices excludes p:
+  if included and not p in t.practices:
     t.practices = t.practices + p
     recordContributor(l: l)
   if not included and p in t.practices:
@@ -120,19 +121,19 @@ mutation setPracticeTag(l: List, p: Practice, t: Tag, included: Bool):
 // ------------------------------------------------------------- practices
 
 mutation createPractice(name: Text, about: Markdown, addToList: List?):
-  if me == null:
+  if me = null:
     unauthorized "This operation requires a Story user"
   if addToList != null and not editor(addToList):
     forbidden "You cannot edit this list"
   let practice = Practice(name: name, about: about, authors: [me])
   if addToList != null:
-    addToList.items(practice)
+    practice in addToList.items
     recordContributor(l: addToList)
 
 mutation updatePractice(p: Practice, name: Text, about: Markdown):
-  if me == null:
+  if me = null:
     unauthorized "This operation requires a Story user"
-  if count(p.authors) > 0 and p.authors excludes me:
+  if count(p.authors) > 0 and not me in p.authors:
     forbidden "Only an author can edit this practice"
   p.name = name
   p.about = about

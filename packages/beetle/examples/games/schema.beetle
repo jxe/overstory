@@ -75,8 +75,8 @@ view AllGames():
     <Row>
       <GameCard g={g}
         for={g in Game}
-        where={q == "" or lower(q) in lower(g.name), status == "All" or g.status == status}
-        orderBy={sortBy == "likes" ? count(g.likes) : 0 desc, g.name}
+        where={q = "" or lower(q) in lower(g.name), status = "All" or g.status = status}
+        orderBy={sortBy = "likes" ? count(g.likes) : 0 desc, g.name}
         fallback={<Text style="secondary">No games match.</Text>}
       />
     </Row>
@@ -100,7 +100,7 @@ view AllLists():
 view GamePage(id):
   <Column spacing="large"
     for={g in Game}
-    where={g.id == id}
+    where={g.id = id}
     fallback={<Text style="heading">Game unavailable</Text>}
   >
     <Text style="heading">{g.name}</Text>
@@ -127,7 +127,7 @@ view GamePage(id):
         <Text style="secondary">Add to:</Text>
         <Button action={setListGame(l: l, g: g, included: true)}
           for={l in List}
-          where={l.games excludes g}
+          where={not g in l.games}
           orderBy={l.name}
         >
           + {l.name}
@@ -143,7 +143,7 @@ view GamePage(id):
 view ListPage(id):
   <Column spacing="large"
     for={l in List}
-    where={l.id == id}
+    where={l.id = id}
     fallback={<Text style="heading">List unavailable</Text>}
   >
     <Text style="heading" editable value={l.name} action={renameList(l)} />
@@ -163,7 +163,7 @@ view ListPage(id):
 view ProfilePage(id):
   <Column spacing="large"
     for={person in Person}
-    where={person.id == id}
+    where={person.id = id}
     fallback={<Text style="heading">Profile not found</Text>}
   >
     <Text style="heading">{person.name}</Text>
@@ -204,7 +204,7 @@ view GameCard(g: Game):
 view ListCard(l: List):
   <Column top style="card" minWidth="20em" maxWidth="20em">
     <Link style="heading" to="?view=ListPage&id={l.id}">{l.name}</Link>
-    <Text style="secondary">{count(l.games)} {count(l.games) == 1 ? "game" : "games"}</Text>
+    <Text style="secondary">{count(l.games)} {count(l.games) = 1 ? "game" : "games"}</Text>
     <ListLike l={l} />
   </Column>
 
@@ -217,7 +217,7 @@ view NewList(g: Game?):
         <Button>Create list</Button>
       </Row>
     </Form>
-    <Form action={createList()} then="?view=AllLists" if={g == null}>
+    <Form action={createList()} then="?view=AllLists" if={g = null}>
       <Row>
         <TextField name="name" placeholder="New list" />
         <Button>Create list</Button>
@@ -250,42 +250,39 @@ view ListLike(l: List):
 
 // Lists. Anyone who may write in this folder may change any of them.
 mutation createList(name: Text, game: Game?):
-  if me == null:
+  if me = null:
     unauthorized "Sign in to make a list"
-  if name == "":
+  if name = "":
     invalid "Give the list a name"
-  let l = List(name: name)
+  let l = new List(name: name)
   if game != null:
-    l.games(game)
+    game in l.games
 
 mutation renameList(l: List, name: Text):
-  if me == null:
+  if me = null:
     unauthorized "Sign in to rename a list"
-  if name == "":
+  if name = "":
     invalid "Give the list a name"
   l.name = name
 
 mutation setListGame(l: List, g: Game, included: Bool):
-  if me == null:
+  if me = null:
     unauthorized "Sign in to change a list"
-  if included and l.games excludes g:
-    l.games(g)
-  if not included and g in l.games:
-    not l.games(g)
+  g in l.games = included
 
 // Likes. Games themselves are edited in the folder's `Game.jsonl`.
 mutation toggleGameLike(g: Game):
-  if me == null:
+  if me = null:
     unauthorized "Sign in to like a game"
   if me in g.likes:
-    not g.likes(me)
-  if g.likes excludes me:
-    g.likes(me)
+    not me in g.likes
+  if not me in g.likes:
+    me in g.likes
 
 mutation toggleListLike(l: List):
-  if me == null:
+  if me = null:
     unauthorized "Sign in to like a list"
   if me in l.likes:
-    not l.likes(me)
-  if l.likes excludes me:
-    l.likes(me)
+    not me in l.likes
+  if not me in l.likes:
+    me in l.likes

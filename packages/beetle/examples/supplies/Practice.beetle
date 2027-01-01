@@ -5,7 +5,7 @@ import parts/cards.beetle
 view(id):
   <Column spacing="large"
     for={p in Practice}
-    where={p.id == id}
+    where={p.id = id}
     fallback={<Text style="heading">Practice unavailable</Text>}
   >
     <Text style="heading">{p.name}</Text>
@@ -25,7 +25,7 @@ view(id):
       <Row>
         <ListCard list={l}
           for={l in p.lists}
-          where={l.visibility == Public or l.owner == me}
+          where={l.visibility = Public or l.owner = me}
           orderBy={l.name}
           fallback={<Text style="secondary">None that you can see.</Text>}
         />

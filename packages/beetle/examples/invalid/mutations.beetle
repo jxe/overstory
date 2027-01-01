@@ -7,7 +7,7 @@ mutation bad(l: List, p: Practice):
   // expect: missing-field
   Tag(list: l)
   // expect: unknown-field
-  l.contributors(me, when: today)
+  me in l.contributors with when: today
   // expect: type-mismatch
   l.items = [l]
   // expect: not-writable
@@ -23,12 +23,12 @@ mutation bad(l: List, p: Practice):
   forbidden "never"
 
 mutation guarded(l: List):
-  if me == null:
+  if me = null:
     // expect: error-not-alone
     unauthorized "Sign in"
     l.name = "x"
 
 // expect: row-action
 mutation edit(name: Text) for List.edit:
-  if me == null:
+  if me = null:
     unauthorized

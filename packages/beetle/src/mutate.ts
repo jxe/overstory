@@ -15,6 +15,9 @@ type Env = Map<string, Value>;
 type Fact =
   | { kind: "row"; model: string; fields: Record<string, Value>; row: Row; inserts: boolean }
   | { kind: "not"; model: string; fields: Record<string, Value> }
+  | { kind: "gone"; row: Row }
+  /** A value a row's list of values has, or hasn't. */
+  | { kind: "value"; row: Row; field: string; value: Value; negated: boolean }
   | { kind: "set"; row: Row; field: string; value: Value }
   /** `row.field` has (or hasn't) `member`, with these of the connection's own fields. */
   | { kind: "pair"; row: Row; field: string; member: Row; negated: boolean; fields: Record<string, Value> };
@@ -92,22 +95,32 @@ class MutationRun {
           this.facts.push({ kind: "set", row, field: line.target.name, value: this.ev.expr(line.value, env) });
           break;
         }
+        case "gone": {
+          const row = this.ev.expr(line.row, env);
+          if (row instanceof Row) this.facts.push({ kind: "gone", row });
+          break;
+        }
         case "pair": {
           const row = this.ev.expr(line.target.object, env);
           const field = line.target.name;
+          const negated = line.negated || (line.when !== undefined && !truthy(this.ev.expr(line.when, env)));
           if (row === null) break;
+          if (row instanceof Row && this.store(row.model).schema.place(row.model, field).kind === "column") {
+            this.facts.push({ kind: "value", row, field, value: line.args[0] ? this.ev.expr(line.args[0].value, env) : null, negated });
+            break;
+          }
           const found = row instanceof Row ? this.ev.connection(row, field) : null;
           if (!(row instanceof Row) || !found?.relationship.through) throw new BeetleError("invalid", `${field} isn't a connection with members to name`);
           const value = line.args[0] ? this.ev.expr(line.args[0].value, env) : null;
           const model = found.store.schema.modelOfTable(found.relationship.target);
           const member = value instanceof Row ? value : value === null ? null : this.ev.resolveRow(model, value);
           if (!member) {
-            if (line.negated) break;
+            if (negated) break;
             throw new BeetleError(value === null ? "invalid" : "missing", `${row.model}.${field} needs a member`);
           }
           this.facts.push({
-            kind: "pair", row, field, member, negated: line.negated,
-            fields: Object.fromEntries(line.args.slice(1).map((a) => [a.name ?? "", this.ev.expr(a.value, env)])),
+            kind: "pair", row, field, member, negated,
+            fields: negated ? {} : Object.fromEntries(line.args.slice(1).map((a) => [a.name ?? "", this.ev.expr(a.value, env)])),
           });
           break;
         }
@@ -127,7 +140,12 @@ class MutationRun {
             this.facts.push({ kind: "not", model: call.callee, fields: args });
             break;
           }
-          const fact = this.rowFact(call.callee, args);
+          if (line.when && !truthy(this.ev.expr(line.when, env))) {
+            const key = this.ev.checker.models.get(call.callee)?.key ?? [];
+            this.facts.push({ kind: "not", model: call.callee, fields: Object.fromEntries(Object.entries(args).filter(([f]) => key.includes(f))) });
+            break;
+          }
+          const fact = this.rowFact(call.callee, args, line.fresh);
           this.facts.push(fact);
           if (line.name) env.set(line.name, fact.row);
           break;
@@ -163,7 +181,7 @@ class MutationRun {
   }
 
   /** `Table(field: value, …)`: the row its key names, or a new one when the key is left to the mutation. */
-  private rowFact(model: string, fields: Record<string, Value>): Extract<Fact, { kind: "row" }> {
+  private rowFact(model: string, fields: Record<string, Value>, fresh = false): Extract<Fact, { kind: "row" }> {
     const store = this.store(model);
     const table = store.schema.tableOf(model)!;
     const key = store.schema.keyOf(table);
@@ -177,6 +195,7 @@ class MutationRun {
       inserts = true;
     }
     const existing = store.match(table, key, key.map((k) => data[k]))[0];
+    if (existing && fresh) throw new BeetleError("conflict", `There is already a ${model} with this key`);
     const row = existing ? new Row(existing.model, existing.table, existing.key, { ...existing.data, ...data }) : new Row(model, table, key, data);
     return { kind: "row", model, fields, row, inserts };
   }
@@ -247,7 +266,24 @@ class MutationRun {
     };
     const deleted = new Map<string, { store: Store; row: Row }>();
     const pairs: { store: Store; relationship: Relationship; fact: Extract<Fact, { kind: "pair" }>; columns: RowData }[] = [];
+    // Lists of values, each with the values lines add to it and take from it.
+    const lists = new Map<string, { row: Row; field: string; values: Value[]; said: Map<string, boolean> }>();
     for (const fact of this.facts) {
+      if (fact.kind === "value") {
+        const id = `${fact.row.table}\0${fact.row.keyText}\0${fact.field}`;
+        let list = lists.get(id);
+        if (!list) lists.set(id, (list = { row: fact.row, field: fact.field, values: this.ev.members(this.ev.field(fact.row, fact.field)), said: new Map() }));
+        const key = identity(fact.value);
+        if (list.said.has(key) && list.said.get(key) !== fact.negated) throw conflict(`Two facts disagree about a value of ${fact.row.model}.${fact.field}`);
+        list.said.set(key, fact.negated);
+        if (fact.negated) list.values = list.values.filter((v) => !equal(v, fact.value));
+        else if (!list.values.some((v) => equal(v, fact.value))) list.values = [...list.values, fact.value];
+        continue;
+      }
+      if (fact.kind === "gone") {
+        deleted.set(`${fact.row.table}\0${fact.row.keyText}`, { store: this.store(fact.row.model), row: fact.row });
+        continue;
+      }
       if (fact.kind === "pair") {
         const { store, relationship } = this.ev.connection(fact.row, fact.field)!;
         const model = store.schema.modelOfTable(relationship.through!.relation);
@@ -272,6 +308,7 @@ class MutationRun {
         }
       }
     }
+    for (const l of lists.values()) give(pendingOf(this.store(l.row.model), l.row, true), l.field, l.values);
     for (const id of deleted.keys()) if (pending.has(id)) throw conflict("A row must both exist and not exist");
     try {
       for (const { store, row } of deleted.values()) {

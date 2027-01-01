@@ -4,14 +4,14 @@ import data/schema.beetle
 import parts/cards.beetle
 
 rule curatedBy(l: List, person: Person):
-  l.owner == person
+  l.owner = person
 rule curatedBy(l: List, person: Person):
   person in l.contributors
 
 view(id):
   <Column spacing="large"
     for={person in Person}
-    where={person.id == id}
+    where={person.id = id}
     fallback={<Text style="heading">Profile not found</Text>}
   >
     <Text style="heading">{person.name}</Text>

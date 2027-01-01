@@ -6,7 +6,7 @@ view ListsByOwner(owner: Person):
   {
     lists: [
       for={l in List}
-      where={l.owner == owner}
+      where={l.owner = owner}
       orderBy={l.modified desc}
       limit={20}
       {
@@ -26,7 +26,7 @@ view OnePractice(id):
   {
     practice: [
       for={p in Practice}
-      where={p.id == id}
+      where={p.id = id}
       {
         name
         about

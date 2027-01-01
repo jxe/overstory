@@ -4,6 +4,7 @@
 // formatting refuses a source with syntax errors rather than lose any text.
 
 import type {
+  AskedFact,
   Arg, Attribute, Binding, Child, DataEntry, DataRecord, Declaration, DeclarationEntry, Element, Expr, Line, OrderTerm, Param,
   RuleLine, SchemaAttribute, TableMember, TextPart, TypeRef, ViewLine,
 } from "./ast.ts";
@@ -17,18 +18,19 @@ export class FormatError extends Error {}
 // ---------------------------------------------------------------- expressions
 
 const PRECEDENCE: Record<string, number> = {
-  "??": 2, or: 3, and: 4,
-  "==": 5, "!=": 5, "<": 5, "<=": 5, ">": 5, ">=": 5, in: 5, "∈": 5, excludes: 5, "∉": 5,
-  "+": 6, "-": 6, "*": 7, "/": 7,
+  or: 2, and: 3,
+  "==": 5, "!=": 5, "<": 5, "<=": 5, ">": 5, ">=": 5, in: 6, "∈": 6, excludes: 6, "∉": 6,
+  "??": 7, "+": 8, "-": 8, "*": 9, "/": 9,
 };
 
 function precedence(expr: Expr): number {
   switch (expr.kind) {
     case "choice": return 1;
-    case "binary": return PRECEDENCE[expr.operator]!;
-    case "unary": return 8;
+    case "binary": return expr.operator === "excludes" ? 4 : PRECEDENCE[expr.operator]!;
+    case "unary": return expr.operator === "not" ? 4 : 10;
+    case "call": return expr.as?.kind === "member" ? 6 : 11;
     case "comprehension": return 0;
-    default: return 10;
+    default: return 11;
   }
 }
 
@@ -55,12 +57,14 @@ export function expr(e: Expr): string {
     case "template": return `"${templateText(e.parts, /["{}]/g)}"`;
     case "list": return `[${e.items.map(expr).join(", ")}]`;
     case "record": return e.entries.length ? `{ ${e.entries.map((x) => `${/^[A-Za-z_][A-Za-z0-9_]*$/.test(x.name) ? x.name : quote(x.name)}: ${expr(x.value)}`).join(", ")} }` : "{}";
-    case "field": return `${wrap(e.object, 9)}.${e.name}`;
-    case "call": return e.callee + argsText(e.args);
-    case "unary": return e.operator === "not" ? `not ${wrap(e.operand, 8)}` : `-${wrap(e.operand, 8)}`;
+    case "field": return `${wrap(e.object, 11)}.${e.name}`;
+    case "call": return e.as ? askedText(e.as) : e.callee + argsText(e.args);
+    case "unary": return e.operator === "not" ? `not ${wrap(e.operand, 4)}` : `-${wrap(e.operand, 10)}`;
     case "binary": {
       const p = PRECEDENCE[e.operator]!;
-      return `${wrap(e.left, p)} ${e.operator} ${wrap(e.right, p + 1)}`;
+      // Older spellings are written as they are now.
+      if (e.operator === "excludes") return `not ${wrap(e.right, 6)} in ${wrap(e.left, 7)}`;
+      return `${wrap(e.left, p)} ${e.operator === "==" ? "=" : e.operator} ${wrap(e.right, p + 1)}`;
     }
     case "choice": return `${wrap(e.test, 2)} ? ${expr(e.then)} : ${expr(e.otherwise)}`;
     // Multi-line only inside an attribute, where openTag indents its lines.
@@ -71,6 +75,15 @@ export function expr(e: Expr): string {
     }
     case "annotated": return expr(e.value) + attrsText(e.attrs);
   }
+}
+
+function askedText(fact: AskedFact): string {
+  if (fact.kind === "row") return fact.call.callee + argsText(fact.call.args);
+  return `${wrap(fact.member, 7)} in ${expr(fact.target)} with ${withText(fact.fields)}`;
+}
+
+function withText(fields: Arg[]): string {
+  return fields.map((a) => `${a.name}: ${wrap(a.value, 7)}`).join(", ");
 }
 
 function argsText(args: Arg[]): string {
@@ -214,11 +227,19 @@ function mutationLine(line: Line, indent: string): string[] {
     case "set":
       return withComments([`${indent}${expr(line.target)} = ${expr(line.value)}`], line.comments, indent);
     case "fact": {
-      const head = `${line.name ? `let ${line.name} = ` : ""}${line.negated ? "not " : ""}`;
-      return withComments(callLines(head, line.call, indent), line.comments, indent);
+      const head = `${line.name ? `let ${line.name} = ` : ""}${line.negated ? "not " : ""}${line.fresh ? "new " : ""}`;
+      const lines = callLines(head, line.call, indent);
+      if (line.when) lines[lines.length - 1] += ` = ${expr(line.when)}`;
+      return withComments(lines, line.comments, indent);
     }
     case "pair":
-      return withComments(callLines(line.negated ? "not " : "", { callee: expr(line.target), args: line.args }, indent), line.comments, indent);
+    {
+      const [member, ...fields] = line.args;
+      const text = `${line.negated ? "not " : ""}${member ? wrap(member.value, 7) : ""} in ${expr(line.target)}${fields.length ? ` with ${withText(fields)}` : ""}${line.when ? ` = ${expr(line.when)}` : ""}`;
+      return withComments([indent + text], line.comments, indent);
+    }
+    case "gone":
+      return withComments([`${indent}not ${line.row.name}`], line.comments, indent);
     case "if":
     case "for": {
       const header = line.kind === "if"

@@ -192,6 +192,71 @@ describe("beetle mutations", () => {
     expect(failure(() => game(ALICE, "createList", { name: "" }))?.[0]).toBe("invalid");
   });
 
+  test("facts: asked and made so in the same words", () => {
+    const schema = `main table Game:
+  name: Text
+  tags: Text[]
+
+table Pick (game, person):
+  game: Game (inverse Game.picks[])
+  person: Person (inverse Person.picks[])
+  note: Text = "none"
+
+mutation pick(g: Game, on: Bool):
+  Pick(game: g, person: me) = on
+
+mutation note(g: Game):
+  if Pick(game: g, person: me, note: "none"):
+    Pick(game: g, person: me, note: "seen")
+  if not Pick(game: g, person: me):
+    new Pick(game: g, person: me)
+
+mutation again(g: Game):
+  new Pick(game: g, person: me)
+
+mutation tag(g: Game, t: Text, on: Bool):
+  t in g.tags = on
+
+mutation swap(g: Game):
+  not "a" in g.tags
+  "b" in g.tags
+
+mutation clash(g: Game):
+  "a" in g.tags
+  not "a" in g.tags
+
+mutation drop(g: Game):
+  not g
+
+view():
+  <Column>
+    <Text for={g in Game} where={not Pick(game: g, person: me)}>{g.name} unpicked</Text>
+    <Text for={g in Game} where={Pick(game: g, person: me), not "a" in g.tags = false}>{g.name} picked</Text>
+  </Column>
+`;
+    const path = "/x/schema.beetle";
+    const at = { created: "2026-01-01T00:00:00Z", modified: "2026-01-01T00:00:00Z" };
+    const data = (): RowsByTable => ({ Game: [{ id: "G1", name: "Go", tags: ["a"], ...at }, { id: "G2", name: "Hex", tags: [], ...at }], Pick: [{ game: "G1", person: ALICE, note: "none", ...at }] });
+    const program = compileProgram(schema, { path, read: () => undefined });
+    expect(program.check.diagnostics).toEqual([]);
+    const ev = () => new Evaluator(program, { [path]: data() }, { me: ALICE, now: new Date("2026-11-11T12:00:00Z") });
+    const run = (name: string, input: unknown) => runMutation(ev(), name, input, { mutationID: "m-1" }).rows[path] ?? data();
+    const picks = (rows: RowsByTable) => rows.Pick!.map((r) => [r.game, r.note]);
+    const tags = (rows: RowsByTable) => rows.Game!.find((r) => r.id === "G1")!.tags;
+    expect(nodes(ev().view("", {})).filter((n) => n.type === "Text").map(text)).toEqual(["Hex unpicked", "Go picked"]);
+    expect(picks(run("pick", { g: "G2", on: true }))).toEqual([["G1", "none"], ["G2", "none"]]);
+    expect(picks(run("pick", { g: "G1", on: true }))).toEqual([["G1", "none"]]);
+    expect(picks(run("pick", { g: "G1", on: false }))).toEqual([]);
+    expect(picks(run("note", { g: "G1" }))).toEqual([["G1", "seen"]]);
+    expect(picks(run("note", { g: "G2" }))).toEqual([["G1", "none"], ["G2", "none"]]);
+    expect(failure(() => run("again", { g: "G1" }))?.[0]).toBe("conflict");
+    expect(tags(run("tag", { g: "G1", t: "b", on: true }))).toEqual(["a", "b"]);
+    expect(tags(run("tag", { g: "G1", t: "a", on: true }))).toEqual(["a"]);
+    expect(tags(run("swap", { g: "G1" }))).toEqual(["b"]);
+    expect(failure(() => run("clash", { g: "G1" }))?.[0]).toBe("conflict");
+    expect(run("drop", { g: "G2" }).Game!.map((r) => r.id)).toEqual(["G1"]);
+  });
+
   test("reorderList writes the connection as a whole, in order", () => {
     const out = mutate(ALICE, "reorderList", { l: "L1", practices: ["P1", "P3", "P2"] });
     const items = out.rows[SCHEMA]!.List_items!.filter((i) => i.list === "L1").sort((x, y) => Number(x.items_position) - Number(y.items_position));

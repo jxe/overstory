@@ -1722,15 +1722,24 @@ export class Checker {
         }
         case "fact":
           this.fact(line, scope, ctx, decl);
+          if (line.when) this.condition(line.when, scope, ctx);
           break;
         case "pair":
           this.pairFact(line, scope, ctx);
+          if (line.when) this.condition(line.when, scope, ctx);
           break;
+        case "gone": {
+          const ty = this.typeOf(line.row, scope, ctx);
+          const model = ty.k === "row" ? this.models.get(ty.model) : undefined;
+          if (ty.k === "any") break;
+          if (!model || isMany(ty) || (model.kind !== "data" && model.kind !== "state")) this.error("not-a-row", `not ${line.row.name} deletes one row of a table, and this is ${describe(ty)}`, line.row.span);
+          break;
+        }
       }
     }
   }
 
-  /** `row.connection(member, field: value)` or `not row.connection(member)`. */
+  /** `member in row.field with name: value`, or `not` before it. */
   private pairFact(line: Extract<Line, { kind: "pair" }>, scope: Scope, ctx: Context): void {
     const { target, args } = line;
     const object = this.objectType(target.object, scope, ctx);
@@ -1742,20 +1751,22 @@ export class Checker {
     if (object.k !== "any") {
       if (isMany(object)) this.error("not-a-row", `A fact about a connection names one row, and this is ${describe(object)}`, target.object.span);
       else if (owner && !field) this.error("unknown-field", `${owner.name} has no field ${target.name}`, target.nameSpan);
-      else if (!connection) this.error("not-a-connection", `${name} isn't a connection that is many on both sides, so it has no members to name`, target.span);
+      else if (field && !connection && !(field.arity === "many" && !this.models.has(field.type) && args.length === 1)) {
+        this.error("not-a-connection", field.arity === "many" ? `Each row of ${name} holds the other end of this connection; set it there` : `${name} holds one value; set it with =`, target.span);
+      }
     }
-    if (!member || member.name) this.error("fact-argument", `Name the member first: ${name}(${field?.type === "Person" ? "person" : "row"}${line.negated ? "" : ", field: value"})`, member?.nameSpan ?? target.span);
+    if (!member || member.name) this.error("fact-argument", `Name the member: ${field?.type === "Person" ? "person" : "row"} in ${name}`, member?.nameSpan ?? target.span);
     const given = new Set<string>();
     args.forEach((arg, i) => {
       const own = arg.name ? connection?.fields.get(arg.name) : undefined;
       const ty = this.valueOf(arg.value, scope, ctx, own && own.arity !== "many" ? this.fieldType(own, false) : undefined);
       if (!arg.name) {
-        if (i > 0) this.error("fact-argument", `After the member, name each field: ${name}(…, field: value)`, arg.value.span);
-        else if (isMany(ty) || ty.k === "list") this.error("type-mismatch", `${name}(…) names one member, and this is many`, arg.value.span);
+        if (i > 0) this.error("fact-argument", `After the member, name each field: … in ${name} with field: value`, arg.value.span);
+        else if (isMany(ty) || ty.k === "list") this.error("type-mismatch", `A membership line names one member, and this is many`, arg.value.span);
         else if (field) this.compatible(this.fieldType({ ...field, arity: "one" }, false), ty, arg.value);
         return;
       }
-      if (line.negated) this.error("fact-argument", `not ${name}(…) takes only the member`, arg.nameSpan);
+      if (line.negated) this.error("fact-argument", `not … in ${name} takes only the member`, arg.nameSpan);
       if (given.has(arg.name)) this.error("duplicate-field", `${arg.name} is given twice`, arg.nameSpan);
       given.add(arg.name);
       if (!connection) return;
@@ -1819,6 +1830,7 @@ export class Checker {
     const { call } = line;
     const mutation = this.mutations.get(call.callee);
     if (mutation && !this.models.has(call.callee)) {
+      if (line.when || line.fresh) this.error("negated-mutation", `${call.callee} is a mutation, not a fact about a row`, call.calleeSpan);
       if (line.negated) this.error("negated-mutation", "not applies to a row fact; a mutation's facts can't be negated", call.calleeSpan);
       if (line.name) this.error("let-mutation", "let names a row a table fact makes; a mutation call makes none", line.nameSpan);
       if (mutation.decl === decl) this.error("mutation-cycle", "A mutation can't include itself", call.calleeSpan);
@@ -1862,6 +1874,10 @@ export class Checker {
       this.fieldValue(model, field, ty, arg.value);
     }
     if (line.negated || call.args.some((a) => !a.name)) return;
+    if (line.when && factOp(model, given) !== "upsert") {
+      this.error("fact-key", `${model.name}(…) = … gives the row's whole key (${model.key.join(", ")})`, call.span);
+      return;
+    }
     if (factOp(model, given) === null) {
       const rest = model.key.filter((k) => k !== "id");
       this.error("fact-key", `A ${model.name} fact gives its key (${model.key.join(", ")})${model.key.includes("id") ? `, or ${rest.length ? rest.join(", ") : "nothing"} of it for a new row` : ""}`, call.span);
@@ -1923,6 +1939,11 @@ export class Checker {
             if (table) writes.push(update(table, line.target.name));
             break;
           }
+          case "gone": {
+            const table = tableOf(line.row);
+            if (table) writes.push({ op: "delete", table });
+            break;
+          }
           case "pair": {
             const table = tableOf(line.target.object);
             if (table) writes.push(update(table, line.target.name));
@@ -1933,7 +1954,7 @@ export class Checker {
             if (model && (model.kind === "data" || model.kind === "state")) {
               const fields = line.call.args.flatMap((a) => (a.name ? [a.name] : []));
               if (line.negated) writes.push({ op: "delete", table: model.name });
-              else writes.push({ op: factOp(model, new Set(fields)) ?? "insert", table: model.name, fields });
+              else writes.push({ op: line.fresh ? "insert" : factOp(model, new Set(fields)) ?? "insert", table: model.name, fields });
             } else if (this.mutations.has(line.call.callee)) {
               const called = this.effectsOf(line.call.callee, [...stack, name]);
               writes.push(...called.writes);

@@ -11,7 +11,7 @@ view():
     <Row>
       <ListCard list={l}
         for={l in List}
-        where={l.visibility == Public}
+        where={l.visibility = Public}
         orderBy={count(l.reactions) desc}
         limit={12}
       />

@@ -5,7 +5,7 @@ my table Lap:  // one viewer's rows, across the whole app
   label: Text
 
 mutation lap(label: Text):
-  Lap(at: now, label: label)
+  new Lap(at: now, label: label)
 
 view(minutes: Int?):  // configuration is the view block's attributes
   state running = false  // state x = v is a one-row session table

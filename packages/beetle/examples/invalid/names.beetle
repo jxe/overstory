@@ -5,19 +5,19 @@ from ../supplies/parts/cards.beetle import PracticeCard, Missing
 
 // expect: builtin-name
 rule count(x: List):
-  x.name == ""
+  x.name = ""
 
 view(id):
   <Column
     for={l in List}
-    where={l.id == id}
+    where={l.id = id}
   >
     // expect: unknown-name
     <Text>{nobody.name}</Text>
     // expect: unknown-field
     <Text>{l.colour}</Text>
     // expect: enum-value
-    <Text if={l.visibility == Hidden}>hidden</Text>
+    <Text if={l.visibility = Hidden}>hidden</Text>
     // expect: duplicate-name
     <Text for={l in List}>{l.name}</Text>
     // expect: no-clock

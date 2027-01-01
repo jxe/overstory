@@ -3,6 +3,7 @@ import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { modelLayer } from "@ovst/beetle/tables";
 import { checkView, compileSchema, formatPage, formatView, parseView, viewBlocks, withoutBroken, type ElementPlan } from "@ovst/beetle";
+import type { Expr } from "../../packages/beetle/src/ast.ts";
 import { exampleFiles, beetleVectors } from "../support/beetle-vectors.ts";
 
 const files = exampleFiles();
@@ -103,7 +104,7 @@ describe("beetle formatting", () => {
       "  practices: Practice[] <-> tags[]",
       "",
       "mutation m(l: List, longName: Text):",
-      "  if me == null:",
+      "  if me = null:",
       "    unauthorized",
       "  List(name: longName, about: longName, visibility: Public, kind: Standard, openToEdits: true,",
       "       owner: me)",
@@ -203,15 +204,22 @@ table List:
 
 describe("beetle parsing", () => {
   test("expressions follow the spec's precedence", () => {
-    const { file } = parseView("rule r(a, b, c):\n  a or b and not c == 1 + 2 * 3 ?? 4\n");
-    const decl = file.declarations[0]!.decl;
-    expect(decl.kind).toBe("rule");
-    if (decl.kind !== "rule") return;
-    // ?? binds loosest of these, then or, and, comparison, +, *.
-    const line = decl.body[0]!;
-    expect(line.kind === "condition" && line.condition.kind === "binary" && line.condition.operator).toBe("??");
-    expect(formatView("rule r(a, b, c):\n  (a or b) and c\n")).toBe("rule r(a, b, c):\n  (a or b) and c\n");
-    expect(formatView("rule r(a, b):\n  a in b.x and not (b.y excludes a)\n  a ∉ b.z\n")).toBe("rule r(a, b):\n  a in b.x and not (b.y excludes a)\n  a ∉ b.z\n");
+    const written = (line: string) => formatView(`rule r(a, b, c):\n  ${line}\n`).split("\n")[1]!.trim();
+    const shape = (line: string): string => {
+      const decl = parseView(`rule r(a, b, c):\n  ${line}\n`).file.declarations[0]!.decl;
+      const first = decl.kind === "rule" ? decl.body[0]! : null;
+      const go = (e: Expr): string => e.kind === "binary" ? `(${go(e.left)} ${e.operator} ${go(e.right)})` : e.kind === "unary" ? `(${e.operator} ${go(e.operand)})`
+        : e.kind === "name" ? e.name : e.kind === "literal" ? String(e.value) : e.kind;
+      return first?.kind === "condition" ? go(first.condition) : "";
+    };
+    // Loosest first: or, and, not, comparison, in, ??, +, *.
+    expect(shape("a or b and not c = 1 + 2 * 3 ?? 4")).toBe("(a or (b and (not (c == ((1 + (2 * 3)) ?? 4)))))");
+    expect(shape("not a in b = c")).toBe("(not ((a in b) == c))");
+    expect(written("(a or b) and c")).toBe("(a or b) and c");
+    expect(written("(a = b) in c and (not a) = b")).toBe("(a = b) in c and (not a) = b");
+    // Older spellings are written as they are now.
+    expect(written("a in b.x and b.y excludes a == c")).toBe("a in b.x and (not a in b.y) = c");
+    expect(written("a ∉ b.z")).toBe("a ∉ b.z");
   });
 
   test("a header's `:` ends its line, and old forms say what to write", () => {

@@ -7,7 +7,7 @@
 import {
   ERROR_CODES,
   type Arg, type Attribute, type AttributeValue, type Binding, type BinaryOperator, type Child,
-  type DataEntry, type Link, type DataRecord, type Declaration, type DeclarationEntry, type Diagnostic, type Element, type EnumDecl, type ErrorCode,
+  type AskedFact, type DataEntry, type Link, type DataRecord, type Declaration, type DeclarationEntry, type Diagnostic, type Element, type EnumDecl, type ErrorCode,
   type Expr, type Line as MutationLine, type MutationDecl, type OrderTerm, type Param, type ReDecl, type RuleDecl,
   type RuleLine, type SchemaAttribute, type Span, type TableDecl, type TableMember, type TextPart, type TypeRef,
   type UseDecl, type ViewDecl, type ViewFile, type ViewLine,
@@ -219,7 +219,7 @@ function joinSpan(a: Span, b: Span): Span {
 }
 
 function choice(c: Cursor): Expr {
-  const test = coalesce(c);
+  const test = or(c);
   const m = c.mark();
   c.ws();
   if (c.peek() === "?" && c.peek(1) !== "?") {
@@ -255,28 +255,42 @@ function word(c: Cursor, w: string): boolean {
   return true;
 }
 
-function coalesce(c: Cursor): Expr {
-  return binaryLevel(c, or, (c) => (c.startsWith("??") ? ((c.pos += 2), "??") : null));
-}
-
 function or(c: Cursor): Expr {
   return binaryLevel(c, and, (c) => (word(c, "or") ? "or" : null));
 }
 
 function and(c: Cursor): Expr {
-  return binaryLevel(c, comparison, (c) => (word(c, "and") ? "and" : null));
+  return binaryLevel(c, negation, (c) => (word(c, "and") ? "and" : null));
 }
 
+/** `not` covers the comparison or membership after it: `not x in S`. */
+function negation(c: Cursor): Expr {
+  c.ws();
+  const start = c.pos;
+  if (c.identAt() !== "not") return comparison(c);
+  c.pos += 3;
+  const operand = negation(c);
+  return { kind: "unary", operator: "not", operand, span: joinSpan(c.src.span(start, start + 3), operand.span) };
+}
+
+/** `=` asks whether two values are equal. Its operator keeps the name `==`, which is also still read. */
 function comparison(c: Cursor): Expr {
-  return binaryLevel(c, additive, (c) => {
+  return binaryLevel(c, membership, (c) => {
     for (const op of ["==", "!=", "<=", ">="] as const) {
       if (c.startsWith(op)) {
         c.pos += 2;
         return op;
       }
     }
+    if (c.peek() === "=") return (c.pos += 1), "==";
     if (c.peek() === "<" && c.peek(1) !== "/") return (c.pos += 1), "<";
     if (c.peek() === ">") return (c.pos += 1), ">";
+    return null;
+  });
+}
+
+function membership(c: Cursor): Expr {
+  const e = binaryLevel(c, coalesce, (c) => {
     if (word(c, "in")) return "in";
     if (word(c, "excludes")) return "excludes";
     if (c.peek() === "∈") return (c.pos += 1), "∈";
@@ -285,11 +299,68 @@ function comparison(c: Cursor): Expr {
       const m = c.mark();
       c.pos += 3;
       c.ws();
-      if (c.identAt() === "in") c.fail("Write `S excludes x` or `x ∉ S` for not-in");
+      if (c.identAt() === "in") c.fail("Write `not x in S` or `x ∉ S` for not-in");
       c.reset(m);
     }
     return null;
   });
+  if (e.kind !== "binary" || (e.operator !== "in" && e.operator !== "∈") || !c.keyword("with")) return e;
+  if (e.right.kind !== "field") c.fail("`with` gives a connection's own fields, so it follows a row's connection, such as `me in g.editors with since: today`");
+  return asked({ kind: "member", member: e.left, target: e.right, fields: withFields(c) }, e.span, c);
+}
+
+/** `name: value, …` after `with`, as long as names follow the commas. */
+function withFields(c: Cursor): Arg[] {
+  const fields: Arg[] = [];
+  do {
+    c.ws();
+    const start = c.pos;
+    const name = c.ident("a field name");
+    const nameSpan = c.span(start);
+    c.expect(":");
+    fields.push({ name, nameSpan, value: coalesce(c) });
+  } while (anotherField(c));
+  return fields;
+}
+
+function anotherField(c: Cursor): boolean {
+  const m = c.mark();
+  if (c.accept(",")) {
+    c.ws();
+    const after = c.mark();
+    const name = c.identAt();
+    if (name && !KEYWORDS.has(name)) {
+      c.pos += name.length;
+      c.inlineWs();
+      if (c.peek() === ":") {
+        c.reset(after);
+        return true;
+      }
+    }
+  }
+  c.reset(m);
+  return false;
+}
+
+/** A fact asked as a condition, read as an `exists(…)` over the rows it is about. */
+function asked(fact: AskedFact, span: Span, c: Cursor): Expr {
+  const at = fact.kind === "row" ? fact.call.calleeSpan : fact.target.span;
+  const row: Expr = { kind: "name", name: "#it", span: at };
+  const pair: Expr = { kind: "name", name: "#pair", span: at };
+  const given = (object: Expr, a: Arg): Expr => ({
+    kind: "binary", operator: "==", left: { kind: "field", object, name: a.name!, nameSpan: a.nameSpan!, span: a.nameSpan! }, right: a.value, span: joinSpan(a.nameSpan!, a.value.span),
+  });
+  const binding: Binding = fact.kind === "row"
+    ? { name: "#it", nameSpan: at, source: { kind: "name", name: fact.call.callee, span: at } }
+    : { name: "#it", nameSpan: at, pair: { name: "#pair", span: at }, source: fact.target };
+  const where = fact.kind === "row"
+    ? fact.call.args.map((a) => given(row, a))
+    : [{ kind: "binary", operator: "==", left: row, right: fact.member, span } as Expr, ...fact.fields.map((a) => given(pair, a))];
+  return { kind: "call", callee: "exists", calleeSpan: at, args: [{ value: { kind: "comprehension", binding, where, span } }], span: joinSpan(span, c.span(c.pos)), as: fact };
+}
+
+function coalesce(c: Cursor): Expr {
+  return binaryLevel(c, additive, (c) => (c.startsWith("??") ? ((c.pos += 2), "??") : null));
 }
 
 function additive(c: Cursor): Expr {
@@ -311,11 +382,6 @@ function multiplicative(c: Cursor): Expr {
 function unary(c: Cursor): Expr {
   c.ws();
   const start = c.pos;
-  if (c.identAt() === "not") {
-    c.pos += 3;
-    const operand = unary(c);
-    return { kind: "unary", operator: "not", operand, span: joinSpan(c.src.span(start, start + 3), operand.span) };
-  }
   if (c.peek() === "-" && c.peek(1) !== ">") {
     c.pos += 1;
     const operand = unary(c);
@@ -391,7 +457,10 @@ function primary(c: Cursor): Expr {
 
 function call(c: Cursor, callee: string, calleeSpan: Span, start: number): Expr {
   const args = callArguments(c, callee);
-  return { kind: "call", callee, calleeSpan, args, span: c.span(start) };
+  const span = c.span(start);
+  const e: Extract<Expr, { kind: "call" }> = { kind: "call", callee, calleeSpan, args, span };
+  // A table's name starts with a capital, a rule's or a function's doesn't.
+  return /^[A-Z]/.test(callee) && args.length && args.every((a) => a.name) ? asked({ kind: "row", call: e }, span, c) : e;
 }
 
 /** `(a, name: b)`, the cursor at its opening parenthesis. */
@@ -1114,8 +1183,15 @@ function mutationLine(src: Source, item: Item, diagnostics: Diagnostic[]): Mutat
     c.reset(m);
   }
   let negated = false;
+  let fresh = false;
   let name: string | undefined;
   let nameSpan: Span | undefined;
+  const isNew = () => {
+    const m = c.mark();
+    if (c.keyword("new") && /^[A-Z]/.test((c.ws(), c.identAt()) ?? "")) return true;
+    c.reset(m);
+    return false;
+  };
   if (word === "let") {
     c.pos += 3;
     c.ws();
@@ -1123,31 +1199,44 @@ function mutationLine(src: Source, item: Item, diagnostics: Diagnostic[]): Mutat
     name = c.ident("a name");
     nameSpan = c.span(nameStart);
     c.expect("=");
+    fresh = isNew();
   } else if (word === "not") {
     c.pos += 3;
     negated = true;
+  } else fresh = isNew();
+  const end = <T extends object>(body: T, what: string) => {
+    const span = c.span(start);
+    finish(c, what);
+    return { ...body, span, comments: comments(), ...base };
+  };
+  const read = name || fresh ? postfix(c) : membership(c);
+  const target = read.kind === "call" && read.as?.kind === "row" ? read.as.call : read;
+  if (target.kind === "field" && !name && !fresh && c.peek() === "(") {
+    return end({ kind: "pair" as const, negated, target, args: callArguments(c, target.name) }, "the fact");
   }
-  const target = postfix(c);
-  if (!name && !negated && c.lookingAt("=") && !c.lookingAt("==")) {
+  let when: Expr | undefined;
+  if (!name && !negated && !fresh && c.lookingAt("=") && !c.lookingAt("==")) {
     c.expect("=");
-    if (target.kind !== "field") c.fail("The left of `=` is a row's field, such as l.name", start, c.pos);
-    const value = expression(c);
-    const span = c.span(start);
-    finish(c, "the value");
-    return { kind: "set", target: target as Extract<Expr, { kind: "field" }>, value, span, comments: comments(), ...base };
+    const m = c.mark();
+    when = coalesce(c);
+    c.inlineWs();
+    if (!c.atLineEnd() && c.pos < c.end && !c.startsWith("//")) {
+      c.reset(m);
+      when = expression(c);
+    }
   }
-  if (!name && target.kind === "field" && c.peek() === "(") {
-    const args = callArguments(c, target.name);
-    const span = c.span(start);
-    finish(c, "the fact");
-    return { kind: "pair", negated, target, args, span, comments: comments(), ...base };
+  if (when && target.kind === "field") return end({ kind: "set" as const, target, value: when }, "the value");
+  const member = target.kind === "binary" && (target.operator === "in" || target.operator === "∈") ? { member: target.left, target: target.right, fields: [] as Arg[] }
+    : target.kind === "call" && target.as?.kind === "member" ? target.as : null;
+  if (member) {
+    if (member.target.kind !== "field") c.fail("A membership line names one row's field, such as `p in g.practices`", start, c.pos);
+    return end({ kind: "pair" as const, negated, target: member.target as Extract<Expr, { kind: "field" }>, args: [{ value: member.member }, ...member.fields], ...(when ? { when } : {}) }, "the fact");
   }
+  if (target.kind === "name" && negated) return end({ kind: "gone" as const, row: target }, "the fact");
   if (target.kind !== "call") {
-    c.fail("Expected a fact (Table(…), not Table(…), row.field = value, row.connection(member)), a mutation call, if, for or an error", start, c.pos);
+    c.fail(when ? "The left of `=` is a fact about a row, such as l.name" : "Expected a fact (row.field = value, x in row.field, Table(…), new Table(…), or not before one), a mutation call, if, for or an error", start, c.pos);
   }
-  const span = c.span(start);
-  finish(c, "the fact");
-  return { kind: "fact", negated, name, nameSpan, call: target as Extract<Expr, { kind: "call" }>, span, comments: comments(), ...base };
+  return end({ kind: "fact" as const, negated, name, nameSpan, call: target as Extract<Expr, { kind: "call" }>, ...(fresh ? { fresh } : {}), ...(when ? { when } : {}) }, "the fact");
 }
 
 // ---------------------------------------------------------------- tables

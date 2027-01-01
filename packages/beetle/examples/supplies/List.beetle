@@ -8,7 +8,7 @@ view(id):
 
   <Column spacing="large"
     for={l in List}
-    where={l.id == id}
+    where={l.id = id}
     fallback={<Text style="heading">List unavailable</Text>}
   >
     <Text style="heading">{l.name}</Text>
@@ -23,7 +23,7 @@ view(id):
       />
     </Row>
 
-    <Button action={toggleListReaction(l: l)} if={l.visibility == Public, me != null}>
+    <Button action={toggleListReaction(l: l)} if={l.visibility = Public, me != null}>
       👍 {count(l.reactions)}
     </Button>
     <Toggle value={showTags}>Tags</Toggle>
@@ -36,7 +36,7 @@ view(id):
         <Row if={showTags}>
           <Bullet value={t}
             for={t in p.tags}
-            where={t.list == l}
+            where={t.list = l}
           />
         </Row>
       </Column>

@@ -6,7 +6,7 @@ view ListCard(list: List):
     <Row>
       <Link style="heading" to="../List.beetle?id={list.id}">{list.name}</Link>
       <Text style="secondary">
-        {count(list.items)} {count(list.items) == 1 ? "practice" : "practices"}
+        {count(list.items)} {count(list.items) = 1 ? "practice" : "practices"}
       </Text>
     </Row>
     <Markdown source={list.about} />

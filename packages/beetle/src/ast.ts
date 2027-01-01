@@ -37,7 +37,11 @@ export type Expr =
   | { kind: "list"; items: Expr[]; span: Span }
   | { kind: "record"; entries: RecordEntry[]; span: Span }
   | { kind: "field"; object: Expr; name: string; nameSpan: Span; span: Span }
-  | { kind: "call"; callee: string; calleeSpan: Span; args: Arg[]; span: Span }
+  /**
+   * `as`: a fact asked as a condition, as it was written: `Table(field: value)` or `x in row.field with name: value`.
+   * It is read as the `exists(…)` this call is.
+   */
+  | { kind: "call"; callee: string; calleeSpan: Span; args: Arg[]; span: Span; as?: AskedFact }
   | { kind: "unary"; operator: "not" | "-"; operand: Expr; span: Span }
   | { kind: "binary"; operator: BinaryOperator; left: Expr; right: Expr; span: Span }
   | { kind: "choice"; test: Expr; then: Expr; otherwise: Expr; span: Span }
@@ -46,6 +50,10 @@ export type Expr =
   | { kind: "comprehension"; binding: Binding; where: Expr[]; span: Span }
   /** `name ~attr(…)`: a name with attributes, only inside a schema attribute's arguments (`~views`). */
   | { kind: "annotated"; value: Expr; attrs: SchemaAttribute[]; span: Span };
+
+export type AskedFact =
+  | { kind: "row"; call: Extract<Expr, { kind: "call" }> }
+  | { kind: "member"; member: Expr; target: Extract<Expr, { kind: "field" }>; fields: Arg[] };
 
 export type TextPart = string | Expr;
 
@@ -347,12 +355,21 @@ export type LineBody =
    * `Table(…)`, `not Table(…)` or `let name = Table(…)`: a row fact; or `other(…)`, another
    * mutation's facts. Which one a call is depends on what its name names.
    */
-  | { kind: "fact"; negated: boolean; name?: string; nameSpan?: Span; call: Extract<Expr, { kind: "call" }> }
+  | {
+      kind: "fact"; negated: boolean; name?: string; nameSpan?: Span; call: Extract<Expr, { kind: "call" }>;
+      /** `new Table(…)`: always one more row. */
+      fresh?: boolean;
+      /** `Table(…) = condition`: the row is there exactly when this is true. */
+      when?: Expr;
+    }
+  /** `not row`: the row a name stands for is deleted. */
+  | { kind: "gone"; row: Extract<Expr, { kind: "name" }> }
   /**
-   * `row.connection(member, field: value)` or `not row.connection(member)`: whether a row is a
-   * member of an n:m connection, and the connection's own fields for the pair.
+   * `member in row.field with name: value` or `not member in row.field`: whether a many-valued
+   * field has a member, and an n:m connection's own fields for the pair. `args` are the member,
+   * then those fields. Also read as it was once written, `row.field(member, name: value)`.
    */
-  | { kind: "pair"; negated: boolean; target: Extract<Expr, { kind: "field" }>; args: Arg[] }
+  | { kind: "pair"; negated: boolean; target: Extract<Expr, { kind: "field" }>; args: Arg[]; when?: Expr }
   /** `row.field = value`. */
   | { kind: "set"; target: Extract<Expr, { kind: "field" }>; value: Expr }
   | { kind: "comment"; text: string };

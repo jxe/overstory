@@ -36,16 +36,16 @@ view():
     // expect: set-comparison
     <Text
       for={p in Practice}
-      where={p.authors == me}
+      where={p.authors = me}
     >
       {p.name}
     </Text>
     // expect: where-without-for
-    <Text where={q == ""}>Type to search</Text>
+    <Text where={q = ""}>Type to search</Text>
     // expect: if-with-for
     <Text
       for={l in List}
-      if={q == ""}
+      if={q = ""}
     >
       {l.name}
     </Text>
