@@ -27,6 +27,8 @@ copy on the Mac; no live tree has a view block yet.
 
 - [ ] Add a `view` block to a page of a tree with a collection, and use it on the iPhone: it
   draws, a button or form works, and the keyboard stays with the form.
+- [ ] Open a `.beetle` screen on the iPhone: links go to the next screen and back, and a search box
+  filters as you type.
 
 ### Beetle views on the host (Apps 015 and 012)
 

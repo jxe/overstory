@@ -21,8 +21,8 @@ discussion. Where it says *query* or *endpoint*, read *view*
 
 - **A widget is a Beetle view**, from a `.beetle` file or a page's view blocks, plus the
   mutations it names as actions.
-  - Story first draws the host's evaluated `tree` answer, then evaluates on the device with
-    a Swift evaluator once a widget needs state or offline drawing (step 3); no JavaScript
+  - Story draws the host's evaluated `tree` answer, and evaluates a view with state on the
+    device with its Swift evaluator; no JavaScript
     runs for widgets. (Client plugins, [Apps 014](../later/apps-014-client-plugins.md), are the
     only place Story would ever run code, and they are a later, separate decision.)
   - A SwiftUI renderer draws the `{type, props, children, key}` tree.
@@ -85,13 +85,14 @@ discussion. Where it says *query* or *endpoint*, read *view*
   step 3 every tree works like one that isn't placed.
 
 Story draws a page's view blocks from the host's answer
-([status](../../status.md#view-blocks-in-story-pages--2027-01-01)); the steps below go on from
-there.
+([status](../../status.md#view-blocks-in-story-pages--2027-01-01)), opens `.beetle` files as
+screens, and draws views with `state` or `keep` itself
+([status](../../status.md#views-as-screens-and-storys-own-evaluator--2027-01-01)); the steps below
+go on from there.
 
 ## 1. What drawing the host's answer still lacks
 
 - A long native `Rows` builds every line; it should build only the lines on screen.
-- A page that is a `.beetle` file still opens as its source, so a link to one shows code.
 - Source loses its colors while it is edited in a block.
 - In a browser, one mistake in a page's view blocks still fails the whole page.
 - Snapshot-test the conformance fixtures on both platforms.
@@ -100,25 +101,24 @@ there.
 
 - Placement identity and page properties (read as `page`, edited in a settings sheet), as
   decided above.
-- Port Supplies' List, Practice and search screens as widgets. They are the acceptance
-  corpus.
+- A view that reads `page` is drawn by the host, so its state can't be changed. Give the
+  evaluator the page's properties and children.
+- **The games tree as Supplies screens** (Joe, 2027-01-01): his live games tree keeps its rows and
+  opens as home, list, game and search screens, with likes on lists and games. They are built and
+  tried on a copy; changing the live tree waits for his go-ahead.
 
 ## 3. The evaluator in Story, the `rows` answer and reader state
 
 - The views route answers the `rows` form for a Beetle view (refused today with
   `unsupported-operation`): the plan's rows without evaluating.
-- A Swift port of the checker's plan and of the evaluator, sharing the conformance fixtures
-  (`docs/overstory-spec/conformance/beetle.json`). Story evaluates views over Story Sync's
-  local SQLite on a placed tree, or over a `rows` answer, and applies mutations
-  optimistically with the same evaluator.
-- **Re-evaluation works like this:**
-  - A state or row change reevaluates only the expansions that read it.
-  - There's at most one evaluation per frame, and generation numbers drop stale ones.
-  - The old tree stays on screen until the new one is ready.
-  - Story waits up to about 100 ms so all of an evaluation's streams are at one tree version.
-- `state`, `keep`, `my` and `session` tables per
+- The evaluator reads all of a view's collections and draws the whole view on every change.
+  Reevaluate only the expansions that read what changed, once that is too slow for a real view.
+- Mutations run optimistically on the device, which needs the rest of the evaluator in Swift, and
+  views without state are drawn here too when the host can't be reached.
+- `my` and `session` tables, timers and keys per
   [views §6](../../docs/overstory-spec/2.1-beetle.md#6-state); session tables in memory,
-  `my` rows in the reader's private tree. Decide how a client finds that tree (from the
+  `my` rows in the reader's private tree, and `keep` values there too (they are on the device
+  only now). Decide how a client finds that tree (from the
   account, presumably) and create it on first write.
 - Mutations on a placed tree apply locally first and queue while offline, as decided above.
 - Controls bind to named fields; lists of a model offer its row actions.

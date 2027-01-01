@@ -12,6 +12,31 @@ States used below: **implemented** (built and tested), **installed** (running
 in Joe's Mac and iPhone builds), **deployed** (running on the public host),
 **verified** (exercised by hand against live data).
 
+## Views as screens, and Story's own evaluator — 2027-01-01
+
+A `.beetle` file opens in Story as the screen its view draws for the link's query, and links go
+from screen to screen (`StoryViewScreen`). Its window is named by the view's first heading, and
+its source is one button away.
+
+Story has a Beetle evaluator in Swift (`BeetleViews` in
+`swift/Packages/OverstoryWorkspace/Sources/OverstoryWorkspace/Beetle`). It reads the files and
+draws the views over a collection's rows; both evaluators run the shared cases in
+`docs/overstory-spec/conformance/beetle-eval.json`. Story draws a view itself when it or a view it
+draws has `state` or `keep`, so search boxes, pickers and toggles work at once and what a reader
+types never leaves the device (`LocalViews` in StoryKit). Every other view is still the host's
+answer, and so is one the host refuses, since only the host checks types. Mutations run on the
+host, with the code version computed on the device.
+
+Two things differ from the plan for now: `keep` values are stored on the device, per view and
+place, not in the reader's private tree, so they don't reach other devices; and a view that reads
+`page`, timers, keys or `my` and `session` tables falls back to the host's drawing, whose
+state-bound controls can't be changed.
+
+A text field bound to state sets it as the reader types
+([controls](docs/overstory-spec/2.1-beetle.md#actions-forms-and-events)).
+
+CHECKED
+
 ## Invitation pages on converted hosts — 2027-01-01
 
 A browser at a reserved address on a converted host got a JSON `404` in place of the invitation
@@ -102,9 +127,7 @@ StoryKit draws a host's `tree` answer natively: `swift/Packages/StoryKit/Sources
 has the tree and its values (`ViewTree`), the layout attributes and wrapping rows (`ViewLayout`),
 and a SwiftUI view for every element type in the Beetle chapter, with actions, forms and controls
 (`ViewTreeView`). The app supplies mutations, links, Markdown, images and portraits. Pages use it
-for [view blocks](#view-blocks-in-story-pages--2027-01-01). A control bound
-to state shows its value and can't change it. Opening a `.beetle` file in Story shows its source,
-colored.
+for [view blocks](#view-blocks-in-story-pages--2027-01-01).
 
 Checked on a Mac: StoryKit's tests, the Story app's Debug build and StoryKit's iOS build. One
 test draws a page of elements into an image, which was looked at. The source view has not been
