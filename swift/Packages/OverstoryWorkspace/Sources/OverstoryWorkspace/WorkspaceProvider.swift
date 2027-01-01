@@ -506,6 +506,9 @@ public protocol WorkspaceProvider: Sendable {
     /// host derives the tables they make; until its result arrives,
     /// `collectionRows` shows them applied over the rows last received.
     func appendRowEdits(_ edits: [RowEdit], to reference: WorkspaceReference) async throws
+    /// An element at once, and one whenever the tree may have changed after that. Changes that
+    /// come together can be one element.
+    func changes() async -> AsyncStream<Int>
 }
 
 /// What a collection folder holds, ready to present.
@@ -553,6 +556,10 @@ public extension WorkspaceProvider {
 
     func appendRowEdits(_ edits: [RowEdit], to reference: WorkspaceReference) async throws {
         throw WorkspaceProviderError.readOnly(reference)
+    }
+
+    func changes() async -> AsyncStream<Int> {
+        AsyncStream { $0.yield(0); $0.finish() }
     }
 
     func resolve(_ location: WorkspaceLocation) async throws -> WorkspaceNode {

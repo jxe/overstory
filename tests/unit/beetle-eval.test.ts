@@ -4,11 +4,11 @@ import { layoutOf, logicalFromRows, rowsFromLogical, setupSql, type LogicalTable
 import { BeetleError, compileProgram, editedLogical, Evaluator, runMutation, StoreSchema, type ViewNode } from "@ovst/beetle";
 import { SQLiteStore, SQLiteWriteStore } from "@ovst/beetle/sqlite";
 import { changedCollectionRows, compileLogicalSchema, encodeCollection } from "@ovst/collection-schema";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { CollectionDatabase } from "../../packages/overstoryd/src/collection-databases.ts";
-import { ALICE, BOB, CARA, evalFiles, people, rows, SCHEMA } from "../support/beetle-eval-vectors.ts";
+import { ALICE, beetleEvalVectors, BOB, CARA, evalFiles, people, rows, SCHEMA } from "../support/beetle-eval-vectors.ts";
 
 const files = evalFiles();
 const read = (path: string) => files[path];
@@ -504,4 +504,9 @@ mutation add(l: List, p: Practice):
       }
     });
   }
+});
+
+test("docs/overstory-spec/conformance/beetle-eval.json is current", async () => {
+  const stored = JSON.parse(readFileSync(join(import.meta.dir, "../../docs/overstory-spec/conformance/beetle-eval.json"), "utf8"));
+  expect(stored).toEqual(JSON.parse(JSON.stringify(await beetleEvalVectors())));
 });

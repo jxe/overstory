@@ -2,16 +2,18 @@
 import ../data/schema.beetle
 
 view ListCard(list: List):
-  <Column top style="card" minWidth="16em" maxWidth="24em">
+  <Column top style="card" minWidth="20em" maxWidth="20em">
     <Row>
       <Link style="heading" to="../List.beetle?id={list.id}">{list.name}</Link>
-      <Text style="secondary">{count(list.items)} practices</Text>
+      <Text style="secondary">
+        {count(list.items)} {count(list.items) == 1 ? "practice" : "practices"}
+      </Text>
     </Row>
     <Markdown source={list.about} />
   </Column>
 
 view PracticeCard(p: Practice):
-  <Column top style="card" minWidth="16em" maxWidth="24em">
+  <Column top style="card" minWidth="20em" maxWidth="20em">
     <Link style="heading" to="../Practice.beetle?id={p.id}">{p.name}</Link>
     <Row>
       <Text style="secondary">by</Text>

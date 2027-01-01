@@ -17,6 +17,8 @@ public struct ViewTreeHost: Sendable {
     /// Draw a person's portrait, from their profile TreeID.
     public var portrait: @MainActor @Sendable (String) -> AnyView
     public var personName: @MainActor @Sendable (String) -> String?
+    /// The state of a view this device drew. Without one, controls bound to state can't change it.
+    public var state: ViewState?
 
     public init(
         run: @escaping @MainActor @Sendable (ViewAction) async throws -> Void,
@@ -24,7 +26,8 @@ public struct ViewTreeHost: Sendable {
         markdown: @escaping @MainActor @Sendable (String, Int?) -> AnyView,
         image: @escaping @MainActor @Sendable (String, String?) -> AnyView,
         portrait: @escaping @MainActor @Sendable (String) -> AnyView,
-        personName: @escaping @MainActor @Sendable (String) -> String?
+        personName: @escaping @MainActor @Sendable (String) -> String?,
+        state: ViewState? = nil
     ) {
         self.run = run
         self.open = open
@@ -32,6 +35,7 @@ public struct ViewTreeHost: Sendable {
         self.image = image
         self.portrait = portrait
         self.personName = personName
+        self.state = state
     }
 }
 
@@ -69,6 +73,8 @@ final class ViewActionRun {
             try await host.run(action)
             if let next = ViewAction(then) {
                 try await host.run(next)
+            } else if let change = ViewStateChange(then) {
+                host.state?.set(change.key, to: change.value)
             } else if case let .string(link)? = then {
                 host.open(link)
             }
@@ -146,9 +152,8 @@ final class ViewFormModel {
     }
 }
 
-/// Draws a view tree natively (Apps 011). It draws what the host evaluated, so a control
-/// bound to the view's state shows its value but can't change it until Story evaluates
-/// views itself.
+/// Draws a view tree natively (Apps 011), whether the host evaluated it or this device did. Only
+/// this device's drawings have state a control can change.
 public struct ViewTreeView: View {
     static let controls: Set<String> = ["TextField", "Toggle", "Picker"]
 
@@ -369,9 +374,15 @@ private struct ViewButton: View {
         // A button in a form with no action of its own sends the form.
         let submits = element.props["action"] == nil && context.form != nil
         let action = ViewAction(element.props["action"])
+        let change = context.host.state == nil ? nil : ViewStateChange(element.props["action"])
         let isRunning = submits ? context.form?.run.isRunning == true : run.isRunning
         VStack(alignment: .leading, spacing: 4) {
             Button {
+                if let change {
+                    context.host.state?.set(change.key, to: change.value)
+                    if case let .string(link)? = element.props["then"] { context.host.open(link) }
+                    return
+                }
                 Task {
                     if submits {
                         await context.form?.submit()
@@ -385,7 +396,7 @@ private struct ViewButton: View {
                     .overlay { if isRunning { ProgressView().controlSize(.small) } }
             }
             .buttonStyle(.bordered)
-            .disabled(isRunning || (!submits && action == nil))
+            .disabled(isRunning || (!submits && action == nil && change == nil))
             if let error = run.error { ViewErrorText(message: error.message) }
         }
     }
@@ -409,8 +420,8 @@ private struct ViewForm: View {
     }
 }
 
-/// What a control shows and where a change goes: a form's parameter, or a mutation the
-/// control runs on each change. One bound to state can only show it.
+/// What a control shows and where a change goes: a form's parameter, a mutation the control
+/// runs on each change, or the view's state.
 @MainActor
 private struct ViewControlBinding {
     let element: ViewElement
@@ -425,11 +436,26 @@ private struct ViewControlBinding {
         return (call, parameter)
     }
 
-    var isEditable: Bool { formName != nil || action != nil }
+    /// The state the control is bound to, which changes at once.
+    var state: (values: ViewState, key: BeetleStateKey)? {
+        guard formName == nil, element.props["action"] == nil, let values = context.host.state, let key = BeetleStateKey(element.props["state"]) else { return nil }
+        return (values, key)
+    }
+
+    var isEditable: Bool { formName != nil || action != nil || state != nil }
 
     var value: JSONValue? {
         if let formName { return context.form?.value(formName) }
+        // What the reader chose, before the view is drawn with it.
+        if let state, let chosen = state.values.values[state.key] { return ViewValue.input(chosen) }
         return element.props["value"].map(ViewValue.input)
+    }
+
+    /// Give the new value where nothing has to run for it. False when a mutation does.
+    func setAtOnce(_ value: JSONValue) -> Bool {
+        if let formName { context.form?.values[formName] = ViewValue.input(value); return true }
+        if let state { state.values.set(state.key, to: value); return true }
+        return false
     }
 
     func error(_ run: ViewActionRun) -> String? {
@@ -437,14 +463,10 @@ private struct ViewControlBinding {
         return run.error?.message
     }
 
-    /// Give the new value. True unless the control's mutation refused it.
-    func commit(_ value: JSONValue, run: ViewActionRun) async -> Bool {
-        if let formName {
-            context.form?.values[formName] = value
-            return true
-        }
-        guard let action else { return false }
-        return await run.start(action.call.giving([action.parameter: value]), then: element.props["then"], host: context.host)
+    /// Run the control's mutation with the new value.
+    func commit(_ value: JSONValue, run: ViewActionRun) async {
+        guard let action else { return }
+        await run.start(action.call.giving([action.parameter: value]), then: element.props["then"], host: context.host)
     }
 }
 
@@ -455,6 +477,8 @@ private struct ViewTextControl: View {
     let isPlain: Bool
     @State private var run = ViewActionRun()
     @State private var draft: String?
+    /// What state held when the reader started typing, which Escape puts back.
+    @State private var before: String?
     @FocusState private var isFocused: Bool
 
     private var binding: ViewControlBinding { ViewControlBinding(element: element, context: context) }
@@ -468,9 +492,16 @@ private struct ViewTextControl: View {
                     .focused($isFocused)
                     .disabled(run.isRunning)
                     .onSubmit { submit(shown) }
-                    .onChange(of: isFocused) { _, focused in if !focused { commit(shown) } }
+                    .onChange(of: isFocused) { _, focused in
+                        if binding.state != nil { before = focused ? shown : nil }
+                        if !focused { commit(shown) }
+                    }
                     #if os(macOS)
-                    .onExitCommand { draft = nil; isFocused = false }
+                    .onExitCommand {
+                        if let before { _ = binding.setAtOnce(.string(before)) }
+                        draft = nil
+                        isFocused = false
+                    }
                     #endif
             } else if isPlain {
                 Text(shown)
@@ -484,10 +515,8 @@ private struct ViewTextControl: View {
     @ViewBuilder
     private func field(shown: String) -> some View {
         let text = Binding(
-            get: { binding.formName == nil ? draft ?? shown : shown },
-            set: { typed in
-                if let name = binding.formName { context.form?.values[name] = .string(typed) } else { draft = typed }
-            })
+            get: { draft ?? shown },
+            set: { typed in if !binding.setAtOnce(.string(typed)) { draft = typed } })
         if isPlain {
             TextField(element.string("placeholder") ?? "", text: text).textFieldStyle(.plain)
         } else {
@@ -505,10 +534,10 @@ private struct ViewTextControl: View {
 
     /// The new text stays shown while its mutation runs, and goes back to the field's on an error.
     private func commit(_ shown: String) {
-        guard binding.formName == nil, let typed = draft, !run.isRunning else { return }
+        guard let typed = draft, !run.isRunning else { return }
         guard typed != shown else { draft = nil; return }
         Task {
-            _ = await binding.commit(.string(typed), run: run)
+            await binding.commit(.string(typed), run: run)
             draft = nil
         }
     }
@@ -525,10 +554,10 @@ private struct ViewToggle: View {
         let shown = binding.value == .bool(true)
         VStack(alignment: .leading, spacing: 4) {
             Toggle(isOn: Binding(get: { pending ?? shown }, set: { value in
-                if binding.formName != nil { context.form?.values[binding.formName!] = .bool(value); return }
+                if binding.setAtOnce(.bool(value)) { return }
                 pending = value
                 Task {
-                    _ = await binding.commit(.bool(value), run: run)
+                    await binding.commit(.bool(value), run: run)
                     pending = nil
                 }
             })) { ViewItems(items: element.children, context: context, container: .row) }
@@ -560,10 +589,11 @@ private struct ViewPicker: View {
         VStack(alignment: .leading, spacing: 4) {
             Picker(selection: Binding(get: { options.first { $0.value == shown }?.id ?? -1 }, set: { id in
                 guard let option = options.first(where: { $0.id == id }) else { return }
-                if let name = binding.formName { context.form?.values[name] = option.value; return }
+                // State keeps the option as it is, a row or an enum's value among them.
+                if binding.setAtOnce(given[id]) { return }
                 pending = option.value
                 Task {
-                    _ = await binding.commit(option.value, run: run)
+                    await binding.commit(option.value, run: run)
                     pending = nil
                 }
             })) {

@@ -148,6 +148,7 @@ authority for the implemented subset; the request grammar itself is in
 | `tree-configuration.json` | Tree configuration derivation, graph, validation, invariants and merge |
 | `url-resolution.json` | Locator resolution (spec 03) |
 | `beetle.json` | [Beetle](../2.1-beetle.md) views, rules, state tables and mutations: a tree of `.beetle` files, pages and a `schema.beetle`, and for each file its diagnostics (line, column, code), its views' plans and its mutations' writes, `let` names and public errors |
+| `beetle-eval.json` | Drawing [Beetle](../2.1-beetle.md) views: files and rows, and for each case the tree, data or public error a view gives for a reader and input; and which files a code version covers |
 | `protocol-accepted-state.json`, `protocol-accepted-transport.json` | Accepted states, receipts, inspection, and catch-up transport |
 | `protocol-authored-updates.json`, `protocol-authored-transport.json` | The authored request grammar, digests, and transport encodings |
 | `protocol-endpoints.json` | Route shapes |

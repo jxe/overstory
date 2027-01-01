@@ -1322,6 +1322,11 @@ public actor WorkingTree {
 
     /// A file node's payload, read through the object store when held by hash.
     public func fileBytes(_ reference: WorkspaceReference) async throws -> Data {
+        // A collection's schema is part of its folder's node, not a file in it.
+        if WorkingTreeSemantics.name(of: reference.path) == collectionSchemaFileName, let folder = reference.parent,
+           let schema = try? resolve(folder).nodeTemplate?.schema {
+            return try await objectBytes(hash: schema)
+        }
         let node = try resolve(reference)
         guard node.kind == .file, node.ref != nil else { throw WorkingTreeError.notFound(reference) }
         return try await payload(of: node)

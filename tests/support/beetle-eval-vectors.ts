@@ -2,7 +2,7 @@
 // Supplies doesn't, as packages/beetle evaluates them. Story's evaluator runs the same ones.
 import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
-import { BeetleError, compileProgram, Evaluator } from "@ovst/beetle";
+import { BeetleError, codeVersion, compileProgram, Evaluator } from "@ovst/beetle";
 import type { RowsByTable } from "@ovst/beetle/tables";
 import { exampleFiles } from "./beetle-vectors.ts";
 
@@ -96,7 +96,14 @@ const CASES: Case[] = [
   { path: "/supplies/Notes.md", view: "#3" },
 ];
 
-export function beetleEvalVectors() {
+/** What a file's code version covers: itself, the schema above it and everything it uses. */
+const USES: Record<string, string[]> = {
+  "/supplies/List.beetle": ["/supplies/List.beetle", SCHEMA, "/supplies/mutations.beetle", "/supplies/parts/cards.beetle"],
+  "/supplies/mutations.beetle": [SCHEMA, "/supplies/mutations.beetle"],
+  "/supplies/Notes.md": ["/supplies/Notes.md", SCHEMA, "/supplies/drawing.beetle", "/supplies/more.beetle", "/supplies/parts/cards.beetle"],
+};
+
+export async function beetleEvalVectors() {
   const files = evalFiles();
   const read = (path: string) => files[path];
   const page = { title: "Notes" };
@@ -112,9 +119,10 @@ export function beetleEvalVectors() {
       return { ...one, error: error.code };
     }
   });
+  const versions = await Promise.all(Object.entries(USES).map(async ([file, uses]) => ({ file, uses, version: await codeVersion(new Map(uses.map((path) => [path, files[path]!]))) })));
   return {
     description:
-      "Drawing Beetle views (spec 3.1): each case draws the view `view` of the file at `path` for `me` with `input`, over `rows` (in the host's database layout, by schema and table), and gives its `tree`, its `data` for a data view, or the public `error`. `files` is the tree, by logical path. Regenerate with `bun tests/support/regenerate-beetle.ts`.",
+      "Drawing Beetle views (spec 3.1): each case draws the view `view` of the file at `path` for `me` with `input`, over `rows` (in the host's database layout, by schema and table), and gives its `tree`, its `data` for a data view, or the public `error`. `files` is the tree, by logical path. `versions` are code versions, each with the files it covers. Regenerate with `bun tests/support/regenerate-beetle.ts`.",
     now: NOW,
     page,
     community: "tr_commons",
@@ -122,5 +130,6 @@ export function beetleEvalVectors() {
     files,
     rows: { [SCHEMA]: rows() },
     cases,
+    versions,
   };
 }

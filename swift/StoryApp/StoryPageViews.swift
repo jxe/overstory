@@ -5,9 +5,9 @@ import StoryEditor
 import StoryKit
 import SwiftUI
 
-/// What the host answers for one page's view blocks, kept current while the page is open
-/// (Apps 011). Story doesn't evaluate views itself yet, so a page whose tree has no host
-/// shows its blocks' source.
+/// What one page's view blocks, or one `.beetle` file, draw, kept current while it is open
+/// (Apps 011). The host answers each view, and this device draws the ones with state itself.
+/// Without a host, which alone checks a view and runs its mutations, a page shows its blocks' source.
 @MainActor
 @Observable
 final class StoryPageViews {
@@ -23,6 +23,8 @@ final class StoryPageViews {
         /// The host has no such view yet, as when the page's last edit is on its way there.
         case waiting
         case failed(String)
+
+        var heading: String? { if case let .tree(tree) = self { tree.heading } else { nil } }
     }
 
     /// What one stream asks for. A change starts another stream.
@@ -42,6 +44,9 @@ final class StoryPageViews {
     /// The views each view block draws, by the host's names for them.
     private(set) var names: [BlockID: [String]] = [:]
     private(set) var answers: [String: Answer] = [:]
+    let local = LocalViews()
+    /// The page's view blocks as Markdown, for drawing them here.
+    private(set) var source = ""
     /// The last stream failed and another hasn't answered since.
     private(set) var isDisconnected = false
     /// Blocks shown as their source by choice.
@@ -52,8 +57,20 @@ final class StoryPageViews {
     func update(_ blocks: [ViewBlock]) {
         let next = Dictionary(zip(blocks.map(\.id), PageViewBlocks.names(in: blocks.map(\.source)))) { first, _ in first }
         if next != names { names = next }
+        let source = blocks.map { block in
+            let fence = String(repeating: "`", count: max(3, (block.source.split { $0 != "`" }.map(\.count).max() ?? 0) + 1))
+            return "\(fence)view\n\(block.source)\n\(fence)\n"
+        }.joined()
+        if source != self.source { self.source = source }
         let wanted = Set(next.values.joined())
         if answers.keys.contains(where: { !wanted.contains($0) }) { answers = answers.filter { wanted.contains($0.key) } }
+    }
+
+    /// What to show for a view: this device's drawing when it has one. Only the host checks a
+    /// view's types and who may read it, so what it refuses stays refused.
+    func answer(_ name: String) -> Answer? {
+        if case .failed? = answers[name] { return answers[name] }
+        return local.trees[name].map(Answer.tree) ?? answers[name]
     }
 
     static func viewBlocks(in blocks: [Block], lists: Int = 0) -> [ViewBlock] {
@@ -90,6 +107,35 @@ final class StoryPageViews {
         }
     }
 
+    /// What this device needs to draw some of the views itself. A change reads it all again.
+    struct LocalRequest: Equatable {
+        var tree: TreeID
+        /// The file's path in the tree, and its text when that is being edited here.
+        var file: String
+        var source: String?
+        var names: [String]
+        var input: [String: [String]] = [:]
+        var spot: String
+        var me: String?
+        var people: [String: [String: JSONValue]]
+        var generation: Int
+        var providerRevision: Int
+    }
+
+    func evaluate(_ request: LocalRequest, provider: any WorkspaceProvider) async {
+        let context = BeetleContext(me: request.me, people: request.people)
+        @Sendable func reference(_ path: String) -> WorkspaceReference { WorkspaceReference(tree: request.tree, path: path) }
+        for await _ in await provider.changes() {
+            let source = try? await LocalViewSource.load(path: request.file, source: request.source, names: request.names, context: context, read: { path in
+                (try? await provider.readFile(reference(path))).map { String(decoding: $0, as: UTF8.self) }
+            }, rows: { try await provider.collectionRows(reference($0)) })
+            guard !Task.isCancelled else { return }
+            local.show(source, names: request.names, input: request.input, spot: request.spot)
+            // What arrives together is read once.
+            try? await Task.sleep(for: .milliseconds(200))
+        }
+    }
+
     /// A view's tree is a list, and a data view's JSON an object.
     private enum Drawn: Decodable, Sendable {
         case tree([ViewTreeItem]), data(JSONValue)
@@ -121,6 +167,8 @@ final class StoryPageViews {
 /// Runs `content` with the views of the page in `binding`, and follows them while it is on screen.
 struct StoryPageViewsScope<Content: View>: View {
     let binding: StoryDocumentBinding
+    /// The folder the page's links and imports are written from.
+    let sourceDirectory: String
     let reference: WorkspaceReference
     let workspace: StoryWorkspaceState
     @ViewBuilder let content: (StoryPageViews) -> Content
@@ -129,13 +177,14 @@ struct StoryPageViewsScope<Content: View>: View {
     var body: some View {
         content(views)
             // Apart from the editor, so that typing doesn't draw the editor again.
-            .background { StoryPageViewsFollower(views: views, document: binding.document, reference: reference, workspace: workspace) }
+            .background { StoryPageViewsFollower(views: views, document: binding.document, sourceDirectory: sourceDirectory, reference: reference, workspace: workspace) }
     }
 }
 
 private struct StoryPageViewsFollower: View {
     let views: StoryPageViews
     let document: Quagmire.Document
+    let sourceDirectory: String
     let reference: WorkspaceReference
     let workspace: StoryWorkspaceState
     @Environment(\.scenePhase) private var scenePhase
@@ -148,10 +197,20 @@ private struct StoryPageViewsFollower: View {
         return .init(client: client, tree: reference.tree.rawValue, path: StoryWorkspaceState.presencePage(reference).path, names: names)
     }
 
+    private var localRequest: StoryPageViews.LocalRequest? {
+        guard let request else { return nil }
+        let folder = request.path == "/" ? "" : request.path
+        // The body's own file, which imports are resolved from.
+        let file = sourceDirectory == request.path ? folder + "/_index.md" : folder + ".md"
+        return workspace.localViewRequest(request, tree: reference.tree, file: file, source: views.source, spot: "\(request.tree)\(reference.stableKey ?? request.path)")
+    }
+
     var body: some View {
+        let local = localRequest
         Color.clear
             .onChange(of: StoryPageViews.viewBlocks(in: document.children), initial: true) { _, blocks in views.update(blocks) }
             .task(id: request) { if let request { await views.follow(request) } }
+            .task(id: local) { if let local { await views.evaluate(local, provider: workspace.provider) } }
             .accessibilityHidden(true)
     }
 }
@@ -217,7 +276,7 @@ struct StoryViewBlock: View {
     private func drawing(_ names: [String]) -> some View {
         VStack(alignment: .leading, spacing: 8) {
             ForEach(Array(names.enumerated()), id: \.offset) { _, name in
-                StoryViewAnswer(answer: views.answers[name], isDisconnected: views.isDisconnected, host: treeHost)
+                StoryViewAnswer(answer: views.answer(name), isDisconnected: views.isDisconnected, host: treeHost(name))
             }
         }
     }
@@ -281,14 +340,14 @@ struct StoryViewBlock: View {
 
     // MARK: What the drawn view needs of the page
 
-    private var treeHost: ViewTreeHost {
+    private func treeHost(_ name: String) -> ViewTreeHost {
         let document = document, host = host, openURL = openURL
         let open: @MainActor @Sendable (String) -> Void = { link in
             guard let url = URL(string: link) ?? link.addingPercentEncoding(withAllowedCharacters: .urlFragmentAllowed).flatMap(URL.init(string:)) else { return }
             if let target = host.resolveReference(from: url, in: document) { host.openDocument(target) }
             else if url.scheme != nil { openURL(url) }
         }
-        return .story(workspace: workspace, reference: reference, open: open) { source in
+        return .story(workspace: workspace, reference: reference, state: views.local.trees[name] == nil ? nil : views.local.state(of: name), open: open) { source in
             switch await host.imageResource(for: source, in: document) {
             case let .data(bytes)?: bytes
             case let .file(url)?: try? Data(contentsOf: url)
@@ -336,7 +395,7 @@ extension ViewTreeHost {
     /// and `file` reads a file it names.
     @MainActor
     static func story(
-        workspace: StoryWorkspaceState, reference: WorkspaceReference,
+        workspace: StoryWorkspaceState, reference: WorkspaceReference, state: ViewState?,
         open: @escaping @MainActor @Sendable (String) -> Void, file: @escaping @MainActor @Sendable (String) async -> Data?
     ) -> ViewTreeHost {
         ViewTreeHost(
@@ -350,7 +409,10 @@ extension ViewTreeHost {
             portrait: { person in
                 AnyView(StoryToolbarAvatar(person: workspace.directory.first { $0.id == person }, workspace: workspace, fallbackName: nil, outlined: false))
             },
-            personName: { person in workspace.directory.first { $0.id == person }?.title })
+            personName: { person in
+                workspace.directory.first { $0.id == person }?.title ?? workspace.rememberedPeople.first { $0.id == person }?.name
+            },
+            state: state)
     }
 }
 
@@ -398,6 +460,22 @@ private struct StoryViewImage: View {
 }
 
 extension StoryWorkspaceState {
+    /// What this device draws of `request`'s views, as their reader at the host sees them.
+    func localViewRequest(_ request: StoryPageViews.Request, tree: TreeID, file: String, source: String? = nil, spot: String) -> StoryPageViews.LocalRequest {
+        // A person's fields are those a host gives, and a name only this device knows.
+        var people = Dictionary(rememberedPeople.map { ($0.id, ["name": JSONValue.string($0.name)]) }) { first, _ in first }
+        for person in directory {
+            var fields = people[person.id] ?? [:]
+            fields["name"] = person.entry.displayName.map(JSONValue.string) ?? fields["name"]
+            fields["handle"] = person.entry.handle.map(JSONValue.string)
+            fields["bio"] = person.entry.summary.map(JSONValue.string)
+            people[person.id] = fields
+        }
+        return .init(tree: tree, file: file, source: source, names: request.names, input: request.input, spot: spot,
+                     me: knownAccounts.first { $0.origin == request.client.origin }?.profileTree, people: people,
+                     generation: generation, providerRevision: providerRevision)
+    }
+
     /// Run a mutation a view on `reference`'s page offers, as the reader.
     func runViewAction(_ action: ViewAction, in reference: WorkspaceReference) async throws {
         guard let client = viewsClient(for: reference) else {

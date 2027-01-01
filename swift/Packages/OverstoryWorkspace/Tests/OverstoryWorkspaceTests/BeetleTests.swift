@@ -22,6 +22,12 @@ private struct Vectors: Decodable {
     var files: [String: String]
     var rows: [String: SchemaRowsByTable]
     var cases: [Case]
+    var versions: [Version]
+
+    struct Version: Decodable {
+        var file: String
+        var uses: [String]
+    }
 
     static let all = Result { try JSONDecoder().decode(Vectors.self, from: Data(contentsOf: conformance.appending(path: "beetle-eval.json"))) }
 }
@@ -132,6 +138,20 @@ struct BeetleTests {
         }
         #expect(files.keys.sorted() == ["/supplies/List.beetle", "/supplies/data/schema.beetle", "/supplies/mutations.beetle", "/supplies/parts/cards.beetle"])
         #expect(throws: Never.self) { try BeetleViews(path: "/supplies/List.beetle", files: files) }
+    }
+
+    @Test("A file's code version covers it and everything it uses")
+    func versions() throws {
+        let vectors = try Vectors.all.get()
+        #expect(vectors.versions.count == 3)
+        for version in vectors.versions {
+            let text = try #require(try BeetleViews(path: version.file, files: vectors.files).versionText(of: version.file))
+            #expect(text.split(separator: "\0", omittingEmptySubsequences: false).enumerated().filter { $0.offset % 2 == 0 && !$0.element.isEmpty }.map { String($0.element) } == version.uses)
+        }
+        // A view's file gives the version of the mutations it calls, and knows no other file's.
+        let list = try BeetleViews(path: "/supplies/List.beetle", files: vectors.files)
+        #expect(try list.versionText(of: "/supplies/mutations.beetle") == BeetleViews(path: "/supplies/mutations.beetle", files: vectors.files).versionText(of: "/supplies/mutations.beetle"))
+        #expect(try list.versionText(of: "/elsewhere.beetle") == nil)
     }
 
     @Test("Rows from a tree read as the host lays them out")

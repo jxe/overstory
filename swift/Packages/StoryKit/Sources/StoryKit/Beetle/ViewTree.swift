@@ -39,8 +39,26 @@ public struct ViewElement: Sendable, Equatable {
         }.joined()
     }
 
+    /// The first heading in it, which names what it shows.
+    var heading: String? {
+        if string("style") == "heading" {
+            let text = text.trimmingCharacters(in: .whitespacesAndNewlines)
+            return text.isEmpty ? nil : text
+        }
+        for element in elements { if let heading = element.heading { return heading } }
+        return nil
+    }
+
     var elements: [ViewElement] {
         children.compactMap { if case let .element(element) = $0 { element } else { nil } }
+    }
+}
+
+extension [ViewTreeItem] {
+    /// What a view drawn as a page of its own is called: its first heading.
+    public var heading: String? {
+        for case let .element(element) in self { if let heading = element.heading { return heading } }
+        return nil
     }
 }
 
@@ -62,8 +80,7 @@ extension ViewTreeItem: Decodable {
 }
 
 /// A mutation call in an element's `action` or `then` (Beetle, "Actions, forms and events").
-/// `set` actions change state, which needs an evaluator on the device (Apps 011 §3),
-/// so they are not actions Story can run yet.
+/// A `set` action is a `ViewStateChange` instead.
 public struct ViewAction: Sendable, Equatable {
     public var name: String
     /// The logical path of the file that declares the mutation.
@@ -91,6 +108,19 @@ public struct ViewAction: Sendable, Equatable {
     /// This call with more of its input given, as a form or a control does.
     public func giving(_ more: [String: JSONValue]) -> ViewAction {
         ViewAction(name: name, from: from, version: version, input: input.merging(more) { given, _ in given })
+    }
+}
+
+/// A `set` action (Beetle, "State"): the state it changes, and the value it gives.
+public struct ViewStateChange: Sendable, Equatable {
+    public var key: BeetleStateKey
+    public var value: JSONValue
+
+    /// Nil for a change in a host's drawing, which doesn't say whose state it is.
+    public init?(_ value: JSONValue?) {
+        guard case let .object(fields)? = value, case .string? = fields["set"], let key = BeetleStateKey(fields["in"]) else { return nil }
+        self.key = key
+        self.value = fields["value"] ?? .null
     }
 }
 

@@ -63,7 +63,7 @@ public enum BeetleSource {
             } else {
                 index = source.index(after: index)
             }
-            if let last = source[start..<index].last(where: { !$0.isWhitespace }) { previous = last }
+            previous = source[source.index(before: index)]
         }
         return tokens
     }

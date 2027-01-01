@@ -88,8 +88,10 @@ Paths in `use` resolve within the tree at `--root` (default: the current directo
   (and deleted) by table; a host diffs them into row operations.
 
 overstoryd runs these in process for every tree
-(`packages/overstoryd/src/beetle-host.ts`). Not yet: the `rows` answer form, Story's
-Swift evaluator, and lowering plans to SQL.
+(`packages/overstoryd/src/beetle-host.ts`). Story draws views with its own evaluator in
+Swift (`swift/Packages/OverstoryWorkspace/Sources/OverstoryWorkspace/Beetle`), which runs the
+cases in `docs/overstory-spec/conformance/beetle-eval.json`. Not yet: the `rows` answer form and
+lowering plans to SQL.
 
 Tests: `tests/unit/beetle-eval.test.ts` (Supplies' views and all 13 mutations over a
 small set of rows), `tests/integration/beetle-host.test.ts` (on the host), and

@@ -3010,7 +3010,7 @@ struct StoryRootView: View {
 #if os(macOS)
         // The page's title names the window, and so its native tab and its
         // Window menu item; the toolbar does not show it.
-        .navigationTitle(model.node?.title ?? "Story")
+        .navigationTitle(model.title ?? "Story")
         .toolbar(removing: .title)
         .navigationBarBackButtonHidden(true)
 #endif
@@ -3326,7 +3326,7 @@ struct StoryRootView: View {
                             )
                             Divider()
                         }
-                        StoryPageViewsScope(binding: lease.binding, reference: node.reference, workspace: workspace) { views in
+                        StoryPageViewsScope(binding: lease.binding, sourceDirectory: node.sourceDirectory, reference: node.reference, workspace: workspace) { views in
                             StoryEditorSurface(
                                 binding: lease.binding,
                                 host: host,
@@ -3378,7 +3378,9 @@ struct StoryRootView: View {
                     StoryDelayedProgressView()
                 }
             } else if case let .file(name, _, _) = node.surface, name.hasSuffix(".beetle") {
-                StoryViewScreen(node: node, workspace: workspace) { destination in Task { await model.navigate(to: destination) } }
+                StoryViewScreen(node: node, workspace: workspace, titled: { title in
+                    if let title { model.viewTitle = (node.location, title) }
+                }) { destination in Task { await model.navigate(to: destination) } }
                     .id(node.location)
             } else {
                 WorkspaceSurfaceView(node: node, workspace: workspace)

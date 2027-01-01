@@ -8,6 +8,8 @@ import SwiftUI
 struct StoryViewScreen: View {
     let node: WorkspaceNode
     let workspace: StoryWorkspaceState
+    /// What the view calls itself, once it is drawn.
+    let titled: @MainActor (String?) -> Void
     let open: @MainActor (WorkspaceReference) -> Void
     @State private var views = StoryPageViews()
     @State private var showsSource = false
@@ -22,7 +24,7 @@ struct StoryViewScreen: View {
     }
 
     var body: some View {
-        let answer = views.answers[address.name]
+        let answer = views.answer(address.name)
         // A file of only mutations or named views has nothing to open.
         let canDraw = workspace.viewsClient(for: node.reference) != nil && answer != .waiting
         ScrollView {
@@ -51,7 +53,17 @@ struct StoryViewScreen: View {
             .padding()
             .frame(maxWidth: .infinity)
         }
+        .background(StoryStyle.editorTheme.background)
+        .onChange(of: answer?.heading, initial: true) { _, heading in titled(heading) }
         .task(id: request) { if let request { await views.follow(request) } }
+        .task(id: localRequest) { if let localRequest { await views.evaluate(localRequest, provider: workspace.provider) } }
+    }
+
+    private var localRequest: StoryPageViews.LocalRequest? {
+        request.map {
+            workspace.localViewRequest($0, tree: node.reference.tree, file: node.reference.path,
+                                       spot: "\($0.tree)\(node.reference.path)?\(node.reference.query ?? "")")
+        }
     }
 
     private var treeHost: ViewTreeHost {
@@ -64,7 +76,8 @@ struct StoryViewScreen: View {
             return WorkspaceReference(tree: target.tree.map(TreeID.init(rawValue:)) ?? reference.tree, path: target.path,
                                       stableKey: target.stableKey, query: target.query)
         }
-        return .story(workspace: workspace, reference: reference, open: { link in
+        let state = views.local.trees[address.name] == nil ? nil : views.local.state(of: address.name)
+        return .story(workspace: workspace, reference: reference, state: state, open: { link in
             if let target = target(link) { open(target) }
             else if let url = URL(string: link), url.scheme != nil { openURL(url) }
         }, file: { source in

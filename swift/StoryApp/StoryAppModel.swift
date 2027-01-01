@@ -3071,6 +3071,10 @@ final class StoryAppModel {
     var voiceDraft: String?
     private(set) var tabs: BrowserTabController
     private(set) var node: WorkspaceNode?
+    /// What the view open at a place calls itself, since a `.beetle` file's name says little.
+    var viewTitle: (location: WorkspaceLocation, title: String)?
+    /// The open page's name, for its window.
+    var title: String? { viewTitle.flatMap { $0.location == node?.location ? $0.title : nil } ?? node?.title }
     private(set) var children: [WorkspaceNode] = []
     private(set) var sidebarLocation: WorkspaceLocation
     private(set) var errorMessage: String?

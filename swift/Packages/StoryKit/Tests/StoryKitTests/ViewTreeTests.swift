@@ -1,5 +1,6 @@
 import Foundation
 import ImageIO
+import OverstoryWorkspace
 import SwiftUI
 import Testing
 @testable import StoryKit
@@ -31,8 +32,12 @@ struct ViewTreeTests {
         #expect(action.giving(["n": .number(4), "name": .string("x")]).input["n"] == .number(3))
         #expect(action.giving(["name": .string("x")]).input["name"] == .string("x"))
         #expect(action.giving([:]) == action)
-        // State changes aren't the host's to run.
-        #expect(ViewAction(.object(["set": .string("q"), "value": .string("")])) == nil)
+        // State changes aren't the host's to run, and one it drew doesn't say whose state it is.
+        let set: [String: JSONValue] = ["set": .string("q"), "value": .string("")]
+        #expect(ViewAction(.object(set)) == nil)
+        #expect(ViewStateChange(.object(set)) == nil)
+        let owned = set.merging(["in": .object(["instance": .string(""), "name": .string("q"), "kept": .bool(false)])]) { $1 }
+        #expect(ViewStateChange(.object(owned))?.key == BeetleStateKey(instance: "", name: "q", isKept: false))
     }
 
     @Test("A link's query names a view and gives its input")
@@ -142,6 +147,9 @@ struct ViewTreeTests {
         #expect(found.contains { $0 == ("3", .number) })
         #expect(!found.contains { $0.0 == "key" })
         #expect(found.contains { $0 == ("\"open", .string) })
+        // A comment that ends with a period doesn't make the next word a field.
+        let second = "// A file.\nimport a.beetle"
+        #expect(BeetleSource.tokens(second).contains { second[$0.range] == "import" && $0.kind == .keyword })
     }
 }
 
@@ -246,5 +254,110 @@ struct ViewActionTests {
             CGImageDestinationAddImage(destination, image, nil)
             #expect(CGImageDestinationFinalize(destination))
         }
+    }
+}
+
+@MainActor
+@Suite("Views drawn on this device")
+struct LocalViewsTests {
+    private nonisolated static let files = [
+        "/app/Search.beetle": """
+        // Search.
+        import schema.beetle
+        from calls.beetle import like
+
+        view():
+          state q = ""
+          keep big = false
+
+          <Column>
+            <Text style="heading">Games</Text>
+            <TextField value={q} />
+            <Toggle value={big}>Big</Toggle>
+            <Button action={set(q, "")}>Clear</Button>
+            <Text for={g in Game} where={lower(q) in lower(g.name)} orderBy={g.name}>{g.name}{big ? "!" : ""}</Text>
+            <Button for={g in Game} action={like(g: g)} orderBy={g.name} limit={1}>Like</Button>
+          </Column>
+
+        view Plain():
+          <Text>plain</Text>
+        """,
+        "/app/calls.beetle": "import schema.beetle\n\nmutation like(g: Game):\n  g.name = \"liked\"\n",
+        "/app/schema.beetle": "main table Game:\n  name: Text\n",
+    ]
+
+    private func load(_ names: [String] = [""]) async throws -> LocalViewSource? {
+        try await LocalViewSource.load(path: "/app/Search.beetle", names: names, context: BeetleContext(me: nil), read: { Self.files[$0] }, rows: { folder in
+            guard folder == "/app" else { throw WorkspaceCollectionError.notCollection }
+            let at = JSONValue.string("2026-11-01T00:00:00.000Z")
+            return WorkspaceCollectionRows(schema: compileCollectionSchema(Self.files["/app/schema.beetle"]!), rows: ["Game": ["Go", "Chess"].map {
+                ["id": .string($0), "name": .string($0), "created": at, "modified": at]
+            }])
+        })
+    }
+
+    private func defaults(_ name: String) throws -> UserDefaults {
+        let defaults = try #require(UserDefaults(suiteName: name))
+        defaults.removePersistentDomain(forName: name)
+        return defaults
+    }
+
+    private func elements(_ views: LocalViews) -> [ViewElement] {
+        guard case let .element(column)? = views.trees[""]?.first else { return [] }
+        return column.elements
+    }
+
+    private func texts(_ views: LocalViews) -> [String] { elements(views).filter { $0.type == "Text" }.map(\.text) }
+
+    private func settled(_ done: () -> Bool) async throws {
+        for _ in 0..<200 where !done() { try await Task.sleep(for: .milliseconds(10)) }
+        #expect(done())
+    }
+
+    @Test("A change to state draws the view again, and a kept one is there next time")
+    func state() async throws {
+        let defaults = try defaults("LocalViewsTests.state")
+        let source = try #require(try await load())
+        let views = LocalViews(defaults: defaults)
+        views.show(source, names: ["", "Plain"], spot: "here")
+        try await settled { texts(views) == ["Games", "Chess", "Go"] }
+        #expect(views.trees[""]?.heading == "Games")
+        // The host draws what has no state.
+        #expect(views.trees["Plain"] == nil)
+
+        let state = views.state(of: "")
+        let search = try #require(BeetleStateKey(elements(views).first { $0.type == "TextField" }?.props["state"]))
+        let big = try #require(BeetleStateKey(elements(views).first { $0.type == "Toggle" }?.props["state"]))
+        for typed in ["x", "", "C", "CH"] { state.set(search, to: .string(typed)) }
+        try await settled { texts(views) == ["Games", "Chess"] }
+        state.set(big, to: .bool(true))
+        try await settled { texts(views) == ["Games", "Chess!"] }
+        let clear = try #require(elements(views).compactMap { ViewStateChange($0.props["action"]) }.first)
+        state.set(clear.key, to: clear.value)
+        try await settled { texts(views) == ["Games", "Chess!", "Go!"] }
+
+        let next = LocalViews(defaults: defaults)
+        #expect(next.state(of: "").values.isEmpty)
+        next.show(source, names: [""], spot: "here")
+        #expect(next.state(of: "").values == [big: .bool(true)])
+        let elsewhere = LocalViews(defaults: defaults)
+        elsewhere.show(source, names: [""], spot: "there")
+        #expect(elsewhere.state(of: "").values.isEmpty)
+        next.show(nil, names: [""], spot: "here")
+        #expect(next.trees.isEmpty)
+    }
+
+    @Test("A mutation call carries the code version the host gives its file")
+    func versions() async throws {
+        let views = LocalViews(defaults: try defaults("LocalViewsTests.versions"))
+        views.show(try await load(), names: [""], spot: "here")
+        try await settled { !elements(views).isEmpty }
+        let call = try #require(elements(views).compactMap { ViewAction($0.props["action"]) }.first)
+        #expect(call == ViewAction(name: "like", from: "/app/calls.beetle", version: "sha256:61b8fc2b9bbc2afd96b98a73975255f52beef85fa9fc4a5ee74806c721075ef0", input: ["g": .string("Chess")]))
+    }
+
+    @Test("Views without state are left to the host")
+    func stateless() async throws {
+        #expect(try await load(["Plain"]) == nil)
     }
 }

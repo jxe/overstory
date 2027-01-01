@@ -31,7 +31,7 @@ view(id):
     <Markdown source={l.about} />
 
     <Row spacing="large">
-      <Column top minWidth="16em" maxWidth="24em" for={p in l.items}>
+      <Column top minWidth="20em" maxWidth="20em" for={p in l.items}>
         <PracticeCard p={p} />
         <Row if={showTags}>
           <Bullet value={t}

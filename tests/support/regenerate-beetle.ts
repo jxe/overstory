@@ -7,7 +7,7 @@ import { join } from "node:path";
 import { beetleEvalVectors } from "./beetle-eval-vectors.ts";
 import { beetleVectors } from "./beetle-vectors.ts";
 
-for (const [name, vectors] of [["beetle", beetleVectors()], ["beetle-eval", beetleEvalVectors()]] as const) {
+for (const [name, vectors] of [["beetle", beetleVectors()], ["beetle-eval", await beetleEvalVectors()]] as const) {
   const path = join(import.meta.dir, `../../docs/overstory-spec/conformance/${name}.json`);
   writeFileSync(path, JSON.stringify(vectors, null, 2) + "\n");
   console.log(`wrote ${path}`);

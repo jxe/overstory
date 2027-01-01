@@ -354,6 +354,25 @@ public struct BeetleViews: Sendable {
             || reaches(name) { $0.hasEvents }
     }
 
+    /// Whether anything it reads asks about the `page` it is on.
+    public var readsPage: Bool { files.values.contains { $0.contains(/\bpage\b/) } }
+
+    /// The text a host makes `file`'s code version from (calling views, "Code versions"): the path and
+    /// source of it and of everything it uses, in path order. Nil for a file these views don't use.
+    public func versionText(of file: String) throws -> String? {
+        guard files[file] != nil else { return nil }
+        var sources = sources, used = Set<String>(), queue = [file]
+        while let next = queue.popLast() {
+            guard files[next] != nil, used.insert(next).inserted else { continue }
+            for case .use(let use) in try sources.declarations(next, files) { queue.append(BeetlePath.resolve(use.path, from: next)) }
+        }
+        if let schema = BeetlePath.schemas(above: file).first(where: { files[$0] != nil }) { used.insert(schema) }
+        return used.sorted().map { path in
+            let text = files[path] ?? ""
+            return "\(path)\0\(path.hasSuffix(".md") ? BeetleParser.blocks(text).map { "\($0.text)\n" }.joined() : text)\0"
+        }.joined()
+    }
+
     private func reaches(_ name: String, _ test: (BeetleView) -> Bool) -> Bool {
         var seen = Set<String>()
         func visit(_ view: BeetleView, _ program: BeetleProgram) -> Bool {

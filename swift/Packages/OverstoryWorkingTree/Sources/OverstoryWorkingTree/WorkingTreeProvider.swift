@@ -197,6 +197,10 @@ public struct WorkingTreeProvider: WorkspaceProvider, Sendable {
         return try await workingTree.collectionRows(for: try await workingTree.resolve(reference))
     }
 
+    public func changes() async -> AsyncStream<Int> {
+        (try? await workingTree.changes()) ?? AsyncStream { $0.finish() }
+    }
+
     public func appendRowEdits(_ edits: [RowEdit], to reference: WorkspaceReference) async throws {
         guard !readOnly, let coordinator else { throw WorkspaceProviderError.readOnly(reference) }
         try await workingTree.ensureLoaded(reference.path)
