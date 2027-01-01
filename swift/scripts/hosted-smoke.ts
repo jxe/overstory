@@ -27,7 +27,7 @@ import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { serveStorySyncControl } from "@ovst/story-sync";
 import { serveHost } from "@ovst/overstoryd";
-import { overstoryPrivateRoot, sha256, storySyncHeaders } from "@ovst/protocol";
+import { storySyncHeaders } from "@ovst/protocol";
 import { ProfileIdentityStore, loadLocalPlacements } from "@ovst/client";
 
 const repository = join(import.meta.dir, "../..");
@@ -61,10 +61,9 @@ const previousDataHome = process.env.STORY_HOME;
 await rm(dataHome, { recursive: true, force: true });
 await mkdir(dataHome, { recursive: true });
 process.env.STORY_HOME = dataHome;
-// An isolated data home keeps its identity in the Keychain under a slot named
-// for the data home path (`ProfileIdentityStore`), so wiping the folder leaves
-// a previous run's identity bound to that run's deleted sandbox.
-await Bun.secrets.delete({ service: "org.arbor.person-profile", name: `home-v2-${sha256(overstoryPrivateRoot()).slice(0, 24)}` });
+// Its keys are worthless, so they stay in the data home: a new one in the Keychain
+// would have macOS ask whether the app and its helper may read it.
+process.env.STORY_CREDENTIAL_STORE = "file";
 const profile = join(sandbox, "profile");
 const folder = join(sandbox, "smoke-tree");
 await mkdir(profile, { recursive: true });
@@ -121,6 +120,7 @@ try {
       // `TEST_RUNNER_` variables reach the hosted test bundle with the prefix stripped.
       TEST_RUNNER_STORY_TEST_TREE: placement.tree,
       TEST_RUNNER_STORY_HOME: dataHome,
+      TEST_RUNNER_STORY_CREDENTIAL_STORE: "file",
       TEST_RUNNER_STORY_TEST_BUNDLED_HELPER: "1",
     },
     join(repository, "swift"),

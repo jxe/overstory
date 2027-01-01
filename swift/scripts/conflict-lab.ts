@@ -34,6 +34,9 @@ const statePath = join(lab, "state.json");
 const port = nodes ? 4391 : 4390;
 const origin = `http://127.0.0.1:${port}`;
 process.env.STORY_HOME = dataHome;
+// The lab's keys are worthless, so they stay in its data home: each new one in the
+// Keychain would have macOS ask whether the app and its helper may read it.
+process.env.STORY_CREDENTIAL_STORE = "file";
 
 interface LabState { tree: string; hostPid: number; appPid?: number }
 
