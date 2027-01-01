@@ -41,6 +41,8 @@ public struct ViewElement: Sendable, Equatable {
 
     /// The first heading in it, which names what it shows.
     var heading: String? {
+        // What a menu holds isn't on the page until it opens.
+        if type == "Menu" { return nil }
         if string("style") == "heading" {
             let text = text.trimmingCharacters(in: .whitespacesAndNewlines)
             return text.isEmpty ? nil : text

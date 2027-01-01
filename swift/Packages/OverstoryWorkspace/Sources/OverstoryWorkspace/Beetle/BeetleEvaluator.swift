@@ -61,6 +61,8 @@ private struct BeetleAction: Sendable {
     var name: String
     var arguments: [(name: String, value: BeetleValue)]
     var kind: Kind
+    /// The argument a control's reader gives.
+    var fills: String?
 }
 
 private indirect enum BeetleValue: Sendable {
@@ -185,6 +187,8 @@ private indirect enum BeetleValue: Sendable {
         case (.number(let x), .number(let y)): x == y
         // By their characters' codes, as the host compares them, not as Swift folds accents.
         case (.string(let x), .string(let y)): x.utf8.elementsEqual(y.utf8)
+        // Many values are equal when they have the same members, whatever their order.
+        case (.list(let x), .list(let y)): x.allSatisfy { contains(b, $0) } && y.allSatisfy { contains(a, $0) }
         case (.list, _), (_, .list), (.record, _), (_, .record), (.action, _), (_, .action): a.identity == b.identity
         default: false
         }
@@ -233,7 +237,9 @@ extension BeetleAction {
             if let state { fields["in"] = state.json }
             return .object(fields)
         case .mutation(let from):
-            return .object(["action": .string(name), "from": .string(from), "args": .object(Dictionary(arguments.map { ($0.name, value($0.value)) }) { $1 })])
+            var fields: [String: JSONValue] = ["action": .string(name), "from": .string(from), "args": .object(Dictionary(arguments.map { ($0.name, value($0.value)) }) { $1 })]
+            if let fills { fields["fills"] = .string(fills) }
+            return .object(fields)
         }
     }
 }
@@ -375,7 +381,7 @@ public struct BeetleViews: Sendable {
         func visit(_ element: BeetleElement, _ program: BeetleProgram) -> Bool {
             if let drawn = program.views[element.type], let owner = programs[drawn.from], seen.insert("\(drawn.from)\0\(element.type)").inserted,
                visit(drawn.view, owner) { return true }
-            if case .expr(.element(let fallback))? = element["fallback"], visit(fallback, program) { return true }
+            if case .expr(.element(let fallback))? = element["else"], visit(fallback, program) { return true }
             return element.children.contains { if case .element(let child) = $0 { visit(child, program) } else { false } }
         }
         guard let program = programs[path], let view = program.view(name) else { return false }
@@ -413,12 +419,11 @@ public func beetleRows(_ collection: WorkspaceCollectionRows) throws -> SchemaRo
 private typealias Names = [String: BeetleValue]
 
 /// The attributes the language reads; the rest are the element's own.
-private let languageAttributes: Set<String> = ["for", "where", "if", "orderBy", "group", "limit", "fallback", "key"]
+private let languageAttributes: Set<String> = ["for", "where", "if", "orderBy", "group", "limit", "else", "key"]
 /// The attributes whose value is drawn itself, by element type.
 private let shownAttributes: [String: Set<String>] = ["Bullet": ["value"], "People": ["value"], "Image": ["person"], "Picker": ["value", "initial", "options"]]
 /// The attribute holding a link, by element type.
 private let linkAttributes = ["Link": "to", "Image": "src"]
-private let controls: Set<String> = ["TextField", "Toggle", "Picker"]
 
 /// Where an expression is written: its file's names, and the view drawing it is in.
 private struct Place {
@@ -571,6 +576,9 @@ private final class BeetleRun {
         case .choice(let test, let then, let otherwise): return try evaluate(evaluate(test, names, place).isTrue ? then : otherwise, names, place)
         case .binary(let found, let left, let right): return try binary(found, left, right, names, place)
         case .call(let callee, let arguments): return try call(callee, arguments, names, place)
+        case .asked(_, let exists): return try evaluate(exists, names, place)
+        // A change reads the rows from before it, so this only says so.
+        case .before(let operand): return try evaluate(operand, names, place)
         case .element, .comprehension: return .null
         }
     }
@@ -675,9 +683,6 @@ private final class BeetleRun {
             case .list(let items): return .number(Double(items.count))
             default: return .null
             }
-        case "set":
-            guard case .name(let name)? = arguments.first?.value else { return .null }
-            return .action(BeetleAction(name: name, arguments: [("value", try argument(1))], kind: .set(stateKey(name, place))))
         default: break
         }
         if let rule = place.program.rules[callee] {
@@ -698,6 +703,25 @@ private final class BeetleRun {
             return .action(BeetleAction(name: mutation.name, arguments: given, kind: .mutation(from: from)))
         }
         return .null
+    }
+
+    /// What an action attribute runs: `expr`, written at `at`.
+    private func action(_ expr: BeetleExpr, at: BeetlePosition?, isControl: Bool, _ names: Names, _ place: Place) throws -> BeetleValue {
+        switch expr.plan(isControl: isControl, mutations: place.program.mutations) {
+        case nil: return try evaluate(expr, names, place)
+        case .state(let name, let value)?:
+            return .action(BeetleAction(name: name, arguments: [("value", try value.map { try evaluate($0, names, place) } ?? .null)], kind: .set(stateKey(name, place))))
+        case .call(let fills)?:
+            guard case .call(let callee, let arguments) = expr,
+                  case .action(var action) = try call(callee, arguments, names, place) else { return .null }
+            action.arguments.removeAll { $0.name == fills }
+            action.fills = fills
+            return .action(action)
+        case .line(let fills)?:
+            let used = expr.names.subtracting([BeetleWord.blank]).sorted().compactMap { name in names[name].map { (name: name, value: $0) } }
+            return .action(BeetleAction(name: "\(BeetleWord.does):\(at?.line ?? 0):\(at?.column ?? 0)", arguments: used,
+                                        kind: .mutation(from: place.program.path), fills: fills ? BeetleWord.blank : nil))
+        }
     }
 
     private func aggregate(_ name: String, _ values: [BeetleValue]) -> BeetleValue {
@@ -840,7 +864,7 @@ private final class BeetleRun {
 
     private func element(_ element: BeetleElement, _ names: Names, _ place: Place, _ out: inout [BeetleNode]) throws {
         func fallback(_ out: inout [BeetleNode]) throws {
-            if case .expr(.element(let other))? = element["fallback"] { try self.element(other, names, place, &out) }
+            if case .expr(.element(let other))? = element["else"] { try self.element(other, names, place, &out) }
         }
         guard let bindings = element.attributes.bindings else {
             if let conditions = element.attributes.conditions("if"), !(try holds(conditions, names, place)) { return try fallback(&out) }
@@ -923,7 +947,7 @@ private final class BeetleRun {
 
     private func children(_ element: BeetleElement, _ names: Names, _ outer: Place) throws -> [BeetleNode] {
         var place = outer
-        if element.type == "Form", case .call(let callee, _)? = element.attributes.expr("action") { place.form = place.program.mutations[callee]?.mutation }
+        if element.type == "Form", case .call(let callee, _)? = element.attributes.expr(BeetleWord.does) { place.form = place.program.mutations[callee]?.mutation }
         var out: [BeetleNode] = []
         for child in element.children {
             switch child {
@@ -947,24 +971,33 @@ private final class BeetleRun {
 
     private func props(_ element: BeetleElement, _ names: Names, _ place: Place) throws -> [String: JSONValue] {
         var props: [String: JSONValue] = [:]
+        func isShown(_ name: String) -> Bool { shownAttributes[element.type]?.contains(name) == true }
+        let isControl = element.isControl, shown = element.shown(in: place.program)
         for attribute in element.attributes where !languageAttributes.contains(attribute.name) {
+            let isAction = attribute.name == BeetleWord.does
+            if isAction || attribute.name == "then", case .expr(let expr) = attribute.value {
+                let value = try action(expr, at: attribute.at, isControl: isAction && isControl, names, place)
+                // A control on state only sets what it shows, which its `state` prop says.
+                if isAction, shown != nil, case .action(let action) = value, case .set = action.kind { continue }
+                props[isAction ? "action" : attribute.name] = value.prop
+                continue
+            }
             let value = try self.attribute(attribute, names, place)
             if element.type == "Count", attribute.name == "of" { props["of"] = .number(Double(value.members.count)) }
             else if case .string(let link) = value, linkAttributes[element.type] == attribute.name {
                 props[attribute.name] = .string(BeetlePath.link(link, from: place.program.path, to: views.path))
-            } else { props[attribute.name] = shownAttributes[element.type]?.contains(attribute.name) == true ? value.shown : value.prop }
+            } else { props[attribute.name] = isShown(attribute.name) ? value.shown : value.prop }
         }
-        guard controls.contains(element.type) || element["editable"] != nil else { return props }
-        // What a client needs beyond what is written: the parameter a control's change gives its
-        // own action, the state it is bound to, and the values an enum offers.
-        let value = element.attributes.expr("value")
-        if case .field(_, let field)? = value, case .call(let callee, _)? = element.attributes.expr("action"), place.program.mutations[callee] != nil,
-           case .object(var action)? = props["action"] {
-            action["fills"] = .string(field)
-            props["action"] = .object(action)
+        guard isControl else { return props }
+        // What a client needs beyond what is written: what the control shows, the state it is
+        // bound to, and the values an enum offers.
+        if let shown {
+            let value = try evaluate(shown, names, place)
+            props["value"] = isShown("value") ? value.shown : value.prop
+            if case .name(let name) = shown, let key = stateKey(name, place) { props["state"] = key.json }
         }
-        if case .name(let name)? = value, let key = stateKey(name, place) { props["state"] = key.json }
-        if element.type == "Picker", props["options"] == nil, let offered = try offeredEnum(element, names, place) {
+        if element.type == "Text" { props["editable"] = .bool(true) }
+        if element.type == "Picker", props["options"] == nil, let offered = try offeredEnum(element, shown, names, place) {
             for (_, store) in stores {
                 if let values = store.schema.enums[offered] {
                     props["options"] = .array(values.map { BeetleValue.enumeration($0).prop })
@@ -976,14 +1009,14 @@ private final class BeetleRun {
     }
 
     /// The enum whose values a `Picker` without `options` offers: its field's, its parameter's or its value's.
-    private func offeredEnum(_ element: BeetleElement, _ names: Names, _ place: Place) throws -> String? {
+    private func offeredEnum(_ element: BeetleElement, _ shown: BeetleExpr?, _ names: Names, _ place: Place) throws -> String? {
         if case .text(let parts)? = element["name"], let form = place.form {
             let name = try text(parts, names, place)
             guard let type = form.parameters.first(where: { $0.name == name })?.type?.name,
                   case .enumeration(_, let model)? = place.program.models[type] else { return nil }
             return model
         }
-        guard let value = element.attributes.expr("value") else { return nil }
+        guard let value = shown ?? element.attributes.expr("value") else { return nil }
         if case .field(let object, let field) = value, case .row(let row) = try evaluate(object, names, place),
            case .reference(_, let target)? = store(of: row.model)?.schema.place(row.model, field) { return target }
         if case .enumeration(let value) = try evaluate(value, names, place) { return value.enumeration }
@@ -1064,7 +1097,7 @@ private extension [BeetleText] {
     }
 }
 
-private extension BeetleExpr {
+extension BeetleExpr {
     func collectNames(_ used: inout Set<String>) {
         switch self {
         case .name(let name): used.insert(name)
@@ -1074,7 +1107,8 @@ private extension BeetleExpr {
         case .record(let entries): for entry in entries { entry.value.collectNames(&used) }
         case .field(let object, _): object.collectNames(&used)
         case .call(_, let arguments): for argument in arguments { argument.value.collectNames(&used) }
-        case .not(let operand), .negative(let operand): operand.collectNames(&used)
+        case .asked(_, let exists): exists.collectNames(&used)
+        case .not(let operand), .negative(let operand), .before(let operand): operand.collectNames(&used)
         case .binary(_, let left, let right):
             left.collectNames(&used)
             right.collectNames(&used)

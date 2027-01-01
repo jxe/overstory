@@ -16,6 +16,30 @@ private func element(_ json: String) throws -> ViewElement {
 
 @Suite("View trees")
 struct ViewTreeTests {
+    private func menu(_ children: String, label: String = "More") throws -> ViewElement {
+        try element(#"{"type":"Menu","props":{"label":"\#(label)"},"children":[\#(children)],"key":null}"#)
+    }
+
+    @Test("A menu of buttons and links is native, and one with anything else opens a panel")
+    func menus() throws {
+        let button = #"{"type":"Button","props":{},"children":["Delete"],"key":null}"#, link = #"{"type":"Link","props":{"to":"A"},"children":["Open"],"key":null}"#
+        let toggle = #"{"type":"Toggle","props":{"value":true},"children":["On"],"key":null}"#
+        func inside(_ type: String, _ children: String) -> String { #"{"type":"\#(type)","props":{},"children":[\#(children)],"key":null}"# }
+        #expect(try menu("\(button),\(link)").menuItems?.map(\.text) == ["Delete", "Open"])
+        #expect(try menu("\(inside("Column", inside("Row", button) + "," + link))").menuItems?.map(\.text) == ["Delete", "Open"])
+        #expect(try menu("").menuItems == [])
+        #expect(try menu("\(button),\(toggle)").menuItems == nil)
+        #expect(try menu(inside("Column", toggle)).menuItems == nil)
+        #expect(try menu(inside("Form", button)).menuItems == nil)
+        #expect(try menu(#""Some text",\#(button)"#).menuItems == nil)
+        #expect(try menu("", label: "…").menuName == "More")
+        #expect(try menu("", label: "Add to list").menuName == "Add to list")
+        // What a menu hides doesn't name the page, and a list with one isn't the client's own list.
+        let heading = #"{"type":"Text","props":{"style":"heading"},"children":["Hidden"],"key":null}"#
+        #expect([ViewTreeItem.element(try menu(heading))].heading == nil)
+        #expect(try !ViewRows(element(inside("Rows", inside("#row", inside("Menu", button))))).isNative)
+    }
+
     @Test("A host's tree answer decodes, text and elements alike")
     func decodes() throws {
         let tree = try decode(#"[{"type":"Column","props":{"spacing":"small"},"children":["a ",{"type":"Text","props":{},"children":["b"],"key":"[\"g1\"]"}],"key":null}]"#)
@@ -228,6 +252,44 @@ struct ViewActionTests {
         #expect(model.errorText == nil)
     }
 
+    @Test("A menu's button runs its action and then its `then`, and an error stays to be shown")
+    func menuButton() async throws {
+        let calls = Calls(), run = ViewActionRun()
+        let button = try element(#"{"type":"Button","props":{"action":{"action":"do:3:9","from":"/m.beetle","args":{"g":{"row":"Guide","key":"g1"}}},"then":"List"},"children":["Delete"],"key":null}"#)
+        let press = ViewPress(button, ViewContext(host: host(calls)))
+        #expect(press.isEnabled)
+        await press.run(run)
+        #expect(calls.actions == [ViewAction(name: "do:3:9", from: "/m.beetle", input: ["g": .string("g1")])])
+        #expect(calls.links == ["List"])
+        calls.failure = ViewActionError(code: "forbidden", message: "Not yours")
+        await press.run(run)
+        #expect(run.error?.message == "Not yours" && calls.links.count == 1)
+        #expect(!ViewPress(ViewElement(type: "Button"), ViewContext(host: host(calls))).isEnabled)
+    }
+
+    #if os(macOS)
+    /// Set STORY_MENU_IMAGE to a path to look at the panel.
+    @Test("A menu's panel is as tall as its content, up to a limit it scrolls past")
+    func menuPanel() throws {
+        func panel(_ count: Int) throws -> NSHostingView<some View> {
+            let toggles = (0..<count).map { #"{"type":"Toggle","props":{"value":true,"action":{"action":"do:3:9","fills":"_","args":{}}},"children":["List \#($0)"],"key":"\#($0)"}"# }
+            let menu = try element(#"{"type":"Menu","props":{"label":"Add"},"children":[\#((toggles + [form]).joined(separator: ","))],"key":null}"#)
+            return NSHostingView(rootView: ViewMenuPanel(element: menu, context: ViewContext(host: host(Calls()))).background(.white).environment(\.colorScheme, .light))
+        }
+        let few = try panel(3), many = try panel(60)
+        #expect(few.fittingSize.height > 80 && few.fittingSize.height < 250)
+        #expect(many.fittingSize.height == 420)
+        for (view, suffix) in [(few, "few"), (many, "many")] {
+            guard let path = ProcessInfo.processInfo.environment["STORY_MENU_IMAGE"] else { return }
+            view.frame = CGRect(origin: .zero, size: view.fittingSize)
+            view.layoutSubtreeIfNeeded()
+            let bitmap = try #require(view.bitmapImageRepForCachingDisplay(in: view.bounds))
+            view.cacheDisplay(in: view.bounds, to: bitmap)
+            try bitmap.representation(using: .png, properties: [:])?.write(to: URL(filePath: "\(path)-\(suffix).png"))
+        }
+    }
+    #endif
+
     /// Set STORY_VIEW_IMAGE to a path to look at the drawing.
     @Test("The element types draw")
     func draws() throws {
@@ -236,7 +298,9 @@ struct ViewActionTests {
           {"type":"Row","props":{"stretch":true},"key":null,"children":[
             {"type":"Text","props":{"style":"heading"},"children":["Practices"],"key":null},
             {"type":"Column","props":{"grow":true},"children":[],"key":null},
-            {"type":"Button","props":{"action":{"action":"like","from":null,"args":{}}},"children":["👍 3"],"key":null}]},
+            {"type":"Button","props":{"action":{"action":"like","from":null,"args":{}}},"children":["👍 3"],"key":null},
+            {"type":"Menu","props":{"label":"Add to list"},"children":[{"type":"Toggle","props":{"value":true},"children":["A"],"key":null}],"key":null},
+            {"type":"Menu","props":{"label":"…"},"children":[{"type":"Button","props":{},"children":["Delete"],"key":null}],"key":null}]},
           {"type":"Row","props":{},"key":null,"children":[
             {"type":"Text","props":{"style":"secondary"},"children":["a list by"],"key":null},
             {"type":"Image","props":{"person":{"row":"Person","key":"tr_ann"}},"children":[],"key":null},

@@ -102,6 +102,7 @@ struct BeetleProgram: Sendable {
 
     init(path: String, files: BeetleFiles, parsed: inout BeetleSources) throws {
         self.path = path
+        models["Person"] = .person
         let own = try parsed.declarations(path, files)
         if let schema = BeetlePath.schemas(above: path).first(where: { files[$0] != nil }) { try bind(schema, &parsed, files) }
         for case .use(let use) in own {
@@ -145,7 +146,6 @@ struct BeetleProgram: Sendable {
         mutations.merge(names.mutations) { $1 }
         for table in names.tables { add(table, as: table.name) }
         unnamed = names.unnamed
-        if models["Person"] == nil { models["Person"] = .person }
     }
 
     private mutating func add(_ table: BeetleTable, as name: String) {

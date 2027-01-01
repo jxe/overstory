@@ -183,7 +183,7 @@ struct ViewContext {
 enum ViewContainer { case root, column, row }
 
 /// An element's children, each told how its container places it.
-private struct ViewItems: View {
+struct ViewItems: View {
     let items: [ViewTreeItem]
     let context: ViewContext
     let container: ViewContainer
@@ -269,6 +269,8 @@ private struct ViewElementView: View {
             }
         case "Button":
             ViewButton(element: element, context: context)
+        case "Menu":
+            ViewMenu(element: element, context: context)
         case "TextField":
             ViewTextControl(element: element, context: context, isPlain: false)
         case "Toggle":
@@ -357,7 +359,7 @@ private struct ViewRoleModifier: ViewModifier {
 
 // MARK: - Actions and controls
 
-private struct ViewErrorText: View {
+struct ViewErrorText: View {
     let message: String
 
     var body: some View {
@@ -368,38 +370,56 @@ private struct ViewErrorText: View {
     }
 }
 
+/// What pressing a `Button` does, wherever it is drawn: its action, or, in a form with none of
+/// its own, sending the form.
+@MainActor
+struct ViewPress {
+    let context: ViewContext
+    let submits: Bool
+    private let action: ViewAction?
+    private let change: ViewStateChange?
+    private let then: JSONValue?
+
+    init(_ element: ViewElement, _ context: ViewContext) {
+        self.context = context
+        submits = element.props["action"] == nil && context.form != nil
+        action = ViewAction(element.props["action"])
+        change = context.host.state == nil ? nil : ViewStateChange(element.props["action"])
+        then = element.props["then"]
+    }
+
+    var isEnabled: Bool { submits || action != nil || change != nil }
+
+    func run(_ run: ViewActionRun) async {
+        if let change {
+            context.host.state?.set(change.key, to: change.value)
+            if case let .string(link)? = then { context.host.open(link) }
+        } else if submits {
+            await context.form?.submit()
+        } else if let action {
+            await run.start(action, then: then, host: context.host)
+        }
+    }
+}
+
 private struct ViewButton: View {
     let element: ViewElement
     let context: ViewContext
     @State private var run = ViewActionRun()
 
     var body: some View {
-        // A button in a form with no action of its own sends the form.
-        let submits = element.props["action"] == nil && context.form != nil
-        let action = ViewAction(element.props["action"])
-        let change = context.host.state == nil ? nil : ViewStateChange(element.props["action"])
-        let isRunning = submits ? context.form?.run.isRunning == true : run.isRunning
+        let press = ViewPress(element, context)
+        let isRunning = press.submits ? context.form?.run.isRunning == true : run.isRunning
         VStack(alignment: .leading, spacing: 4) {
             Button {
-                if let change {
-                    context.host.state?.set(change.key, to: change.value)
-                    if case let .string(link)? = element.props["then"] { context.host.open(link) }
-                    return
-                }
-                Task {
-                    if submits {
-                        await context.form?.submit()
-                    } else if let action {
-                        await run.start(action, then: element.props["then"], host: context.host)
-                    }
-                }
+                Task { await press.run(run) }
             } label: {
                 HStack(spacing: 6) { ViewItems(items: element.children, context: context, container: .row) }
                     .opacity(isRunning ? 0.4 : 1)
                     .overlay { if isRunning { ProgressView().controlSize(.small) } }
             }
             .buttonStyle(.bordered)
-            .disabled(isRunning || (!submits && action == nil && change == nil))
+            .disabled(isRunning || !press.isEnabled)
             if let error = run.error { ViewErrorText(message: error.message) }
         }
     }

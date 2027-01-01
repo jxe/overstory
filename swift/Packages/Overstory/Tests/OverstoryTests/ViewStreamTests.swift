@@ -53,6 +53,16 @@ struct ViewStreamTests {
         #expect(AnsweringURLProtocol.sent.withLock { $0 }?.path == path)
     }
 
+    @Test("A mutation that holds one fact is called by its name, percent-encoded")
+    func factName() async throws {
+        let client = client(status: 404, type: "application/json", body: #"{"error":"missing","message":"No","retryable":false}"#)
+        _ = await #expect(throws: ProtocolHTTPError.self) {
+            _ = try await client.invokeMutation(tree: "tr_one", source: "/a.beetle", name: "do:12:9", version: "sha256:" + String(repeating: "0", count: 64),
+                                                mutationID: "m", input: ["_": "a"])
+        }
+        #expect(AnsweringURLProtocol.sent.withLock { $0 }?.query == "mutation=do%3A12%3A9")
+    }
+
     private func client(status: Int, type: String, body: String) -> ProtocolClient {
         let configuration = URLSessionConfiguration.ephemeral
         configuration.protocolClasses = [AnsweringURLProtocol.self]
@@ -63,7 +73,7 @@ struct ViewStreamTests {
 
 /// Answers every request the same way and keeps what the last one sent.
 private final class AnsweringURLProtocol: URLProtocol, @unchecked Sendable {
-    struct Sent: Sendable { var method: String; var path: String; var body: Data }
+    struct Sent: Sendable { var method: String; var path: String; var query: String?; var body: Data }
     static let answer = OSAllocatedUnfairLock(initialState: (status: 200, type: "", body: Data()))
     static let sent = OSAllocatedUnfairLock<Sent?>(initialState: nil)
 
@@ -78,7 +88,7 @@ private final class AnsweringURLProtocol: URLProtocol, @unchecked Sendable {
             while case let count = stream.read(&buffer, maxLength: buffer.count), count > 0 { body.append(contentsOf: buffer[..<count]) }
             stream.close()
         }
-        let sent = Sent(method: request.httpMethod ?? "", path: request.url!.path(), body: request.httpBody ?? body)
+        let sent = Sent(method: request.httpMethod ?? "", path: request.url!.path(), query: request.url?.query(percentEncoded: true), body: request.httpBody ?? body)
         Self.sent.withLock { $0 = sent }
         let answer = Self.answer.withLock { $0 }
         client?.urlProtocol(self, didReceive: HTTPURLResponse(url: request.url!, statusCode: answer.status, httpVersion: "HTTP/1.1",

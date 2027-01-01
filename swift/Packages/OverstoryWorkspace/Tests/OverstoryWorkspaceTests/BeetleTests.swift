@@ -124,6 +124,115 @@ struct BeetleTests {
         #expect(try draw([toggles[1]: .bool(false)]).filter { $0.type == "Toggle" }.map { $0.props["value"] } == [.bool(true), .bool(false), .bool(false)])
     }
 
+    // MARK: Facts
+
+    private static let guides = """
+    main table Guide:
+      name: Text
+      open: Bool
+      editors: unordered Person[] (inverse Person.guides[]):
+        since: Date?
+    """
+
+    /// The first element a view's source draws, over one guide that Ann edits.
+    private func drawn(_ body: String, mutations: String = "", path: String = "/a.beetle", bindsState: Bool = false) throws -> (type: String, props: [String: JSONValue]) {
+        let code = "import schema.beetle\n\n\(mutations)\nview(g: Guide):\n  state q = \"a\"\n  \(body)\n"
+        let source = path.hasSuffix(".md") ? "# Page\n\n```view\n\(code)```\n" : code
+        let views = try BeetleViews(path: path, files: [path: source, "/schema.beetle": Self.guides])
+        let result = compileCollectionSchema(Self.guides)
+        let logical = try schemaLogicalFromRows(result, layout: schemaLayout(result, store: .files),
+                                                rows: ["Guide": [["id": .string("g1"), "name": .string("One"), "open": .bool(true), "editors": .array([.string("tr_ann")])]]], now: "2026-11-01T00:00:00.000Z")
+        let rows = try schemaRowsFromLogical(result, layout: schemaLayout(result, store: .database), tables: logical)
+        let nodes = try views.draw("", input: ["g": .string("g1")], rows: ["/schema.beetle": rows], context: BeetleContext(me: "tr_ann"), bindsState: bindsState)
+        return try #require(nodes.first?.elements.first)
+    }
+
+    private func isTrue(_ condition: String) throws -> Bool { try drawn("<Text if={\(condition)} fallback={<Link to=\"no\">no</Link>}>yes</Text>").type == "Text" }
+
+    @Test("A fact is asked with the words that make it so, and the older spellings read the same", arguments: [
+        ("g.name = \"One\"", "g.name == \"One\"", true),
+        ("me in g.editors", "me ∈ g.editors", true),
+        ("not me in g.editors", "g.editors excludes me", false),
+        ("me ∉ g.editors", "not (me in g.editors)", false),
+        ("not g.name = \"Two\" and g.open", "g.name != \"Two\" and g.open == true", true),
+        ("not not g.open", "g.open", true),
+        ("Guide(name: \"One\")", "exists(x in Guide where x.name == \"One\")", true),
+        ("not Guide(name: \"One\", open: false)", "true", true),
+        ("me in g.editors with since: null", "me in g.editors", true),
+        ("me in g.editors with since: \"2026-01-01\"", "false", false),
+        ("(null ?? 1 + 1) = 2", "(null ?? (1 + 1)) == 2", true),
+        ("[1, 2] = [2, 1, 1]", "[2, 1] == [1, 2]", true),
+        ("[1, 2] = [1]", "[] == [1]", false),
+    ])
+    func spellings(now: String, older: String, holds: Bool) throws {
+        #expect(try isTrue(now) == holds)
+        #expect(try isTrue(older) == holds)
+    }
+
+    @Test("`not in` and a misplaced `with` don't read")
+    func misspelled() {
+        #expect(throws: BeetleFailure.self) { try isTrue("me not in g.editors") }
+        #expect(throws: BeetleFailure.self) { try isTrue("1 in [1] with since: 1") }
+    }
+
+    @Test("Older attributes are read as what they are now", arguments: [
+        ("<TextField value={q} />", "<TextField do={q = _} />"),
+        ("<Button action={set(q, q + \"!\")}>x</Button>", "<Button do={q = ^q + \"!\"}>x</Button>"),
+        ("<Text editable value={g.name} action={rename(g)} />", "<Text do={rename(g, name: _)} />"),
+        ("<TextField value={g.name} action={rename(g)} then={set(q, \"\")} />", "<TextField do={rename(g, _)} then={q = \"\"} />"),
+        ("<Text if={false} fallback={<Text>no</Text>}>x</Text>", "<Text if={false} else={<Text>no</Text>}>x</Text>"),
+    ])
+    func attributes(older: String, now: String) throws {
+        let mutation = "mutation rename(g: Guide, name: Text):\n  if name == \"\":\n    invalid \"Name it\"\n  g.name = name\n"
+        for bindsState in [false, true] {
+            let (a, b) = (try drawn(older, mutations: mutation, bindsState: bindsState), try drawn(now, mutations: mutation, bindsState: bindsState))
+            #expect(a.type == b.type && a.props == b.props)
+        }
+    }
+
+    @Test("A fact about a row is a mutation named by where it starts, and given the names it uses")
+    func namedByPlace() throws {
+        func action(_ body: String, path: String = "/a.beetle") throws -> [String: JSONValue] {
+            guard case .object(let fields)? = try drawn(body, path: path).props["action"] else { return [:] }
+            return fields
+        }
+        let row = JSONValue.object(["row": .string("Guide"), "key": .string("g1")])
+        // The body is the file's line 6, or a page's line 9, from column 3.
+        #expect(try action("<Toggle do={g.open = _}>Open</Toggle>") == ["action": .string("do:6:15"), "from": .string("/a.beetle"), "args": .object(["g": row]), "fills": .string("_")])
+        #expect(try action("<Toggle do={g.open = _}>Open</Toggle>", path: "/P.md")["action"] == .string("do:9:15"))
+        #expect(try action("<Button do={not me in g.editors}>Leave</Button>")["action"] == .string("do:6:15"))
+        #expect(try action("<Button do={ (g.name) = q}>Name</Button>") == ["action": .string("do:6:17"), "from": .string("/a.beetle"), "args": .object(["g": row, "q": .string("a")])])
+        // Columns count UTF-16 units, as the host's do.
+        #expect(try action("<Button key={\"👍\"} do={not g}>Delete</Button>")["action"] == .string("do:6:26"))
+    }
+
+    @Test("A fact about state sets it, and a control on it shows it")
+    func stateFacts() throws {
+        let key = BeetleStateKey(instance: "", name: "q", isKept: false)
+        let button = try drawn("<Button do={q = ^q + \"b\"}>x</Button>", bindsState: true)
+        #expect(button.props["action"] == .object(["set": .string("q"), "value": .string("ab"), "in": key.json]))
+        let field = try drawn("<TextField do={q = _} />", bindsState: true)
+        #expect(field.props == ["value": .string("a"), "state": key.json])
+    }
+
+    @Test("A control shows what its mutation's one line sets to the new value")
+    func shownThrough() throws {
+        func value(_ body: String, _ lines: String) throws -> JSONValue? {
+            try drawn(body, mutations: "mutation change(g: Guide, to: Text, who: Person?):\n\(lines)\n").props["value"]
+        }
+        #expect(try value("<Text do={change(g, _)} />", "  g.name = to") == .string("One"))
+        #expect(try value("<Text do={change(g, to: trim(_))} />", "  // Names it.\n  g.name = to  // now") == .string("One"))
+        #expect(try value("<Toggle do={change(g, _, who: me)}>x</Toggle>", "  who in g.editors = to") == .bool(true))
+        #expect(try value("<Toggle do={change(g, _)}>x</Toggle>", "  who in g.editors = to") == .bool(false))
+        #expect(try value("<Toggle do={change(g, _)}>x</Toggle>", "  Guide(name: \"One\") = to") == .bool(true))
+        // Not from a block, from two lines, or from a line that sets something else.
+        #expect(try value("<Text do={change(g, _)} />", "  if g.open:\n    g.name = to") == nil)
+        #expect(try value("<Text do={change(g, _)} />", "  g.name = to\n  g.about = to") == nil)
+        #expect(try value("<Text do={change(g, _)} />", "  g.name = to + \"!\"") == nil)
+        // Its own value wins.
+        #expect(try value("<Text value={g.id} do={change(g, _)} />", "  g.name = to") == .string("g1"))
+    }
+
     @Test("The files a view needs are asked for until they are all read")
     func missingFiles() throws {
         let vectors = try Vectors.all.get()

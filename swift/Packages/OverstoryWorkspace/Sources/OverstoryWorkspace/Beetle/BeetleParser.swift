@@ -24,8 +24,11 @@ private struct Line {
 private final class Source {
     let text: [Unit]
     private(set) var lines: [Line] = []
+    /// The file's lines above the source, which a page's view block has.
+    let linesAbove: Int
 
-    init(_ source: String) {
+    init(_ source: String, linesAbove: Int = 0) {
+        self.linesAbove = linesAbove
         text = Array(source.utf16)
         var start = 0
         while true {
@@ -48,6 +51,11 @@ private final class Source {
             if lines[middle].start <= offset { low = middle } else { high = middle - 1 }
         }
         return low
+    }
+
+    func position(at offset: Int) -> BeetlePosition {
+        let line = line(at: offset)
+        return BeetlePosition(line: linesAbove + line + 1, column: offset - lines[line].start + 1)
     }
 }
 
@@ -79,7 +87,7 @@ private struct Cursor {
     }
 
     func failure(_ message: String, at offset: Int? = nil) -> BeetleSyntaxError {
-        BeetleSyntaxError(message: message, line: source.line(at: min(offset ?? position, source.text.count)) + 1)
+        BeetleSyntaxError(message: message, line: source.position(at: min(offset ?? position, source.text.count)).line)
     }
 
     /// Skips spaces, line breaks and comments.
@@ -192,17 +200,52 @@ extension Cursor {
         }
     }
 
-    /// Binary operators by how tightly they bind, loosest first: `??`, `or`, `and`, comparisons, sums, products.
-    private mutating func binary(_ level: Int) throws -> BeetleExpr {
-        guard level < 6 else { return try unary() }
-        var left = try binary(level + 1)
+    /// Binary operators by how tightly they bind, loosest first: `or`, `and`, comparisons,
+    /// membership, `??`, sums, products; those from `loosest` on. `not` covers the comparison or
+    /// membership after it: `not x in S`. One call reads every level, to keep the stack small.
+    private mutating func binary(_ loosest: Int) throws -> BeetleExpr {
+        skipSpace()
+        var left: BeetleExpr
+        if loosest <= 2, nameHere == "not" {
+            position += 3
+            left = .not(try nested { try $0.binary(2) })
+        } else { left = try unary() }
         while true {
             var c = self
             c.skipSpace()
-            guard let found = try c.operation(level) else { return left }
+            var found: (operation: BeetleOperator, level: Int)?
+            for level in stride(from: 6, through: loosest, by: -1) {
+                if let operation = try c.operation(level) { found = (operation, level); break }
+            }
+            guard let found else { return left }
             self = c
+            left = .binary(found.operation, left, try binary(found.level + 1))
+            guard found.level == 3, case .binary(.in, let member, let target) = left, keyword("with") else { continue }
+            guard case .field = target else { throw failure("`with` gives a connection's own fields, so it follows a row's connection, such as `me in g.editors with since: today`") }
+            left = .asking(.member(member, of: target, try withFields()))
+        }
+    }
+
+    /// A membership, or something that binds tighter, as a mutation's line starts with.
+    mutating func membership() throws -> BeetleExpr { try binary(3) }
+
+    /// `name: value, …` after `with`, as long as names follow the commas.
+    private mutating func withFields() throws -> [BeetleArgument] {
+        var fields: [BeetleArgument] = []
+        while true {
             skipSpace()
-            left = .binary(found, left, try binary(level + 1))
+            let name = try name("a field name")
+            try expect(":")
+            fields.append(BeetleArgument(name: name, value: try binary(4)))
+            var c = self
+            guard c.accept(",") else { return fields }
+            c.skipSpace()
+            let next = c
+            guard let name = c.nameHere, !keywords.contains(name) else { return fields }
+            c.position += name.utf16.count
+            c.skipInlineSpace()
+            guard c.next(is: ":") else { return fields }
+            self = next
         }
     }
 
@@ -218,23 +261,25 @@ extension Cursor {
             return found
         }
         switch level {
-        case 0: return symbol(&self, "??", .otherwise)
-        case 1: return word(&self, "or", .or)
-        case 2: return word(&self, "and", .and)
-        case 3:
+        case 0: return word(&self, "or", .or)
+        case 1: return word(&self, "and", .and)
+        case 2:
             for two in [BeetleOperator.equal, .unequal, .atMost, .atLeast] {
                 if let found = symbol(&self, two.rawValue, two) { return found }
             }
             if next(is: "<"), peek(1) == unit("/") { return nil }
-            if let found = symbol(&self, "<", .less) ?? symbol(&self, ">", .more) ?? word(&self, "in", .in) ?? word(&self, "excludes", .excludes)
+            return symbol(&self, "=", .equal) ?? symbol(&self, "<", .less) ?? symbol(&self, ">", .more)
+        case 3:
+            if let found = word(&self, "in", .in) ?? word(&self, "excludes", .excludes)
                 ?? symbol(&self, "∈", .in) ?? symbol(&self, "∉", .notIn) { return found }
             if nameHere == "not" {
                 var c = self
                 c.position += 3
-                if c.nextName == "in" { throw failure("Write `S excludes x` or `x ∉ S` for not-in") }
+                if c.nextName == "in" { throw failure("Write `not x in S` or `x ∉ S` for not-in") }
             }
             return nil
-        case 4:
+        case 4: return symbol(&self, "??", .otherwise)
+        case 5:
             if next(is: "-"), peek(1) == unit(">") { return nil }
             return symbol(&self, "+", .plus) ?? symbol(&self, "-", .minus)
         default:
@@ -245,13 +290,13 @@ extension Cursor {
 
     private mutating func unary() throws -> BeetleExpr {
         skipSpace()
-        if nameHere == "not" {
-            position += 3
-            return .not(try nested { try $0.unary() })
-        }
         if next(is: "-"), peek(1) != unit(">") {
             position += 1
             return .negative(try nested { try $0.unary() })
+        }
+        if starts(with: BeetleWord.before) {
+            position += BeetleWord.before.utf16.count
+            return .before(try postfix())
         }
         return try postfix()
     }
@@ -299,7 +344,12 @@ extension Cursor {
         case "false": return .literal(.bool(false))
         case "null": return .literal(.null)
         case _ where keywords.contains(name): throw failure("'\(name)' can't start an expression", at: start)
-        default: return next(is: "(") ? .call(name, try arguments(of: name)) : .name(name)
+        default:
+            guard next(is: "(") else { return .name(name) }
+            let arguments = try arguments(of: name)
+            // A table's name starts with a capital, a rule's or a function's doesn't.
+            let isRow = (0x41...0x5A).contains(source.text[start]) && !arguments.isEmpty && arguments.allSatisfy { $0.name != nil }
+            return isRow ? .asking(.row(name, arguments)) : .call(name, arguments)
         }
     }
 
@@ -575,8 +625,8 @@ extension Cursor {
         var attributes: [BeetleAttribute] = []
         while true {
             skipSpace()
-            if accept("/>") { return BeetleElement(type: type, offset: start, attributes: attributes, children: []) }
-            if accept(">") { return BeetleElement(type: type, offset: start, attributes: attributes, children: try children(of: type)) }
+            if accept("/>") { return BeetleElement(type: type, offset: start, attributes: beetleAttributesNow(type, attributes), children: []) }
+            if accept(">") { return BeetleElement(type: type, offset: start, attributes: beetleAttributesNow(type, attributes), children: try children(of: type)) }
             if atEnd { throw failure("Unclosed <\(type)>", at: start) }
             attributes.append(try attribute())
         }
@@ -589,6 +639,9 @@ extension Cursor {
         if peek() == quote { return BeetleAttribute(name: name, value: .text(try template())) }
         guard next(is: "{") else { throw failure("Expected text or {expression} for \(name)") }
         position += 1
+        // An expression starts inside the parentheses around it.
+        var inside = self
+        repeat { inside.skipSpace() } while inside.accept("(")
         let value: BeetleAttribute.Value = switch name {
         case "for": .bindings(try bindings())
         case "where", "if": .conditions(try conditions())
@@ -596,7 +649,7 @@ extension Cursor {
         default: .expr(try expression())
         }
         try expect("}")
-        return BeetleAttribute(name: name, value: value)
+        return BeetleAttribute(name: name, value: value, at: source.position(at: inside.position))
     }
 
     private mutating func children(of type: String) throws -> [BeetleChild] {
@@ -786,7 +839,13 @@ extension Cursor {
             return .rule(BeetleRule(name: name, parameters: parameters, conditions: conditions))
         case "mutation":
             skipSpace()
-            return .mutation(BeetleMutation(name: try name("a mutation name"), parameters: try parameters()))
+            var mutation = BeetleMutation(name: try name("a mutation name"), parameters: try parameters())
+            // The host says what is wrong with a mutation's body; a line that doesn't read says nothing here.
+            mutation.lines = (try? items(first + 1, last))?.compactMap { item in
+                var line = item
+                return try? line.mutationLine()
+            } ?? []
+            return .mutation(mutation)
         case "table", "main", "connection", "my", "session", "enum", "re":
             if ["main", "connection", "my", "session"].contains(word), !keyword("table") { throw failure("Expected 'table' after '\(word)'") }
             skipSpace()
@@ -802,6 +861,17 @@ extension Cursor {
             return .table(BeetleTable(name: name, kind: .enumeration, values: values))
         default: throw failure("Expected import, view, rule, mutation, table or enum, found '\(word)'")
         }
+    }
+
+    /// A mutation's line when it is `fact = value`; nil for any other.
+    private mutating func mutationLine() throws -> BeetleLine? {
+        if let word = nameHere, ["if", "for", "let", "not", "new"].contains(word) { return nil }
+        let fact = try membership()
+        guard looking(at: "="), !looking(at: "==") else { return nil }
+        try expect("=")
+        let value = try expression()
+        try finish("the fact")
+        return BeetleLine(fact, negated: false, when: value)
     }
 
     private mutating func body(of view: inout BeetleView, _ first: Int, _ last: Int) throws {
@@ -868,15 +938,15 @@ enum BeetleParser {
     static let sourceBytes = 1_048_576
 
     /// A `.beetle` file's declarations.
-    static func declarations(_ text: String) throws -> [BeetleDeclaration] {
+    static func declarations(_ text: String, linesAbove: Int = 0) throws -> [BeetleDeclaration] {
         guard text.utf8.count <= sourceBytes else { throw BeetleSyntaxError(message: "A file is at most \(sourceBytes) bytes", line: 1) }
-        let source = Source(text)
+        let source = Source(text, linesAbove: linesAbove)
         var result: [BeetleDeclaration] = []
         var index = 0
         while index < source.lines.count {
             let line = source.lines[index]
             if line.isBlank || (line.isComment && line.indent == 0) { index += 1; continue }
-            if line.indent > 0 { throw BeetleSyntaxError(message: "A declaration starts in the first column", line: index + 1) }
+            if line.indent > 0 { throw BeetleSyntaxError(message: "A declaration starts in the first column", line: linesAbove + index + 1) }
             // It runs to the line before the next one in the first column, but for a closing brace or tag.
             var end = index
             for next in index + 1..<max(index + 1, source.lines.count) {
@@ -899,13 +969,7 @@ enum BeetleParser {
 
     /// A page's view blocks as one source, each line where it is in the page.
     static func declarations(page markdown: String) throws -> [BeetleDeclaration] {
-        try blocks(markdown).flatMap { block in
-            do { return try declarations(block.text) }
-            catch var error as BeetleSyntaxError {
-                error.line += block.line - 1
-                throw error
-            }
-        }
+        try blocks(markdown).flatMap { try declarations($0.text, linesAbove: $0.line - 1) }
     }
 
     /// Each `view` block's text, and the page line it starts on.
@@ -917,7 +981,7 @@ enum BeetleParser {
             let count = rest.prefix { $0 == mark }.count
             return count < 3 ? nil : (mark, count, indent, rest.dropFirst(count))
         }
-        let lines = markdown.split(omittingEmptySubsequences: false, whereSeparator: \.isNewline)
+        let lines = markdown.split(omittingEmptySubsequences: false, whereSeparator: { $0 == "\n" || $0 == "\r\n" })
         var result: [(text: String, line: Int)] = []
         var index = 0
         while index < lines.count {

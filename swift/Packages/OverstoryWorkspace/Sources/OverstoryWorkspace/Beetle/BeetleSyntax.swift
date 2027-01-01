@@ -21,8 +21,12 @@ indirect enum BeetleExpr: Sendable {
     case record([(name: String, value: BeetleExpr)])
     case field(BeetleExpr, String)
     case call(String, [BeetleArgument])
+    /// A fact asked as a condition, and the `exists(…)` it is read as.
+    case asked(BeetleFact, BeetleExpr)
     case not(BeetleExpr)
     case negative(BeetleExpr)
+    /// `^path`, the value from before a change.
+    case before(BeetleExpr)
     case binary(BeetleOperator, BeetleExpr, BeetleExpr)
     case choice(BeetleExpr, then: BeetleExpr, otherwise: BeetleExpr)
     case element(BeetleElement)
@@ -69,6 +73,14 @@ struct BeetleAttribute: Sendable {
 
     var name: String
     var value: Value
+    /// Where an action starts in its file, which names a fact there (`do:12:9`).
+    var at: BeetlePosition?
+}
+
+/// A line and a column in UTF-16 units, each from 1.
+struct BeetlePosition: Sendable, Equatable {
+    var line: Int
+    var column: Int
 }
 
 struct BeetleElement: Sendable {
@@ -149,6 +161,8 @@ struct BeetleRule: Sendable {
 struct BeetleMutation: Sendable {
     var name: String
     var parameters: [BeetleParameter]
+    /// Its own lines that say a fact is so exactly when a value is, which say what a control shows.
+    var lines: [BeetleLine] = []
 }
 
 struct BeetleImport: Sendable {

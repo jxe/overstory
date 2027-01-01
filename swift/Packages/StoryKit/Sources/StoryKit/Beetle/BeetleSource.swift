@@ -15,8 +15,8 @@ public enum BeetleSource {
 
     private static let keywords: Set<String> = [
         "import", "from", "as", "view", "rule", "mutation", "table", "main", "my", "session", "enum", "re", "seed",
-        "state", "keep", "on", "every", "if", "for", "where", "let", "orderBy", "group", "limit", "fallback", "key",
-        "desc", "asc", "and", "or", "not", "in", "excludes", "ordered", "unordered", "unique", "inverse", "array",
+        "state", "keep", "on", "every", "if", "for", "where", "let", "orderBy", "group", "limit", "else", "fallback", "key",
+        "desc", "asc", "and", "or", "not", "in", "excludes", "with", "new", "ordered", "unordered", "unique", "inverse", "array",
     ]
     private static let constants: Set<String> = ["true", "false", "null", "me", "community", "page", "now", "today"]
 
