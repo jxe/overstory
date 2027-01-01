@@ -261,6 +261,12 @@ of allowances. Markdown merges as blocks and JSON, YAML, TOML and CSV as element
 XML/HTML/CSS and code as elements, choices named by the blocks they cover, then the menu of
 cases that still go to review, which was overstoryd 014 until Joe folded it in on 2026-11-01.
 
+**[Blood 001: Beetle in Blood, then try the host](when-needed/blood-001-beetle-then-the-host-in-blood.md).**
+When Blood's own SQLite can run Beetle's queries and the host's snapshots. Joe wants Swift, Blood
+and a little web TypeScript in the end: Beetle first, as its own repo used from Swift and
+TypeScript, then trial ports of overstoryd, the merge sidecar, Story Sync and the CLI, compared
+with the originals before deciding on the rest (Joe, 2027-01-01).
+
 ## Federation
 
 Trees, accounts and apps that span hosts. Placements on other hosts and visitor sessions
