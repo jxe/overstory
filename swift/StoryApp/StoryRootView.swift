@@ -6239,6 +6239,7 @@ private struct WorkspaceSurfaceView: View {
                         LabeledContent("Size", value: "Not reported by provider")
                     }
                     if let mediaType { LabeledContent("Type", value: mediaType) }
+                    if name.hasSuffix(".beetle") { StoryBeetleSourceView(node: node, workspace: workspace) }
                 case let .collection(kind, rowCount):
                     StoryCollectionView(node: node, workspace: workspace, kind: kind, rowCount: rowCount)
                 case let .placeholder(message):
@@ -6263,6 +6264,47 @@ private struct WorkspaceSurfaceView: View {
         }
         .font(.caption)
         .foregroundStyle(.secondary)
+    }
+}
+
+/// A `.beetle` file's text, colored, until Story draws its views (Apps 011 §3).
+private struct StoryBeetleSourceView: View {
+    let node: WorkspaceNode
+    let workspace: StoryWorkspaceState
+
+    @State private var source: AttributedString?
+    @State private var failure: String?
+
+    private struct LoadKey: Hashable {
+        var node: WorkspaceNode
+        var generation: Int
+        var providerRevision: Int
+    }
+
+    var body: some View {
+        Group {
+            if let source {
+                Text(source)
+                    .font(.system(.body, design: .monospaced))
+                    .textSelection(.enabled)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            } else if let failure {
+                Text(failure).foregroundStyle(.secondary)
+            } else {
+                StoryDelayedProgressView()
+            }
+        }
+        .task(id: LoadKey(node: node, generation: workspace.generation, providerRevision: workspace.providerRevision)) {
+            do {
+                let data = try await workspace.provider.readFile(node.reference)
+                source = BeetleSource.highlighted(String(decoding: data, as: UTF8.self))
+                failure = nil
+            } catch is CancellationError {
+            } catch {
+                source = nil
+                failure = error.localizedDescription
+            }
+        }
     }
 }
 

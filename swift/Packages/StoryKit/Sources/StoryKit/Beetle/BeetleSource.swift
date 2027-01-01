@@ -1,0 +1,102 @@
+import Foundation
+import SwiftUI
+
+/// Colors Beetle source for reading. It goes by the shape of the text alone, so a file that
+/// doesn't check, or is half written, still colors.
+public enum BeetleSource {
+    public enum Kind: Sendable, Equatable {
+        case comment, string, number, constant, keyword, type, element, function, attribute
+    }
+
+    public struct Token: Equatable, Sendable {
+        public var range: Range<String.Index>
+        public var kind: Kind
+    }
+
+    private static let keywords: Set<String> = [
+        "import", "from", "as", "view", "rule", "mutation", "table", "main", "my", "session", "enum", "re", "seed",
+        "state", "keep", "on", "every", "if", "for", "where", "let", "orderBy", "group", "limit", "fallback", "key",
+        "desc", "asc", "and", "or", "not", "in", "excludes", "ordered", "unordered", "unique", "inverse", "array",
+    ]
+    private static let constants: Set<String> = ["true", "false", "null", "me", "community", "page", "now", "today"]
+
+    public static func tokens(_ source: String) -> [Token] {
+        var tokens: [Token] = []
+        var index = source.startIndex
+        var previous: Character?
+        func character(after position: String.Index) -> Character? {
+            let next = source.index(after: position)
+            return next < source.endIndex ? source[next] : nil
+        }
+        while index < source.endIndex {
+            let start = index
+            let first = source[index]
+            if first == "/", character(after: index) == "/", previous != ":" {
+                index = source[index...].firstIndex(where: \.isNewline) ?? source.endIndex
+                tokens.append(Token(range: start..<index, kind: .comment))
+            } else if first == "\"" {
+                index = source.index(after: index)
+                while index < source.endIndex, source[index] != "\"", !source[index].isNewline {
+                    // An escape takes the character after it, unless the line ends there.
+                    if source[index] == "\\", let next = character(after: index), !next.isNewline { index = source.index(after: index) }
+                    index = source.index(after: index)
+                }
+                if index < source.endIndex, source[index] == "\"" { index = source.index(after: index) }
+                tokens.append(Token(range: start..<index, kind: .string))
+            } else if first.isLetter || first == "_" {
+                index = source[index...].firstIndex { !($0.isLetter || $0.isNumber || $0 == "_") } ?? source.endIndex
+                let word = String(source[start..<index])
+                let next = source[index...].first { !$0.isWhitespace || $0.isNewline }
+                let isField = previous == "."
+                let kind: Kind? = if isTagName(source, at: start) { .element }
+                    else if isField { nil }
+                    else if index < source.endIndex, source[index] == "(", !keywords.contains(word) { .function }
+                    else if constants.contains(word) { .constant }
+                    else if keywords.contains(word), next != ":" { .keyword }
+                    else if first.isUppercase { .type }
+                    else if index < source.endIndex, source[index] == "=", character(after: index) == "{" || character(after: index) == "\"" { .attribute }
+                    else { nil }
+                if let kind { tokens.append(Token(range: start..<index, kind: kind)) }
+            } else if first.isNumber {
+                index = source[index...].firstIndex { !($0.isNumber || $0 == "." || $0.isLetter) } ?? source.endIndex
+                tokens.append(Token(range: start..<index, kind: .number))
+            } else {
+                index = source.index(after: index)
+            }
+            if let last = source[start..<index].last(where: { !$0.isWhitespace }) { previous = last }
+        }
+        return tokens
+    }
+
+    /// Whether a word starts just after `<` or `</`. A comparison has a space there.
+    private static func isTagName(_ source: String, at start: String.Index) -> Bool {
+        let before = source[..<start].suffix(2)
+        return before.last == "<" || before == "</"
+    }
+
+    public static func highlighted(_ source: String) -> AttributedString {
+        var text = AttributedString()
+        var position = source.startIndex
+        for token in tokens(source) {
+            text += AttributedString(source[position..<token.range.lowerBound])
+            var run = AttributedString(source[token.range])
+            run.foregroundColor = color(token.kind)
+            text += run
+            position = token.range.upperBound
+        }
+        return text + AttributedString(source[position...])
+    }
+
+    private static func color(_ kind: Kind) -> Color {
+        switch kind {
+        case .comment: .secondary
+        case .string: .red
+        case .number, .constant: .orange
+        case .keyword: .pink
+        case .type: .teal
+        case .element: .blue
+        case .function: .purple
+        case .attribute: .indigo
+        }
+    }
+}

@@ -1,0 +1,164 @@
+import Foundation
+import OverstoryWorkspace
+
+/// A view's drawing as a host answers it (calling views, "Answer forms"): plain
+/// `{type, props, children, key}` data with text among the children.
+public enum ViewTreeItem: Sendable, Equatable {
+    case text(String)
+    case element(ViewElement)
+}
+
+public struct ViewElement: Sendable, Equatable {
+    public var type: String
+    public var props: [String: JSONValue]
+    public var children: [ViewTreeItem]
+    public var key: String?
+
+    public init(type: String, props: [String: JSONValue] = [:], children: [ViewTreeItem] = [], key: String? = nil) {
+        self.type = type
+        self.props = props
+        self.children = children
+        self.key = key
+    }
+
+    public func string(_ name: String) -> String? {
+        if case let .string(value)? = props[name] { value } else { nil }
+    }
+
+    public func flag(_ name: String) -> Bool {
+        if case .bool(true)? = props[name] { true } else { false }
+    }
+
+    /// The text in this element, at any depth.
+    public var text: String {
+        children.map { child in
+            switch child {
+            case let .text(text): text
+            case let .element(element): element.text
+            }
+        }.joined()
+    }
+
+    var elements: [ViewElement] {
+        children.compactMap { if case let .element(element) = $0 { element } else { nil } }
+    }
+}
+
+extension ViewTreeItem: Decodable {
+    private enum CodingKeys: String, CodingKey { case type, props, children, key }
+
+    public init(from decoder: Decoder) throws {
+        if let text = try? decoder.singleValueContainer().decode(String.self) {
+            self = .text(text)
+            return
+        }
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        self = .element(ViewElement(
+            type: try container.decode(String.self, forKey: .type),
+            props: try container.decodeIfPresent([String: JSONValue].self, forKey: .props) ?? [:],
+            children: try container.decodeIfPresent([ViewTreeItem].self, forKey: .children) ?? [],
+            key: try container.decodeIfPresent(String.self, forKey: .key)))
+    }
+}
+
+/// A mutation call in an element's `action` or `then` (Beetle, "Actions, forms and events").
+/// `set` actions change state, which needs an evaluator on the device (Apps 011 §5),
+/// so they are not actions Story can run yet.
+public struct ViewAction: Sendable, Equatable {
+    public var name: String
+    /// The logical path of the file that declares the mutation.
+    public var from: String?
+    /// The mutation's input so far: a row as its key, an enum value as its name.
+    public var input: [String: JSONValue]
+
+    public init(name: String, from: String?, input: [String: JSONValue]) {
+        self.name = name
+        self.from = from
+        self.input = input
+    }
+
+    public init?(_ value: JSONValue?) {
+        guard case let .object(fields)? = value, case let .string(name)? = fields["action"] else { return nil }
+        self.name = name
+        from = if case let .string(path)? = fields["from"] { path } else { nil }
+        input = if case let .object(args)? = fields["args"] { args.mapValues(ViewValue.input) } else { [:] }
+    }
+
+    /// This call with more of its input given, as a form or a control does.
+    public func giving(_ more: [String: JSONValue]) -> ViewAction {
+        ViewAction(name: name, from: from, input: input.merging(more) { given, _ in given })
+    }
+}
+
+/// How the values in an element's props read: a row is `{row, key}`, and an enum value
+/// `{enum, name, …fields}`.
+public enum ViewValue {
+    /// The value as a mutation's input takes it.
+    public static func input(_ value: JSONValue) -> JSONValue {
+        switch value {
+        case let .object(fields):
+            if fields.count == 2, case .string? = fields["row"], let key = fields["key"] { return key }
+            if case .string? = fields["enum"], let name = fields["name"] { return name }
+            return .object(fields.mapValues(input))
+        case let .array(items): return .array(items.map(input))
+        default: return value
+        }
+    }
+
+    /// The value as text; a person by the name `people` gives for their profile.
+    public static func text(_ value: JSONValue?, people: (String) -> String? = { _ in nil }) -> String {
+        switch value {
+        case nil, .null?: return ""
+        case let .string(text)?: return text
+        case let .bool(flag)?: return flag ? "true" : "false"
+        case let .number(number)?:
+            return number == number.rounded() && abs(number) < 1e15 ? String(Int64(number)) : String(number)
+        case let .array(items)?: return items.map { text($0, people: people) }.joined(separator: ", ")
+        case let .object(fields)?:
+            if let person = person(value) { return people(person) ?? person }
+            if case .string? = fields["row"], let key = fields["key"] { return text(key, people: people) }
+            return text(fields["name"], people: people)
+        }
+    }
+
+    /// The profile TreeID of a value that is a person.
+    public static func person(_ value: JSONValue?) -> String? {
+        guard case let .object(fields)? = value, fields["row"] == .string("Person"),
+              case let .string(key)? = fields["key"] else { return nil }
+        return key
+    }
+
+    public static func people(_ value: JSONValue?) -> [String] {
+        if case let .array(items)? = value { return items.compactMap(person) }
+        return person(value).map { [$0] } ?? []
+    }
+
+    /// How many rows a `Count` reaches: the host answers the rows, or their number.
+    public static func count(_ value: JSONValue?) -> Int {
+        switch value {
+        case nil, .null?: 0
+        case let .array(items)?: items.count
+        case let .number(number)?: Int(exactly: number.rounded()) ?? 0
+        default: 1
+        }
+    }
+
+    /// A `Date` value: a day, or an instant. A day has no time zone, so it is read in the reader's.
+    public static func date(_ value: JSONValue?, in timeZone: TimeZone = .current) -> (date: Date, isDay: Bool)? {
+        guard case let .string(text)? = value else { return nil }
+        if text.count == 10 {
+            let parts = text.split(separator: "-").compactMap { Int($0) }
+            guard parts.count == 3 else { return nil }
+            var calendar = Calendar(identifier: .gregorian)
+            calendar.timeZone = timeZone
+            let components = DateComponents(year: parts[0], month: parts[1], day: parts[2])
+            guard let date = calendar.date(from: components),
+                  calendar.dateComponents([.year, .month, .day], from: date) == components else { return nil }
+            return (date, true)
+        }
+        for style in [Date.ISO8601FormatStyle(includingFractionalSeconds: true), Date.ISO8601FormatStyle()] {
+            if let date = try? style.parse(text) { return (date, false) }
+        }
+        return nil
+    }
+}
