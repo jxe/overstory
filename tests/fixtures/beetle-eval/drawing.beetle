@@ -1,0 +1,42 @@
+from data/schema.beetle import List as L, Practice
+from more.beetle import mine, retitle as rename
+import parts/cards.beetle
+
+view Named(l: L, on: Bool?):
+  state open = on ?? true
+  keep size = count(l.items)
+
+  <Column key={l.id} stretch grow={2}>
+    Some text   over
+    two lines, {l.name}{size} and \{braces}
+    // a comment between
+    more <Text>inline</Text> after
+    // a comment before
+
+    <Toggle value={open}>Open</Toggle>
+    <Button action={set(open, not open)} if={open}>Close</Button>
+    <Text if={not open} fallback={<Text style="secondary">It is open</Text>}>Closed</Text>
+    <Button action={rename(l, name: l.name + "!")} then="../Home.beetle">Shout</Button>
+  </Column>
+
+view():
+  <Column>
+    <Named l={l} on={null} for={l in L} where={mine(l)} orderBy={l.name desc} />
+    <Named l="L2" on={false} />
+    <Link to="https://example.com/a" /><Link to={"#top"} />
+  </Column>
+
+view Grouped():
+  <Column>
+    <Row for={l in L, p in l.items} group={p.authors} orderBy={l.name, p.name desc}>
+      <Text>{l.name}</Text>
+      <Text>{p.name}</Text>
+    </Row>
+    <Rows for={p in Practice} where={"a" in p.name} group={p.lists}><Text>{p.name}</Text></Rows>
+    <Rows for={p in Practice} where={p.name == "no"} fallback={<Text>None</Text>}><Text>{p.name}</Text></Rows>
+    <Text for={l in L, o in L} orderBy={l.about, l.name} limit={4}>{l.visibility}</Text>
+    <Text for={(p, r) in L.reactions} key={p.name}>{p.name}{r.emoji}</Text>
+  </Column>
+
+view Inputs(i: Int?, n: Number?, b: Bool?, d: Date?, t, l: L?, p: Person?, v: Visibility?, tag: Tag?, many: L[]):
+  { i: i, n: n, b: b, d: d, t: t, l: l, p: p, v: v, tag: tag.name, many: many.name }

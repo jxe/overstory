@@ -1,0 +1,183 @@
+import Foundation
+
+// The syntax tree of a Beetle file as the evaluator walks it: a port of the parts of
+// `packages/beetle/src/ast.ts` that say what a view draws. Comments and most positions are
+// left out, because Story never writes a file back from this tree.
+
+enum BeetleOperator: String, Sendable {
+    case times = "*", over = "/", plus = "+", minus = "-"
+    case equal = "==", unequal = "!=", less = "<", atMost = "<=", more = ">", atLeast = ">="
+    case `in`, excludes, notIn = "∉", and, or, otherwise = "??"
+}
+
+indirect enum BeetleExpr: Sendable {
+    case name(String)
+    case literal(JSONValue)
+    /// `16ms`, `5m`, `7d`, in milliseconds.
+    case duration(Double)
+    /// Quoted attribute text, which may hold `{expression}`.
+    case template([BeetleText])
+    case list([BeetleExpr])
+    case record([(name: String, value: BeetleExpr)])
+    case field(BeetleExpr, String)
+    case call(String, [BeetleArgument])
+    case not(BeetleExpr)
+    case negative(BeetleExpr)
+    case binary(BeetleOperator, BeetleExpr, BeetleExpr)
+    case choice(BeetleExpr, then: BeetleExpr, otherwise: BeetleExpr)
+    case element(BeetleElement)
+    /// `name in source where …`, the argument of `count(…)` and the like.
+    case comprehension(BeetleBinding, [BeetleExpr])
+}
+
+enum BeetleText: Sendable {
+    case text(String)
+    case expr(BeetleExpr)
+}
+
+struct BeetleArgument: Sendable {
+    /// Set for a named argument, `name: value`.
+    var name: String?
+    var value: BeetleExpr
+}
+
+/// `name in source` or `(name, pair) in source`.
+struct BeetleBinding: Sendable {
+    var name: String
+    /// The second name, bound to an n:m connection's own fields.
+    var pair: String?
+    var source: BeetleExpr
+
+    var names: [String] { pair.map { [name, $0] } ?? [name] }
+}
+
+struct BeetleOrder: Sendable {
+    var value: BeetleExpr
+    var descending: Bool
+}
+
+struct BeetleAttribute: Sendable {
+    enum Value: Sendable {
+        case expr(BeetleExpr)
+        case text([BeetleText])
+        case bare
+        case bindings([BeetleBinding])
+        /// `where` and `if`.
+        case conditions([BeetleExpr])
+        case order([BeetleOrder])
+    }
+
+    var name: String
+    var value: Value
+}
+
+struct BeetleElement: Sendable {
+    var type: String
+    /// Where it starts in its file, in UTF-16 units, which tells an element from its neighbours.
+    var offset: Int
+    var attributes: [BeetleAttribute]
+    var children: [BeetleChild]
+
+    subscript(name: String) -> BeetleAttribute.Value? { attributes.first { $0.name == name }?.value }
+}
+
+enum BeetleChild: Sendable {
+    case element(BeetleElement)
+    case text([BeetleText])
+}
+
+extension [BeetleAttribute] {
+    private func value(_ name: String) -> BeetleAttribute.Value? { first { $0.name == name }?.value }
+    func conditions(_ name: String) -> [BeetleExpr]? { if case .conditions(let list)? = value(name) { list } else { nil } }
+    func expr(_ name: String) -> BeetleExpr? { if case .expr(let expr)? = value(name) { expr } else { nil } }
+    var bindings: [BeetleBinding]? { if case .bindings(let list)? = value("for") { list } else { nil } }
+    var order: [BeetleOrder] { if case .order(let terms)? = value("orderBy") { terms } else { [] } }
+}
+
+struct BeetleType: Sendable {
+    enum Arity: Sendable { case one, optional, many }
+    var name: String
+    var arity: Arity
+}
+
+struct BeetleParameter: Sendable {
+    var name: String
+    var type: BeetleType?
+}
+
+struct BeetleView: Sendable {
+    /// One value a viewer changes: `state x = …`, or `keep x = …`, which outlives the session.
+    struct State: Sendable {
+        var name: String
+        var value: BeetleExpr
+        var isKept: Bool
+    }
+
+    /// Nil for an unnamed view.
+    var name: String?
+    var parameters: [BeetleParameter]
+    var state: [State] = []
+    var body: BeetleElement?
+    /// A data view's shape, in place of `state` and `body`.
+    var data: BeetleRecord?
+    /// It has `on` or `every` lines.
+    var hasEvents = false
+}
+
+/// The braces of a data view: the shape of the JSON it returns.
+struct BeetleRecord: Sendable {
+    var entries: [BeetleEntry]
+}
+
+enum BeetleEntry: Sendable {
+    case value(String, BeetleExpr)
+    /// A list of one record per match of its `for`, or a record that holds only when its `if` does.
+    case matches(String, [BeetleAttribute], BeetleRecord)
+    /// The record of the row a path reaches.
+    case path(String, BeetleExpr, BeetleRecord)
+    /// A field of the row the braces are about, followed when it has a record of its own.
+    case field(String, BeetleRecord?)
+}
+
+struct BeetleRule: Sendable {
+    var name: String
+    var parameters: [BeetleParameter]
+    var conditions: [BeetleExpr]
+}
+
+/// A mutation as a view calls it. The host runs its body.
+struct BeetleMutation: Sendable {
+    var name: String
+    var parameters: [BeetleParameter]
+}
+
+struct BeetleImport: Sendable {
+    var path: String
+    /// `from … import A, B as C`: only these names, some renamed.
+    var picks: [(name: String, as: String)]?
+}
+
+/// A table or enum a file declares. A schema's data tables are read by the schema checker instead.
+struct BeetleTable: Sendable {
+    enum Kind: Sendable { case data, state, enumeration }
+    var name: String
+    var kind: Kind
+    /// An enum's values.
+    var values: [String] = []
+}
+
+enum BeetleDeclaration: Sendable {
+    case use(BeetleImport)
+    case view(BeetleView)
+    /// An element written on its own in a page's view block: an unnamed view.
+    case element(BeetleElement)
+    case rule(BeetleRule)
+    case mutation(BeetleMutation)
+    case table(BeetleTable)
+}
+
+public struct BeetleSyntaxError: Error, Sendable, Equatable {
+    public var message: String
+    /// From 1, in the file.
+    public var line: Int
+}

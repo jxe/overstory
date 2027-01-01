@@ -17,7 +17,7 @@ view():
       <PracticeCard p={p}
         for={p in Practice}
         where={q == "" or q in p.name}
-        orderBy={sortBy == "name" ? p.name : count(p.authors) desc}
+        orderBy={sortBy == "authors" ? count(p.authors) : 0 desc, p.name}
         fallback={<Text style="secondary">No practices match “{q}”.</Text>}
       />
     </Row>

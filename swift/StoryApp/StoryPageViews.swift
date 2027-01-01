@@ -69,7 +69,8 @@ final class StoryPageViews {
     }
 
     nonisolated func follow(_ request: Request) async {
-        let mounts = request.names.map { ProtocolViewMount(id: $0, path: request.path, name: $0, input: request.input) }
+        // A file's unnamed view has an empty name, and a mount's ID can't be empty.
+        let mounts = request.names.map { ProtocolViewMount(id: "view \($0)", path: request.path, name: $0, input: request.input) }
         await runObservationLoop(maximumDelay: .seconds(30)) { connected in
             do {
                 for try await event in try await request.client.views(tree: request.tree, views: mounts, as: Drawn.self) {
@@ -101,10 +102,11 @@ final class StoryPageViews {
 
     private func take(_ event: ProtocolViewEvent<Drawn>) {
         isDisconnected = false
+        func name(_ id: String) -> String { String(id.dropFirst("view ".count)) }
         switch event {
-        case let .answer(id, .tree(tree)): answers[id] = .tree(tree)
-        case let .answer(id, .data(data)): answers[id] = .data(data)
-        case let .failed(id, failure): answers[id] = failure.code == "not-found" ? .waiting : .failed(failure.message)
+        case let .answer(id, .tree(tree)): answers[name(id)] = .tree(tree)
+        case let .answer(id, .data(data)): answers[name(id)] = .data(data)
+        case let .failed(id, failure): answers[name(id)] = failure.code == "not-found" ? .waiting : .failed(failure.message)
         case .ready, .reload, .other: break
         }
     }

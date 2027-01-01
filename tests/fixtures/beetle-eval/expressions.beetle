@@ -1,0 +1,38 @@
+import data/schema.beetle
+
+enum Mood:
+  Calm
+  "Very loud"
+
+view Values(l: List, n: Int?, day: Date?, moods: Mood[]):
+  {
+    order: 1 + 2 * 3 - 4 / 2
+    chained: 1 - 2 - 3
+    negative: -n
+    divided: 1 / 0
+    decimals: 0.1 + 0.2
+    logic: not false and n == null or false
+    choice: n == null ? "none" : n > 2 ? "many" : "few"
+    coalesced: l.about ?? "nothing"
+    nulls: [null == null, null != 1, null < 1, n >= 3, not null]
+    compared: ["a" < "b", "B" < "a", "é" > "z", 2 >= 2, true > false, "1" == 1]
+    joined: "a" + 1 + true + null
+    inside: ["b" in "abc", "" in "abc", "B" in "abc", 2 in [1, 2], 3 ∉ [1, 2], [1, 2] excludes 2]
+    lists: [[1, 2] + [2, 3], [1, 2] + 4, [1, 2, 3] - [2], [1, 2] - 1]
+    texts: [lower("ÀB"), upper("straße"), trim("  a b "), length("👍🏽é"), length([1, 2])]
+    escaped: "a\"b\\c\n\{d}"
+    days: [day + 1d, day - 36h, day + 1ms]
+    between: [day - "2026-11-01", "2026-11-11T12:00:00Z" - day, l.created - "2026-10-31"]
+    notDates: ["List 1" + 2, "List 1" - 2, "2026-02-30" + 1d]
+    zones: ["2026-11-01T10:00:00+02:00" + 0s, "2026-11-01T10:00" + 0s]
+    record: [{ b: 1, a: [l, l.visibility], c: null }]
+    who: [me, me.name, me.handle, community, page.title]
+    row: [l, l == "L1", l.visibility == Public, l.visibility, l.visibility.name]
+    enums: [moods, Calm, Calm in moods, Visibility]
+    counts: [count(l.items), count(List), count(x in l.items where "Say" in x.about), exists(x in List where x.owner == me)]
+    totals: [sum([1, 2.5, null]), min(List.name), max(List.name), min([]), max([3, null, 9])]
+    reached: [l.items.name, l.items.authors.name, List.owner, l.tags.practices.name]
+    people: [Person, count(Person), me.ownedLists.name, me.practices.name]
+    pairs: [for={(p, r) in l.reactions} { who: p.name, with: r.emoji }]
+    counted: count((p, r) in l.reactions where r.emoji == "👍")
+  }

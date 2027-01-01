@@ -18,7 +18,7 @@ import type { Relationship, RowsByTable } from "./tables/index.ts";
 
 /** A mutation call or a `set` an attribute or event holds, which a client runs. */
 export class Action {
-  /** `from` is the logical path of the file that declares the mutation. */
+  /** `from` is the logical path of the file that declares the mutation, and `name` its name there. */
   constructor(readonly name: string, readonly args: Record<string, Value>, readonly kind: "mutation" | "set" = "mutation", readonly from?: string) {}
 }
 
@@ -126,10 +126,23 @@ function contains(set: Value, x: Value): boolean {
 
 const DATE_ONLY = /^\d{4}-\d{2}-\d{2}$/;
 
-function addTime(date: string, ms: number): string {
-  const t = Date.parse(DATE_ONLY.test(date) ? `${date}T00:00:00Z` : date) + ms;
-  const iso = new Date(t).toISOString();
-  return DATE_ONLY.test(date) ? iso.slice(0, 10) : iso;
+const DATE = /^(\d{4}-\d{2}-)(\d{2})(?:T([01]\d|2[0-3]):[0-5]\d(?::[0-5]\d(?:\.\d+)?)?(Z|[+-]\d{2}:\d{2})?)?$/;
+
+/**
+ * A day or an instant as milliseconds, or NaN for any other text. `Date.parse` alone also reads
+ * text such as "List 1" as a date in some engines, and a time without a zone in the machine's.
+ */
+function dateTime(text: string): number {
+  const match = DATE.exec(text);
+  if (!match || new Date(`${match[1]}${match[2]}T00:00:00Z`).getUTCDate() !== Number(match[2])) return NaN;
+  return Date.parse(DATE_ONLY.test(text) || match[4] ? text : `${text}Z`);
+}
+
+/** `date` moved by `ms`, still a day when it was one; null when it is no date. */
+function addTime(date: string, ms: number): string | null {
+  const time = new Date(dateTime(date) + ms);
+  if (Number.isNaN(time.getTime())) return null;
+  return DATE_ONLY.test(date) ? time.toISOString().slice(0, 10) : time.toISOString();
 }
 
 /** Text for a value drawn in text: rows by their key, enum values by name. */
@@ -340,7 +353,7 @@ export class Evaluator {
     const enumValue = this.enumValue(name);
     if (enumValue !== null) return enumValue;
     const mutation = this.checker.mutations.get(name);
-    if (mutation) return new Action(name, {}, "mutation", mutation.from);
+    if (mutation) return new Action(mutation.decl.name, {}, "mutation", mutation.from);
     return null;
   }
 
@@ -388,7 +401,7 @@ export class Evaluator {
       case "+": {
         if (Array.isArray(a)) return distinct([...a, ...(Array.isArray(b) ? b : b === null ? [] : [b])]);
         if (typeof a === "number" && typeof b === "number") return a + b;
-        if (typeof a === "string" && typeof b === "number" && (DATE_ONLY.test(a) || !Number.isNaN(Date.parse(a)))) return addTime(a, b);
+        if (typeof a === "string" && typeof b === "number") return addTime(a, b) ?? display(a) + display(b);
         if (typeof a === "string" || typeof b === "string") return display(a) + display(b);
         return null;
       }
@@ -397,8 +410,7 @@ export class Evaluator {
         if (typeof a === "number" && typeof b === "number") return a - b;
         if (typeof a === "string" && typeof b === "number") return addTime(a, -b);
         if (typeof a === "string" && typeof b === "string") {
-          const parse = (d: string) => Date.parse(DATE_ONLY.test(d) ? `${d}T00:00:00Z` : d);
-          const x = parse(a), y = parse(b);
+          const x = dateTime(a), y = dateTime(b);
           return Number.isNaN(x) || Number.isNaN(y) ? null : x - y;
         }
         return null;
@@ -480,7 +492,7 @@ export class Evaluator {
     if (mutation) {
       const args: Record<string, Value> = {};
       e.args.forEach((a, i) => { args[a.name ?? mutation.decl.params[i]?.name ?? String(i)] = this.expr(a.value, env); });
-      return new Action(e.callee, args, "mutation", mutation.from);
+      return new Action(mutation.decl.name, args, "mutation", mutation.from);
     }
     return null;
   }
@@ -569,7 +581,7 @@ export class Evaluator {
         return raw;
       }
       case "Date": {
-        if (typeof raw !== "string" || Number.isNaN(Date.parse(DATE_ONLY.test(raw) ? `${raw}T00:00:00Z` : raw))) throw new BeetleError("invalid", `${name} is not a date`, { [name]: "Not a date" });
+        if (typeof raw !== "string" || Number.isNaN(dateTime(raw))) throw new BeetleError("invalid", `${name} is not a date`, { [name]: "Not a date" });
         return raw;
       }
       default:

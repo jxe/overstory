@@ -1,0 +1,1073 @@
+import Foundation
+
+// A view over a collection's rows into its view tree, and a data view into its JSON: a port of
+// `packages/beetle/src/eval.ts`, checked against the same cases
+// (`docs/overstory-spec/conformance/beetle-eval.json`). Mutations run on the host; here one is
+// an action a client sends.
+
+/// Who is asking, and where: what `me`, `page` and `community` mean. A view has no clock.
+public struct BeetleContext: Sendable {
+    /// The reader's profile id, or nil for an anonymous one.
+    public var me: String?
+    public var page: JSONValue
+    public var community: String?
+    /// People's fields beyond their id (`name`, `portrait`…), by profile id.
+    public var people: [String: [String: JSONValue]]
+
+    public init(me: String?, page: JSONValue = .null, community: String? = nil, people: [String: [String: JSONValue]] = [:]) {
+        self.me = me
+        self.page = page
+        self.community = community
+        self.people = people
+    }
+}
+
+/// One `state` or `keep` value: which drawing of its view it belongs to, and its name there.
+public struct BeetleStateKey: Hashable, Sendable {
+    /// The drawing: each view around it from the outermost, by where it is drawn and its element's key.
+    public var instance: String
+    public var name: String
+    public var isKept: Bool
+
+    public init(instance: String, name: String, isKept: Bool) {
+        self.instance = instance
+        self.name = name
+        self.isKept = isKept
+    }
+
+    /// As an element's props carry it, in a control's `state` and a `set` action's `in`.
+    var json: JSONValue { .object(["instance": .string(instance), "name": .string(name), "kept": .bool(isKept)]) }
+
+    public init?(_ value: JSONValue?) {
+        guard case .object(let fields)? = value, let instance = fields["instance"]?.stringValue, let name = fields["name"]?.stringValue else { return nil }
+        self.init(instance: instance, name: name, isKept: fields["kept"] == .bool(true))
+    }
+}
+
+/// A drawn element, or text among an element's children.
+public indirect enum BeetleNode: Sendable, Equatable {
+    case text(String)
+    case element(type: String, props: [String: JSONValue], children: [BeetleNode], key: String?)
+}
+
+private struct BeetleAction: Sendable {
+    enum Kind: Sendable {
+        /// Runs on the host; `from` is the file that declares the mutation.
+        case mutation(from: String)
+        case set(BeetleStateKey?)
+    }
+
+    var name: String
+    var arguments: [(name: String, value: BeetleValue)]
+    var kind: Kind
+}
+
+private indirect enum BeetleValue: Sendable {
+    case null, bool(Bool), number(Double), string(String)
+    case row(BeetleRow), enumeration(BeetleEnumValue), action(BeetleAction)
+    case list([BeetleValue])
+    case record([(name: String, value: BeetleValue)])
+
+    init(_ json: JSONValue?) {
+        self = switch json {
+        case nil, .null?: .null
+        case .bool(let value)?: .bool(value)
+        case .number(let value)?: .number(value)
+        case .string(let value)?: .string(value)
+        case .array(let items)?: .list(items.map(BeetleValue.init))
+        case .object(let fields)?: .record(fields.sorted { compareText($0.key, $1.key) < 0 }.map { ($0.key, BeetleValue($0.value)) })
+        }
+    }
+
+    var isNull: Bool { if case .null = self { true } else { false } }
+
+    var isTrue: Bool {
+        switch self {
+        case .null, .bool(false), .number(0): false
+        case .number(let n): !n.isNaN
+        case .string(let text): !text.isEmpty
+        case .list(let items): !items.isEmpty
+        default: true
+        }
+    }
+
+    /// The values a `for` or a comprehension ranges over.
+    var members: [BeetleValue] {
+        switch self {
+        case .null: []
+        case .list(let items): items
+        default: [self]
+        }
+    }
+
+    /// What tells two values apart: rows by table and key, enum values by name.
+    var identity: String {
+        switch self {
+        case .null, .bool, .number, .string: json.jsonText
+        case .row(let row): "row:\(row.model):\(row.keyText)"
+        case .enumeration(let value): "enum:\(value.name)"
+        case .action(let action): "action:\(action.name):\(BeetleValue.record(action.arguments).identity)"
+        case .list(let items): "[\(items.map(\.identity).joined(separator: ","))]"
+        case .record(let fields): JSONValue.object(Dictionary(fields.map { ($0.name, .string($0.value.identity)) }) { $1 }).jsonText
+        }
+    }
+
+    /// The value as a data view returns it: a row as its key, an enum value as its name.
+    var json: JSONValue {
+        switch self {
+        case .null: .null
+        case .bool(let value): .bool(value)
+        case .number(let value): .number(value)
+        case .string(let value): .string(value)
+        case .row(let row): row.keyValue
+        case .enumeration(let value): .string(value.name)
+        case .action(let action): action.json(\.json)
+        case .list(let items): .array(items.map(\.json))
+        case .record(let fields): .object(Dictionary(fields.map { ($0.name, $0.value.json) }) { $1 })
+        }
+    }
+
+    /// The value as an element's property: a row as `{ row, key }`, an enum value with its fields.
+    var prop: JSONValue {
+        switch self {
+        case .row(let row): .object(["row": .string(row.model), "key": row.keyValue])
+        case .enumeration(let value): .object(["enum": .string(value.enumeration), "name": .string(value.name)].merging(value.values) { $1 })
+        case .action(let action): action.json(\.prop)
+        case .list(let items): .array(items.map(\.prop))
+        case .record(let fields): .object(Dictionary(fields.map { ($0.name, $0.value.prop) }) { $1 })
+        default: json
+        }
+    }
+
+    /// A value that is itself drawn, as a dot, a portrait or a choice: a row comes with its name and color.
+    var shown: JSONValue {
+        switch self {
+        case .list(let items): return .array(items.map(\.shown))
+        case .row(let row):
+            var fields: [String: JSONValue] = ["row": .string(row.model), "key": row.keyValue]
+            for name in ["name", "color", "portrait"] { if let text = row.data[name]?.stringValue { fields[name] = .string(text) } }
+            return .object(fields)
+        default: return prop
+        }
+    }
+
+    /// The value drawn in text.
+    var text: String {
+        switch self {
+        case .null, .action: ""
+        case .bool(let value): value ? "true" : "false"
+        case .number(let value): jsNumber(value)
+        case .string(let value): value
+        case .row(let row): row.model == "Person" ? row.data["name"]?.stringValue ?? BeetleValue(row.keyValue).text : BeetleValue(row.keyValue).text
+        case .enumeration(let value): value.name
+        case .list(let items): items.map(\.text).joined(separator: ", ")
+        case .record(let fields): "{\(fields.map { "\(jsonString($0.name)):\($0.value.json.jsonText)" }.joined(separator: ","))}"
+        }
+    }
+
+    static func distinct(_ values: [BeetleValue]) -> [BeetleValue] {
+        var seen = Set<String>()
+        return values.filter { seen.insert($0.identity).inserted }
+    }
+
+    /// Nulls have no third truth value: `null == null` holds. Rows equal their keys, enum values their names.
+    static func equal(_ a: BeetleValue, _ b: BeetleValue) -> Bool {
+        switch (a, b) {
+        case (.null, .null): true
+        case (.null, _), (_, .null): false
+        case (.row(let x), .row(let y)): x.model == y.model && x.keyText == y.keyText
+        case (.row(let row), let other), (let other, .row(let row)): BeetleValue(row.keyValue).identity == other.identity
+        case (.enumeration(let x), .enumeration(let y)): x.name == y.name
+        case (.enumeration(let x), .string(let y)), (.string(let y), .enumeration(let x)): x.name == y
+        case (.enumeration, _), (_, .enumeration): false
+        case (.bool(let x), .bool(let y)): x == y
+        case (.number(let x), .number(let y)): x == y
+        // By their characters' codes, as the host compares them, not as Swift folds accents.
+        case (.string(let x), .string(let y)): x.utf8.elementsEqual(y.utf8)
+        case (.list, _), (_, .list), (.record, _), (_, .record), (.action, _), (_, .action): a.identity == b.identity
+        default: false
+        }
+    }
+
+    /// Less than, equal or more as a number below, at or above 0; nil when the two have no order.
+    static func compare(_ a: BeetleValue, _ b: BeetleValue) -> Double? {
+        func plain(_ value: BeetleValue) -> BeetleValue {
+            switch value {
+            case .enumeration(let value): .string(value.name)
+            case .row(let row): .string(row.keyText)
+            default: value
+            }
+        }
+        switch (plain(a), plain(b)) {
+        case (.number(let x), .number(let y)): return x - y
+        case (.string(let x), .string(let y)):
+            return x.utf16.lexicographicallyPrecedes(y.utf16) ? -1 : x.utf16.elementsEqual(y.utf16) ? 0 : 1
+        case (.bool(let x), .bool(let y)): return (x ? 1 : 0) - (y ? 1 : 0)
+        default: return nil
+        }
+    }
+
+    /// For `orderBy`: nulls last, then by value.
+    static func order(_ a: BeetleValue, _ b: BeetleValue) -> Double {
+        if a.isNull || b.isNull { return a.isNull && b.isNull ? 0 : a.isNull ? 1 : -1 }
+        func first(_ value: BeetleValue) -> BeetleValue { if case .list(let items) = value { items.first ?? .null } else { value } }
+        return compare(first(a), first(b)) ?? 0
+    }
+
+    static func contains(_ set: BeetleValue, _ x: BeetleValue) -> Bool {
+        switch (set, x) {
+        case (.null, _): false
+        case (.list(let items), _): items.contains { equal($0, x) }
+        case (.string(let text), .string(let part)): part.isEmpty || text.range(of: part, options: .literal) != nil
+        default: equal(set, x)
+        }
+    }
+}
+
+extension BeetleAction {
+    func json(_ value: (BeetleValue) -> JSONValue) -> JSONValue {
+        switch kind {
+        case .set(let state):
+            var fields: [String: JSONValue] = ["set": .string(name), "value": arguments.first.map { value($0.value) } ?? .null]
+            if let state { fields["in"] = state.json }
+            return .object(fields)
+        case .mutation(let from):
+            return .object(["action": .string(name), "from": .string(from), "args": .object(Dictionary(arguments.map { ($0.name, value($0.value)) }) { $1 })])
+        }
+    }
+}
+
+/// Dates in Beetle are text: a day, `2027-01-01`, or an instant, `2027-01-01T09:30:00.000Z`.
+enum BeetleDate {
+    static func isDay(_ text: String) -> Bool { text.utf8.count == 10 && text.wholeMatch(of: /\d{4}-\d{2}-\d{2}/) != nil }
+
+    /// Milliseconds from 1970; a time without a zone is UTC.
+    static func milliseconds(_ text: String) -> Double? {
+        guard let match = text.wholeMatch(of: /(\d{4})-(\d{2})-(\d{2})(?:T(\d{2}):(\d{2})(?::(\d{2})(\.\d+)?)?(Z|[+\-]\d{2}:\d{2})?)?/) else { return nil }
+        let (_, y, m, d, hour, minute, second, fraction, zone) = match.output
+        guard let year = Int(y), let month = Int(m), let day = Int(d), (1...12).contains(month), (1...31).contains(day) else { return nil }
+        let (h, n, s) = (hour.flatMap { Int($0) } ?? 0, minute.flatMap { Int($0) } ?? 0, second.flatMap { Int($0) } ?? 0)
+        guard h < 24, n < 60, s < 60 else { return nil }
+        var offset = 0
+        if let zone, zone != "Z" {
+            let parts = zone.dropFirst().split(separator: ":").compactMap { Int($0) }
+            offset = (parts[0] * 60 + parts[1]) * (zone.hasPrefix("-") ? -1 : 1)
+        }
+        let date = days(year, month, day)
+        // A day its month doesn't have is no date.
+        guard civil(date) == (year, month, day) else { return nil }
+        let part = fraction.flatMap { Double("0\($0)") } ?? 0
+        return Double(date * 86_400 + h * 3600 + (n - offset) * 60 + s) * 1000 + (part * 1000).rounded(.down)
+    }
+
+    static func instant(_ milliseconds: Double) -> String {
+        let total = Int(milliseconds.rounded(.towardZero))
+        let day = Int((Double(total) / 86_400_000).rounded(.down)), rest = total - day * 86_400_000
+        return "\(self.day(milliseconds))T\(pad(rest / 3_600_000)):\(pad(rest / 60_000 % 60)):\(pad(rest / 1000 % 60)).\(pad(rest % 1000, 3))Z"
+    }
+
+    static func day(_ milliseconds: Double) -> String {
+        let (year, month, day) = civil(Int((milliseconds / 86_400_000).rounded(.down)))
+        return "\(pad(year, 4))-\(pad(month))-\(pad(day))"
+    }
+
+    /// `text` moved by `milliseconds`, still a day when it was one.
+    static func adding(_ milliseconds: Double, to text: String) -> String? {
+        guard let start = self.milliseconds(text), abs(start + milliseconds) < 8.64e15 else { return nil }
+        return isDay(text) ? day(start + milliseconds) : instant(start + milliseconds)
+    }
+
+    private static func pad(_ value: Int, _ width: Int = 2) -> String {
+        let digits = String(value)
+        return String(repeating: "0", count: max(0, width - digits.count)) + digits
+    }
+
+    /// Days from 1970 in the Gregorian calendar, and back.
+    private static func days(_ year: Int, _ month: Int, _ day: Int) -> Int {
+        let y = month <= 2 ? year - 1 : year
+        let era = (y >= 0 ? y : y - 399) / 400, ofEra = y - era * 400
+        let ofYear = (153 * (month + (month > 2 ? -3 : 9)) + 2) / 5 + day - 1
+        return era * 146_097 + ofEra * 365 + ofEra / 4 - ofEra / 100 + ofYear - 719_468
+    }
+
+    private static func civil(_ days: Int) -> (Int, Int, Int) {
+        let z = days + 719_468, era = (z >= 0 ? z : z - 146_096) / 146_097, ofEra = z - era * 146_097
+        let yearOfEra = (ofEra - ofEra / 1460 + ofEra / 36_524 - ofEra / 146_096) / 365
+        let ofYear = ofEra - (365 * yearOfEra + yearOfEra / 4 - yearOfEra / 100), shifted = (5 * ofYear + 2) / 153
+        let month = shifted < 10 ? shifted + 3 : shifted - 9
+        return (yearOfEra + era * 400 + (month <= 2 ? 1 : 0), month, ofYear - (153 * shifted + 2) / 5 + 1)
+    }
+}
+
+/// A file's views, ready to draw on this device.
+public struct BeetleViews: Sendable {
+    fileprivate let path: String
+    fileprivate let files: BeetleFiles
+    fileprivate let sources: BeetleSources
+    /// Every file its views, rules and mutations come from.
+    fileprivate let programs: [String: BeetleProgram]
+
+    /// The schemas whose rows its views can read, by path.
+    public var schemas: [String] { sources.schemas.keys.sorted() }
+
+    /// Reads `path` and what it uses from `files`. Throws `BeetleFailure` when one doesn't read.
+    public init(path: String, files: BeetleFiles) throws {
+        self.path = path
+        self.files = files
+        var sources = BeetleSources(), programs: [String: BeetleProgram] = [:], queue = [path]
+        while let next = queue.popLast() {
+            guard programs[next] == nil else { continue }
+            let program = try BeetleProgram(path: next, files: files, parsed: &sources)
+            programs[next] = program
+            queue += program.views.values.map(\.from) + program.rules.values.map(\.from)
+        }
+        self.sources = sources
+        self.programs = programs
+    }
+
+    /// The files `path` needs that `files` doesn't hold yet: what it imports, and the schemas that
+    /// could bind its tables. Ask again once they are read; one that doesn't exist is left out.
+    public static func missing(path: String, files: BeetleFiles, absent: Set<String>) throws -> [String] {
+        var sources = BeetleSources(), seen = Set<String>(), queue = [path], missing = Set<String>()
+        while let next = queue.popLast() {
+            guard seen.insert(next).inserted else { continue }
+            guard files[next] != nil else {
+                if !absent.contains(next) { missing.insert(next) }
+                continue
+            }
+            if BeetlePath.isSchema(next), next != path, !seen.contains(path) { continue }
+            // The nearest schema binds, so a farther one matters only when nearer ones don't exist.
+            if let schema = BeetlePath.schemas(above: next).first(where: { !absent.contains($0) }) { queue.append(schema) }
+            for case .use(let use) in try sources.declarations(next, files) { queue.append(BeetlePath.resolve(use.path, from: next)) }
+        }
+        return missing.sorted()
+    }
+
+    /// Whether the view, or one it draws, has values a reader changes, which only this device knows.
+    public func hasState(_ name: String) -> Bool {
+        reaches(name) { !$0.state.isEmpty }
+    }
+
+    /// Whether the view needs something this evaluator doesn't run yet: timers, keys, or `my` and `session` tables.
+    public func isUnsupported(_ name: String) -> Bool {
+        programs.values.contains { program in program.models.values.contains { if case .state = $0 { true } else { false } } }
+            || reaches(name) { $0.hasEvents }
+    }
+
+    private func reaches(_ name: String, _ test: (BeetleView) -> Bool) -> Bool {
+        var seen = Set<String>()
+        func visit(_ view: BeetleView, _ program: BeetleProgram) -> Bool {
+            if test(view) { return true }
+            return view.body.map { visit($0, program) } ?? false
+        }
+        func visit(_ element: BeetleElement, _ program: BeetleProgram) -> Bool {
+            if let drawn = program.views[element.type], let owner = programs[drawn.from], seen.insert("\(drawn.from)\0\(element.type)").inserted,
+               visit(drawn.view, owner) { return true }
+            if case .expr(.element(let fallback))? = element["fallback"], visit(fallback, program) { return true }
+            return element.children.contains { if case .element(let child) = $0 { visit(child, program) } else { false } }
+        }
+        guard let program = programs[path], let view = program.view(name) else { return false }
+        return visit(view, program)
+    }
+
+    /// Whether the address names a data view; nil when it names no view.
+    public func isData(_ name: String) -> Bool? { programs[path]?.view(name).map { $0.data != nil } }
+
+    /// Draws a view. `state` gives what a reader has changed, and the rest start at their first values.
+    /// With `bindsState`, a control bound to state says which value it is in its `state` prop.
+    public func draw(_ name: String, input: [String: JSONValue], rows: [String: SchemaRowsByTable], context: BeetleContext,
+                     state: [BeetleStateKey: JSONValue] = [:], bindsState: Bool = false) throws -> [BeetleNode] {
+        try BeetleRun(self, rows, context, state, bindsState).view(name, input)
+    }
+
+    /// A data view's JSON.
+    public func data(_ name: String, input: [String: JSONValue], rows: [String: SchemaRowsByTable], context: BeetleContext) throws -> JSONValue {
+        try BeetleRun(self, rows, context, [:], false).data(name, input)
+    }
+}
+
+/// A collection's rows as views read them, from rows laid out as data files lay them out
+/// (`WorkspaceProvider.collectionRows`).
+public func beetleRows(_ collection: WorkspaceCollectionRows) throws -> SchemaRowsByTable {
+    // A row without its times is as old as can be; the host gives the ones it stores.
+    let now = BeetleDate.instant(0)
+    let logical = try schemaLogicalFromRows(collection.schema, layout: schemaLayout(collection.schema, store: .files), rows: collection.rows, now: now)
+    return try schemaRowsFromLogical(collection.schema, layout: schemaLayout(collection.schema, store: .database), tables: logical)
+}
+
+// MARK: - Evaluation
+
+/// The names an expression can use here: parameters, state and what `for` binds.
+private typealias Names = [String: BeetleValue]
+
+/// The attributes the language reads; the rest are the element's own.
+private let languageAttributes: Set<String> = ["for", "where", "if", "orderBy", "group", "limit", "fallback", "key"]
+/// The attributes whose value is drawn itself, by element type.
+private let shownAttributes: [String: Set<String>] = ["Bullet": ["value"], "People": ["value"], "Image": ["person"], "Picker": ["value", "initial", "options"]]
+/// The attribute holding a link, by element type.
+private let linkAttributes = ["Link": "to", "Image": "src"]
+private let controls: Set<String> = ["TextField", "Toggle", "Picker"]
+
+/// Where an expression is written: its file's names, and the view drawing it is in.
+private struct Place {
+    var program: BeetleProgram
+    /// The drawing of the view around it, which its state belongs to.
+    var instance = ""
+    /// The state the view declares, and whether each is kept.
+    var state: [String: Bool] = [:]
+    /// The mutation the form around it calls.
+    var form: BeetleMutation?
+}
+
+/// One drawing, start to end, over rows that don't change.
+private final class BeetleRun {
+    let views: BeetleViews
+    let context: BeetleContext
+    let state: [BeetleStateKey: JSONValue]
+    let bindsState: Bool
+    /// In schema path order.
+    private let stores: [(path: String, store: BeetleStore)]
+    private var depth = 0
+
+    init(_ views: BeetleViews, _ rows: [String: SchemaRowsByTable], _ context: BeetleContext, _ state: [BeetleStateKey: JSONValue], _ bindsState: Bool) {
+        self.views = views
+        self.context = context
+        self.state = state
+        self.bindsState = bindsState
+        let people = context.people
+        let first = views.programs[views.path]?.schemas ?? []
+        let order = first + views.sources.schemas.keys.filter { !first.contains($0) }.sorted()
+        stores = order.compactMap { path in
+            views.sources.schemas[path].map { (path, BeetleStore($0, rows: rows[path] ?? [:], person: { people[$0] ?? [:] })) }
+        }
+    }
+
+    func view(_ name: String, _ input: [String: JSONValue]) throws -> [BeetleNode] {
+        let (program, view) = try find(name)
+        if view.data != nil { throw BeetleFailure(.invalid, "\(name) is a data view") }
+        return try draw(view, try bind(view.parameters, input, program), Place(program: program))
+    }
+
+    func data(_ name: String, _ input: [String: JSONValue]) throws -> JSONValue {
+        let (program, view) = try find(name)
+        guard let record = view.data else { throw BeetleFailure(.missing, "There is no data view \(name)") }
+        return try self.record(record, try bind(view.parameters, input, program), .null, Place(program: program))
+    }
+
+    private func find(_ name: String) throws -> (BeetleProgram, BeetleView) {
+        guard let program = views.programs[views.path], let view = program.view(name) else {
+            throw BeetleFailure(.missing, name.isEmpty ? "The file has no unnamed view" : "There is no view \(name)")
+        }
+        return (program, view)
+    }
+
+    // MARK: Rows
+
+    private func store(_ path: String) -> BeetleStore? { stores.first { $0.path == path }?.store }
+
+    private func store(of model: String) -> BeetleStore? { stores.first { $0.store.schema.table(model) != nil && model != "Person" }?.store }
+
+    private func person(_ id: String) -> BeetleValue {
+        .row(stores.first?.store.personRow(id) ?? BeetleRow(model: "Person", table: "Person", key: ["id"], data: (context.people[id] ?? [:]).merging(["id": .string(id)]) { $1 }))
+    }
+
+    /// The row a table-typed input's key names.
+    private func row(_ type: String, _ key: JSONValue, _ program: BeetleProgram) -> BeetleValue? {
+        switch program.models[type] {
+        case .person?: key.stringValue.map(person)
+        case .data(let schema, let name)?: store(schema)?.find(name, key).map(BeetleValue.row)
+        default: nil
+        }
+    }
+
+    private func field(_ value: BeetleValue, _ name: String) -> BeetleValue {
+        switch value {
+        case .list(let items):
+            return .list(BeetleValue.distinct(items.flatMap { field($0, name).members }))
+        case .enumeration(let value): return name == "name" ? .string(value.name) : BeetleValue(value.values[name])
+        case .record(let fields): return fields.last { $0.name == name }?.value ?? .null
+        case .row(let row):
+            func follow(_ relationship: BeetleRelationship, _ store: BeetleStore) -> BeetleValue {
+                let rows = store.follow(row, relationship).map(BeetleValue.row)
+                return relationship.isMany ? .list(rows) : rows.first ?? .null
+            }
+            if row.model == "Person" {
+                for (_, store) in stores { if let found = store.schema.relationship("Person", name) { return follow(found, store) } }
+                return BeetleValue(row.data[name])
+            }
+            guard let store = store(of: row.model) else { return BeetleValue(row.data[name]) }
+            switch store.schema.place(row.model, name) {
+            case .column(let column): return BeetleValue(row.data[column])
+            case .reference(let columns, let target):
+                guard let id = row.data[columns[0]]?.stringValue else { return .null }
+                return target == "Person" ? person(id) : store.schema.enums[target]?.first { $0.name == id }.map(BeetleValue.enumeration) ?? .null
+            case .relationship(let found): return follow(found, store)
+            case .none: return BeetleValue(row.data[name])
+            }
+        default: return .null
+        }
+    }
+
+    /// An enum value written by name.
+    private func enumValue(_ name: String, _ program: BeetleProgram) -> BeetleValue? {
+        guard let enums = program.enumValues[name], let first = enums.first else { return nil }
+        for (_, store) in stores {
+            for model in store.schema.result.models where model.rows == .fixed && enums.contains(model.name) {
+                if let found = store.schema.enums[model.name]?.first(where: { $0.name == name }) { return .enumeration(found) }
+            }
+        }
+        return .enumeration(BeetleEnumValue(enumeration: enums.count == 1 ? first : "", name: name))
+    }
+
+    // MARK: Expressions
+
+    private func name(_ name: String, _ names: Names, _ place: Place) -> BeetleValue {
+        if let found = names[name] { return found }
+        switch name {
+        case "me": return context.me.map(person) ?? .null
+        case "page": return BeetleValue(context.page)
+        case "community": return context.community.map(BeetleValue.string) ?? .null
+        default: break
+        }
+        switch place.program.models[name] {
+        case .data(let schema, let model)?: return .list(store(schema)?.rows(model).map(BeetleValue.row) ?? [])
+        case .person?: return .list(stores.first?.store.rows("Person").map(BeetleValue.row) ?? [])
+        case .enumeration(let schema, let model)?: return .list(schema.flatMap { store($0)?.schema.enums[model] }?.map(BeetleValue.enumeration) ?? [])
+        case .state?: return .list([])
+        case nil: break
+        }
+        if let value = enumValue(name, place.program) { return value }
+        if let mutation = place.program.mutations[name] { return .action(BeetleAction(name: mutation.mutation.name, arguments: [], kind: .mutation(from: mutation.from))) }
+        return .null
+    }
+
+    private func evaluate(_ expr: BeetleExpr, _ names: Names, _ place: Place) throws -> BeetleValue {
+        switch expr {
+        case .literal(let value): return BeetleValue(value)
+        case .duration(let milliseconds): return .number(milliseconds)
+        case .template(let parts): return .string(try text(parts, names, place))
+        case .list(let items): return .list(try items.map { try evaluate($0, names, place) })
+        case .record(let entries): return .record(try entries.map { ($0.name, try evaluate($0.value, names, place)) })
+        case .name(let name): return self.name(name, names, place)
+        case .field(let object, let name): return field(try evaluate(object, names, place), name)
+        case .not(let operand): return .bool(!(try evaluate(operand, names, place).isTrue))
+        case .negative(let operand): if case .number(let value) = try evaluate(operand, names, place) { return .number(-value) } else { return .null }
+        case .choice(let test, let then, let otherwise): return try evaluate(evaluate(test, names, place).isTrue ? then : otherwise, names, place)
+        case .binary(let found, let left, let right): return try binary(found, left, right, names, place)
+        case .call(let callee, let arguments): return try call(callee, arguments, names, place)
+        case .element, .comprehension: return .null
+        }
+    }
+
+    private func text(_ parts: [BeetleText], _ names: Names, _ place: Place) throws -> String {
+        try parts.map { part in
+            switch part {
+            case .text(let text): text
+            case .expr(let expr): try evaluate(expr, names, place).text
+            }
+        }.joined()
+    }
+
+    private func holds(_ conditions: [BeetleExpr], _ names: Names, _ place: Place) throws -> Bool {
+        try conditions.allSatisfy { try evaluate($0, names, place).isTrue }
+    }
+
+    private func binary(_ found: BeetleOperator, _ left: BeetleExpr, _ right: BeetleExpr, _ names: Names, _ place: Place) throws -> BeetleValue {
+        let a = try evaluate(left, names, place)
+        switch found {
+        case .and where !a.isTrue: return .bool(false)
+        case .or where a.isTrue: return .bool(true)
+        case .otherwise where !a.isNull: return a
+        default: break
+        }
+        let b = try evaluate(right, names, place)
+        func ordered(_ test: (Double) -> Bool) -> BeetleValue { .bool(BeetleValue.compare(a, b).map(test) ?? false) }
+        switch found {
+        case .and, .or: return .bool(b.isTrue)
+        case .otherwise: return b
+        case .equal: return .bool(BeetleValue.equal(a, b))
+        case .unequal: return .bool(!BeetleValue.equal(a, b))
+        case .less: return ordered { $0 < 0 }
+        case .atMost: return ordered { $0 <= 0 }
+        case .more: return ordered { $0 > 0 }
+        case .atLeast: return ordered { $0 >= 0 }
+        case .in: return .bool(BeetleValue.contains(b, a))
+        case .notIn: return .bool(!BeetleValue.contains(b, a))
+        case .excludes: return .bool(!BeetleValue.contains(a, b))
+        case .plus:
+            switch (a, b) {
+            case (.list(let items), _): return .list(BeetleValue.distinct(items + b.members))
+            case (.number(let x), .number(let y)): return .number(x + y)
+            case (.string(let date), .number(let time)): return .string(BeetleDate.adding(time, to: date) ?? a.text + b.text)
+            case (.string, _), (_, .string): return .string(a.text + b.text)
+            default: return .null
+            }
+        case .minus:
+            switch (a, b) {
+            case (.list(let items), .list(let less)): return .list(items.filter { item in !less.contains { BeetleValue.equal(item, $0) } })
+            case (.list(let items), _): return .list(items.filter { !BeetleValue.equal($0, b) })
+            case (.number(let x), .number(let y)): return .number(x - y)
+            case (.string(let date), .number(let time)): return BeetleDate.adding(-time, to: date).map(BeetleValue.string) ?? .null
+            case (.string(let x), .string(let y)):
+                guard let x = BeetleDate.milliseconds(x), let y = BeetleDate.milliseconds(y) else { return .null }
+                return .number(x - y)
+            default: return .null
+            }
+        case .times: if case (.number(let x), .number(let y)) = (a, b) { return .number(x * y) } else { return .null }
+        case .over: if case (.number(let x), .number(let y)) = (a, b), y != 0 { return .number(x / y) } else { return .null }
+        }
+    }
+
+    /// One set of names per row a binding ranges over, with its second name's pair when it has one.
+    private func bound(_ binding: BeetleBinding, _ names: Names, _ place: Place) throws -> [Names] {
+        guard let pair = binding.pair, case .field(let object, let name) = binding.source else {
+            return try evaluate(binding.source, names, place).members.map { value in
+                var inner = names
+                inner[binding.name] = value
+                return inner
+            }
+        }
+        return try evaluate(object, names, place).members.flatMap { owner -> [Names] in
+            guard case .row(let row) = owner else { return [] }
+            for store in row.model == "Person" ? stores.map(\.store) : [store(of: row.model)].compactMap({ $0 }) {
+                guard let table = store.schema.table(row.model), let found = store.schema.relationship(table, name) else { continue }
+                return store.pairs(row, found).map { found in
+                    var inner = names
+                    inner[binding.name] = .row(found.row)
+                    inner[pair] = .row(found.pair)
+                    return inner
+                }
+            }
+            return []
+        }
+    }
+
+    private func call(_ callee: String, _ arguments: [BeetleArgument], _ names: Names, _ place: Place) throws -> BeetleValue {
+        func argument(_ index: Int) throws -> BeetleValue { arguments.indices.contains(index) ? try evaluate(arguments[index].value, names, place) : .null }
+        switch callee {
+        case "count", "exists", "sum", "min", "max":
+            if case .comprehension(let binding, let conditions)? = arguments.first?.value {
+                return aggregate(callee, try bound(binding, names, place).filter { try holds(conditions, $0, place) }.map { $0[binding.name] ?? .null })
+            }
+            return aggregate(callee, try argument(0).members)
+        case "lower": if case .string(let text) = try argument(0) { return .string(text.lowercased()) } else { return .null }
+        case "upper": if case .string(let text) = try argument(0) { return .string(text.uppercased()) } else { return .null }
+        case "trim": if case .string(let text) = try argument(0) { return .string(beetleTrimmed(text)) } else { return .null }
+        case "length":
+            switch try argument(0) {
+            case .string(let text): return .number(Double(text.unicodeScalars.count))
+            case .list(let items): return .number(Double(items.count))
+            default: return .null
+            }
+        case "set":
+            guard case .name(let name)? = arguments.first?.value else { return .null }
+            return .action(BeetleAction(name: name, arguments: [("value", try argument(1))], kind: .set(stateKey(name, place))))
+        default: break
+        }
+        if let rule = place.program.rules[callee] {
+            guard depth <= 64, let owner = views.programs[rule.from] else { return .bool(false) }
+            let values = try arguments.map { try evaluate($0.value, names, place) }
+            depth += 1
+            defer { depth -= 1 }
+            return .bool(try rule.rules.contains { rule in
+                guard rule.parameters.count == values.count else { return false }
+                return try holds(rule.conditions, Names(zip(rule.parameters.map(\.name), values)) { $1 }, Place(program: owner))
+            })
+        }
+        if let (mutation, from) = place.program.mutations[callee] {
+            let given = try arguments.enumerated().map { index, argument in
+                (name: argument.name ?? (mutation.parameters.indices.contains(index) ? mutation.parameters[index].name : String(index)),
+                 value: try evaluate(argument.value, names, place))
+            }
+            return .action(BeetleAction(name: mutation.name, arguments: given, kind: .mutation(from: from)))
+        }
+        return .null
+    }
+
+    private func aggregate(_ name: String, _ values: [BeetleValue]) -> BeetleValue {
+        switch name {
+        case "count": return .number(Double(values.count))
+        case "exists": return .bool(!values.isEmpty)
+        case "sum": return .number(values.reduce(0) { sum, value in if case .number(let n) = value { sum + n } else { sum } })
+        default:
+            return values.filter { !$0.isNull }.reduce(.null) { best, value in
+                if best.isNull { return value }
+                guard let order = BeetleValue.compare(value, best) else { return best }
+                return name == "min" ? (order < 0 ? value : best) : (order > 0 ? value : best)
+            }
+        }
+    }
+
+    // MARK: Inputs
+
+    /// A view's parameters from its input, each read as its type says.
+    private func bind(_ parameters: [BeetleParameter], _ input: [String: JSONValue], _ program: BeetleProgram) throws -> Names {
+        var names = Names()
+        for parameter in parameters {
+            let type = parameter.type?.name ?? "Text", raw = input[parameter.name] ?? .null
+            let isMany: Bool = if case .many? = parameter.type?.arity { true } else { false }
+            if raw.isNull { names[parameter.name] = isMany ? .list([]) : .null } else if isMany {
+                guard case .array(let items) = raw else { throw BeetleFailure(.invalid, "\(parameter.name) takes a list") }
+                names[parameter.name] = .list(try items.map { try self.input(parameter.name, type, $0, program) })
+            } else { names[parameter.name] = try self.input(parameter.name, type, raw, program) }
+        }
+        return names
+    }
+
+    private func input(_ name: String, _ type: String, _ raw: JSONValue, _ program: BeetleProgram) throws -> BeetleValue {
+        switch program.models[type] {
+        case .enumeration(_, let model)?:
+            guard let text = raw.stringValue, case .enumeration(let value)? = enumValue(text, program), value.enumeration.isEmpty || value.enumeration == model
+            else { throw BeetleFailure(.invalid, "\(name) is not a \(type)") }
+            return .enumeration(value)
+        case nil: break
+        default:
+            guard let row = row(type, raw, program) else { throw BeetleFailure(.missing, "No \(type) has the key given for \(name)") }
+            return row
+        }
+        switch type {
+        case "Int", "Number":
+            let number: Double? = switch raw {
+            case .number(let value): value
+            case .string(let text): beetleTrimmed(text).isEmpty ? 0 : Double(beetleTrimmed(text))
+            default: nil
+            }
+            guard let number, type == "Number" || number == number.rounded() else { throw BeetleFailure(.invalid, "\(name) is not a \(type == "Int" ? "whole " : "")number") }
+            return .number(number)
+        case "Bool":
+            switch raw {
+            case .bool(let value): return .bool(value)
+            case .string("true"): return .bool(true)
+            case .string("false"): return .bool(false)
+            default: throw BeetleFailure(.invalid, "\(name) is not true or false")
+            }
+        case "Date":
+            guard let text = raw.stringValue, BeetleDate.milliseconds(text) != nil else { throw BeetleFailure(.invalid, "\(name) is not a date") }
+            return .string(text)
+        default:
+            guard let text = raw.stringValue else { throw BeetleFailure(.invalid, "\(name) is not text") }
+            return .string(text)
+        }
+    }
+
+    // MARK: State
+
+    private func stateKey(_ name: String, _ place: Place) -> BeetleStateKey? {
+        guard bindsState, let isKept = place.state[name] else { return nil }
+        return BeetleStateKey(instance: place.instance, name: name, isKept: isKept)
+    }
+
+    // MARK: Elements
+
+    private func draw(_ view: BeetleView, _ given: Names, _ outer: Place) throws -> [BeetleNode] {
+        guard depth <= 64 else { throw BeetleFailure(.invalid, "Views draw each other too deeply") }
+        depth += 1
+        defer { depth -= 1 }
+        var names = given, place = outer
+        place.state = [:]
+        place.form = nil
+        for line in view.state {
+            place.state[line.name] = line.isKept
+            let changed = state[BeetleStateKey(instance: place.instance, name: line.name, isKept: line.isKept)]
+            names[line.name] = try changed.map { revived($0, place.program) } ?? evaluate(line.value, names, place)
+        }
+        var out: [BeetleNode] = []
+        if let body = view.body { try element(body, names, place, &out) }
+        return out
+    }
+
+    /// A state value as it was set: a row or enum value comes back from the form its prop has.
+    private func revived(_ value: JSONValue, _ program: BeetleProgram) -> BeetleValue {
+        switch value {
+        case .array(let items): return .list(items.map { revived($0, program) })
+        case .object(let fields):
+            if let model = fields["row"]?.stringValue, let key = fields["key"] {
+                if model == "Person" { return key.stringValue.map(person) ?? .null }
+                return store(of: model)?.find(model, key).map(BeetleValue.row) ?? .null
+            }
+            if let type = fields["enum"]?.stringValue, let name = fields["name"]?.stringValue {
+                for (_, store) in stores { if let found = store.schema.enums[type]?.first(where: { $0.name == name }) { return .enumeration(found) } }
+                return .enumeration(BeetleEnumValue(enumeration: type, name: name))
+            }
+            return BeetleValue(value)
+        default: return BeetleValue(value)
+        }
+    }
+
+    /// The matches of a `for`: one set of names per combination its `where` keeps, ordered and cut.
+    private func matches(_ bindings: [BeetleBinding], _ attributes: [BeetleAttribute], _ names: Names, _ place: Place) throws -> [Names] {
+        var found = [names]
+        for binding in bindings { found = try found.flatMap { try bound(binding, $0, place) } }
+        let conditions = attributes.conditions("where") ?? []
+        found = try found.filter { try holds(conditions, $0, place) }
+        let order = attributes.order
+        if !order.isEmpty {
+            let keyed = try found.enumerated().map { index, names in (index, names, try order.map { try evaluate($0.value, names, place) }) }
+            found = keyed.sorted { x, y in
+                for (index, term) in order.enumerated() {
+                    let compared = BeetleValue.order(x.2[index], y.2[index])
+                    if compared != 0 { return term.descending ? compared > 0 : compared < 0 }
+                }
+                return x.0 < y.0
+            }.map(\.1)
+        }
+        if let limit = attributes.expr("limit"), case .number(let count) = try evaluate(limit, names, place), count.isFinite {
+            found = Array(found.prefix(max(0, Int(min(count, 1e9)))))
+        }
+        return found
+    }
+
+    private struct Instance {
+        var names: Names
+        var key: String
+    }
+
+    private func element(_ element: BeetleElement, _ names: Names, _ place: Place, _ out: inout [BeetleNode]) throws {
+        func fallback(_ out: inout [BeetleNode]) throws {
+            if case .expr(.element(let other))? = element["fallback"] { try self.element(other, names, place, &out) }
+        }
+        guard let bindings = element.attributes.bindings else {
+            if let conditions = element.attributes.conditions("if"), !(try holds(conditions, names, place)) { return try fallback(&out) }
+            return try draw(element, names, nil, place, &out)
+        }
+        let found = try matches(bindings, element.attributes, names, place)
+        if found.isEmpty { return try fallback(&out) }
+        // It expands once per distinct combination of the names it uses.
+        var used = Set<String>()
+        element.collectNames(&used)
+        let expands = bindings.flatMap(\.names).filter(used.contains)
+        var seen = Set<String>()
+        let instances = found.compactMap { names -> Instance? in
+            let values = expands.map { names[$0] ?? .null }
+            guard seen.insert(values.map(\.identity).joined(separator: "\0")).inserted else { return nil }
+            return Instance(names: names, key: JSONValue.array(values.map(\.json)).jsonText)
+        }
+        let group = element.attributes.expr("group")
+        func drawn(_ list: [Instance]) throws -> [BeetleNode] {
+            // In a `Rows`, one line per match.
+            if element.type == "Rows" {
+                return try list.map { .element(type: "#row", props: [:], children: try children(element, $0.names, place), key: $0.key) }
+            }
+            var nodes: [BeetleNode] = []
+            for instance in list { try draw(element, instance.names, instance.key, place, &nodes) }
+            return nodes
+        }
+        let nodes = try group.map { try groups($0, instances, place, drawn) } ?? drawn(instances)
+        if element.type == "Rows" {
+            out.append(.element(type: "Rows", props: try props(element, names, place), children: nodes, key: nil))
+        } else { out += nodes }
+    }
+
+    /// Matches grouped by a value: a match is in each group its value reaches, groups in value order.
+    private func groups(_ expr: BeetleExpr, _ instances: [Instance], _ place: Place, _ draw: ([Instance]) throws -> [BeetleNode]) throws -> [BeetleNode] {
+        var groups = OrderedMap<(value: BeetleValue, list: [Instance])>()
+        for instance in instances {
+            let value = try evaluate(expr, instance.names, place)
+            var reached = [value]
+            if case .list(let items) = value { reached = items.isEmpty ? [.null] : items }
+            for value in reached { groups[value.identity] = (value, (groups[value.identity]?.list ?? []) + [instance]) }
+        }
+        return try groups.values.enumerated().sorted { a, b in
+            let order = BeetleValue.order(a.element.value, b.element.value)
+            return order != 0 ? order < 0 : a.offset < b.offset
+        }.map { _, group in
+            .element(type: "#group", props: ["value": group.value.prop], children: try draw(group.list), key: group.value.identity)
+        }
+    }
+
+    /// An element once: a declared view drawn in place, or a UI element with its props and children.
+    private func draw(_ element: BeetleElement, _ names: Names, _ key: String?, _ place: Place, _ out: inout [BeetleNode]) throws {
+        var key = key
+        if let own = element.attributes.expr("key") { key = try evaluate(own, names, place).json.jsonText }
+        if let (view, from) = place.program.views[element.type], view.data == nil, let owner = views.programs[from] {
+            var inner = Names()
+            for parameter in view.parameters {
+                // The last of two attributes with one name.
+                let value = try element.attributes.last { $0.name == parameter.name && !languageAttributes.contains($0.name) }.map { try attribute($0, names, place) } ?? .null
+                inner[parameter.name] = coerced(value, parameter, owner)
+            }
+            let drawing = Place(program: owner, instance: "\(place.instance)/\(element.type)@\(element.offset)\(key ?? "")")
+            for node in try draw(view, inner, drawing) {
+                if case .element(let type, let props, let children, nil) = node { out.append(.element(type: type, props: props, children: children, key: key)) }
+                else { out.append(node) }
+            }
+            return
+        }
+        out.append(.element(type: element.type, props: try props(element, names, place), children: try children(element, names, place), key: key))
+    }
+
+    /// A key given for a table-typed parameter becomes its row.
+    private func coerced(_ value: BeetleValue, _ parameter: BeetleParameter, _ program: BeetleProgram) -> BeetleValue {
+        guard let type = parameter.type?.name else { return value }
+        switch (program.models[type], value) {
+        case (.data?, .string), (.data?, .number), (.data?, .record), (.person?, .string): return row(type, value.json, program) ?? .null
+        default: return value
+        }
+    }
+
+    private func children(_ element: BeetleElement, _ names: Names, _ outer: Place) throws -> [BeetleNode] {
+        var place = outer
+        if element.type == "Form", case .call(let callee, _)? = element.attributes.expr("action") { place.form = place.program.mutations[callee]?.mutation }
+        var out: [BeetleNode] = []
+        for child in element.children {
+            switch child {
+            case .text(let parts):
+                let text = try text(parts, names, place)
+                if !text.isEmpty { out.append(.text(text)) }
+            case .element(let child): try self.element(child, names, place, &out)
+            }
+        }
+        return out
+    }
+
+    private func attribute(_ attribute: BeetleAttribute, _ names: Names, _ place: Place) throws -> BeetleValue {
+        switch attribute.value {
+        case .expr(let expr): try evaluate(expr, names, place)
+        case .text(let parts): .string(try text(parts, names, place))
+        case .bare: .bool(true)
+        default: .null
+        }
+    }
+
+    private func props(_ element: BeetleElement, _ names: Names, _ place: Place) throws -> [String: JSONValue] {
+        var props: [String: JSONValue] = [:]
+        for attribute in element.attributes where !languageAttributes.contains(attribute.name) {
+            let value = try self.attribute(attribute, names, place)
+            if element.type == "Count", attribute.name == "of" { props["of"] = .number(Double(value.members.count)) }
+            else if case .string(let link) = value, linkAttributes[element.type] == attribute.name {
+                props[attribute.name] = .string(BeetlePath.link(link, from: place.program.path, to: views.path))
+            } else { props[attribute.name] = shownAttributes[element.type]?.contains(attribute.name) == true ? value.shown : value.prop }
+        }
+        guard controls.contains(element.type) || element["editable"] != nil else { return props }
+        // What a client needs beyond what is written: the parameter a control's change gives its
+        // own action, the state it is bound to, and the values an enum offers.
+        let value = element.attributes.expr("value")
+        if case .field(_, let field)? = value, case .call(let callee, _)? = element.attributes.expr("action"), place.program.mutations[callee] != nil,
+           case .object(var action)? = props["action"] {
+            action["fills"] = .string(field)
+            props["action"] = .object(action)
+        }
+        if case .name(let name)? = value, let key = stateKey(name, place) { props["state"] = key.json }
+        if element.type == "Picker", props["options"] == nil, let offered = try offeredEnum(element, names, place) {
+            for (_, store) in stores {
+                if let values = store.schema.enums[offered] {
+                    props["options"] = .array(values.map { BeetleValue.enumeration($0).prop })
+                    break
+                }
+            }
+        }
+        return props
+    }
+
+    /// The enum whose values a `Picker` without `options` offers: its field's, its parameter's or its value's.
+    private func offeredEnum(_ element: BeetleElement, _ names: Names, _ place: Place) throws -> String? {
+        if case .text(let parts)? = element["name"], let form = place.form {
+            let name = try text(parts, names, place)
+            guard let type = form.parameters.first(where: { $0.name == name })?.type?.name,
+                  case .enumeration(_, let model)? = place.program.models[type] else { return nil }
+            return model
+        }
+        guard let value = element.attributes.expr("value") else { return nil }
+        if case .field(let object, let field) = value, case .row(let row) = try evaluate(object, names, place),
+           case .reference(_, let target)? = store(of: row.model)?.schema.place(row.model, field) { return target }
+        if case .enumeration(let value) = try evaluate(value, names, place) { return value.enumeration }
+        return nil
+    }
+
+    // MARK: Data views
+
+    /// A data view's record, about `about` (the row its bare fields are of), or null at the top.
+    private func record(_ record: BeetleRecord, _ names: Names, _ about: BeetleValue, _ place: Place) throws -> JSONValue {
+        /// A path whose first name nothing binds starts at the row the braces are about.
+        func value(_ expr: BeetleExpr) throws -> BeetleValue {
+            switch expr {
+            case .field(let object, let name): field(try value(object), name)
+            case .name(let name) where !about.isNull && names[name] == nil && !place.program.resolves(name): field(about, name)
+            default: try evaluate(expr, names, place)
+            }
+        }
+        func inner(_ record: BeetleRecord, _ value: BeetleValue) throws -> JSONValue {
+            switch value {
+            case .row, .enumeration: try self.record(record, names, value, place)
+            default: .null
+            }
+        }
+        var out: [String: JSONValue] = [:]
+        for entry in record.entries {
+            switch entry {
+            case .value(let key, let expr): out[key] = try value(expr).json
+            case .path(let key, let expr, let record): out[key] = try inner(record, value(expr))
+            case .field(let name, let record):
+                let found = field(about, name)
+                out[name] = try record.map { try inner($0, found) } ?? found.json
+            case .matches(let key, let attributes, let record):
+                if let bindings = attributes.bindings {
+                    out[key] = .array(try matches(bindings, attributes, names, place).map { names in
+                        var row = BeetleValue.null
+                        switch names[bindings[0].name] {
+                        case .row?, .enumeration?: row = names[bindings[0].name]!
+                        default: break
+                        }
+                        return try self.record(record, names, row, place)
+                    })
+                } else if let conditions = attributes.conditions("if"), !(try holds(conditions, names, place)) { out[key] = .null }
+                else { out[key] = try self.record(record, names, about, place) }
+            }
+        }
+        return .object(out)
+    }
+}
+
+// MARK: - The names an element uses
+
+private extension BeetleElement {
+    /// In its attributes (not `for`, `where` and the other language ones, but `key`), its text, and anywhere among its children.
+    func collectNames(_ used: inout Set<String>, whole: Bool = false) {
+        for attribute in attributes where whole || attribute.name == "key" || !languageAttributes.contains(attribute.name) {
+            switch attribute.value {
+            case .expr(let expr): expr.collectNames(&used)
+            case .text(let parts): parts.collectNames(&used)
+            case .bare: break
+            case .bindings(let bindings): for binding in bindings { binding.source.collectNames(&used) }
+            case .conditions(let conditions): for condition in conditions { condition.collectNames(&used) }
+            case .order(let terms): for term in terms { term.value.collectNames(&used) }
+            }
+        }
+        for child in children {
+            switch child {
+            case .text(let parts): parts.collectNames(&used)
+            case .element(let element): element.collectNames(&used, whole: true)
+            }
+        }
+    }
+}
+
+private extension [BeetleText] {
+    func collectNames(_ used: inout Set<String>) {
+        for case .expr(let expr) in self { expr.collectNames(&used) }
+    }
+}
+
+private extension BeetleExpr {
+    func collectNames(_ used: inout Set<String>) {
+        switch self {
+        case .name(let name): used.insert(name)
+        case .literal, .duration: break
+        case .template(let parts): parts.collectNames(&used)
+        case .list(let items): for item in items { item.collectNames(&used) }
+        case .record(let entries): for entry in entries { entry.value.collectNames(&used) }
+        case .field(let object, _): object.collectNames(&used)
+        case .call(_, let arguments): for argument in arguments { argument.value.collectNames(&used) }
+        case .not(let operand), .negative(let operand): operand.collectNames(&used)
+        case .binary(_, let left, let right):
+            left.collectNames(&used)
+            right.collectNames(&used)
+        case .choice(let test, let then, let otherwise):
+            for expr in [test, then, otherwise] { expr.collectNames(&used) }
+        case .comprehension(let binding, let conditions):
+            binding.source.collectNames(&used)
+            for condition in conditions { condition.collectNames(&used) }
+        case .element(let element): element.collectNames(&used)
+        }
+    }
+}
