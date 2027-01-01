@@ -60,6 +60,16 @@ Placing a tree again on a device that had synced it before starts afresh. It use
 new empty folder with the old one's state and publish a deletion of the whole tree. Story Sync
 also refuses to publish a folder that holds nothing at all over a tree that isn't empty.
 
+Three more faults on trees that are node roots are fixed. A table file missing from a folder is
+filled in when its first row arrives from the host, where the folder used to stop. A row added to
+a table file without `created` and `modified` is dated once; it was dated again on every scan, each
+time as a new update. `story agent` reads and publishes these trees, and sends the work of a second
+run in the same folder.
+
+Story can add a tree to a `mounts.yaml` written in braces, as the command line leaves one that began
+as `{}`. It made the file invalid, so a new account got no people directory. Checked in the lab
+app; New Tree… uses the same code and was not tried.
+
 ## Invitation pages on converted hosts — 2027-01-01
 
 A browser at a reserved address on a converted host got a JSON `404` in place of the invitation
