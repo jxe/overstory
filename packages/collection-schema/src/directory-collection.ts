@@ -81,8 +81,13 @@ export function collectionRowName(model: Pick<LogicalModel, "name" | "path">, ro
     }
     return value;
   }
+  return keyNames(row)[0]!;
+}
+
+/** The names a row's key gives it, the best first: the key itself when it is a valid name, and its encoding. */
+function keyNames(row: Pick<LogicalRow, "key">): string[] {
   const only = row.key.length === 1 ? row.key[0]![1] : null;
-  return typeof only === "string" && validName(only) ? only : `${RESERVED_PREFIX}${base64url(logicalRowKey(row))}`;
+  return [...(typeof only === "string" && validName(only) ? [only] : []), `${RESERVED_PREFIX}${base64url(logicalRowKey(row))}`];
 }
 
 /** A row's values as one record: its key fields, its fields, `created` and `modified`. */
@@ -99,9 +104,13 @@ function logicalEntryNames(names: Iterable<string>): Set<string> {
   return new Set([...names].flatMap((name) => name === "_index.md" ? [] : [name.endsWith(".md") ? name.slice(0, -3) : name]));
 }
 
-/** Name every row of `tables` (plain) beside a folder's entries: its main model and each model's rows as children. Throws {@link ProtocolCollectionError}. */
+/**
+ * Name every row of `tables` (plain) beside a folder's entries, to read them: its main model and
+ * each model's rows as children. A row whose `as path` value isn't a name, or is taken by an
+ * earlier row, goes by its key, so one row's text never hides the others.
+ */
 export function nameCollectionRows(entries: Iterable<string>, schema: LogicalSchema, tables: LogicalTables): Pick<DirectoryCollection, "main" | "rows"> {
-  return nameRows(logicalEntryNames(entries), schema, tables);
+  return nameRows(logicalEntryNames(entries), schema, tables, true);
 }
 
 /**
@@ -162,7 +171,7 @@ export async function directoryCollectionSchema(directory: ProtocolDirectory, lo
 }
 
 /** Name every row, and require the folder's children to have distinct names. */
-function nameRows(entries: ReadonlySet<string>, schema: LogicalSchema, tables: LogicalTables): Pick<DirectoryCollection, "main" | "rows"> {
+function nameRows(entries: ReadonlySet<string>, schema: LogicalSchema, tables: LogicalTables, byKey = false): Pick<DirectoryCollection, "main" | "rows"> {
   const main = schema.result.models.find((m) => m.main)?.name ?? null;
   const rows = new Map<string, CollectionRowNode[]>();
   const taken = new Set(entries);
@@ -172,8 +181,12 @@ function nameRows(entries: ReadonlySet<string>, schema: LogicalSchema, tables: L
   }
   for (const model of schema.models) {
     const names = model.name === main ? taken : new Set<string>();
-    rows.set(model.name, (tables[model.name] ?? []).map((row) => {
-      const name = collectionRowName(model, row);
+    const sorted = tables[model.name] ?? [];
+    rows.set(model.name, (byKey ? [...sorted].sort((a, b) => compareUTF8(logicalRowKey(a as LogicalRow), logicalRowKey(b as LogicalRow))) : sorted).map((row) => {
+      const given = model.path ? row.fields[model.path] ?? row.key.find(([field]) => field === model.path)?.[1] : undefined;
+      const name = byKey
+        ? [...(typeof given === "string" && validName(given) ? [given] : []), ...keyNames(row)].find((one) => !names.has(one)) ?? `${RESERVED_PREFIX}${base64url(logicalRowKey(row))}`
+        : collectionRowName(model, row);
       if (names.has(name)) throw new ProtocolCollectionError("constraint", `Two children of ${model.name === main ? "the folder" : model.name} are named ${name}`);
       names.add(name);
       return { model: model.name, name, stableKey: logicalRowKey(row), row: row as LogicalRow };

@@ -7,6 +7,8 @@ import {
   COLLECTION_SCHEMA_LIMITS,
   collectionValidationBudget,
   compileCollectionSchema,
+  compileLogicalSchema,
+  nameCollectionRows,
   csvHeaderDiagnostics,
   csvRowValue,
   CsvEncodeError,
@@ -18,7 +20,7 @@ import {
   collectionChildSetHash,
   type CollectionSchema,
 } from "@ovst/collection-schema";
-import { revisionOf, type Hash, type JSONValue } from "@ovst/protocol";
+import { revisionOf, type Hash, type JSONValue, type LogicalRow } from "@ovst/protocol";
 
 type Diagnostic = { code: string; path: string; limit?: string };
 type Reject = { code: string; line?: number; column?: number; limit?: string };
@@ -224,4 +226,16 @@ describe("collection schema implementation", () => {
     ];
     expect(collectionChildSetHash(rows)).toBe(collectionChildSetHash([...rows].reverse()));
   });
+});
+
+test("a row whose name can't be an address, or is taken, goes by its key", () => {
+  const schema = compileLogicalSchema(new TextEncoder().encode("main table Game:\n  name: Text as title and path\n\ntable List:\n  name: Text as title and path\n"));
+  const row = (id: string, name: string) => ({ key: [["id", id]], fields: { name }, created: 1, modified: 1 }) as unknown as LogicalRow;
+  const { rows } = nameCollectionRows([], schema, {
+    Game: [row("p3", "Go"), row("p1", "Go"), row("p2", "Aversion / Attraction"), row("p4", "List"), row("p5", "p2")],
+    List: [row("a/b", "x/y")],
+  });
+  const names = (table: string) => Object.fromEntries(rows.get(table)!.map((r) => [(r.row.key[0]![1]), r.name]));
+  expect(names("Game")).toEqual({ p1: "Go", p2: "p2", p3: "p3", p4: "p4", p5: "p5" });
+  expect(names("List")["a/b"]).toStartWith("~row-");
 });
