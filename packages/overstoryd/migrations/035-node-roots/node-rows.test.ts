@@ -14,7 +14,7 @@ function fixture() {
 
 table List:
   name: Text
-  games: ordered Game[] <-> lists[]
+  games: ordered Game[] (inverse Game.lists[])
 `, {
     Game: [idRow("a", { name: "Chess" }), idRow("b", { name: "Go" })],
     List: [idRow("f", { name: "Favorites" })],

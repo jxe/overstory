@@ -5,18 +5,18 @@
 
 main table Game:
   name:        Text
-  status:      Status <-> games[]
+  status:      Status (inverse Status.games[])
   description: Markdown?
   tags:        Text[]  // values, stored on the row
-  authors:     Person[] <-> games[] as array
+  authors:     unordered Person[] (inverse Person.games[])
   lists:       List[]  // cross-reference: declared below
 
 table List:
   name:  Text
-  games: ordered Game[] <-> lists[] as array
+  games: ordered Game[] (inverse Game.lists[])
 
-// @fold: in data files, these are arrays on Game and List rows rather than
-// files of their own. A storage default; a placement may choose otherwise.
+// In data files, these connections are arrays on Game and List rows rather than
+// files of their own.
 
 enum Status:
   color: Text

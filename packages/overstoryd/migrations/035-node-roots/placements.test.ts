@@ -18,7 +18,7 @@ test("SQLite and JSONL scans preserve child identity, fields and ordered members
 
 table List:
   name: Text
-  games: ordered Game[] <-> lists[]
+  games: ordered Game[] (inverse Game.lists[])
 `, {
     Game: [idRow("a", { name: "Chess" }), idRow("b", { name: "Go" })],
     List: [idRow("f", { name: "Favorites", games: ["b", "a"] })],

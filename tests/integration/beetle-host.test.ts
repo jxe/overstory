@@ -278,11 +278,11 @@ describe.serial("Beetle on the host", () => {
       expect((await nextResult(stream)).value[0].props.title).toBe("Renamed in Beetle");
 
       const liked = await mutate("toggleListReaction", { l: id }, "beetle-like");
-      expect(liked.body.rows).toEqual([{ table: "Reaction", key: JSON.stringify({ list: id, person: me }) }]);
+      expect(liked.body.rows).toEqual([{ table: "List_reactions", key: JSON.stringify({ list: id, person: me }) }]);
       const after = await nextResult(stream);
       expect(nodes(after.value).find((n) => n.type === "Button").children.join("").trim()).toBe("👍 1");
       const unliked = await mutate("toggleListReaction", { l: id }, "beetle-unlike");
-      expect(unliked.body.rows).toEqual([{ table: "Reaction", key: JSON.stringify({ list: id, person: me }), deleted: true }]);
+      expect(unliked.body.rows).toEqual([{ table: "List_reactions", key: JSON.stringify({ list: id, person: me }), deleted: true }]);
     } finally { controller.abort(); }
   }, 30_000);
 
@@ -314,7 +314,9 @@ describe.serial("Beetle on the host", () => {
       expect(meta("directory")).toBe(dataHash);
       expect(meta("head")).toBe(at.collection!.log);
       expect(Number(meta("rows"))).toBe(collection.state.rows);
-      const dump = (db: Database) => Object.fromEntries(schema.layout.map((t) => [t.name, db.query(`select * from "${t.name}" order by ${t.primaryKey.map((k) => `"${k}"`).join(", ")}`).all()]));
+      // (A join row's own times aren't the tree's: one that stays keeps them, and one read afresh takes its holder's.)
+      const dump = (db: Database) => Object.fromEntries(schema.layout.map((t) => [t.name, db.query(`select * from "${t.name}" order by ${t.primaryKey.map((k) => `"${k}"`).join(", ")}`).all()
+        .map((row) => (t.ends ? { ...(row as object), created: null, modified: null } : row))]));
       expect(dump(copy)).toEqual(dump(fresh.database));
     } finally {
       copy.close();

@@ -2,4 +2,4 @@
 // expect: unknown-type
 table Book:
   title:  Text
-  author: Author <-> books[]
+  author: Author (inverse Author.books[])

@@ -6,7 +6,7 @@ import parts/cards.beetle
 rule curatedBy(l: List, person: Person):
   l.owner == person
 rule curatedBy(l: List, person: Person):
-  person in l.contributors.person
+  person in l.contributors
 
 view(id):
   <Shell title={person.name} subtitle="@{person.handle}"
@@ -29,7 +29,7 @@ view(id):
       <Grid columns={2}>
         <ListCard list={l}
           for={l in List}
-          where={person in l.items.practice.authors}
+          where={person in l.items.authors}
         />
       </Grid>
     </Section>

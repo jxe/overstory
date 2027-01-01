@@ -6,20 +6,20 @@ main table Tree:
   title:  Text?
   path:   Text?
   host:   Text?
-  owner:  Person? <-> trees[]
-  parent: Tree? <-> children[]
-  kind:   TreeKind <-> trees[]
+  owner:  Person? (inverse Person.trees[])
+  parent: Tree? (inverse Tree.children[])
+  kind:   TreeKind (inverse TreeKind.trees[])
 
 table Visit:
-  tree:   Tree <-> visits[]
+  tree:   Tree (inverse Tree.visits[])
   path:   Text
   title:  Text?
-  how:    Arrival <-> visits[]
+  how:    Arrival (inverse Arrival.visits[])
   device: Text?
   at:     Date
 
 table Placement:
-  tree:   Tree <-> placements[]
+  tree:   Tree (inverse Tree.placements[])
   device: Text
 
 enum TreeKind:

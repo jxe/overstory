@@ -34,8 +34,8 @@ describe("tables: resolution", () => {
   name: Text
 
 connection table Rating:
-  person: Person <-> ratings[]
-  game: Game <-> ratings[]
+  person: Person (inverse Person.ratings[])
+  game: Game (inverse Game.ratings[])
   stars: Number
 `);
     const rating = models.find((m) => m.name === "Rating")!;
@@ -50,11 +50,11 @@ connection table Rating:
 
 table Series:
   title: Text
-  episodes: Episode[] <-> series
+  episodes: Episode[] (inverse Episode.series)
 
 table Game:
   name: Text
-  authors: Person[] <-> games[]
+  authors: unordered Person[] (inverse Person.games[])
 `);
     expect(connections.map((c) => c.storage)).toEqual([
       { kind: "column", on: "Episode", field: "series" },
@@ -67,8 +67,8 @@ describe("tables: model layer", () => {
   const layer = (source: string) => modelLayer(compileSchema(source));
   const base = `main table Game:
   name:   Text
-  status: Status <-> games[]
-  authors: Person[] <-> games[]
+  status: Status (inverse Status.games[])
+  authors: unordered Person[] (inverse Person.games[])
 
 enum Status:
   B
@@ -77,9 +77,9 @@ enum Status:
 
   test("leaves out storage", () => {
     const decorated = `main table Game:
-  name:   Text @column("title")
-  status: Status <-> games[]
-  authors: Person[] <-> games[] as array
+  name:   Text as "title"
+  status: Status (inverse Status.games[])
+  authors: unordered Person[] (inverse Person.games[])
   @table("games")
   @index(name)
 
@@ -99,9 +99,9 @@ re Status:
   B
 
 main table Game:
-  status: Status <-> games[]
+  status: Status (inverse Status.games[])
   name:   Text
-  authors: Person[] <-> games[]
+  authors: unordered Person[] (inverse Person.games[])
 
 `;
     expect(layer(reordered)).toEqual(layer(base));

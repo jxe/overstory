@@ -82,7 +82,7 @@ beforeAll(async () => {
   await writeFile(join(root, "named", "schema.beetle"), 'table Item:\n  slug:  path Text\n  title: Text\n');
   await writeFile(join(root, "named", "_store.json"), '[{"id":"opaque-1","slug":"first-practice","title":"First"}]\n');
   await mkdir(join(root, "markdown"));
-  await writeFile(join(root, "markdown", "schema.beetle"), 'table Item:\n  title:  Text\n  status: Status <-> items[]\n\nenum Status:\n  draft\n  done\n');
+  await writeFile(join(root, "markdown", "schema.beetle"), 'table Item:\n  title:  Text\n  status: Status (inverse Status.items[])\n\nenum Status:\n  draft\n  done\n');
   await writeFile(join(root, "markdown", "one.md"), "---\nid: abc123\ntitle: One\nstatus: draft\n---\nBody\n");
   await mkdir(join(root, "writable-json"));
   await writeFile(join(root, "writable-json", "schema.beetle"), 'table Item:\n  title: Text\n  count: Number\n');

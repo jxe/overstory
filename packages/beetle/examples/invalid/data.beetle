@@ -18,7 +18,7 @@ view Bad(id):
         // expect: to-many-path
         tags: { name }
         // expect: to-many-path
-        people: l.contributors.person { name }
+        people: l.contributors { name }
         // expect: not-a-relationship
         size: count(l.items) { name }
         // expect: unknown-name

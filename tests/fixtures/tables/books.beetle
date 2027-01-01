@@ -2,7 +2,7 @@
 
 main table Book:
   title:  Text
-  status: Status <-> books[]
+  status: Status (inverse Status.books[])
 
 enum Status:
   Reading

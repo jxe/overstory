@@ -23,8 +23,8 @@ mutation renameAll(owner: Person, prefix: Text):
     l.name = prefix + l.name
 
 mutation existsAndNot(l: List, p: Practice):
-  Item(list: l, practice: p)
-  not Item(list: l, practice: p)
+  l.items(p)
+  not l.items(p)
 
 view SameOwner():
   {
@@ -37,7 +37,7 @@ view SameOwner():
 rule mine(l: List):
   l.owner == me
 rule mine(l: List):
-  me in l.contributors.person
+  me in l.contributors
 
 view Conditions(who: Person, since: Text, names: Text[], minimum: Int):
   {
@@ -52,7 +52,7 @@ view Conditions(who: Person, since: Text, names: Text[], minimum: Int):
     lengths: [for={l in List} where={length(l.name) >= minimum} { name }]
     fallbackValue: [for={l in List} where={(l.about ?? "none") == "none"} { name }]
     through: [for={p in Practice} where={who in p.authors} { name }]
-    chain: [for={l in List} where={who in l.items.practice.authors} { name }]
+    chain: [for={l in List} where={who in l.items.authors} { name }]
     rule: [for={l in List} where={mine(l)} { name }]
     flag: [for={l in List} where={l.openToEdits} { name }]
     text: [for={l in List} where={l.about != null} { name }]
@@ -74,7 +74,7 @@ view Shapes():
 
 view Owners():
   <Stack for={l in List} orderBy={l.name}>
-    <Text for={o in List} where={o.owner == l.owner, o != l}>{o.name} {count(i in Item where i.list == o)}</Text>
+    <Text for={o in List} where={o.owner == l.owner, o != l}>{o.name} {count(o.items)}</Text>
   </Stack>
 `;
 const read = (path: string) => files[path];
@@ -101,7 +101,7 @@ function rows(): RowsByTable {
       { id: "P2", name: "Walks", about: "Walk together", ...at },
       { id: "P3", name: "Feasts", about: "Eat together", ...at },
     ],
-    Item: [
+    List_items: [
       { list: "L1", practice: "P2", items_position: 0, ...at },
       { list: "L1", practice: "P1", items_position: 1, ...at },
       { list: "L3", practice: "P3", items_position: 0, ...at },
@@ -113,8 +113,8 @@ function rows(): RowsByTable {
     ],
     Tag: [{ list: "L1", id: "T1", name: "warm", color: "#f00", ...at }],
     Tag_practices: [{ tag_list: "L1", tag_id: "T1", practice: "P1", ...at }],
-    Reaction: [{ list: "L1", person: BOB, emoji: "👍", ...at }],
-    Contribution: [],
+    List_reactions: [{ list: "L1", person: BOB, emoji: "👍", ...at }],
+    List_contributors: [],
   };
 }
 
@@ -145,7 +145,7 @@ describe("beetle views", () => {
     // One column per item, in the list's order; Walks first.
     const columns = all.filter((n) => n.type === "Column");
     expect(columns.map((c) => nodes(c.children).find((n) => n.type === "Link")!.props.to)).toEqual(["Practice?id=P2", "Practice?id=P1"]);
-    expect(columns.map((c) => c.key)).toEqual(['[{"list":"L1","practice":"P2"}]', '[{"list":"L1","practice":"P1"}]']);
+    expect(columns.map((c) => c.key)).toEqual(['["P2"]', '["P1"]']);
     const badges = all.filter((n) => n.type === "Badge");
     expect(badges.map((b) => [text(b), b.props.color])).toEqual([["warm", "#f00"]]);
   });
@@ -220,10 +220,10 @@ describe("beetle mutations", () => {
 
   test("toggleListReaction removes a like and adds one", () => {
     const off = mutate(BOB, "toggleListReaction", { l: "L1" });
-    expect(off.rows[SCHEMA]!.Reaction).toEqual([]);
-    expect(off.writes).toEqual({ Reaction: [{ list: "L1", person: BOB }] });
+    expect(off.rows[SCHEMA]!.List_reactions).toEqual([]);
+    expect(off.writes).toEqual({ List_reactions: [{ list: "L1", person: BOB }] });
     const on = mutate(ALICE, "toggleListReaction", { l: "L1" });
-    expect(on.rows[SCHEMA]!.Reaction!.map((r) => [r.person, r.emoji]).sort()).toEqual([[ALICE, "👍"], [BOB, "👍"]]);
+    expect(on.rows[SCHEMA]!.List_reactions!.map((r) => [r.person, r.emoji]).sort()).toEqual([[ALICE, "👍"], [BOB, "👍"]]);
   });
 
   test("public errors come first and write nothing", () => {
@@ -245,18 +245,18 @@ describe("beetle mutations", () => {
 
   test("setListPractice appends an item and records a contributor with the default date", () => {
     const out = mutate(BOB, "setListPractice", { l: "L3", p: "P1", included: true });
-    const items = out.rows[SCHEMA]!.Item!.filter((i) => i.list === "L3").sort((x, y) => Number(x.items_position) - Number(y.items_position));
+    const items = out.rows[SCHEMA]!.List_items!.filter((i) => i.list === "L3").sort((x, y) => Number(x.items_position) - Number(y.items_position));
     expect(items.map((i) => i.practice)).toEqual(["P3", "P1"]);
     // Bob owns L3: no contribution.
-    expect(out.rows[SCHEMA]!.Contribution).toEqual([]);
+    expect(out.rows[SCHEMA]!.List_contributors).toEqual([]);
     const cara = mutate(CARA, "setListPractice", { l: "L3", p: "P2", included: true });
-    expect(cara.rows[SCHEMA]!.Contribution).toEqual([expect.objectContaining({ list: "L3", person: CARA, first: "2026-11-11", last: "2026-11-11" })]);
+    expect(cara.rows[SCHEMA]!.List_contributors).toEqual([expect.objectContaining({ list: "L3", person: CARA, first: "2026-11-11", last: "2026-11-11" })]);
     expect(failure(() => mutate(CARA, "setListPractice", { l: "L1", p: "P3", included: true }))?.[0]).toBe("forbidden");
   });
 
   test("reorderList writes the connection as a whole, in order", () => {
     const out = mutate(ALICE, "reorderList", { l: "L1", practices: ["P1", "P3", "P2"] });
-    const items = out.rows[SCHEMA]!.Item!.filter((i) => i.list === "L1").sort((x, y) => Number(x.items_position) - Number(y.items_position));
+    const items = out.rows[SCHEMA]!.List_items!.filter((i) => i.list === "L1").sort((x, y) => Number(x.items_position) - Number(y.items_position));
     expect(items.map((i) => i.practice)).toEqual(["P1", "P3", "P2"]);
   });
 
@@ -273,13 +273,13 @@ describe("beetle mutations", () => {
     const out = mutate(BOB, "createPractice", { name: "Songs", about: "Sing", addToList: "L3" });
     const practice = out.rows[SCHEMA]!.Practice!.find((p) => p.name === "Songs")!;
     expect(out.rows[SCHEMA]!.Practice_authors!.filter((a) => a.practice === practice.id).map((a) => a.person)).toEqual([BOB]);
-    expect(out.rows[SCHEMA]!.Item!.filter((i) => i.list === "L3").map((i) => i.practice).sort()).toEqual(["P3", practice.id].sort());
+    expect(out.rows[SCHEMA]!.List_items!.filter((i) => i.list === "L3").map((i) => i.practice).sort()).toEqual(["P3", practice.id].sort());
   });
 
   test("duplicateList copies the items into a new list's connection", () => {
     const out = mutate(BOB, "duplicateList", { original: "L1" });
     const copy = out.rows[SCHEMA]!.List!.find((l) => l.name === "Copy of Rituals")!;
-    const items = out.rows[SCHEMA]!.Item!.filter((i) => i.list === copy.id).sort((x, y) => Number(x.items_position) - Number(y.items_position));
+    const items = out.rows[SCHEMA]!.List_items!.filter((i) => i.list === copy.id).sort((x, y) => Number(x.items_position) - Number(y.items_position));
     expect(items.map((i) => i.practice)).toEqual(["P2", "P1"]);
   });
 
@@ -297,10 +297,10 @@ describe("beetle mutations", () => {
     const { result, layout } = ev.stores.get(SCHEMA)!.schema;
     const out = mutate(BOB, "setListPractice", { l: "L3", p: "P1", included: true });
     const after = logicalFromRows(result, layout, out.rows[SCHEMA]!, { now: 1 });
-    expect(after.List!.find((l) => l.key[0]![1] === "L3")!.fields.items).toEqual([[["list", "L3"], ["practice", "P3"]], [["list", "L3"], ["practice", "P1"]]]);
+    expect(after.List!.find((l) => l.key[0]![1] === "L3")!.fields.items).toEqual(["P3", "P1"]);
     // And back to the same rows.
     const again = rowsFromLogical(result, layout, after);
-    expect(again.Item!.filter((i) => i.list === "L3").map((i) => [i.practice, i.items_position])).toEqual([["P1", 1], ["P3", 0]]);
+    expect(again.List_items!.filter((i) => i.list === "L3").map((i) => [i.practice, i.items_position])).toEqual([["P3", 0], ["P1", 1]]);
   });
 });
 
@@ -329,14 +329,14 @@ describe("beetle over SQLite", () => {
 mutation reorder(l: List, practices: Practice[]):
   l.items = practices
 mutation add(l: List, p: Practice):
-  Item(list: l, practice: p, reason: "explicit")
+  l.items(p, reason: "explicit")
 `;
       for (const suffix of ["", ' = "default"']) {
-        const schema = files[SCHEMA]!.replace("connection table Item:", "connection table Item:\n  reason: Text" + suffix);
+        const schema = files[SCHEMA]!.replace("(inverse Practice.lists[])", "(inverse Practice.lists[]):\n    reason: Text" + suffix);
         const program = compileProgram(source, { path, read: (file) => file === SCHEMA ? schema : read(file) });
         expect(program.check.diagnostics).toEqual([]);
         const data = rows();
-        for (const item of data.Item!) item.reason = item.practice;
+        for (const item of data.List_items!) item.reason = item.practice;
         const db = database(data, schema);
         const run = (name: string, input: unknown) => {
           const ev = new Evaluator(program, { [SCHEMA]: data }, { me: ALICE });
@@ -344,11 +344,11 @@ mutation add(l: List, p: Practice):
             mutationID: "m",
             writeTo: backend === "sqlite" ? store => new SQLiteWriteStore(store, db) : undefined,
           });
-          return outcome.changed[SCHEMA]!.after.rowsOf("Item").filter(row => row.data.list === "L1")
+          return outcome.changed[SCHEMA]!.after.rowsOf("List_items").filter(row => row.data.list === "L1")
             .map(row => [row.data.items_position, row.data.practice, row.data.reason]).sort();
         };
         try {
-          const original = db.query("select * from Item order by list, practice").all();
+          const original = db.query("select * from List_items order by list, practice").all();
           db.exec("begin");
           const change = () => run("reorder", { l: "L1", practices: ["P1", "P3"] });
           if (suffix) {
@@ -357,7 +357,7 @@ mutation add(l: List, p: Practice):
             expect(change).toThrow(expect.objectContaining({ code: "invalid" }));
           }
           db.exec("rollback");
-          expect(db.query("select * from Item order by list, practice").all()).toEqual(original);
+          expect(db.query("select * from List_items order by list, practice").all()).toEqual(original);
           db.exec("begin");
           expect(run("add", { l: "L1", p: "P3" })).toEqual([[0, "P2", "P2"], [1, "P1", "P1"], [2, "P3", "explicit"]]);
           db.exec("rollback");

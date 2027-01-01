@@ -8,7 +8,7 @@ enum GamesCollection {
     static let source = """
         main table Game:
           name:   Text
-          status: Status <-> games[]
+          status: Status (inverse Status.games[])
           tags:   Text[]
 
         enum Status:

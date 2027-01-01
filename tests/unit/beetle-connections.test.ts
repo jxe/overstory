@@ -3,7 +3,7 @@
 
 import { describe, expect, test } from "bun:test";
 import { Database } from "bun:sqlite";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { layoutOf, logicalFromRows, rowsFromLogical, setupSql, validateRow, type RowsByTable } from "@ovst/beetle/tables";
@@ -359,4 +359,33 @@ describe("connections with fields", () => {
     expect(merge(row([ed(A, "2026-01-01", ["x"]), ed(B, "2024-01-01")]), ours)).toEqual({ editors: ours.fields.editors, conflicts: ["editors"] });
     expect(merge(row([ed(B, "2024-01-01")]), ours)).toEqual({ editors: ours.fields.editors, conflicts: ["editors"] });
   });
+});
+
+// Stored schemas still use these spellings; they are read until the last one is converted.
+test("an older connection table reads as link rows and is written by its far ends", () => {
+  const source = readFileSync(join(import.meta.dir, "../fixtures/tables/older-spellings.beetle"), "utf8");
+  const app = `import schema.beetle
+
+view Names(l: List):
+  { items: [for={p in l.items.practice} { name }], first: [for={i in l.items} limit={1} { name: i.practice.name }] }
+
+mutation reorder(l: List, practices: Practice[]):
+  l.items = practices
+
+mutation add(l: List, p: Practice):
+  Item(list: l, practice: p)
+`;
+  const older = compileProgram(app, { path: "/app.beetle", read: (p) => (p === "/schema.beetle" ? source : undefined) });
+  expect(older.check.diagnostics).toEqual([]);
+  const data: RowsByTable = {
+    List: [{ id: "l", name: "L", about: null, visibility: "Public", kind: "Standard", openToEdits: false, owner: A, ...times }],
+    Practice: ["p", "q", "r"].map((id) => ({ id, name: id, about: null, ...times })),
+    Item: [{ list: "l", practice: "q", items_position: 0, ...times }, { list: "l", practice: "p", items_position: 1, ...times }],
+  };
+  const ev = new Evaluator(older, { "/schema.beetle": data }, context);
+  expect(ev.data("Names", { l: "l" })).toEqual({ items: [{ name: "q" }, { name: "p" }], first: [{ name: "q" }] });
+  const items = (name: string, input: unknown) => runMutation(ev, name, input, { mutationID: "m" }).rows["/schema.beetle"]!.Item!
+    .sort((a, b) => Number(a.items_position) - Number(b.items_position)).map((i) => i.practice);
+  expect(items("reorder", { l: "l", practices: ["p", "r"] })).toEqual(["p", "r"]);
+  expect(items("add", { l: "l", p: "r" })).toEqual(["q", "p", "r"]);
 });

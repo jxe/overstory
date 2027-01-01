@@ -4,9 +4,9 @@
 
 main table Excellence:
   name:       Text
-  assessment: Assessment <-> excellences[]
-  leads:      Person[] <-> excellences[]
-  projects:   Project[] <-> excellences[]
+  assessment: Assessment (inverse Assessment.excellences[])
+  leads:      unordered Person[] (inverse Person.excellences[])
+  projects:   unordered Project[] (inverse Project.excellences[])
 
 table Project:
   name:        Text

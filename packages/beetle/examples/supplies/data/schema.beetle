@@ -1,43 +1,33 @@
 // Supplies' schema, in the one language. A collection's data tables can only be
 // declared here; views, rules and mutations may sit beside them.
-// Its tables are the same as before Supplies moved to Beetle.
 
 main table List:
-  name:        Text
-  about:       Markdown?
-  visibility:  Visibility <-> lists[]
-  kind:        ListKind <-> lists[]
-  openToEdits: Bool
-  owner:       Person <-> ownedLists[]
-  @index(owner, modified)  // my lists, newest first
+  name:         Text
+  about:        Markdown?
+  visibility:   Visibility (inverse Visibility.lists[])
+  kind:         ListKind (inverse ListKind.lists[])
+  openToEdits:  Bool
+  owner:        Person (inverse Person.ownedLists[])
+  items:        ordered Practice[] (inverse Practice.lists[])
+  reactions:    unordered Person[] (inverse Person.reactions[]):
+    emoji: Text
+  contributors: unordered Person[] (inverse Person.contributions[]):
+    first: Date = today  // a default, written only when someone first contributes
+    last:  Date
+
+  index owner, modified  // my lists, newest first
 
 table Practice:
   name:    unique Text
   about:   Markdown?
-  authors: Person[] <-> practices[]
-
-// A connection table, because tags hang off it.
-connection table Item:
-  list:     List <-> ordered items[]
-  practice: Practice <-> items[]
+  authors: unordered Person[] (inverse Person.practices[])
 
 // A tag's id is unique only within its list.
 table Tag (list, id):
   name:      Text
   color:     Text?
-  list:      List <-> tags[]
-  practices: Practice[] <-> tags[]
-
-connection table Reaction:
-  list:   List <-> reactions[]
-  person: Person <-> reactions[]
-  emoji:  Text
-
-connection table Contribution:
-  list:   List <-> contributors[]
-  person: Person <-> contributions[]
-  first:  Date = today  // a default, written only when the row is created
-  last:   Date
+  list:      List (inverse List.tags[])
+  practices: unordered Practice[] (inverse Practice.tags[])
 
 enum Visibility:
   Public

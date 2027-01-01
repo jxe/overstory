@@ -1,5 +1,7 @@
-// examples/supplies/data: schema.sql and relationships.json, as one schema,
-// as Beetle tables. created_at / updated_at become the implicit
+// The spellings schemas used before `(inverse Table.field[])`, which are still read while
+// stored schemas use them: `<->`, `connection table` and `@index`. This is Supplies' schema
+// as it was; packages/beetle/examples/supplies has it in today's spellings.
+// Its created_at / updated_at become the implicit
 // `created` / `modified`. Connections here use the { A, B } spelling; the
 // other examples use A <-> B. Who may edit a list (its owner, or anyone when
 // openToEdits) is access policy in access.yaml, not schema.

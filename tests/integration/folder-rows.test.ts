@@ -18,7 +18,7 @@ const token = "folder-rows-owner";
 const SUPPLIES = join(import.meta.dir, "../../packages/beetle/examples/supplies/data");
 const LIST = "10000000-0000-4000-8000-000000000001";
 const SCHEMA = "table Item:\n  title: Text\n  done:  Bool?\n";
-const GAMES = "table Game:\n  name:  Text\n  lists: List[]\n\ntable List:\n  name:  Text\n  games: ordered Game[] <-> lists[]\n\n";
+const GAMES = "table Game:\n  name:  Text\n  lists: List[]\n\ntable List:\n  name:  Text\n  games: ordered Game[] (inverse Game.lists[])\n\n";
 let sandbox: string, state: string, folder: string, tree: string;
 let host: Awaited<ReturnType<typeof serveHost>>;
 
@@ -33,7 +33,6 @@ beforeAll(async () => {
   await writeFile(join(folder, "games", "schema.beetle"), GAMES);
   await writeFile(join(folder, "games", "Game.jsonl"), '{"id":"g1","name":"Chess"}\n');
   await writeFile(join(folder, "games", "List.jsonl"), '{"id":"l1","name":"Favorites"}\n');
-  await writeFile(join(folder, "games", "List_games.jsonl"), "");
   await mkdir(join(folder, "supplies"));
   await writeFile(join(folder, "supplies", "schema.beetle"), await readFile(join(SUPPLIES, "schema.beetle")));
   await copyFile(join(SUPPLIES, "_store.sqlite3"), join(folder, "supplies", "_store.sqlite3"));
@@ -114,7 +113,7 @@ test("a folder with a file per table syncs its rows as operations on each table"
     await daemon.synchronizeNow();
     await recording(async (requests) => {
       await writeFile(join(folder, "games", "Game.jsonl"), '{"id":"g1","name":"Chess"}\n{"id":"g2","name":"Go"}\n');
-      await writeFile(join(folder, "games", "List_games.jsonl"), '{"list":"l1","game":"g2","games_position":1}\n');
+      await writeFile(join(folder, "games", "List.jsonl"), '{"id":"l1","name":"Favorites","games":["g2"]}\n');
       await daemon.synchronizeNow();
       const trace = requests.flatMap((request) => request.updates).at(-1)!.trace;
       expect(trace?.[0]?.operations).toEqual([
@@ -126,7 +125,7 @@ test("a folder with a file per table syncs its rows as operations on each table"
     await writeFile(join(folder, "games", "Game.jsonl"), '{"id":"g1","name":"Chess!"}\n{"id":"g2","name":"Go"}\n');
     await daemon.synchronizeNow();
     await daemon.synchronizeNow();
-    expect(await readFile(join(folder, "games", "List.jsonl"), "utf8")).toBe('{"id":"l1","name":"Best"}\n');
+    expect(await readFile(join(folder, "games", "List.jsonl"), "utf8")).toBe('{"id":"l1","name":"Best","games":["g2"]}\n');
     expect(await readFile(join(folder, "games", "Game.jsonl"), "utf8")).toBe('{"id":"g1","name":"Chess!"}\n{"id":"g2","name":"Go"}\n');
     expect(await daemon.syncPresentation(tree)).toMatchObject({ state: "current", pending: 0 });
   } finally { await daemon[Symbol.asyncDispose](); }

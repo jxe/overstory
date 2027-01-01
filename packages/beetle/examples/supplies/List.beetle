@@ -16,7 +16,7 @@ view(id):
       <Text style="secondary">a list by</Text>
       <Avatar person={l.owner} />
       <Avatar person={c}
-        for={c in l.contributors.person}
+        for={c in l.contributors}
         where={c != l.owner}
         orderBy={c.name}
       />
@@ -30,11 +30,11 @@ view(id):
     <Markdown source={l.about} />
 
     <Grid columns={3}>
-      <Column for={i in l.items}>
-        <PracticeCard p={i.practice} />
+      <Column for={p in l.items}>
+        <PracticeCard p={p} />
         <Row if={showTags}>
           <Badge color={t.color}
-            for={t in i.practice.tags}
+            for={t in p.tags}
             where={t.list == l}
           >
             {t.name}

@@ -4,50 +4,55 @@
 table Page:
   title:    Text
   body:     Markdown?
-  parent:   Page? <-> ordered children[]
+  parent:   Page? (inverse ordered Page.children[])
   children: Page[]
 
 // 1:1: each team has at most one lead, and a person leads at most one team.
 table Team:
   name:    Text
-  lead:    Person? <-> ledTeam?
-  members: Person[] <-> teams[]
+  lead:    Person? (inverse Person.ledTeam?)
+  members: unordered Person[] (inverse Person.teams[])
 
-// Keyed by its ends: one rating per person per game.
-connection table Rating:
-  person: Person <-> ratings[]
-  game:   Game <-> ratings[]
+// Keyed by what it connects: one rating per person per game.
+table Rating (person, game):
+  person: Person (inverse Person.ratings[])
+  game:   Game (inverse Game.ratings[])
   stars:  Number
 
-// A header key of (id) gives each row its own id, so one person can review
-// the same game twice.
-connection table Review (id):
-  person: Person <-> reviews[]
-  game:   Game <-> reviews[]
+// With no header key each row has its own id, so one person can review the same
+// game twice.
+table Review:
+  person: Person (inverse Person.reviews[])
+  game:   Game (inverse Game.reviews[])
   body:   Markdown
 
-// Two ends on the same table: each end's field name tells them apart.
-connection table Friendship:
-  from:  Person <-> friends[]
-  to:    Person <-> friendOf[]
+// Two connections to the same table: each field's name tells them apart.
+table Friendship (from, to):
+  from:  Person (inverse Person.friends[])
+  to:    Person (inverse Person.friendOf[])
   since: Date?
 
 table Game:
   name:   Text
   scores: ordered Number[]  // a value array that keeps its order
 
+// An n:m connection with fields of its own: when each member joined, and as what.
+table Club:
+  name:    Text
+  members: unordered Person[] (inverse Person.clubs[]):
+    since: Date
+    role:  Text?
+
 // 1:n: every episode belongs to exactly one series. Stored as a column on
 // Episode, because that is the single side.
 table Episode:
   title:  Text
-  series: Series <-> ordered episodes[] @column("series_id")
+  series: Series (inverse ordered Series.episodes[]) as "series_id"
 
-// @table and @column name what is stored, for a database the schema didn't
+// `as` names what is stored, for a database the schema didn't
 // create. Storage defaults; a placement's own mapping may override them.
-table Series:
-  title: Text @column("series_title")
-
-  @table("series")
+table Series as "series":
+  title: Text as "series_title"
 
 // An enum at the three stages of its life. A field that uses it, such as a
 // game's genre, is the same at every stage.

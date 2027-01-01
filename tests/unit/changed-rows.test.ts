@@ -14,7 +14,7 @@ const SCHEMA = [
   "",
   "table Book:",
   "  title:  Text",
-  "  author: Author <-> books[]",
+  "  author: Author (inverse Author.books[])",
   "",
   "",
 ].join("\n");

@@ -4,16 +4,16 @@
 // row. Contacts are yours to write: notes, and placeholders for people with
 // no profile yet.
 main table Tie:
-  person: Person <-> ties[]
-  group:  Person? <-> members[]
-  kind:   TieKind <-> ties[]
+  person: Person (inverse Person.ties[])
+  group:  Person? (inverse Person.members[])
+  kind:   TieKind (inverse TieKind.ties[])
   name:   Text?
   handle: Text?
   host:   Text?
 
 table Contact:
   name:    Text
-  profile: Person? <-> contacts[]
+  profile: Person? (inverse Person.contacts[])
   reach:   Text?
   notes:   Markdown?
 

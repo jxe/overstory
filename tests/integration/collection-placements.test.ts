@@ -26,7 +26,7 @@ const GAMES = `main table Game:
 
 table List:
   name:  Text
-  games: ordered Game[] <-> lists[]
+  games: ordered Game[] (inverse Game.lists[])
 
 `;
 const ITEMS = "main table Item:\n  title: Text\n  count: Int\n  done:  Bool?\n  note:  Text?\n";
@@ -56,7 +56,7 @@ describe("one tree, placed with different projections", () => {
     const sqlite = await place("sqlite", tree, { kind: "sqlite" });
     const jsonl = await place("jsonl", tree, { kind: "files", format: "jsonl" });
     expect((await readdir(sqlite.items)).sort()).toEqual(["_store.sqlite3", "schema.beetle"]);
-    expect((await readdir(jsonl.items)).sort()).toEqual(["Game.jsonl", "List.jsonl", "List_games.jsonl", "schema.beetle"]);
+    expect((await readdir(jsonl.items)).sort()).toEqual(["Game.jsonl", "List.jsonl", "schema.beetle"]);
     expect((await sqlite.scan()).root).toBe(tree.root);
     expect((await jsonl.scan()).root).toBe(tree.root);
   });
@@ -307,6 +307,12 @@ re Visibility:
     const placed = await place("jsonl-words", tree, { kind: "files", format: "jsonl" });
     expect(JSON.parse(await readFile(join(placed.items, "guides.jsonl"), "utf8"))).toMatchObject({ title: "Tea", visibility: "only-me", topics: ["t2", "t1"], editors: [{ person: "tr_alice", added_on: "2024-05-01" }] });
     expect((await placed.scan()).root).toBe(tree.root);
+    // One edited line is read against the last scan.
+    const path = join(placed.items, "guides.jsonl");
+    await writeFile(path, (await readFile(path, "utf8")).replace("only-me", "public").replace("2024-05-01", "2026-01-01"));
+    const edited = await placed.scan();
+    const held = (await collectionBasis(edited.root as ObjectHash, new Map([...tree.objects, ...edited.objects]))).tables.Guide![0]!.fields;
+    expect(held).toMatchObject({ visibility: "Public", editors: [{ key: "tr_alice", fields: { since: "2026-01-01" } }] });
   });
 
   test("a host's own database keeps join tables and enum names", () => {

@@ -6,6 +6,9 @@
 //                               fields given (an id-keyed table), it is a new row.
 //   not Table(field: value, …)  no row matches: matching rows are deleted
 //   row.field = value           the field has this value
+//   row.field(member, name: value)
+//                               the connection has this member, with these of its own fields;
+//                               `not row.field(member)` says it hasn't
 //   let name = Table(…)         names the new row for the lines below (no return value)
 //                               (the receipt carries every row written, by table)
 //   other(arg: value)           another mutation's facts hold too
@@ -16,7 +19,7 @@
 //                               if any failure applies, nothing is written
 //
 // Every fact reads the state from before the mutation. A field written only on creation
-// takes its table's default (Contribution.first Date = today in the schema).
+// takes its default (a contributor's `first: Date = today` in the schema).
 import data/schema.beetle
 
 rule editor(l: List):
@@ -26,7 +29,7 @@ rule editor(l: List):
 
 mutation recordContributor(l: List):
   if l.owner != me:
-    Contribution(list: l, person: me, last: today)
+    l.contributors(me, last: today)
 
 // ------------------------------------------------------------- lists
 
@@ -56,10 +59,10 @@ mutation toggleListReaction(l: List):
     unauthorized "This operation requires a Story user"
   if l.visibility != Public:
     missing "Only public lists can be liked"
-  if me in l.reactions.person:
-    not Reaction(list: l, person: me)
-  if l.reactions.person excludes me:
-    Reaction(list: l, person: me, emoji: "👍")
+  if me in l.reactions:
+    not l.reactions(me)
+  if l.reactions excludes me:
+    l.reactions(me, emoji: "👍")
 
 mutation duplicateList(original: List):
   if me == null:
@@ -67,19 +70,18 @@ mutation duplicateList(original: List):
   if original.visibility != Public and original.owner != me:
     missing "List not found"
   List(owner: me, name: "Copy of " + original.name, about: original.about,
-       visibility: original.visibility, kind: Standard, openToEdits: false,
-       items: original.items.practice)
+       visibility: original.visibility, kind: Standard, openToEdits: false, items: original.items)
 
 // ------------------------------------------------------------- membership and order
 
 mutation setListPractice(l: List, p: Practice, included: Bool):
   if not editor(l):
     forbidden "You cannot edit this list"
-  if included and l.items.practice excludes p:
-    Item(list: l, practice: p)
+  if included and l.items excludes p:
+    l.items(p)
     recordContributor(l: l)
-  if not included and p in l.items.practice:
-    not Item(list: l, practice: p)
+  if not included and p in l.items:
+    not l.items(p)
     recordContributor(l: l)
 
 mutation reorderList(l: List, practices: Practice[]):
@@ -105,9 +107,9 @@ mutation deleteListTag(l: List, t: Tag):
 mutation setPracticeTag(l: List, p: Practice, t: Tag, included: Bool):
   if not editor(l):
     forbidden "You cannot edit this list"
-  if l.items.practice excludes p:
+  if l.items excludes p:
     invalid "The practice is not on this list"
-  // Tag.practices is an unnamed connection, so it is written as a field
+  // A connection may also be written as a whole.
   if included and t.practices excludes p:
     t.practices = t.practices + p
     recordContributor(l: l)
@@ -124,7 +126,7 @@ mutation createPractice(name: Text, about: Markdown, addToList: List?):
     forbidden "You cannot edit this list"
   let practice = Practice(name: name, about: about, authors: [me])
   if addToList != null:
-    Item(list: addToList, practice: practice)
+    addToList.items(practice)
     recordContributor(l: addToList)
 
 mutation updatePractice(p: Practice, name: Text, about: Markdown):

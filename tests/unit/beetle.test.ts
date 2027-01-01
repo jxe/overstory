@@ -44,7 +44,7 @@ describe("beetle schemas", () => {
   test("Supplies' schema.beetle checks clean and keeps its defaults out of the tables", () => {
     const beetle = compileSchema(files["/supplies/data/schema.beetle"]!);
     expect(beetle.diagnostics).toEqual([]);
-    expect(beetle.defaults).toEqual({ Contribution: { first: expect.objectContaining({ kind: "name", name: "today" }) } });
+    expect(beetle.defaults).toEqual({ "List.contributors": { first: expect.objectContaining({ kind: "name", name: "today" }) } });
   });
 
   test("defaults, state tables and the schema's own views leave the data layer alone", () => {
@@ -269,7 +269,7 @@ describe("beetle plans", () => {
       op: "or",
       args: [
         { op: "==", args: [{ path: { name: "l" }, fields: ["owner"] }, { name: "person" }] },
-        { op: "in", args: [{ name: "person" }, { path: { name: "l" }, fields: ["contributors", "person"] }] },
+        { op: "in", args: [{ name: "person" }, { path: { name: "l" }, fields: ["contributors"] }] },
       ],
     }]);
   });
@@ -382,21 +382,21 @@ view(id):
     expect(Object.keys(mutations).filter((n) => n !== "recordContributor")).toHaveLength(13);
   });
 
-  test("a fact giving the whole key is an upsert, one without it a new row", () => {
-    expect(mutations.toggleListReaction!.writes).toEqual([
-      { op: "delete", table: "Reaction" },
-      { op: "upsert", table: "Reaction", fields: ["emoji", "list", "person"] },
-    ]);
+  test("a fact about a connection updates its field; one giving a whole key is an upsert, one without it a new row", () => {
+    expect(mutations.toggleListReaction!.writes).toEqual([{ op: "update", table: "List", fields: ["reactions"] }]);
+    const schema = "table List:\n  name: Text\n\ntable Item (list, slot):\n  list: List (inverse List.items[])\n  slot: Int\n  note: Text\n";
+    const keyed = (fact: string) => checkView(`import schema.beetle\n\nmutation m(l: List):\n  ${fact}\n`, { path: "/m.beetle", read: (path) => (path === "/schema.beetle" ? schema : undefined) });
+    expect(keyed('Item(list: l, slot: 1, note: "x")').mutations[0]!.writes).toEqual([{ op: "upsert", table: "Item", fields: ["list", "note", "slot"] }]);
+    expect(keyed("not Item(list: l)").mutations[0]!.writes).toEqual([{ op: "delete", table: "Item" }]);
+    expect(keyed('Item(list: l, note: "x")').diagnostics.map((d) => d.code)).toEqual(["fact-key"]);
     expect(mutations.createListTag!.writes).toEqual([{ op: "insert", table: "Tag", fields: ["color", "list", "name"] }]);
   });
 
   test("writes include what called mutations add; field lines are updates", () => {
     expect(mutations.setListPractice!.writes).toEqual([
-      { op: "upsert", table: "Contribution", fields: ["last", "list", "person"] },
-      { op: "delete", table: "Item" },
-      { op: "upsert", table: "Item", fields: ["list", "practice"] },
+      { op: "update", table: "List", fields: ["contributors", "items"] },
     ]);
-    expect(mutations.reorderList!.writes).toContainEqual({ op: "update", table: "List", fields: ["items"] });
+    expect(mutations.reorderList!.writes).toEqual([{ op: "update", table: "List", fields: ["contributors", "items"] }]);
     expect(mutations.reorderList!.params).toEqual([
       { name: "l", type: "List", arity: "one" },
       { name: "practices", type: "Practice", arity: "many" },

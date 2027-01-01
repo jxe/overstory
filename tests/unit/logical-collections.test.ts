@@ -53,7 +53,7 @@ describe("logical models", () => {
   });
 
   test("a header key and a connection model's ends are key fields", () => {
-    const models = logicalModels(schema("supplies"));
+    const models = logicalModels(schema("older-spellings"));
     expect(models.find((m) => m.name === "Tag")!.keyFields.map((f) => [f.name, f.kind])).toEqual([["list", "reference"], ["id", "value"]]);
     expect(models.find((m) => m.name === "Reaction")!.key).toEqual(["list", "person"]);
   });
@@ -92,7 +92,7 @@ describe("logical rows and projections", () => {
   });
 
   test("a multi-field key is pairs, and so is a reference to it", () => {
-    const supplies = schema("supplies");
+    const supplies = schema("older-spellings");
     const logical: LogicalTables = {
       Contribution: [],
       Item: [row([["list", "l1"], ["practice", "p1"]])],

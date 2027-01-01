@@ -6,8 +6,8 @@ mutation bad(l: List, p: Practice):
   l.modified = now
   // expect: missing-field
   Tag(list: l)
-  // expect: fact-key
-  Contribution(list: l, last: today)
+  // expect: unknown-field
+  l.contributors(me, when: today)
   // expect: type-mismatch
   l.items = [l]
   // expect: not-writable

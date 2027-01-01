@@ -13,7 +13,7 @@ my table Pin:
   // expect: default-value
   at:       Date = count(List)
   // expect: state-connection
-  practice: Practice <-> pins[]
+  practice: Practice (inverse Practice.pins[])
 
 // expect: duplicate-name
 session table List:

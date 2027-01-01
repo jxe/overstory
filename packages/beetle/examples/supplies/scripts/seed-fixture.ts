@@ -51,13 +51,13 @@ try {
     insertAuthor.run(practices.mutualAid, profiles.ada, time, time);
     insertAuthor.run(practices.listening, profiles.bo, time, time);
 
-    const insertItem = database.prepare("insert into Item (list, practice, items_position, created, modified) values (?, ?, ?, ?, ?)");
+    const insertItem = database.prepare("insert into List_items (list, practice, items_position, created, modified) values (?, ?, ?, ?, ?)");
     insertItem.run(lists.care, practices.mutualAid, 0, time, time);
     insertItem.run(lists.care, practices.listening, 1, time, time);
     insertItem.run(lists.private, practices.walking, 0, time, time);
     insertItem.run(lists.listening, practices.listening, 0, time, time);
 
-    const insertReaction = database.prepare("insert into Reaction (list, person, emoji, created, modified) values (?, ?, ?, ?, ?)");
+    const insertReaction = database.prepare("insert into List_reactions (list, person, emoji, created, modified) values (?, ?, ?, ?, ?)");
     insertReaction.run(lists.care, profiles.bo, "👍", time, time);
     insertReaction.run(lists.care, profiles.cy, "❤️", time, time);
     insertReaction.run(lists.listening, profiles.ada, "👍", time, time);
@@ -67,7 +67,7 @@ try {
     insertTag.run(lists.care, "local", "Local", null, time, time);
     database.prepare("insert into Tag_practices (tag_list, tag_id, practice, created, modified) values (?, ?, ?, ?, ?)")
       .run(lists.care, "care", practices.mutualAid, time, time);
-    database.prepare("insert into Contribution (list, person, first, last, created, modified) values (?, ?, ?, ?, ?, ?)")
+    database.prepare("insert into List_contributors (list, person, first, last, created, modified) values (?, ?, ?, ?, ?, ?)")
       .run(lists.care, profiles.bo, "2026-08-25", "2026-08-25", time, "2026-08-25T18:00:00.000Z");
   });
   insert();

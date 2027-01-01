@@ -7,8 +7,8 @@ table Book:
   title: Text
   title: Markdown
   shelf: Text
-  shelf: Shelf <-> books[]
+  shelf: Shelf (inverse Shelf.books[])
 
 table Shelf:
   name:    Text
-  created: Person <-> shelves[]
+  created: Person (inverse Person.shelves[])

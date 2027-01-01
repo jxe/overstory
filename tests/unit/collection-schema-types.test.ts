@@ -5,13 +5,13 @@ import { tmpdir } from "node:os";
 import { collectionTypeDeclarations, compileCollectionSchema } from "@ovst/collection-schema";
 
 const source = `table Entry:
-  status: Status <-> entries[]
+  status: Status (inverse Status.entries[])
   note:    Markdown?
   count:   Int
   flag:    Bool
   due:     Date?
   tags:    Text[]
-  authors: Person[] <-> entries[] as array
+  authors: unordered Person[] (inverse Person.entries[])
 
 enum Status:
   draft

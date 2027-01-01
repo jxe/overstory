@@ -15,6 +15,7 @@ import { CollectionProjections, type CollectionProjectionForm } from "@ovst/stor
 import { collectionBasis, collectionTree, idRow } from "../support/collection-trees.ts";
 
 useSnapshotDatabase(sqliteSnapshots);
+// The older `<->` spelling, whose join table is a file of its own.
 const GAMES = `main table Game:
   name:  Text
   tags:  Text[]

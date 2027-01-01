@@ -18,6 +18,7 @@ import { compileSchema } from "@ovst/beetle";
 import { verifyStore } from "@ovst/beetle/tables/verify";
 const TEST_AT = Date.UTC(2026, 10, 11);
 
+// The older `<->` spelling, whose join table is a file of its own.
 const SCHEMA = `table Game:
   name:  Text
   tags:  Text[]
@@ -91,9 +92,9 @@ describe("a schema with several tables", () => {
     expect(diagnostics.filter((d) => d.severity === "error")).toEqual([]);
   });
 
-  test("the plan's games schema with Game.jsonl, List.jsonl and List_games.jsonl passes the store check", async () => {
+  test("the games schema with Game.jsonl, List.jsonl and List_games.jsonl passes the store check", async () => {
     const games = (await readFile(join(import.meta.dir, "../fixtures/games.beetle"), "utf8"))
-      .replace("ordered List.games[] @fold", "ordered List.games[]");
+      .replace("ordered Game[] (inverse Game.lists[])", "ordered Game[] <-> lists[]");
     const directory = join(sandbox, "games");
     await Bun.write(join(directory, "schema.beetle"), games);
     await writeFile(join(directory, "Game.jsonl"), '{"id":"g1","name":"Chess","status":"Draft","tags":["board"],"authors":["tr_joe"]}\n');

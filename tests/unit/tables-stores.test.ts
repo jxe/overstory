@@ -45,7 +45,7 @@ describe("tables: setup SQL on SQLite", () => {
   });
 
   test("constraints hold: fixed values, composite references, cascades", () => {
-    const db = sqliteWith(tablesOf("supplies"));
+    const db = sqliteWith(tablesOf("older-spellings"));
     db.exec("PRAGMA foreign_keys = ON");
     db.exec(`INSERT INTO "List" ("id", "name", "openToEdits", "owner", "visibility", "kind") VALUES ('l1', 'Mine', 0, 'p1', 'Public', 'Tagged')`);
     expect(() =>

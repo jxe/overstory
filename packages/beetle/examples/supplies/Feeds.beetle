@@ -14,7 +14,7 @@ view ListsByOwner(owner: Person):
         size: count(l.items)
         owner: { name, handle }
         practices: [
-          for={p in l.items.practice}
+          for={p in l.items}
           orderBy={p.name}
           { name }
         ]
@@ -35,7 +35,7 @@ view OnePractice(id):
           orderBy={a.name}
           { name }
         ]
-        lists: count(l in List where p in l.items.practice)
+        lists: count(l in List where p in l.items)
         tagged: if={count(p.tags) > 0} {
           tags: [
             for={t in p.tags}

@@ -2,5 +2,5 @@
 // Book.authors is declared by two connections.
 table Book:
   title:   Text
-  authors: Person[] <-> books[]
-  authors: Person[] <-> written[]
+  authors: unordered Person[] (inverse Person.books[])
+  authors: unordered Person[] (inverse Person.written[])

@@ -634,7 +634,7 @@
     },
     {
       "name": "an enum is a choice of its value names",
-      "source": "table Task:\n  name:   Text\n  status: Status <-> tasks[]\n\nenum Status:\n  Todo\n  Done\n",
+      "source": "table Task:\n  name:   Text\n  status: Status (inverse Status.tasks[])\n\nenum Status:\n  Todo\n  Done\n",
       "accept": {
         "columns": [
           "id",
@@ -687,7 +687,7 @@
     },
     {
       "name": "people are profile ids or contact: placeholders, and a folded many-to-many is an array",
-      "source": "table Game:\n  name:    Text\n  owner: Person <-> owned[]\n  authors: Person[] <-> games[] as array\n\n",
+      "source": "table Game:\n  name:    Text\n  owner: Person (inverse Person.owned[])\n  authors: unordered Person[] (inverse Person.games[])\n\n",
       "accept": {
         "columns": [
           "id",
@@ -820,7 +820,7 @@
     },
     {
       "name": "stored names",
-      "source": "table Book:\n  title: Text @column(\"book_title\")\n\n  @table(\"books\")\n",
+      "source": "table Book:\n  title: Text as \"book_title\"\n\n  @table(\"books\")\n",
       "accept": {
         "columns": [
           "id",
@@ -863,8 +863,8 @@
       }
     },
     {
-      "name": "an unfolded many-to-many is a second table",
-      "source": "table Game:\n  name:    Text\n  authors: Person[] <-> games[]\n\n",
+      "name": "two tables",
+      "source": "table Game:\n  name: Text\n\ntable List:\n  name:  Text\n  games: unordered Game[] (inverse Game.lists[])\n",
       "reject": {
         "code": "collection-tables"
       }
@@ -910,7 +910,7 @@
     },
     {
       "name": "members sort by a field they have",
-      "source": "table Game:\n  name:    Text\n  authors: Person[] <-> games[] as array\n\n  ~views([{ label: \"Games\", line: [name, authors ~sort(nickname)] }])\n\n",
+      "source": "table Game:\n  name:    Text\n  authors: unordered Person[] (inverse Person.games[])\n\n  ~views([{ label: \"Games\", line: [name, authors ~sort(nickname)] }])\n\n",
       "reject": {
         "code": "unknown-field",
         "line": 5,
@@ -919,14 +919,14 @@
     },
     {
       "name": "only a connection's members sort",
-      "source": "table Game:\n  name:    Text\n  authors: Person[] <-> games[] as array\n\n  ~views([{ label: \"Games\", line: [name ~sort(name), authors] }])\n\n",
+      "source": "table Game:\n  name:    Text\n  authors: unordered Person[] (inverse Person.games[])\n\n  ~views([{ label: \"Games\", line: [name ~sort(name), authors] }])\n\n",
       "reject": {
         "code": "sort-field"
       }
     },
     {
       "name": "a group takes only ~sort",
-      "source": "table Game:\n  name:    Text\n  authors: Person[] <-> games[] as array\n\n  ~views([{ label: \"Games\", line: [name], group: authors ~summary }])\n\n",
+      "source": "table Game:\n  name:    Text\n  authors: unordered Person[] (inverse Person.games[])\n\n  ~views([{ label: \"Games\", line: [name], group: authors ~summary }])\n\n",
       "reject": {
         "code": "misplaced-attribute"
       }
