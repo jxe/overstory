@@ -47,8 +47,13 @@ struct StoryAvatarView: View {
     }
 
     private var tint: Color {
-        let value = person?.entry.profile.utf8.reduce(0) { ($0 &* 31) &+ Int($1) } ?? 0
-        return [.indigo, .blue, .teal, .green, .orange, .pink, .purple][abs(value) % 7]
+        Self.tint(for: person?.entry.profile ?? "")
+    }
+
+    /// A color that stays a person's own, from their profile TreeID or `contact:` key.
+    static func tint(for person: String) -> Color {
+        let value = person.utf8.reduce(0) { ($0 &* 31) &+ Int($1) }
+        return [.indigo, .blue, .teal, .green, .orange, .pink, .purple][Int(value.magnitude % 7)]
     }
 }
 

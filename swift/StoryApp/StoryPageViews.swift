@@ -408,7 +408,8 @@ extension ViewTreeHost {
             image: { AnyView(StoryViewImage(source: $0, description: $1, file: file)) },
             portrait: { person in
                 AnyView(StoryToolbarAvatar(person: workspace.directory.first { $0.id == person }, workspace: workspace,
-                                           fallbackName: workspace.rememberedPeople.first { $0.id == person }?.name, outlined: false))
+                                           fallbackName: workspace.rememberedPeople.first { $0.id == person }?.name,
+                                           tint: StoryAvatarView.tint(for: person), outlined: false))
             },
             personName: { person in
                 workspace.directory.first { $0.id == person }?.title ?? workspace.rememberedPeople.first { $0.id == person }?.name
