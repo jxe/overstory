@@ -211,13 +211,13 @@ language. A `.beetle` file holds a view, and the mutations it uses:
 import ../essays/schema.beetle
 
 mutation recommend(e: Essay):
-  if me == null:
+  if me = null:
     unauthorized "Sign in to recommend an essay"
   Recommendation(essay: e, person: me)
 
 view(status):
   <Column>
-    <Row for={e in Essay} where={e.status == (status ?? Published)} orderBy={e.date desc}>
+    <Row for={e in Essay} where={e.status = (status ?? Published)} orderBy={e.date desc}>
       <Link to="../essays/{e.id}">{e.title}</Link>
       <Text style="secondary">{e.date}</Text>
       <Button action={recommend(e: e)}>Recommend</Button>
