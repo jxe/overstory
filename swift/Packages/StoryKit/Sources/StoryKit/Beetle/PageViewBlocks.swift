@@ -9,7 +9,7 @@ public struct ViewAddress: Equatable, Sendable {
     public init(query: String?) {
         for pair in query?.split(separator: "&") ?? [] {
             let parts = pair.split(separator: "=", maxSplits: 1, omittingEmptySubsequences: false).map {
-                let text = $0.replacing("+", with: " ")
+                let text = String($0.replacing("+", with: " "))
                 return text.removingPercentEncoding ?? text
             }
             let value = parts.count > 1 ? parts[1] : ""
