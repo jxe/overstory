@@ -4,7 +4,7 @@ import { compareReset } from "./compare.ts";
 import { applyReset } from "./apply.ts";
 import { expect, test } from "bun:test";
 import { parseDocument } from "yaml";
-import { cp, mkdir, mkdtemp, rm, writeFile, readFile } from "node:fs/promises";
+import { cp, mkdir, mkdtemp, realpath, rm, writeFile, readFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { serveHost } from "@ovst/overstoryd";
@@ -230,7 +230,7 @@ test("an uncertain legacy publication settles under its original identity before
       // Nor does placing the tree again somewhere else: it is checked out there.
       const placements = placementsFilePath();
       const document = parseDocument(await readFile(placements, "utf8"));
-      expect(document.deleteIn([configuration, later])).toBe(true);
+      expect(document.deleteIn([configuration, await realpath(later)])).toBe(true);
       await writeFile(placements, document.toString());
       const again = join(sandbox, "again");
       await serve(async () => {

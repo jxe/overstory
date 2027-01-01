@@ -667,7 +667,7 @@ export class CollectionProjections {
 
   /** Initial node import. Never recover malformed rows from a previous scan. */
   async readNode(directory: string, names: string[], schemaBytes: Uint8Array,
-    basis?: { node: ProtocolNode; load: Load }) {
+    basis?: { node: ProtocolNode; load: Load }, at = Date.now()) {
     const { logical, files, database } = this.compile(schemaBytes);
     const form = detectForm(names, files);
     if (form === "mixed") throw new Error("Mixed collection projections");
@@ -677,11 +677,13 @@ export class CollectionProjections {
     if (form?.kind === "sqlite") this.bases.delete(directory);
     const rows = form ? await this.readRows(directory, form, layout, schemaBytes) : {};
     const time = this.options.now?.();
-    const tables = logicalFromRows(logical.result, layout, rows, { now: time ? Date.parse(time) : Date.now() });
-    if (checkLogicalTables(logical, tables).length) throw new Error("Invalid typed placement");
+    const now = time ? Date.parse(time) : at;
     const previous = basis?.node.children as Hash | undefined;
-    if (previous && !form) throw new Error("Missing typed projection on rescan");
     const base = basis ? await loadChildState(logical, previous, basis.load) : EMPTY_COLLECTION_STATE;
+    // A file needn't store its rows' times: an accepted row keeps the tree's, or each scan would date it anew.
+    const tables = this.stamp(logicalFromRows(logical.result, layout, rows, { now }), plainTables(logical, base), now);
+    if (checkLogicalTables(logical, tables).length) throw new Error("Invalid typed placement");
+    if (previous && !form) throw new Error("Missing typed projection on rescan");
     const changes = rowChangesTo(logical, base, treeTables(logical, tables));
     const replaces = form ? formFiles(form, layout) : [];
     if (!changes.length) return { replaces, reuse: previous };

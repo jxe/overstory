@@ -52,7 +52,7 @@ export async function writeNodePlacement(directory: string, state: NodeState, pr
 }
 
 type ProjectionReader = (directory: string, names: string[], schema: Uint8Array,
-  basis?: { node: ProtocolNode; load: (hash: string) => Promise<Uint8Array> }) =>
+  basis?: { node: ProtocolNode; load: (hash: string) => Promise<Uint8Array> }, at?: number) =>
   Promise<{ replaces: readonly string[]; log?: Uint8Array; reuse?: string }>;
 type PlacementIssue = { kind: "shadowed-body" | "duplicate-node-representation"; path: string };
 
@@ -138,7 +138,7 @@ export async function scanNodePlacement(directory: string, directoryTime: number
       if (!project) throw new Error("Typed placement needs a projection reader");
       const schema = await readFile(join(dir, "schema.beetle"));
       node.schema = store(schema);
-      const projection = await project(dir, [...files], schema, prior?.schema === node.schema ? { node: prior, load } : undefined);
+      const projection = await project(dir, [...files], schema, prior?.schema === node.schema ? { node: prior, load } : undefined, directoryTime);
       for (const name of projection.replaces) files.delete(name);
       if (files.size || folders.size) throw new Error("Unexpected contents in typed placement " + dir);
       if (projection.log) node.children = store(projection.log);

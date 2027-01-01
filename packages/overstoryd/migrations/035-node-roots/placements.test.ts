@@ -198,3 +198,27 @@ table List:
     }
   } finally { await rm(home, { recursive: true, force: true }); }
 });
+
+test("rows whose file stores no times keep the times the tree gave them", async () => {
+  const schema = "main table Game:\n  name: Text\n\ntable Visit:\n  note: Text\n";
+  const home = await mkdtemp(join(tmpdir(), "node-times-")), folder = join(home, "folder");
+  try {
+    const source = collectionTree(schema, { Game: [idRow("a", { name: "Chess" })], Visit: [] });
+    const first = convertRoot(source.root, source.objects, 1), projections = new CollectionProjections();
+    await writeNodePlacement(folder, first, (dir, node, read) => projections.writeNode(dir, node, read));
+    const file = join(folder, "items/Game.jsonl"), scan = (at: number, basis: typeof first) => scanNodePlacement(folder, at, projections.readNode.bind(projections), basis);
+    const grow = (basis: typeof first, next: Awaited<ReturnType<typeof scan>>) => ({ ...next, objects: new Map([...basis.objects, ...next.objects]) }) as unknown as typeof first;
+    await writeFile(file, await readFile(file, "utf8") + '{"id":"b","name":"Go"}\n');
+    // A row added by hand is one change, however often the folder is read.
+    const added = await scan(1000, first);
+    expect(added.root).not.toBe(first.root);
+    expect((await scan(1000, first)).root).toBe(added.root);
+    const second = grow(first, added);
+    expect((await scan(2000, second)).root).toBe(added.root);
+    // So is an edit to it, which a later scan doesn't date again.
+    await writeFile(file, (await readFile(file, "utf8")).replace('"Go"', '"Go II"'));
+    const edited = await scan(3000, second);
+    expect(edited.root).not.toBe(added.root);
+    expect((await scan(4000, grow(second, edited))).root).toBe(edited.root);
+  } finally { await rm(home, { recursive: true, force: true }); }
+});
