@@ -486,6 +486,7 @@ export class BeetleHost implements AsyncDisposable {
           ev = (await this.sqliteEvaluator(tree, at.root as ObjectHash, checked, context.caller, context.user?.profile ?? null, new Date(), people))?.ev ?? null;
         }
         const decl = ev.declaredView(mount.handle.name);
+        if (!decl && mount.handle.name.startsWith("for:")) throw new BeetleRefusal("no-view", `No view for ${mount.handle.name.slice(4)} draws this row`, 404);
         if (!decl) throw new BeetleRefusal("not-found", `${mount.handle.path} has no view ${mount.handle.name || "(unnamed)"}`, 404);
         if (decl.data) return { value: ev.data(mount.handle.name, mount.input), people };
         if (mount.form === "rows") throw new BeetleRefusal("unsupported-operation", "A rows answer for a Beetle view comes with Story's evaluator; ask for its tree", 422);
@@ -509,11 +510,11 @@ export class BeetleHost implements AsyncDisposable {
    * what each of a page's view blocks draws (views §5). The query string is the input of
    * the view addressed and of a page's unnamed views. Null when the node has no Beetle to draw.
    */
-  async draw(tree: string, root: ObjectHash, path: string, query: URLSearchParams, context: { caller?: UpdateCaller; me: string | null }):
+  async draw(tree: string, root: ObjectHash, path: string, query: URLSearchParams, context: { caller?: UpdateCaller; me: string | null; row?: { table: string; stableKey: string } }):
     Promise<{ kind: "data"; value: unknown } | { kind: "view"; tree: unknown[] } | { kind: "blocks"; views: Array<unknown[] | undefined> } | null> {
     const file = await this.fileAt(root, path);
     if (!file) return null;
-    const named = query.get("view");
+    const named = context.row ? `for:${context.row.table}` : query.get("view");
     // A collection's own page lists its rows; its schema has no unnamed view.
     if (named === null && isSchemaPath(file)) return null;
     const input: Record<string, string | string[]> = {};
@@ -521,6 +522,10 @@ export class BeetleHost implements AsyncDisposable {
       if (key === "view") continue;
       const values = query.getAll(key);
       input[key] = values.length === 1 ? values[0]! : values;
+    }
+    if (context.row) {
+      if (!await this.drawsRows(root, file, context.row.table)) return null;
+      input.for = context.row.stableKey;
     }
     let blocks: string[] = [];
     if (named === null && file.endsWith(".md")) {
@@ -540,7 +545,13 @@ export class BeetleHost implements AsyncDisposable {
         if (named === null) return { kind: "view", tree: [] };
         throw new BeetleRefusal("not-found", `${path} has no view ${name}`, 404);
       }
-      return decl.data ? { kind: "data", value: ev.data(name, input) } : { kind: "view", tree: ev.view(name, input) };
+      if (decl.data) return { kind: "data", value: ev.data(name, input) };
+      try {
+        return { kind: "view", tree: ev.view(name, input) };
+      } catch (error) {
+        if (context.row && error instanceof BeetleError && error.code === "no-view") return null;
+        throw error;
+      }
     }
     // Each block draws its own element or unnamed view (`#n`, counted across the page), or
     // its named views without parameters; a block of only declarations draws nothing.
@@ -555,6 +566,16 @@ export class BeetleHost implements AsyncDisposable {
       views.push(drawn.length ? drawn : undefined);
     }
     return { kind: "blocks", views };
+  }
+
+  /** Whether a schema says how `table`'s rows are drawn; one that doesn't check is left to its plain pages. */
+  private async drawsRows(root: ObjectHash, file: string, table: string): Promise<boolean> {
+    try {
+      return (await this.check(root, file)).program.check.views.some((view) => view.name === `for:${table}`);
+    } catch (error) {
+      if (error instanceof BeetleRefusal) return false;
+      throw error;
+    }
   }
 
   /** A tree whose mutation calls say which version of their code they are for, so a client can send them back as they are. */

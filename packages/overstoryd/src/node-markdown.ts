@@ -2,16 +2,18 @@ import { collectionRowProperties, compileLogicalSchema, loadChildState, nameColl
 import { canonicalPageFile, decodeNodeRoot, decodeNodeDirectory, decodeNodeProperties, decodeStableKey,
   encodeStableKey, hashObject, type Hash, type NodeDirectory, type ProtocolNode } from "@ovst/protocol";
 import { storedFileHeaders } from "./response-policy.ts";
-import { protocolCollectionRowMarkdown } from "./projection.ts";
+import { protocolCollectionRowMarkdown, protocolCollectionRowTitle } from "./projection.ts";
 
 type Link = { name: string; href: string };
+/** A row whose page is asked for: its typed node, table, key and title. */
+export type DrawnRow = { node: string; table: string; stableKey: string; title: string };
 type List = (title: string, children: Link[]) => string;
 
 /** The graph and Link come from one retained read. Never look up a mutable
  * head again to build a child link, resolve a selector or read a row. */
 export async function nodeMarkdown(tree: string, root: string, load: (hash: string) => Promise<Uint8Array>,
   rawPath: string, list: List,
-  render?: (source: string, path: string, index: boolean, children: Link[]) => Promise<Response>,
+  render?: (source: string, path: string, index: boolean, children: Link[], row?: DrawnRow) => Promise<Response>,
   readable: (tree: string) => boolean = () => false,
   resolve?: (logical: string, key: string | null) => Response): Promise<Response | null> {
   const prefix = "/@@" + tree + "~" + root.slice(7);
@@ -113,11 +115,13 @@ export async function nodeMarkdown(tree: string, root: string, load: (hash: stri
   const key = raw.startsWith("@(") && raw.endsWith(")") ? decodeStableKey(raw.slice(2, -1)) : null;
   const found = raw.startsWith("@(") ? children.find(row => row.stableKey === key) : children.find(row => row.name === name);
   if (!found) return null;
+  const typed = "/" + (path.at(-1) === table && table !== main ? path.slice(0, -1) : path).join("/");
   path.push(found.name);
   if (resolve) return resolve(logical(), found.stableKey);
-  const source = protocolCollectionRowMarkdown({ model: found.model, path: found.name, stableKey: found.stableKey,
-    properties: collectionRowProperties(found.row) });
-  return render ? render(source, logical(), false, []) : response(source);
+  const row = { model: found.model, path: found.name, stableKey: found.stableKey, properties: collectionRowProperties(found.row) };
+  const source = protocolCollectionRowMarkdown(row);
+  return render ? render(source, logical(), false, [], { node: typed, table: found.model, stableKey: found.stableKey, title: protocolCollectionRowTitle(row) })
+    : response(source);
 }
 
 function literal(raw: string) {

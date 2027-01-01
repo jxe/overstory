@@ -1657,10 +1657,31 @@ function declaration(src: Source, first: number, last: number, diagnostics: Diag
   if (word === "view") {
     c.ws();
     const nameStart = c.pos;
-    const name = c.identAt();
+    const named = c.identAt();
+    const name = named === "for" ? null : named;
     if (name) c.pos += name.length;
     const nameSpan = name ? c.span(nameStart) : c.src.span(start, start + 4);
-    const ps = params(c);
+    const ps = named === "for" ? [] : params(c);
+    if (c.keyword("for")) {
+      if (name) c.fail(`A view for a table's rows has no name: view for ${name.toLowerCase()[0]} in …`, nameStart, nameStart + name.length);
+      c.ws();
+      const rowStart = c.pos;
+      const row = c.ident("a name for the row");
+      const rowSpan = c.span(rowStart);
+      if (!c.keyword("in")) c.fail("Expected 'in'");
+      c.ws();
+      const tableStart = c.pos;
+      const table = c.ident("a table");
+      const rows = { name: row, nameSpan: rowSpan, table, tableSpan: c.span(tableStart), where: c.keyword("where") ? conditions(c) : [] };
+      c.expect(":");
+      const trailing = headerEnd(c);
+      needBody();
+      if (c.lookingAt("{")) c.fail("A view for a table's rows draws an element, not data");
+      const { lines, body } = viewBody(src, c, first, last, diagnostics);
+      const param: Param = { name: row, type: { name: table, arity: "one", span: rows.tableSpan }, span: rowSpan };
+      const decl: ViewDecl = { kind: "view", name: `for:${table}`, nameSpan, params: [...ps, param], lines, body, rows, span: src.span(start, src.lines[last]!.end) };
+      return { decl, trailing };
+    }
     if (c.lookingAt("{")) { // without the header's colon: the form before 2026-12-31, as above
       const data = dataRecord(c);
       finish(c, "the data view");

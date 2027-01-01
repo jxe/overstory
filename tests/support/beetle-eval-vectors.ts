@@ -51,8 +51,14 @@ export function evalFiles(): Record<string, string> {
   const files = exampleFiles();
   const extra = join(import.meta.dir, "../fixtures/beetle-eval");
   for (const name of readdirSync(extra).sort()) files[`/supplies/${name}`] = readFileSync(join(extra, name), "utf8");
+  files[ROWS] = files["/supplies/rows.beetle"]!;
+  delete files["/supplies/rows.beetle"];
   return files;
 }
+
+const GAMES = "/games/games/schema.beetle";
+/** Rows drawn by the first `view for` that matches, and a table whose key has two fields. */
+const ROWS = "/rows/schema.beetle";
 
 const NOW = "2026-11-11T12:00:00.000Z";
 
@@ -95,13 +101,18 @@ const CASES: Case[] = [
   { path: "/supplies/Notes.md", view: "#2", input: { who: BOB } },
   { path: "/supplies/Notes.md", view: "Shared" },
   { path: "/supplies/Notes.md", view: "#3" },
-  { path: "/games/schema.beetle", view: "" },
-  { path: "/games/schema.beetle", view: "AllGames", me: ALICE },
-  { path: "/games/schema.beetle", view: "AllLists", me: ALICE },
-  { path: "/games/schema.beetle", view: "GamePage", me: BOB, input: { id: "G1" } },
-  { path: "/games/schema.beetle", view: "GamePage", me: BOB, input: { id: "G3" } },
-  { path: "/games/schema.beetle", view: "ListPage", input: { id: "L1" } },
-  { path: "/games/schema.beetle", view: "ProfilePage", input: { id: ALICE } },
+  ...["#1", "#2", "#3"].map((view): Case => ({ path: "/games/_index.md", view })),
+  { path: "/games/all-games.md", view: "#1", me: ALICE },
+  { path: "/games/all-lists.md", view: "#1", me: ALICE },
+  { path: "/games/author.beetle", view: "", input: { person: ALICE } },
+  { path: GAMES, view: "for:Game", me: BOB, input: { for: '[["id","G1"]]' } },
+  { path: GAMES, view: "for:Game", me: BOB, input: { for: '[["id","G3"]]' } },
+  { path: GAMES, view: "for:List", input: { for: '[["id","L1"]]' } },
+  ...["nope", '[["id","nope"]]', '["id"]'].map((key): Case => ({ path: GAMES, view: "for:List", input: { for: key } })),
+  { path: ROWS, view: "for:Note", me: ALICE, input: { for: '[["id","N1"]]', tab: "log" } },
+  { path: ROWS, view: "for:Note", me: BOB, input: { for: '[["id","N1"]]', tab: "log" } },
+  { path: ROWS, view: "for:Note", input: { for: '[["id","N2"]]' } },
+  { path: ROWS, view: "for:Slot", input: { for: '[["day","Mon"],["hour",9]]' } },
 ];
 
 /** What a file's code version covers: itself, the schema above it and everything it uses. */
@@ -111,7 +122,6 @@ const USES: Record<string, string[]> = {
   "/supplies/Notes.md": ["/supplies/Notes.md", SCHEMA, "/supplies/drawing.beetle", "/supplies/more.beetle", "/supplies/parts/cards.beetle"],
 };
 
-const GAMES = "/games/schema.beetle";
 
 /** A collection whose schema has views of its own, some games in it liked. */
 export function gameRows(): RowsByTable {
@@ -133,6 +143,17 @@ export function gameRows(): RowsByTable {
   };
 }
 
+function noteRows(): RowsByTable {
+  const at = { created: T, modified: T };
+  return {
+    Note: [
+      { id: "N1", name: "Plan", shared: true, owner: ALICE, ...at },
+      { id: "N2", name: "Diary", shared: false, owner: BOB, ...at },
+    ],
+    Slot: [{ day: "Mon", hour: 9, note: "N1", ...at }],
+  };
+}
+
 export async function beetleEvalVectors() {
   const files = evalFiles();
   const read = (path: string) => files[path];
@@ -140,7 +161,7 @@ export async function beetleEvalVectors() {
   const cases = CASES.map((one) => {
     const program = compileProgram(files[one.path]!, { path: one.path, read });
     if (program.check.diagnostics.length) throw new Error(`${one.path}: ${JSON.stringify(program.check.diagnostics)}`);
-    const evaluator = new Evaluator(program, { [SCHEMA]: rows(), [GAMES]: gameRows() }, { me: one.me ?? null, now: new Date(NOW), page, community: "tr_commons", person: (id) => people[id] ?? null });
+    const evaluator = new Evaluator(program, { [SCHEMA]: rows(), [GAMES]: gameRows(), [ROWS]: noteRows() }, { me: one.me ?? null, now: new Date(NOW), page, community: "tr_commons", person: (id) => people[id] ?? null });
     const isData = Boolean(evaluator.declaredView(one.view)?.data);
     try {
       return { ...one, ...(isData ? { data: evaluator.data(one.view, one.input ?? {}) } : { tree: evaluator.view(one.view, one.input ?? {}) }) };
@@ -158,7 +179,7 @@ export async function beetleEvalVectors() {
     community: "tr_commons",
     people,
     files,
-    rows: { [SCHEMA]: rows(), [GAMES]: gameRows() },
+    rows: { [SCHEMA]: rows(), [GAMES]: gameRows(), [ROWS]: noteRows() },
     cases,
     versions,
   };

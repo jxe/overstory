@@ -53,10 +53,14 @@ module.exports = grammar({
     view: ($) =>
       prec.right(seq(
         "view",
-        optional(field("name", $.identifier)),
-        $.parameters,
+        choice(
+          seq(optional(field("name", $.identifier)), $.parameters),
+          seq(optional($.parameters), $.view_rows),
+        ),
         choice(seq(":", repeat(choice($._newline, seq(choice($.view_line, $.element, $.data_record), $._newline)))), $.data_record),
       )),
+    // `for p in Practice where …`: which rows' own pages the view draws.
+    view_rows: ($) => seq("for", field("row", $.identifier), "in", field("table", $.identifier), optional(seq("where", sep1($, $._expression)))),
     parameters: ($) => seq("(", inner($, $.parameter), ")"),
     parameter: ($) => seq(field("name", $.identifier), optional(seq(":", field("type", $.type)))),
     type: ($) => seq($.identifier, optional($.arity)),

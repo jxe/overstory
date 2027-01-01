@@ -158,6 +158,11 @@ export interface ViewDecl {
   params: Param[];
   lines: ViewLine[];
   body: Element | null;
+  /**
+   * `view(params) for p in Practice where …:`, which rows' own pages it draws. Its name is
+   * `for:Practice`, and the row is its last parameter.
+   */
+  rows?: { name: string; nameSpan: Span; table: string; tableSpan: Span; where: Expr[] };
   /** A data view's shape (`view Name(params):` and a record), in place of `lines` and `body`. */
   data?: DataRecord;
   /** Comment lines between a data view's header and its record. */

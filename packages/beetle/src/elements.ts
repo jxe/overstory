@@ -16,6 +16,8 @@ export type AttributeKind =
   | "rows"
   /** Values to choose among. */
   | "options"
+  /** An address, or the row or person whose page it leads to. */
+  | "link"
   /** What follows an action's success: another action, or a link. */
   | "then";
 
@@ -32,7 +34,7 @@ const CONTROL = { value: "any", name: "value", initial: "any", do: "do", then: "
 export const ELEMENT_TYPES: Readonly<Record<string, ElementType>> = {
   Text: { attributes: CONTROL, holds: "text" },
   Markdown: { attributes: { source: "value", lines: "number" }, requires: [["source"]], holds: "nothing" },
-  Link: { attributes: { to: "value" }, requires: [["to"]], holds: "elements" },
+  Link: { attributes: { to: "link" }, requires: [["to"]], holds: "elements" },
   Image: { attributes: { src: "value", alt: "value", person: "person" }, requires: [["src", "person"]], holds: "nothing" },
   Button: { attributes: { do: "do", then: "then" }, holds: "elements" },
   TextField: { attributes: { ...CONTROL, placeholder: "value" }, holds: "nothing" },

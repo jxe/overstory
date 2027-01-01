@@ -1,0 +1,23 @@
+// Views of rows that can't be drawn.
+main table Note:
+  name: Text as title and path
+
+// expect: unknown-type
+view for x in Nothing:
+  <Text>{x.name}</Text>
+
+// expect: rows-view
+view for p in Person:
+  <Text>{p.name}</Text>
+
+// expect: not-a-condition
+view for n in Note where n.name:
+  <Text>{n.name}</Text>
+
+view for n in Note:
+  // expect: type-mismatch
+  <Link to={Note}>{n.name}</Link>
+
+// expect: rows-view
+view for n in Note where n.name = "x":
+  <Text>{n.name}</Text>

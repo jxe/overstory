@@ -145,3 +145,7 @@ view Controls(l: List):
       <Button do={not l}>Delete</Button>
     </Menu>
   </Column>
+
+// expect: rows-view
+view for p in Practice:
+  <Text>{p.name}</Text>

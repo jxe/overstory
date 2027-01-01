@@ -1,0 +1,27 @@
+// Rows' own pages: the first view for a table that matches draws the row.
+main table Note:
+  name:   Text as title and path
+  shared: Bool = false
+  owner:  Person (inverse Person.notes[])
+
+table Slot (day, hour):
+  day:  Text
+  hour: Int
+  note: Note (inverse Note.slots[])
+
+rule mine(n: Note):
+  n.owner = me
+
+view(tab) for n in Note where mine(n), tab = "log":
+  <Text>Your log of {n.name}</Text>
+
+view(tab) for n in Note where n.shared:
+  <Column>
+    <Text style="heading">{n.name}</Text>
+    <Link to={n.owner}>{n.owner.name}</Link>
+    <Link to={s} for={s in n.slots}>{s.day}</Link>
+    <Text>{tab ?? "no tab"}</Text>
+  </Column>
+
+view for s in Slot:
+  <Link to={s.note}>{s.hour}</Link>

@@ -7,7 +7,7 @@
 // rather than files of their own. A storage default; a placement may choose otherwise.
 
 main table Game:
-  name:        Text
+  name:        Text as title and path
   status:      Status (inverse Status.games[])  // stored as "Draft"
   description: Markdown?
   tags:        Text[]  // values, stored on the row
@@ -15,7 +15,7 @@ main table Game:
   likes:       unordered Person[] (inverse Person.likedGames[])
 
 table List:
-  name:  Text
+  name:  Text as title and path
   games: ordered Game[] (inverse Game.lists[])
   likes: unordered Person[] (inverse Person.likedLists[])
 
@@ -28,81 +28,9 @@ enum Status:
 re Game:
   ~views([{ label: "By game", line: [status ~bullet, name, authors, description], sort: modified }, { label: "By author", group: authors }, { label: "By list", group: lists, sort: modified }])
 
-// What the folder opens as: the most liked lists, then the most liked games.
-view():
-  <Column spacing="large">
-    <Text style="heading">Games</Text>
-    <Row>
-      <Link to="?view=AllGames">All games</Link>
-      <Link to="?view=AllLists">All lists</Link>
-    </Row>
-    <NewList g={null} />
-
-    <Text style="heading">Popular lists</Text>
-    <Row>
-      <ListCard l={l}
-        for={l in List}
-        orderBy={count(l.likes) desc, l.name}
-        limit={12}
-      />
-    </Row>
-
-    <Text style="heading">Popular games</Text>
-    <Row>
-      <GameCard g={g}
-        for={g in Game}
-        orderBy={count(g.likes) desc, g.name}
-        limit={12}
-      />
-    </Row>
-  </Column>
-
-// The other screens, each at this folder's own address: `?view=AllGames`.
-
-// Every game: search by name, pick a status, and sort.
-view AllGames():
-  state q = ""
-  state status = "All"
-  keep sortBy = "name"
-
-  <Column>
-    <Text style="heading">All games</Text>
-    <Row>
-      <TextField do={q = _} placeholder="Search" />
-      <Picker do={status = _} options={["All", "Draft", "Playtested", "Polished"]}>Status</Picker>
-      <Picker do={sortBy = _} options={["name", "likes"]}>Sort by</Picker>
-    </Row>
-    <Row>
-      <GameCard g={g}
-        for={g in Game}
-        where={q = "" or lower(q) in lower(g.name), status = "All" or g.status = status}
-        orderBy={sortBy = "likes" ? count(g.likes) : 0 desc, g.name}
-        else={<Text style="secondary">No games match.</Text>}
-      />
-    </Row>
-  </Column>
-
-// Every list, the newest first, so one just made is at the top.
-view AllLists():
-  <Column>
-    <Text style="heading">All lists</Text>
-    <NewList g={null} />
-    <Row>
-      <ListCard l={l}
-        for={l in List}
-        orderBy={l.created desc, l.name}
-        else={<Text style="secondary">No lists yet.</Text>}
-      />
-    </Row>
-  </Column>
-
 // One game: who wrote it, how it is played, and the lists it is on, with a menu that puts it on others.
-view GamePage(id):
-  <Column spacing="large"
-    for={g in Game}
-    where={g.id = id}
-    else={<Text style="heading">Game unavailable</Text>}
-  >
+view for g in Game:
+  <Column spacing="large">
     <Text style="heading">{g.name}</Text>
     <Authors g={g} />
     <Row>
@@ -122,7 +50,7 @@ view GamePage(id):
     // Above the description, which can be long.
     <Row if={count(g.lists) > 0}>
       <Text style="secondary">On</Text>
-      <Link to="?view=ListPage&id={l.id}"
+      <Link to={l}
         for={l in g.lists}
         orderBy={l.name}
       >
@@ -134,12 +62,8 @@ view GamePage(id):
   </Column>
 
 // One list: its games in the list's own order.
-view ListPage(id):
-  <Column spacing="large"
-    for={l in List}
-    where={l.id = id}
-    else={<Text style="heading">List unavailable</Text>}
-  >
+view for l in List:
+  <Column spacing="large">
     <Text style="heading" do={renameList(l, name: _)} />
     <ListLike l={l} />
     <Row>
@@ -155,40 +79,10 @@ view ListPage(id):
     </Row>
   </Column>
 
-// A person's page: the games they wrote, and the lists those are on.
-view ProfilePage(id):
-  <Column spacing="large"
-    for={person in Person}
-    where={person.id = id}
-    else={<Text style="heading">Profile not found</Text>}
-  >
-    <Text style="heading">{person.name}</Text>
-
-    <Text style="heading">Games</Text>
-    <Row>
-      <GameCard g={g}
-        for={g in person.games}
-        orderBy={g.name}
-        else={<Text style="secondary">None yet.</Text>}
-      />
-    </Row>
-
-    <Column if={count(l in List where person in l.games.authors) > 0}>
-      <Text style="heading">Lists featuring their games</Text>
-      <Row>
-        <ListCard l={l}
-          for={l in List}
-          where={person in l.games.authors}
-          orderBy={l.name}
-        />
-      </Row>
-    </Column>
-  </Column>
-
 // Cards, and the people beside them.
 view GameCard(g: Game):
   <Column top style="card" minWidth="20em" maxWidth="20em">
-    <Link style="heading" to="?view=GamePage&id={g.id}">{g.name}</Link>
+    <Link style="heading" to={g}>{g.name}</Link>
     <Authors g={g} />
     <Markdown source={g.description} lines={6} />
     <Row>
@@ -199,7 +93,7 @@ view GameCard(g: Game):
 
 view ListCard(l: List):
   <Column top style="card" minWidth="20em" maxWidth="20em">
-    <Link style="heading" to="?view=ListPage&id={l.id}">{l.name}</Link>
+    <Link style="heading" to={l}>{l.name}</Link>
     <Text style="secondary">{count(l.games)} {count(l.games) = 1 ? "game" : "games"}</Text>
     <ListLike l={l} />
   </Column>
@@ -213,7 +107,7 @@ view NewList(g: Game?):
         <Button>Create list</Button>
       </Row>
     </Form>
-    <Form do={createList()} then="?view=AllLists" if={g = null}>
+    <Form do={createList()} then="../all-lists.md" if={g = null}>
       <Row>
         <TextField name="name" placeholder="New list" />
         <Button>Create list</Button>
@@ -231,7 +125,7 @@ view Authors(g: Game):
   </Row>
 
 view Avatar(person: Person):
-  <Link to="?view=ProfilePage&id={person.id}">
+  <Link to="../author.beetle?person={person.id}">
     <Row spacing="small">
       <Image person={person} />
       <Text>{person.name}</Text>

@@ -1,13 +1,18 @@
 {
   "description": "Beetle (spec 2.2): each file's diagnostics (line, column, code), its views' plans, and its mutations' writes, let names and public errors, as packages/beetle checks them. `files` is the tree, by logical path; a case checks one file in it. Regenerate with `bun tests/support/regenerate-beetle.ts`.",
   "files": {
-    "/games/schema.beetle": "// ~/src/supplies-remake: games, their authors, and lists of games, in\n// layered USL (plan 003). Authors are Story accounts, so there is no Person\n// model to declare. Who may edit a game is access policy now\n// (`who: {property: authors}` in access.yaml), not schema.\n\n// as array: in data files, authors and games are arrays on Game and List rows\n// rather than files of their own. A storage default; a placement may choose otherwise.\n\nmain table Game:\n  name:        Text\n  status:      Status (inverse Status.games[])  // stored as \"Draft\"\n  description: Markdown?\n  tags:        Text[]  // values, stored on the row\n  authors:     unordered Person[] (inverse Person.games[])\n  likes:       unordered Person[] (inverse Person.likedGames[])\n\ntable List:\n  name:  Text\n  games: ordered Game[] (inverse Game.lists[])\n  likes: unordered Person[] (inverse Person.likedLists[])\n\nenum Status:\n  color: Text\n  Draft      { color: \"#9aa0aa\" }\n  Playtested { color: \"#bd861a\" }\n  Polished   { color: \"#27815a\" }\n\nre Game:\n  ~views([{ label: \"By game\", line: [status ~bullet, name, authors, description], sort: modified }, { label: \"By author\", group: authors }, { label: \"By list\", group: lists, sort: modified }])\n\n// What the folder opens as: the most liked lists, then the most liked games.\nview():\n  <Column spacing=\"large\">\n    <Text style=\"heading\">Games</Text>\n    <Row>\n      <Link to=\"?view=AllGames\">All games</Link>\n      <Link to=\"?view=AllLists\">All lists</Link>\n    </Row>\n    <NewList g={null} />\n\n    <Text style=\"heading\">Popular lists</Text>\n    <Row>\n      <ListCard l={l}\n        for={l in List}\n        orderBy={count(l.likes) desc, l.name}\n        limit={12}\n      />\n    </Row>\n\n    <Text style=\"heading\">Popular games</Text>\n    <Row>\n      <GameCard g={g}\n        for={g in Game}\n        orderBy={count(g.likes) desc, g.name}\n        limit={12}\n      />\n    </Row>\n  </Column>\n\n// The other screens, each at this folder's own address: `?view=AllGames`.\n\n// Every game: search by name, pick a status, and sort.\nview AllGames():\n  state q = \"\"\n  state status = \"All\"\n  keep sortBy = \"name\"\n\n  <Column>\n    <Text style=\"heading\">All games</Text>\n    <Row>\n      <TextField do={q = _} placeholder=\"Search\" />\n      <Picker do={status = _} options={[\"All\", \"Draft\", \"Playtested\", \"Polished\"]}>Status</Picker>\n      <Picker do={sortBy = _} options={[\"name\", \"likes\"]}>Sort by</Picker>\n    </Row>\n    <Row>\n      <GameCard g={g}\n        for={g in Game}\n        where={q = \"\" or lower(q) in lower(g.name), status = \"All\" or g.status = status}\n        orderBy={sortBy = \"likes\" ? count(g.likes) : 0 desc, g.name}\n        else={<Text style=\"secondary\">No games match.</Text>}\n      />\n    </Row>\n  </Column>\n\n// Every list, the newest first, so one just made is at the top.\nview AllLists():\n  <Column>\n    <Text style=\"heading\">All lists</Text>\n    <NewList g={null} />\n    <Row>\n      <ListCard l={l}\n        for={l in List}\n        orderBy={l.created desc, l.name}\n        else={<Text style=\"secondary\">No lists yet.</Text>}\n      />\n    </Row>\n  </Column>\n\n// One game: who wrote it, how it is played, and the lists it is on, with a menu that puts it on others.\nview GamePage(id):\n  <Column spacing=\"large\"\n    for={g in Game}\n    where={g.id = id}\n    else={<Text style=\"heading\">Game unavailable</Text>}\n  >\n    <Text style=\"heading\">{g.name}</Text>\n    <Authors g={g} />\n    <Row>\n      <GameLike g={g} />\n      <Bullet value={g.status} />\n      <Menu label=\"Add to list\">\n        <Toggle do={g in l.games = _}\n          for={l in List}\n          orderBy={l.name}\n        >\n          {l.name}\n        </Toggle>\n        <NewList g={g} />\n      </Menu>\n    </Row>\n\n    // Above the description, which can be long.\n    <Row if={count(g.lists) > 0}>\n      <Text style=\"secondary\">On</Text>\n      <Link to=\"?view=ListPage&id={l.id}\"\n        for={l in g.lists}\n        orderBy={l.name}\n      >\n        {l.name}\n      </Link>\n    </Row>\n\n    <Markdown source={g.description} />\n  </Column>\n\n// One list: its games in the list's own order.\nview ListPage(id):\n  <Column spacing=\"large\"\n    for={l in List}\n    where={l.id = id}\n    else={<Text style=\"heading\">List unavailable</Text>}\n  >\n    <Text style=\"heading\" do={renameList(l, name: _)} />\n    <ListLike l={l} />\n    <Row>\n      <Column\n        for={g in l.games}\n        else={<Text style=\"secondary\">No games yet. Add one from the game's own page.</Text>}\n      >\n        <GameCard g={g} />\n        <Menu label=\"…\">\n          <Button do={not g in l.games}>Remove from list</Button>\n        </Menu>\n      </Column>\n    </Row>\n  </Column>\n\n// A person's page: the games they wrote, and the lists those are on.\nview ProfilePage(id):\n  <Column spacing=\"large\"\n    for={person in Person}\n    where={person.id = id}\n    else={<Text style=\"heading\">Profile not found</Text>}\n  >\n    <Text style=\"heading\">{person.name}</Text>\n\n    <Text style=\"heading\">Games</Text>\n    <Row>\n      <GameCard g={g}\n        for={g in person.games}\n        orderBy={g.name}\n        else={<Text style=\"secondary\">None yet.</Text>}\n      />\n    </Row>\n\n    <Column if={count(l in List where person in l.games.authors) > 0}>\n      <Text style=\"heading\">Lists featuring their games</Text>\n      <Row>\n        <ListCard l={l}\n          for={l in List}\n          where={person in l.games.authors}\n          orderBy={l.name}\n        />\n      </Row>\n    </Column>\n  </Column>\n\n// Cards, and the people beside them.\nview GameCard(g: Game):\n  <Column top style=\"card\" minWidth=\"20em\" maxWidth=\"20em\">\n    <Link style=\"heading\" to=\"?view=GamePage&id={g.id}\">{g.name}</Link>\n    <Authors g={g} />\n    <Markdown source={g.description} lines={6} />\n    <Row>\n      <GameLike g={g} />\n      <Bullet value={g.status} />\n    </Row>\n  </Column>\n\nview ListCard(l: List):\n  <Column top style=\"card\" minWidth=\"20em\" maxWidth=\"20em\">\n    <Link style=\"heading\" to=\"?view=ListPage&id={l.id}\">{l.name}</Link>\n    <Text style=\"secondary\">{count(l.games)} {count(l.games) = 1 ? \"game\" : \"games\"}</Text>\n    <ListLike l={l} />\n  </Column>\n\n// A field that makes a list: holding `g` from its page, empty and then shown among all lists elsewhere.\nview NewList(g: Game?):\n  <Column>\n    <Form do={createList(game: g)} if={g != null}>\n      <Row>\n        <TextField name=\"name\" placeholder=\"New list with this game\" />\n        <Button>Create list</Button>\n      </Row>\n    </Form>\n    <Form do={createList()} then=\"?view=AllLists\" if={g = null}>\n      <Row>\n        <TextField name=\"name\" placeholder=\"New list\" />\n        <Button>Create list</Button>\n      </Row>\n    </Form>\n  </Column>\n\nview Authors(g: Game):\n  <Row if={count(g.authors) > 0}>\n    <Text style=\"secondary\">by</Text>\n    <Avatar person={a}\n      for={a in g.authors}\n      orderBy={a.name}\n    />\n  </Row>\n\nview Avatar(person: Person):\n  <Link to=\"?view=ProfilePage&id={person.id}\">\n    <Row spacing=\"small\">\n      <Image person={person} />\n      <Text>{person.name}</Text>\n    </Row>\n  </Link>\n\nview GameLike(g: Game):\n  <Button do={toggleGameLike(g: g)}>👍 {count(g.likes)}</Button>\n\nview ListLike(l: List):\n  <Button do={toggleListLike(l: l)}>👍 {count(l.likes)}</Button>\n\n// Lists. Anyone who may write in this folder may change any of them.\nmutation createList(name: Text, game: Game?):\n  if me = null:\n    unauthorized \"Sign in to make a list\"\n  if name = \"\":\n    invalid \"Give the list a name\"\n  let l = new List(name: name)\n  if game != null:\n    game in l.games\n\nmutation renameList(l: List, name: Text):\n  if me = null:\n    unauthorized \"Sign in to rename a list\"\n  if name = \"\":\n    invalid \"Give the list a name\"\n  l.name = name\n\n// Likes. Games themselves are edited in the folder's `Game.jsonl`.\nmutation toggleGameLike(g: Game):\n  if me = null:\n    unauthorized \"Sign in to like a game\"\n  if me in g.likes:\n    not me in g.likes\n  if not me in g.likes:\n    me in g.likes\n\nmutation toggleListLike(l: List):\n  if me = null:\n    unauthorized \"Sign in to like a list\"\n  if me in l.likes:\n    not me in l.likes\n  if not me in l.likes:\n    me in l.likes\n",
+    "/games/_index.md": "# Games\n\n[All games](all-games.md) · [All lists](all-lists.md) · [Everything as a table](games)\n\n```view\nfrom games/schema.beetle import NewList, ListCard, GameCard, Game, List\n\n<NewList g={null} />\n```\n\n## Popular lists\n\n```view\n<Row>\n  <ListCard l={l}\n    for={l in List}\n    orderBy={count(l.likes) desc, l.name}\n    limit={12}\n  />\n</Row>\n```\n\n## Popular games\n\n```view\n<Row>\n  <GameCard g={g}\n    for={g in Game}\n    orderBy={count(g.likes) desc, g.name}\n    limit={12}\n  />\n</Row>\n```\n",
+    "/games/all-games.md": "# All games\n\n```view\nfrom games/schema.beetle import GameCard, Game\n\n// Search by name, pick a status, and sort.\nview():\n  state q = \"\"\n  state status = \"All\"\n  keep sortBy = \"name\"\n\n  <Column>\n    <Row>\n      <TextField do={q = _} placeholder=\"Search\" />\n      <Picker do={status = _} options={[\"All\", \"Draft\", \"Playtested\", \"Polished\"]}>Status</Picker>\n      <Picker do={sortBy = _} options={[\"name\", \"likes\"]}>Sort by</Picker>\n    </Row>\n    <Row>\n      <GameCard g={g}\n        for={g in Game}\n        where={q = \"\" or lower(q) in lower(g.name), status = \"All\" or g.status = status}\n        orderBy={sortBy = \"likes\" ? count(g.likes) : 0 desc, g.name}\n        else={<Text style=\"secondary\">No games match.</Text>}\n      />\n    </Row>\n  </Column>\n```\n",
+    "/games/all-lists.md": "# All lists\n\n```view\nfrom games/schema.beetle import NewList, ListCard, List\n\n// The newest first, so one just made is at the top.\n<Column>\n  <NewList g={null} />\n  <Row>\n    <ListCard l={l}\n      for={l in List}\n      orderBy={l.created desc, l.name}\n      else={<Text style=\"secondary\">No lists yet.</Text>}\n    />\n  </Row>\n</Column>\n```\n",
+    "/games/author.beetle": "// A person's games, and the lists those are on, at `author.beetle?person=…`.\nfrom games/schema.beetle import GameCard, ListCard, List\n\nview(person: Person):\n  <Column spacing=\"large\">\n    <Text style=\"heading\">{person.name}</Text>\n    <Link to={person}>Profile</Link>\n\n    <Text style=\"heading\">Games</Text>\n    <Row>\n      <GameCard g={g}\n        for={g in person.games}\n        orderBy={g.name}\n        else={<Text style=\"secondary\">None yet.</Text>}\n      />\n    </Row>\n\n    <Column if={count(l in List where person in l.games.authors) > 0}>\n      <Text style=\"heading\">Lists featuring their games</Text>\n      <Row>\n        <ListCard l={l}\n          for={l in List}\n          where={person in l.games.authors}\n          orderBy={l.name}\n        />\n      </Row>\n    </Column>\n  </Column>\n",
+    "/games/games/schema.beetle": "// ~/src/supplies-remake: games, their authors, and lists of games, in\n// layered USL (plan 003). Authors are Story accounts, so there is no Person\n// model to declare. Who may edit a game is access policy now\n// (`who: {property: authors}` in access.yaml), not schema.\n\n// as array: in data files, authors and games are arrays on Game and List rows\n// rather than files of their own. A storage default; a placement may choose otherwise.\n\nmain table Game:\n  name:        Text as title and path\n  status:      Status (inverse Status.games[])  // stored as \"Draft\"\n  description: Markdown?\n  tags:        Text[]  // values, stored on the row\n  authors:     unordered Person[] (inverse Person.games[])\n  likes:       unordered Person[] (inverse Person.likedGames[])\n\ntable List:\n  name:  Text as title and path\n  games: ordered Game[] (inverse Game.lists[])\n  likes: unordered Person[] (inverse Person.likedLists[])\n\nenum Status:\n  color: Text\n  Draft      { color: \"#9aa0aa\" }\n  Playtested { color: \"#bd861a\" }\n  Polished   { color: \"#27815a\" }\n\nre Game:\n  ~views([{ label: \"By game\", line: [status ~bullet, name, authors, description], sort: modified }, { label: \"By author\", group: authors }, { label: \"By list\", group: lists, sort: modified }])\n\n// One game: who wrote it, how it is played, and the lists it is on, with a menu that puts it on others.\nview for g in Game:\n  <Column spacing=\"large\">\n    <Text style=\"heading\">{g.name}</Text>\n    <Authors g={g} />\n    <Row>\n      <GameLike g={g} />\n      <Bullet value={g.status} />\n      <Menu label=\"Add to list\">\n        <Toggle do={g in l.games = _}\n          for={l in List}\n          orderBy={l.name}\n        >\n          {l.name}\n        </Toggle>\n        <NewList g={g} />\n      </Menu>\n    </Row>\n\n    // Above the description, which can be long.\n    <Row if={count(g.lists) > 0}>\n      <Text style=\"secondary\">On</Text>\n      <Link to={l}\n        for={l in g.lists}\n        orderBy={l.name}\n      >\n        {l.name}\n      </Link>\n    </Row>\n\n    <Markdown source={g.description} />\n  </Column>\n\n// One list: its games in the list's own order.\nview for l in List:\n  <Column spacing=\"large\">\n    <Text style=\"heading\" do={renameList(l, name: _)} />\n    <ListLike l={l} />\n    <Row>\n      <Column\n        for={g in l.games}\n        else={<Text style=\"secondary\">No games yet. Add one from the game's own page.</Text>}\n      >\n        <GameCard g={g} />\n        <Menu label=\"…\">\n          <Button do={not g in l.games}>Remove from list</Button>\n        </Menu>\n      </Column>\n    </Row>\n  </Column>\n\n// Cards, and the people beside them.\nview GameCard(g: Game):\n  <Column top style=\"card\" minWidth=\"20em\" maxWidth=\"20em\">\n    <Link style=\"heading\" to={g}>{g.name}</Link>\n    <Authors g={g} />\n    <Markdown source={g.description} lines={6} />\n    <Row>\n      <GameLike g={g} />\n      <Bullet value={g.status} />\n    </Row>\n  </Column>\n\nview ListCard(l: List):\n  <Column top style=\"card\" minWidth=\"20em\" maxWidth=\"20em\">\n    <Link style=\"heading\" to={l}>{l.name}</Link>\n    <Text style=\"secondary\">{count(l.games)} {count(l.games) = 1 ? \"game\" : \"games\"}</Text>\n    <ListLike l={l} />\n  </Column>\n\n// A field that makes a list: holding `g` from its page, empty and then shown among all lists elsewhere.\nview NewList(g: Game?):\n  <Column>\n    <Form do={createList(game: g)} if={g != null}>\n      <Row>\n        <TextField name=\"name\" placeholder=\"New list with this game\" />\n        <Button>Create list</Button>\n      </Row>\n    </Form>\n    <Form do={createList()} then=\"../all-lists.md\" if={g = null}>\n      <Row>\n        <TextField name=\"name\" placeholder=\"New list\" />\n        <Button>Create list</Button>\n      </Row>\n    </Form>\n  </Column>\n\nview Authors(g: Game):\n  <Row if={count(g.authors) > 0}>\n    <Text style=\"secondary\">by</Text>\n    <Avatar person={a}\n      for={a in g.authors}\n      orderBy={a.name}\n    />\n  </Row>\n\nview Avatar(person: Person):\n  <Link to=\"../author.beetle?person={person.id}\">\n    <Row spacing=\"small\">\n      <Image person={person} />\n      <Text>{person.name}</Text>\n    </Row>\n  </Link>\n\nview GameLike(g: Game):\n  <Button do={toggleGameLike(g: g)}>👍 {count(g.likes)}</Button>\n\nview ListLike(l: List):\n  <Button do={toggleListLike(l: l)}>👍 {count(l.likes)}</Button>\n\n// Lists. Anyone who may write in this folder may change any of them.\nmutation createList(name: Text, game: Game?):\n  if me = null:\n    unauthorized \"Sign in to make a list\"\n  if name = \"\":\n    invalid \"Give the list a name\"\n  let l = new List(name: name)\n  if game != null:\n    game in l.games\n\nmutation renameList(l: List, name: Text):\n  if me = null:\n    unauthorized \"Sign in to rename a list\"\n  if name = \"\":\n    invalid \"Give the list a name\"\n  l.name = name\n\n// Likes. Games themselves are edited in the folder's `Game.jsonl`.\nmutation toggleGameLike(g: Game):\n  if me = null:\n    unauthorized \"Sign in to like a game\"\n  if me in g.likes:\n    not me in g.likes\n  if not me in g.likes:\n    me in g.likes\n\nmutation toggleListLike(l: List):\n  if me = null:\n    unauthorized \"Sign in to like a list\"\n  if me in l.likes:\n    not me in l.likes\n  if not me in l.likes:\n    me in l.likes\n",
     "/invalid/cycle.beetle": "// expect: use-cycle\nimport uses.beetle\n",
     "/invalid/data.beetle": "// Data views that don't check.\nimport ../supplies/data/schema.beetle\n\nview Bad(id):\n  {\n    // expect: data-entry-key\n    name\n    lists: [\n      for={l in List}\n      where={l.id = id}\n      {\n        // expect: unknown-field\n        colour\n        // expect: not-a-relationship\n        name: { size }\n        // expect: duplicate-key\n        colour: 1\n        // expect: to-many-path\n        tags: { name }\n        // expect: to-many-path\n        people: l.contributors { name }\n        // expect: not-a-relationship\n        size: count(l.items) { name }\n        // expect: unknown-name\n        other: nobody { name }\n      }\n    ]\n    // expect: not-data\n    go: <Text>x</Text>\n    few: [\n      for={p in Practice}\n      // expect: limit\n      limit={\"ten\"}\n      { name }\n    ]\n    one: [\n      for={p in Practice}\n      // expect: unknown-attribute\n      key={1}\n      { a: 1 }\n    ]\n    two: [\n      // expect: where-without-for\n      where={id = \"\"}\n      { a: 1 }\n    ]\n    // expect: data-entry-key\n    three: { a: 1 }\n  }\n",
-    "/invalid/elements.beetle": "// Drawing views, limits, conditions and state.\nimport ../supplies/data/schema.beetle\nimport ../supplies/parts/cards.beetle\nimport ../supplies/mutations.beetle\n\nview():\n  state q = \"\"\n\n  <Column>\n    // expect: missing-attribute\n    <PracticeCard />\n    // expect: unknown-attribute\n    <Avatar person={me} size={3} />\n    // expect: type-mismatch\n    <PracticeCard p={l} for={l in List} />\n    // expect: limit-reads-state\n    <PracticeCard p={p}\n      for={p in Practice}\n      where={q in p.name}\n      limit={10}\n    />\n    // expect: not-a-condition\n    <Text\n      for={p in Practice}\n      where={p.name}\n    >\n      {p.name}\n    </Text>\n    // expect: not-a-collection\n    <Text\n      for={l in List}\n      where={me in l.owner}\n    >\n      {l.name}\n    </Text>\n    // expect: set-comparison\n    <Text\n      for={p in Practice}\n      where={p.authors = me}\n    >\n      {p.name}\n    </Text>\n    // expect: where-without-for\n    <Text where={q = \"\"}>Type to search</Text>\n    // expect: if-with-for\n    <Text\n      for={l in List}\n      if={q = \"\"}\n    >\n      {l.name}\n    </Text>\n    // expect: group-without-for\n    <Rows group={q} />\n    // expect: set-target\n    <Button do={p = 1}>Go</Button>\n    // expect: not-an-action\n    <Button do={q}>Go</Button>\n    // expect: blank\n    <Button do={q = _}>Go</Button>\n    // expect: reads-itself\n    <Button do={q = q + \"!\"}>Go</Button>\n    // expect: no-before\n    <Text>{^q}</Text>\n    // expect: missing-attribute\n    <Menu />\n    // expect: else-element\n    <Text else=\"none\">x</Text>\n    // expect: unknown-element\n    <Card />\n    // expect: unknown-attribute\n    <Column title=\"Practices\" />\n    // expect: unknown-attribute\n    <Text spacing=\"small\">x</Text>\n    // expect: attribute-value\n    <Column padding=\"huge\" />\n    // expect: attribute-value\n    <Column maxWidth=\"40px\" />\n    // expect: unknown-attribute\n    <Text top>x</Text>\n    // expect: missing-attribute\n    <Image />\n    // expect: missing-attribute\n    <Button>Go</Button>\n    // expect: unexpected-children\n    <Text>\n      <Row />\n    </Text>\n    // expect: type-mismatch\n    <Count of=\"three\" />\n  </Column>\n\n// Controls and forms.\nview Controls(l: List):\n  state q = \"\"\n\n  <Column>\n    // expect: type-mismatch\n    <Toggle do={renameList(l, name: _)}>Name</Toggle>\n    // expect: arguments\n    <TextField value={l.about} do={renameList(l, name: \"x\", about: _)} />\n    // expect: control-action\n    <TextField do={renameList(l, name: \"x\")} />\n    // expect: missing-argument\n    <TextField value={l.name} do={renameList(name: _)} />\n    // expect: blank\n    <TextField value={l.name} do={renameList(_, name: _)} />\n    // expect: control-action\n    <TextField do={l.name = trim(_)} />\n    // expect: control-action\n    <Toggle do={not me in l.contributors}>Contributor</Toggle>\n    // expect: control-binding\n    <TextField value={q} do={q = _} />\n    // expect: control-binding\n    <TextField value={l.name} name=\"name\" />\n    // expect: missing-attribute\n    <Picker do={l.name = _} />\n    // expect: reads-itself\n    <Button do={me in l.contributors = (not me in l.contributors)}>Join</Button>\n    // expect: missing-attribute\n    <TextField placeholder=\"Search\" />\n    // expect: form-action\n    <Form do={q = \"\"} />\n    // expect: missing-argument\n    <Form do={renameList(l: l)} />\n\n    <Form do={renameList(l: l)}>\n      <TextField name=\"name\" initial={l.name} />\n      // expect: arguments\n      <TextField name=\"title\" />\n      // expect: arguments\n      <TextField name=\"l\" />\n      <Button>Rename</Button>\n      // expect: nested-form\n      <Form do={renameList(l: l, name: q)} />\n    </Form>\n\n    // Nothing wrong here: each shows what makes its fact so, and an enum's values are a Picker's options.\n    <Text do={renameList(l, name: _)} />\n    <TextField do={renameList(l, name: trim(_))} />\n    <TextField do={l.name = _} />\n    <Toggle do={me in l.contributors = _}>Contributor</Toggle>\n    <Button do={me in l.contributors = (not me in ^l.contributors)}>Join or leave</Button>\n    <Picker do={setListSharing(l, visibility: _, openToEdits: l.openToEdits)} />\n    <Menu label=\"…\">\n      <Button do={not l}>Delete</Button>\n    </Menu>\n  </Column>\n",
+    "/invalid/elements.beetle": "// Drawing views, limits, conditions and state.\nimport ../supplies/data/schema.beetle\nimport ../supplies/parts/cards.beetle\nimport ../supplies/mutations.beetle\n\nview():\n  state q = \"\"\n\n  <Column>\n    // expect: missing-attribute\n    <PracticeCard />\n    // expect: unknown-attribute\n    <Avatar person={me} size={3} />\n    // expect: type-mismatch\n    <PracticeCard p={l} for={l in List} />\n    // expect: limit-reads-state\n    <PracticeCard p={p}\n      for={p in Practice}\n      where={q in p.name}\n      limit={10}\n    />\n    // expect: not-a-condition\n    <Text\n      for={p in Practice}\n      where={p.name}\n    >\n      {p.name}\n    </Text>\n    // expect: not-a-collection\n    <Text\n      for={l in List}\n      where={me in l.owner}\n    >\n      {l.name}\n    </Text>\n    // expect: set-comparison\n    <Text\n      for={p in Practice}\n      where={p.authors = me}\n    >\n      {p.name}\n    </Text>\n    // expect: where-without-for\n    <Text where={q = \"\"}>Type to search</Text>\n    // expect: if-with-for\n    <Text\n      for={l in List}\n      if={q = \"\"}\n    >\n      {l.name}\n    </Text>\n    // expect: group-without-for\n    <Rows group={q} />\n    // expect: set-target\n    <Button do={p = 1}>Go</Button>\n    // expect: not-an-action\n    <Button do={q}>Go</Button>\n    // expect: blank\n    <Button do={q = _}>Go</Button>\n    // expect: reads-itself\n    <Button do={q = q + \"!\"}>Go</Button>\n    // expect: no-before\n    <Text>{^q}</Text>\n    // expect: missing-attribute\n    <Menu />\n    // expect: else-element\n    <Text else=\"none\">x</Text>\n    // expect: unknown-element\n    <Card />\n    // expect: unknown-attribute\n    <Column title=\"Practices\" />\n    // expect: unknown-attribute\n    <Text spacing=\"small\">x</Text>\n    // expect: attribute-value\n    <Column padding=\"huge\" />\n    // expect: attribute-value\n    <Column maxWidth=\"40px\" />\n    // expect: unknown-attribute\n    <Text top>x</Text>\n    // expect: missing-attribute\n    <Image />\n    // expect: missing-attribute\n    <Button>Go</Button>\n    // expect: unexpected-children\n    <Text>\n      <Row />\n    </Text>\n    // expect: type-mismatch\n    <Count of=\"three\" />\n  </Column>\n\n// Controls and forms.\nview Controls(l: List):\n  state q = \"\"\n\n  <Column>\n    // expect: type-mismatch\n    <Toggle do={renameList(l, name: _)}>Name</Toggle>\n    // expect: arguments\n    <TextField value={l.about} do={renameList(l, name: \"x\", about: _)} />\n    // expect: control-action\n    <TextField do={renameList(l, name: \"x\")} />\n    // expect: missing-argument\n    <TextField value={l.name} do={renameList(name: _)} />\n    // expect: blank\n    <TextField value={l.name} do={renameList(_, name: _)} />\n    // expect: control-action\n    <TextField do={l.name = trim(_)} />\n    // expect: control-action\n    <Toggle do={not me in l.contributors}>Contributor</Toggle>\n    // expect: control-binding\n    <TextField value={q} do={q = _} />\n    // expect: control-binding\n    <TextField value={l.name} name=\"name\" />\n    // expect: missing-attribute\n    <Picker do={l.name = _} />\n    // expect: reads-itself\n    <Button do={me in l.contributors = (not me in l.contributors)}>Join</Button>\n    // expect: missing-attribute\n    <TextField placeholder=\"Search\" />\n    // expect: form-action\n    <Form do={q = \"\"} />\n    // expect: missing-argument\n    <Form do={renameList(l: l)} />\n\n    <Form do={renameList(l: l)}>\n      <TextField name=\"name\" initial={l.name} />\n      // expect: arguments\n      <TextField name=\"title\" />\n      // expect: arguments\n      <TextField name=\"l\" />\n      <Button>Rename</Button>\n      // expect: nested-form\n      <Form do={renameList(l: l, name: q)} />\n    </Form>\n\n    // Nothing wrong here: each shows what makes its fact so, and an enum's values are a Picker's options.\n    <Text do={renameList(l, name: _)} />\n    <TextField do={renameList(l, name: trim(_))} />\n    <TextField do={l.name = _} />\n    <Toggle do={me in l.contributors = _}>Contributor</Toggle>\n    <Button do={me in l.contributors = (not me in ^l.contributors)}>Join or leave</Button>\n    <Picker do={setListSharing(l, visibility: _, openToEdits: l.openToEdits)} />\n    <Menu label=\"…\">\n      <Button do={not l}>Delete</Button>\n    </Menu>\n  </Column>\n\n// expect: rows-view\nview for p in Practice:\n  <Text>{p.name}</Text>\n",
     "/invalid/more-cards.beetle": "// Used by uses.beetle, to make Avatar ambiguous there.\nimport ../supplies/data/schema.beetle\n\nview Avatar(person: Person):\n  <Text>{person.name}</Text>\n",
     "/invalid/mutations.beetle": "// Mutations that write what they can't.\nimport ../supplies/data/schema.beetle\n\nmutation bad(l: List, p: Practice):\n  // expect: implicit-field\n  l.modified = now\n  // expect: missing-field\n  Tag(list: l)\n  // expect: unknown-field\n  me in l.contributors with when: today\n  // expect: type-mismatch\n  l.items = [l]\n  // expect: not-writable\n  Visibility(name: \"Hidden\")\n  // expect: fact-argument\n  Practice(\"walking\")\n  // expect: unknown-table\n  Nothing(a: 1)\n  // expect: conflicting-writes\n  l.name = \"b\"\n  l.name = \"c\"\n  // expect: error-outside-if\n  forbidden \"never\"\n\nmutation guarded(l: List):\n  if me = null:\n    // expect: error-not-alone\n    unauthorized \"Sign in\"\n    l.name = \"x\"\n\n// expect: row-action\nmutation edit(name: Text) for List.edit:\n  if me = null:\n    unauthorized\n",
     "/invalid/names.beetle": "// Names that don't resolve, or clash.\nimport ../supplies/data/schema.beetle\n// expect: unknown-pick\nfrom ../supplies/parts/cards.beetle import PracticeCard, Missing\n\n// expect: builtin-name\nrule count(x: List):\n  x.name = \"\"\n\nview(id):\n  <Column\n    for={l in List}\n    where={l.id = id}\n  >\n    // expect: unknown-name\n    <Text>{nobody.name}</Text>\n    // expect: unknown-field\n    <Text>{l.colour}</Text>\n    // expect: enum-value\n    <Text if={l.visibility = Hidden}>hidden</Text>\n    // expect: duplicate-name\n    <Text for={l in List}>{l.name}</Text>\n    // expect: no-clock\n    <Text>{today}</Text>\n    // expect: unknown-element\n    <card />\n  </Column>\n\n// expect: two-unnamed-views\nview():\n  <Text>again</Text>\n",
+    "/invalid/rows/schema.beetle": "// Views of rows that can't be drawn.\nmain table Note:\n  name: Text as title and path\n\n// expect: unknown-type\nview for x in Nothing:\n  <Text>{x.name}</Text>\n\n// expect: rows-view\nview for p in Person:\n  <Text>{p.name}</Text>\n\n// expect: not-a-condition\nview for n in Note where n.name:\n  <Text>{n.name}</Text>\n\nview for n in Note:\n  // expect: type-mismatch\n  <Link to={Note}>{n.name}</Link>\n\n// expect: rows-view\nview for n in Note where n.name = \"x\":\n  <Text>{n.name}</Text>\n",
     "/invalid/rules.beetle": "// Rules may not refer to themselves.\nimport ../supplies/data/schema.beetle\n\n// expect: rule-recursion\nrule above(a, b):\n  a = b or above(a, b)\n",
     "/invalid/syntax.beetle": "// expect: syntax\nview(:\n  <Text>broken</Text>\n\nmutation m():\n  // expect: syntax\n  insert: List { name: \"x\" }\n\nview ok():\n  // expect: syntax\n  <Column><Text>unclosed</Column>\n\nview Old():\n  {\n    // expect: syntax\n    lists: for l in List { name }\n  }\n",
     "/invalid/tables.beetle": "// Tables a file that isn't a schema declares.\nimport ../supplies/data/schema.beetle\n\n// expect: data-table-outside-schema\ntable Note:\n  text: Text\n\nmy table Pin:\n  // expect: unknown-type\n  list:     Lisst\n  // expect: implicit-field\n  created:  Date\n  // expect: default-value\n  at:       Date = count(List)\n  // expect: state-connection\n  practice: Practice (inverse Practice.pins[])\n\n// expect: duplicate-name\nsession table List:\n  name: Text\n\nenum Mood:\n  Calm\n  Busy\n\nview():\n  <Column>\n    // expect: enum-value\n    <Text\n      for={p in Pin}\n      where={Sleepy = Calm}\n    >\n      {p.list.name}\n    </Text>\n  </Column>\n",
@@ -26,20 +31,20 @@
   },
   "cases": [
     {
-      "path": "/games/schema.beetle",
+      "path": "/games/_index.md",
       "diagnostics": [],
       "views": [
         {
-          "name": "",
+          "name": "#1",
           "params": [],
           "state": [],
           "events": [],
           "plan": {
             "type": "NewList",
-            "at": "39:5",
+            "at": "8:1",
             "draws": {
               "view": "NewList",
-              "from": "/games/schema.beetle",
+              "from": "/games/games/schema.beetle",
               "args": {
                 "g": {
                   "value": null
@@ -49,7 +54,138 @@
           }
         },
         {
-          "name": "AllGames",
+          "name": "#2",
+          "params": [],
+          "state": [],
+          "events": [],
+          "plan": {
+            "type": "ListCard",
+            "at": "15:3",
+            "for": [
+              {
+                "name": "l",
+                "source": {
+                  "model": "List"
+                }
+              }
+            ],
+            "orderBy": [
+              {
+                "value": {
+                  "call": "count",
+                  "args": [
+                    {
+                      "path": {
+                        "name": "l"
+                      },
+                      "fields": [
+                        "likes"
+                      ]
+                    }
+                  ]
+                },
+                "desc": true
+              },
+              {
+                "value": {
+                  "path": {
+                    "name": "l"
+                  },
+                  "fields": [
+                    "name"
+                  ]
+                },
+                "desc": false
+              }
+            ],
+            "limit": {
+              "value": 12
+            },
+            "expandsBy": [
+              "l"
+            ],
+            "draws": {
+              "view": "ListCard",
+              "from": "/games/games/schema.beetle",
+              "args": {
+                "l": {
+                  "name": "l"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "#3",
+          "params": [],
+          "state": [],
+          "events": [],
+          "plan": {
+            "type": "GameCard",
+            "at": "27:3",
+            "for": [
+              {
+                "name": "g",
+                "source": {
+                  "model": "Game"
+                }
+              }
+            ],
+            "orderBy": [
+              {
+                "value": {
+                  "call": "count",
+                  "args": [
+                    {
+                      "path": {
+                        "name": "g"
+                      },
+                      "fields": [
+                        "likes"
+                      ]
+                    }
+                  ]
+                },
+                "desc": true
+              },
+              {
+                "value": {
+                  "path": {
+                    "name": "g"
+                  },
+                  "fields": [
+                    "name"
+                  ]
+                },
+                "desc": false
+              }
+            ],
+            "limit": {
+              "value": 12
+            },
+            "expandsBy": [
+              "g"
+            ],
+            "draws": {
+              "view": "GameCard",
+              "from": "/games/games/schema.beetle",
+              "args": {
+                "g": {
+                  "name": "g"
+                }
+              }
+            }
+          }
+        }
+      ],
+      "mutations": []
+    },
+    {
+      "path": "/games/all-games.md",
+      "diagnostics": [],
+      "views": [
+        {
+          "name": "#1",
           "params": [],
           "state": [
             {
@@ -68,7 +204,7 @@
           "events": [],
           "plan": {
             "type": "GameCard",
-            "at": "76:7",
+            "at": "19:7",
             "for": [
               {
                 "name": "g",
@@ -208,7 +344,7 @@
             ],
             "draws": {
               "view": "GameCard",
-              "from": "/games/schema.beetle",
+              "from": "/games/games/schema.beetle",
               "args": {
                 "g": {
                   "name": "g"
@@ -216,18 +352,25 @@
               }
             }
           }
-        },
+        }
+      ],
+      "mutations": []
+    },
+    {
+      "path": "/games/all-lists.md",
+      "diagnostics": [],
+      "views": [
         {
-          "name": "AllLists",
+          "name": "#1",
           "params": [],
           "state": [],
           "events": [],
           "plan": {
             "type": "NewList",
-            "at": "89:5",
+            "at": "8:3",
             "draws": {
               "view": "NewList",
-              "from": "/games/schema.beetle",
+              "from": "/games/games/schema.beetle",
               "args": {
                 "g": {
                   "value": null
@@ -235,568 +378,94 @@
               }
             }
           }
-        },
+        }
+      ],
+      "mutations": []
+    },
+    {
+      "path": "/games/author.beetle",
+      "diagnostics": [],
+      "views": [
         {
-          "name": "GamePage",
+          "name": "",
           "params": [
             {
-              "name": "id",
-              "type": "Text",
+              "name": "person",
+              "type": "Person",
               "arity": "one"
             }
           ],
           "state": [],
           "events": [],
           "plan": {
-            "type": "Column",
-            "at": "101:3",
-            "for": [
+            "type": "Text",
+            "at": "6:5",
+            "reads": [
               {
-                "name": "g",
-                "source": {
-                  "model": "Game"
-                }
-              }
-            ],
-            "where": [
-              {
-                "op": "==",
-                "args": [
-                  {
-                    "path": {
-                      "name": "g"
-                    },
-                    "fields": [
-                      "id"
-                    ]
-                  },
-                  {
-                    "param": "id"
-                  }
+                "path": {
+                  "param": "person"
+                },
+                "fields": [
+                  "name"
                 ]
               }
-            ],
-            "expandsBy": [
-              "g"
-            ],
-            "children": [
+            ]
+          }
+        }
+      ],
+      "mutations": []
+    },
+    {
+      "path": "/games/games/schema.beetle",
+      "diagnostics": [],
+      "views": [
+        {
+          "name": "for:Game",
+          "params": [
+            {
+              "name": "g",
+              "type": "Game",
+              "arity": "one"
+            }
+          ],
+          "state": [],
+          "events": [],
+          "plan": {
+            "type": "Text",
+            "at": "34:5",
+            "reads": [
               {
-                "type": "Text",
-                "at": "106:5",
-                "reads": [
-                  {
-                    "path": {
-                      "name": "g"
-                    },
-                    "fields": [
-                      "name"
-                    ]
-                  }
-                ]
-              },
-              {
-                "type": "Authors",
-                "at": "107:5",
-                "draws": {
-                  "view": "Authors",
-                  "from": "/games/schema.beetle",
-                  "args": {
-                    "g": {
-                      "name": "g"
-                    }
-                  }
-                }
-              },
-              {
-                "type": "GameLike",
-                "at": "109:7",
-                "draws": {
-                  "view": "GameLike",
-                  "from": "/games/schema.beetle",
-                  "args": {
-                    "g": {
-                      "name": "g"
-                    }
-                  }
-                }
-              },
-              {
-                "type": "Bullet",
-                "at": "110:7",
-                "reads": [
-                  {
-                    "path": {
-                      "name": "g"
-                    },
-                    "fields": [
-                      "status"
-                    ]
-                  }
-                ]
-              },
-              {
-                "type": "Toggle",
-                "at": "112:9",
-                "for": [
-                  {
-                    "name": "l",
-                    "source": {
-                      "model": "List"
-                    }
-                  }
-                ],
-                "orderBy": [
-                  {
-                    "value": {
-                      "path": {
-                        "name": "l"
-                      },
-                      "fields": [
-                        "name"
-                      ]
-                    },
-                    "desc": false
-                  }
-                ],
-                "expandsBy": [
-                  "l"
-                ],
-                "reads": [
-                  {
-                    "path": {
-                      "name": "l"
-                    },
-                    "fields": [
-                      "games"
-                    ]
-                  },
-                  {
-                    "path": {
-                      "name": "l"
-                    },
-                    "fields": [
-                      "name"
-                    ]
-                  }
-                ]
-              },
-              {
-                "type": "NewList",
-                "at": "118:9",
-                "draws": {
-                  "view": "NewList",
-                  "from": "/games/schema.beetle",
-                  "args": {
-                    "g": {
-                      "name": "g"
-                    }
-                  }
-                }
-              },
-              {
-                "type": "Row",
-                "at": "123:5",
-                "if": [
-                  {
-                    "op": ">",
-                    "args": [
-                      {
-                        "call": "count",
-                        "args": [
-                          {
-                            "path": {
-                              "name": "g"
-                            },
-                            "fields": [
-                              "lists"
-                            ]
-                          }
-                        ]
-                      },
-                      {
-                        "value": 0
-                      }
-                    ]
-                  }
-                ],
-                "children": [
-                  {
-                    "type": "Link",
-                    "at": "125:7",
-                    "for": [
-                      {
-                        "name": "l",
-                        "source": {
-                          "path": {
-                            "name": "g"
-                          },
-                          "fields": [
-                            "lists"
-                          ]
-                        }
-                      }
-                    ],
-                    "orderBy": [
-                      {
-                        "value": {
-                          "path": {
-                            "name": "l"
-                          },
-                          "fields": [
-                            "name"
-                          ]
-                        },
-                        "desc": false
-                      }
-                    ],
-                    "expandsBy": [
-                      "l"
-                    ],
-                    "reads": [
-                      {
-                        "path": {
-                          "name": "l"
-                        },
-                        "fields": [
-                          "id"
-                        ]
-                      },
-                      {
-                        "path": {
-                          "name": "l"
-                        },
-                        "fields": [
-                          "name"
-                        ]
-                      }
-                    ]
-                  }
-                ]
-              },
-              {
-                "type": "Markdown",
-                "at": "133:5",
-                "reads": [
-                  {
-                    "path": {
-                      "name": "g"
-                    },
-                    "fields": [
-                      "description"
-                    ]
-                  }
+                "path": {
+                  "param": "g"
+                },
+                "fields": [
+                  "name"
                 ]
               }
             ]
           }
         },
         {
-          "name": "ListPage",
+          "name": "for:List",
           "params": [
             {
-              "name": "id",
-              "type": "Text",
+              "name": "l",
+              "type": "List",
               "arity": "one"
             }
           ],
           "state": [],
           "events": [],
           "plan": {
-            "type": "Column",
-            "at": "138:3",
-            "for": [
+            "type": "Text",
+            "at": "67:5",
+            "reads": [
               {
-                "name": "l",
-                "source": {
-                  "model": "List"
-                }
-              }
-            ],
-            "where": [
-              {
-                "op": "==",
-                "args": [
-                  {
-                    "path": {
-                      "name": "l"
-                    },
-                    "fields": [
-                      "id"
-                    ]
-                  },
-                  {
-                    "param": "id"
-                  }
-                ]
-              }
-            ],
-            "expandsBy": [
-              "l"
-            ],
-            "children": [
-              {
-                "type": "Text",
-                "at": "143:5",
-                "reads": [
-                  {
-                    "path": {
-                      "name": "l"
-                    },
-                    "fields": [
-                      "name"
-                    ]
-                  }
-                ]
-              },
-              {
-                "type": "ListLike",
-                "at": "144:5",
-                "draws": {
-                  "view": "ListLike",
-                  "from": "/games/schema.beetle",
-                  "args": {
-                    "l": {
-                      "name": "l"
-                    }
-                  }
-                }
-              },
-              {
-                "type": "Column",
-                "at": "146:7",
-                "for": [
-                  {
-                    "name": "g",
-                    "source": {
-                      "path": {
-                        "name": "l"
-                      },
-                      "fields": [
-                        "games"
-                      ]
-                    }
-                  }
-                ],
-                "expandsBy": [
-                  "g"
-                ],
-                "children": [
-                  {
-                    "type": "GameCard",
-                    "at": "150:9",
-                    "draws": {
-                      "view": "GameCard",
-                      "from": "/games/schema.beetle",
-                      "args": {
-                        "g": {
-                          "name": "g"
-                        }
-                      }
-                    }
-                  }
-                ]
-              }
-            ]
-          }
-        },
-        {
-          "name": "ProfilePage",
-          "params": [
-            {
-              "name": "id",
-              "type": "Text",
-              "arity": "one"
-            }
-          ],
-          "state": [],
-          "events": [],
-          "plan": {
-            "type": "Column",
-            "at": "160:3",
-            "for": [
-              {
-                "name": "person",
-                "source": {
-                  "model": "Person"
-                }
-              }
-            ],
-            "where": [
-              {
-                "op": "==",
-                "args": [
-                  {
-                    "path": {
-                      "name": "person"
-                    },
-                    "fields": [
-                      "id"
-                    ]
-                  },
-                  {
-                    "param": "id"
-                  }
-                ]
-              }
-            ],
-            "expandsBy": [
-              "person"
-            ],
-            "children": [
-              {
-                "type": "Text",
-                "at": "165:5",
-                "reads": [
-                  {
-                    "path": {
-                      "name": "person"
-                    },
-                    "fields": [
-                      "name"
-                    ]
-                  }
-                ]
-              },
-              {
-                "type": "GameCard",
-                "at": "169:7",
-                "for": [
-                  {
-                    "name": "g",
-                    "source": {
-                      "path": {
-                        "name": "person"
-                      },
-                      "fields": [
-                        "games"
-                      ]
-                    }
-                  }
-                ],
-                "orderBy": [
-                  {
-                    "value": {
-                      "path": {
-                        "name": "g"
-                      },
-                      "fields": [
-                        "name"
-                      ]
-                    },
-                    "desc": false
-                  }
-                ],
-                "expandsBy": [
-                  "g"
-                ],
-                "draws": {
-                  "view": "GameCard",
-                  "from": "/games/schema.beetle",
-                  "args": {
-                    "g": {
-                      "name": "g"
-                    }
-                  }
-                }
-              },
-              {
-                "type": "Column",
-                "at": "176:5",
-                "if": [
-                  {
-                    "op": ">",
-                    "args": [
-                      {
-                        "call": "count",
-                        "over": {
-                          "name": "l",
-                          "source": {
-                            "model": "List"
-                          }
-                        },
-                        "where": [
-                          {
-                            "op": "in",
-                            "args": [
-                              {
-                                "name": "person"
-                              },
-                              {
-                                "path": {
-                                  "name": "l"
-                                },
-                                "fields": [
-                                  "games",
-                                  "authors"
-                                ]
-                              }
-                            ]
-                          }
-                        ]
-                      },
-                      {
-                        "value": 0
-                      }
-                    ]
-                  }
-                ],
-                "children": [
-                  {
-                    "type": "ListCard",
-                    "at": "179:9",
-                    "for": [
-                      {
-                        "name": "l",
-                        "source": {
-                          "model": "List"
-                        }
-                      }
-                    ],
-                    "where": [
-                      {
-                        "op": "in",
-                        "args": [
-                          {
-                            "name": "person"
-                          },
-                          {
-                            "path": {
-                              "name": "l"
-                            },
-                            "fields": [
-                              "games",
-                              "authors"
-                            ]
-                          }
-                        ]
-                      }
-                    ],
-                    "orderBy": [
-                      {
-                        "value": {
-                          "path": {
-                            "name": "l"
-                          },
-                          "fields": [
-                            "name"
-                          ]
-                        },
-                        "desc": false
-                      }
-                    ],
-                    "expandsBy": [
-                      "l"
-                    ],
-                    "draws": {
-                      "view": "ListCard",
-                      "from": "/games/schema.beetle",
-                      "args": {
-                        "l": {
-                          "name": "l"
-                        }
-                      }
-                    }
-                  }
+                "path": {
+                  "param": "l"
+                },
+                "fields": [
+                  "name"
                 ]
               }
             ]
@@ -815,16 +484,8 @@
           "events": [],
           "plan": {
             "type": "Link",
-            "at": "191:5",
+            "at": "85:5",
             "reads": [
-              {
-                "path": {
-                  "param": "g"
-                },
-                "fields": [
-                  "id"
-                ]
-              },
               {
                 "path": {
                   "param": "g"
@@ -849,16 +510,8 @@
           "events": [],
           "plan": {
             "type": "Link",
-            "at": "202:5",
+            "at": "96:5",
             "reads": [
-              {
-                "path": {
-                  "param": "l"
-                },
-                "fields": [
-                  "id"
-                ]
-              },
               {
                 "path": {
                   "param": "l"
@@ -883,7 +536,7 @@
           "events": [],
           "plan": {
             "type": "Form",
-            "at": "210:5",
+            "at": "104:5",
             "if": [
               {
                 "op": "!=",
@@ -912,7 +565,7 @@
           "events": [],
           "plan": {
             "type": "Row",
-            "at": "225:3",
+            "at": "119:3",
             "if": [
               {
                 "op": ">",
@@ -939,7 +592,7 @@
             "children": [
               {
                 "type": "Avatar",
-                "at": "227:5",
+                "at": "121:5",
                 "for": [
                   {
                     "name": "a",
@@ -971,7 +624,7 @@
                 ],
                 "draws": {
                   "view": "Avatar",
-                  "from": "/games/schema.beetle",
+                  "from": "/games/games/schema.beetle",
                   "args": {
                     "person": {
                       "name": "a"
@@ -995,7 +648,7 @@
           "events": [],
           "plan": {
             "type": "Link",
-            "at": "234:3",
+            "at": "128:3",
             "reads": [
               {
                 "path": {
@@ -1009,7 +662,7 @@
             "children": [
               {
                 "type": "Text",
-                "at": "237:7",
+                "at": "131:7",
                 "reads": [
                   {
                     "path": {
@@ -1037,7 +690,7 @@
           "events": [],
           "plan": {
             "type": "Button",
-            "at": "242:3",
+            "at": "136:3",
             "reads": [
               {
                 "call": "count",
@@ -1068,7 +721,7 @@
           "events": [],
           "plan": {
             "type": "Button",
-            "at": "245:3",
+            "at": "139:3",
             "reads": [
               {
                 "call": "count",
@@ -1760,6 +1413,11 @@
           "line": 134,
           "column": 8,
           "code": "nested-form"
+        },
+        {
+          "line": 150,
+          "column": 1,
+          "code": "rows-view"
         }
       ],
       "views": [
@@ -1806,6 +1464,32 @@
               {
                 "path": {
                   "param": "l"
+                },
+                "fields": [
+                  "name"
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "name": "for:Practice",
+          "params": [
+            {
+              "name": "p",
+              "type": "Practice",
+              "arity": "one"
+            }
+          ],
+          "state": [],
+          "events": [],
+          "plan": {
+            "type": "Text",
+            "at": "151:3",
+            "reads": [
+              {
+                "path": {
+                  "param": "p"
                 },
                 "fields": [
                   "name"
@@ -2185,6 +1869,197 @@
           "state": [],
           "events": [],
           "plan": null
+        }
+      ],
+      "mutations": []
+    },
+    {
+      "path": "/invalid/rows/schema.beetle",
+      "diagnostics": [
+        {
+          "line": 6,
+          "column": 15,
+          "code": "unknown-type"
+        },
+        {
+          "line": 10,
+          "column": 15,
+          "code": "rows-view"
+        },
+        {
+          "line": 14,
+          "column": 26,
+          "code": "not-a-condition"
+        },
+        {
+          "line": 19,
+          "column": 9,
+          "code": "type-mismatch"
+        },
+        {
+          "line": 22,
+          "column": 1,
+          "code": "rows-view"
+        }
+      ],
+      "views": [
+        {
+          "name": "for:Nothing",
+          "params": [
+            {
+              "name": "x",
+              "type": "Nothing",
+              "arity": "one"
+            }
+          ],
+          "state": [],
+          "events": [],
+          "plan": {
+            "type": "Text",
+            "at": "7:3",
+            "reads": [
+              {
+                "path": {
+                  "param": "x"
+                },
+                "fields": [
+                  "name"
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "name": "for:Person",
+          "params": [
+            {
+              "name": "p",
+              "type": "Person",
+              "arity": "one"
+            }
+          ],
+          "state": [],
+          "events": [],
+          "plan": {
+            "type": "Text",
+            "at": "11:3",
+            "reads": [
+              {
+                "path": {
+                  "param": "p"
+                },
+                "fields": [
+                  "name"
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "name": "for:Note",
+          "params": [
+            {
+              "name": "n",
+              "type": "Note",
+              "arity": "one"
+            }
+          ],
+          "state": [],
+          "events": [],
+          "plan": {
+            "type": "Text",
+            "at": "15:3",
+            "reads": [
+              {
+                "path": {
+                  "param": "n"
+                },
+                "fields": [
+                  "name"
+                ]
+              }
+            ]
+          },
+          "where": [
+            {
+              "path": {
+                "param": "n"
+              },
+              "fields": [
+                "name"
+              ]
+            }
+          ]
+        },
+        {
+          "name": "for:Note",
+          "params": [
+            {
+              "name": "n",
+              "type": "Note",
+              "arity": "one"
+            }
+          ],
+          "state": [],
+          "events": [],
+          "plan": {
+            "type": "Link",
+            "at": "19:3",
+            "reads": [
+              {
+                "path": {
+                  "param": "n"
+                },
+                "fields": [
+                  "name"
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "name": "for:Note",
+          "params": [
+            {
+              "name": "n",
+              "type": "Note",
+              "arity": "one"
+            }
+          ],
+          "state": [],
+          "events": [],
+          "plan": {
+            "type": "Text",
+            "at": "23:3",
+            "reads": [
+              {
+                "path": {
+                  "param": "n"
+                },
+                "fields": [
+                  "name"
+                ]
+              }
+            ]
+          },
+          "where": [
+            {
+              "op": "==",
+              "args": [
+                {
+                  "path": {
+                    "param": "n"
+                  },
+                  "fields": [
+                    "name"
+                  ]
+                },
+                {
+                  "value": "x"
+                }
+              ]
+            }
+          ]
         }
       ],
       "mutations": []

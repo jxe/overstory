@@ -34,7 +34,7 @@ import {
   nodeBodyName,
 } from "@ovst/protocol";
 import { escapeHTML, publicTreePath, renderNoticePage, renderPublicDataPage, renderPublicMarkdownPage, renderReservedPage, RESERVED_PAGE_SCRIPT, PAGE_ASSETS, type PublicPageChild, type StoryDownloads, type ViewTree } from "./public-page.ts";
-import { nodeMarkdown } from "./node-markdown.ts";
+import { nodeMarkdown, type DrawnRow } from "./node-markdown.ts";
 import { ProtocolProjection, protocolCollectionRowMarkdown, protocolCollectionRowTitle, type ProtocolCollectionRow } from "./projection.ts";
 import { buildDirectory } from "./directory.ts";
 import { DOMAIN_CHECK_PATH, domainOrigin, type CustomDomains } from "./custom-domains.ts";
@@ -685,8 +685,8 @@ export async function serveHost(options: {
               location: location + url.search, "cache-control": "private, no-store", vary: "Accept, Authorization, Overstory-Access-Link",
             } });
           }
-          const draw = (logical: string) => beetle.draw(tree.id, root as ObjectHash, logical, url.searchParams,
-            { caller: { account, ...(link ? { linkDigest: link } : {}), ...(authentication ? { authentication } : {}) }, me: account?.id ?? null });
+          const draw = (logical: string, row?: DrawnRow) => beetle.draw(tree.id, root as ObjectHash, logical, url.searchParams,
+            { ...(row ? { row } : {}), caller: { account, ...(link ? { linkDigest: link } : {}), ...(authentication ? { authentication } : {}) }, me: account?.id ?? null });
           const standalone = accept?.startsWith("text/html") && path.endsWith(".beetle");
           if (mutation || standalone || (accept !== "text/markdown" && (url.searchParams.has("view") || path.endsWith("/schema.beetle")))) {
             let parts: string[];
@@ -722,7 +722,7 @@ export async function serveHost(options: {
               if (drawn?.kind === "data") return Response.json(drawn.value, { headers: { "cache-control": "no-store" } });
               if (drawn?.kind !== "view") return pageNotFound();
               return html(renderPublicMarkdownPage({
-                source: "```view\n```\n", views: [drawn.tree as ViewTree], fallbackTitle: url.searchParams.get("view") ?? logical,
+                source: "```view\n```\n", views: [drawn.tree as ViewTree], fallbackTitle: url.searchParams.get("view") ?? logical.split("/").at(-1)!.replace(/\.beetle$/, ""), titled: false,
                 origin: shownOrigin, treeCanonicalPath: "/", nodePrefix,
                 sourceDirectory: markdownSourceDirectory(logical, "sibling"), publicPath: url.pathname, storyDownloads: options.storyDownloads,
               }));
@@ -732,11 +732,18 @@ export async function serveHost(options: {
               throw error;
             }
           }
-          return await nodeMarkdown(tree.id, root, load, path, childListMarkdown, browser ? async (source, logical, index, children) => {
+          return await nodeMarkdown(tree.id, root, load, path, childListMarkdown, browser ? async (source, logical, index, children, row) => {
             let views: Array<ViewTree | undefined> | undefined;
-            if (viewBlocks(source).length) {
+            if (row || viewBlocks(source).length) {
               try {
-                const drawn = await draw(logical);
+                const drawn = await draw(row?.node ?? logical, row);
+                if (row && drawn?.kind === "view") {
+                  return html(renderPublicMarkdownPage({
+                    source: "```view\n```\n", views: [drawn.tree as ViewTree], fallbackTitle: row.title, titled: false,
+                    origin: shownOrigin, treeCanonicalPath: "/", nodePrefix, sourceDirectory: row.node,
+                    publicPath: url.pathname, storyDownloads: options.storyDownloads,
+                  }), 200, { vary: "Accept, Authorization, Overstory-Access-Link" });
+                }
                 if (drawn?.kind === "blocks") views = drawn.views as Array<ViewTree | undefined>;
               } catch (error) {
                 if (error instanceof BeetleRefusal) return protocolError(error.code, error.message, error.status);

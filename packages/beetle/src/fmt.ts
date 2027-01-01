@@ -442,7 +442,11 @@ function declarationLines(entry: DeclarationEntry): string[] {
         const header = `view${decl.name ? " " + decl.name : ""}${params(decl.params)}:${trailing}`;
         return [header, ...(decl.leading ?? []).map((c) => "  " + comment(c)), ...dataRecordLines(decl.data, "  ", "  ")];
       }
-      const lines = [`view${decl.name ? " " + decl.name : ""}${params(decl.params)}:${trailing}`];
+      const given = decl.rows ? decl.params.slice(0, -1) : [];
+      const header = decl.rows
+        ? `view${given.length ? params(given) : ""} for ${decl.rows.name} in ${decl.rows.table}${decl.rows.where.length ? ` where ${decl.rows.where.map(expr).join(", ")}` : ""}`
+        : `view${decl.name ? " " + decl.name : ""}${params(decl.params)}`;
+      const lines = [`${header}:${trailing}`];
       for (const line of decl.lines) {
         for (const c of line.leading ?? []) lines.push("  " + comment(c));
         lines.push(...withComments(["  " + viewLine(line)], line.comments, "  "));

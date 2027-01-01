@@ -173,7 +173,7 @@ describe("beetle mutations", () => {
   });
 
   test("games: a list is made, empty or holding a game, renamed, and gains and loses games", () => {
-    const path = "/games/schema.beetle";
+    const path = "/games/games/schema.beetle";
     const game = (me: string | null, name: string, input: unknown) => {
       const program = compileProgram(files[path]!, { path, read });
       return runMutation(new Evaluator(program, { [path]: gameRows() }, { me, now: new Date("2026-11-11T12:00:00Z") }), name, input, { mutationID: "m-1" }).rows[path]!;
@@ -187,7 +187,7 @@ describe("beetle mutations", () => {
     expect(on(held, "L1")).toEqual(["G2", "G1"]);
     // The game's page puts it on lists from a menu, whose toggles are facts.
     const program = compileProgram(files[path]!, { path, read });
-    const page = nodes(new Evaluator(program, { [path]: gameRows() }, { me: ALICE, now: new Date("2026-11-11T12:00:00Z") }).view("GamePage", { id: "G3" }));
+    const page = nodes(new Evaluator(program, { [path]: gameRows() }, { me: ALICE, now: new Date("2026-11-11T12:00:00Z") }).view("for:Game", { for: '[["id","G3"]]' }));
     const toggle = page.find((n) => n.type === "Toggle")!.props as { value: boolean; action: { action: string; fills: string } };
     expect(toggle.value).toBe(false);
     expect(on(game(ALICE, toggle.action.action, { l: "L1", g: "G3", [toggle.action.fills]: true }), "L1")).toEqual(["G2", "G1", "G3"]);

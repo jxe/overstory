@@ -1,0 +1,28 @@
+// A person's games, and the lists those are on, at `author.beetle?person=…`.
+from games/schema.beetle import GameCard, ListCard, List
+
+view(person: Person):
+  <Column spacing="large">
+    <Text style="heading">{person.name}</Text>
+    <Link to={person}>Profile</Link>
+
+    <Text style="heading">Games</Text>
+    <Row>
+      <GameCard g={g}
+        for={g in person.games}
+        orderBy={g.name}
+        else={<Text style="secondary">None yet.</Text>}
+      />
+    </Row>
+
+    <Column if={count(l in List where person in l.games.authors) > 0}>
+      <Text style="heading">Lists featuring their games</Text>
+      <Row>
+        <ListCard l={l}
+          for={l in List}
+          where={person in l.games.authors}
+          orderBy={l.name}
+        />
+      </Row>
+    </Column>
+  </Column>

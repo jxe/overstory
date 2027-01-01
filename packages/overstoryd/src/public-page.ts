@@ -11,6 +11,8 @@ export interface PublicPageChild {
 export interface PublicMarkdownPageOptions {
   source: string;
   fallbackTitle: string;
+  /** False when the page is one view, which draws its own heading. */
+  titled?: boolean;
   origin: string;
   treeCanonicalPath: string;
   nodePrefix?: string;
@@ -158,6 +160,14 @@ function linkHref(raw: string, context: RenderContext): string | null {
   if (!resolved) return null;
   if (resolved.kind === "local") {
     if (context.nodePrefix) {
+      // A row's stable address, `games/@(id:x)`: its key is already encoded as the address has it.
+      const row = /(?:^|\/)(@\([^/?#]*\))(?=$|[?#])/.exec(raw)?.[1];
+      if (row) {
+        const parent = resolved.path.slice(0, resolved.path.lastIndexOf("/"));
+        return buildNetworkLocator(`${context.nodePrefix}${parent ? encodedPath(parent) : ""}/${row}`, {
+          applicationQuery: resolved.applicationQuery, contentFragment: resolved.contentFragment,
+        });
+      }
       const key = resolved.stableKey && encodeStableKey(resolved.stableKey);
       const path = key?.startsWith("id:") && !key.includes(",")
         ? "/@" + key.slice(3)
@@ -170,6 +180,9 @@ function linkHref(raw: string, context: RenderContext): string | null {
   }
   if (resolved.kind === "overstory" && "dns" in resolved.authority && resolved.authority.dns === context.host) {
     return buildNetworkLocator(encodedPath(resolved.path), resolved);
+  }
+  if (resolved.kind === "overstory" && "treeID" in resolved.authority && !resolved.revision) {
+    return buildNetworkLocator(`/@@${resolved.authority.treeID}${resolved.path === "/" ? "" : encodedPath(resolved.path)}`, resolved);
   }
   if (resolved.kind === "external") {
     try {
@@ -485,7 +498,7 @@ export function renderPublicMarkdownPage(options: PublicMarkdownPageOptions): st
   const located = options.publicPath === undefined ? null : `${context.host}${buildNetworkLocator(options.publicPath, { stableKey })}`;
   const preview = located ? linkPreview(title, `${new URL(options.origin).protocol}//${located}`, document.blocks, context) : "";
   const bar = located ? storyBar(`overstory://${located}`, options.storyDownloads) : "";
-  return `<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width"><meta name="color-scheme" content="light dark"><title>${escapeHTML(title)}</title>${preview}<style>${PUBLIC_STYLES}</style></head><body>${bar}<main class="public-page"><article class="story-document">${beginsWithTitle(document.blocks) ? "" : pageTitle(escapeHTML(title), null)}${body}</article></main></body></html>`;
+  return `<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width"><meta name="color-scheme" content="light dark"><title>${escapeHTML(title)}</title>${preview}<style>${PUBLIC_STYLES}</style></head><body>${bar}<main class="public-page"><article class="story-document">${options.titled === false || beginsWithTitle(document.blocks) ? "" : pageTitle(escapeHTML(title), null)}${body}</article></main></body></html>`;
 }
 
 /** The first heading in Story's page-title form: the icon column, then the title. */

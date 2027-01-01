@@ -180,6 +180,8 @@ export interface CheckedView {
   plan: ElementPlan | null;
   /** A data view's plan, in place of `plan`. */
   data?: DataPlan;
+  /** For a `view for`: the conditions on the rows whose pages it draws. */
+  where?: PlanExpr[];
 }
 
 /**
@@ -279,6 +281,7 @@ function declaredIn(file: ViewFile, path: string): Declared {
   const declared: Declared = { views: new Map(), rules: new Map(), mutations: new Map(), unnamed: null };
   for (const { decl } of file.declarations) {
     if (decl.kind === "view") {
+      if (decl.rows) continue; // drawn at rows' addresses, and never by another view
       if (decl.name === null) declared.unnamed ??= decl;
       else if (!declared.views.has(decl.name)) declared.views.set(decl.name, { decl, from: path });
     } else if (decl.kind === "rule") {
@@ -1284,6 +1287,7 @@ export class Checker {
       case "do": this.error("not-an-action", NOT_AN_ACTION, a.span); return;
       case "then": if (ty.k !== "action" && !(ty.k === "value" && !ty.many)) this.error("not-an-action", "then takes an action or a link", a.span); return;
       case "value": if ((ty.k !== "value" && ty.k !== "enum" && ty.k !== "null") || isMany(ty) || a.value.kind === "bare") wrong("one value"); return;
+      case "link": if (ty.k === "row" && !ty.many) return; if ((ty.k !== "value" && ty.k !== "null") || isMany(ty) || a.value.kind === "bare") wrong("an address or a row"); return;
       case "bool": if (!(ty.k === "value" && ty.t === "Bool" && !ty.many)) wrong("true or false"); return;
       case "number": if (!(ty.k === "value" && (ty.t === "Int" || ty.t === "Number") && !ty.many)) wrong("a number"); return;
       case "person": if (ty.k !== "null" && !(ty.k === "row" && !ty.many && (ty.model === "Person" || ty.model.startsWith("#")))) wrong("a person"); return;
@@ -1588,6 +1592,7 @@ export class Checker {
   private checkView(decl: ViewDecl, name: string): CheckedView {
     const scope = new Scope();
     this.paramsScope(decl.params, scope);
+    for (const condition of decl.rows?.where ?? []) this.condition(condition, scope, { mutation: false, action: false });
     if (decl.data) {
       this.checkData(decl.data, scope, null);
       return { name, params: decl.params.map((p) => this.param(p)), state: [], events: [], plan: null, data: this.planner.data(decl.data, scope) };
@@ -1612,6 +1617,7 @@ export class Checker {
       state,
       events,
       plan: decl.body ? this.planner.element(decl.body, scope) : null,
+      ...(decl.rows?.where.length ? { where: this.planner.conditions(decl.rows.where, scope) } : {}),
     };
   }
 
@@ -2119,10 +2125,12 @@ export class Checker {
       names.set(name, kind);
     };
     let unnamed = 0;
+    const everyRow = new Set<string>();
     const views: CheckedView[] = [];
     const mutations: CheckedMutation[] = [];
     const rules: { name: string; arity: number }[] = [];
     for (const { decl } of file.declarations) {
+      if (decl.kind === "view" && decl.rows) continue;
       if (decl.kind === "view" && decl.name !== null) declare(decl.name, "view", decl.nameSpan);
       else if (decl.kind === "rule") declare(decl.name, "rule", decl.nameSpan);
       else if (decl.kind === "mutation") declare(decl.name, "mutation", decl.nameSpan);
@@ -2136,6 +2144,14 @@ export class Checker {
       switch (decl.kind) {
         case "view": {
           let name = decl.name ?? "";
+          if (decl.rows) {
+            const { table, tableSpan, where } = decl.rows;
+            const model = this.models.get(table);
+            if (!this.isSchema) this.error("rows-view", "view for goes in the schema.beetle that declares the table", decl.nameSpan);
+            else if (model && (model.kind !== "data" || model.schema !== this.source.path)) this.error("rows-view", `view for draws the rows of a table this schema declares, and ${table} isn't one`, tableSpan);
+            if (everyRow.has(table)) this.error("rows-view", `This is never drawn: an earlier view for ${table} has no where, and draws every row`, decl.nameSpan);
+            if (!where.length) everyRow.add(table);
+          }
           if (decl.name === null) {
             unnamed += 1;
             if (isPage) name = `#${unnamed}`;

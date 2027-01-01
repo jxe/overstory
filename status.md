@@ -32,15 +32,24 @@ address, not "Home", also in the People directory. Story Sync knows from the fol
 that a tree holds node roots, so Story can read it before the host has answered. The conflict lab
 and the hosted smoke test keep their keys in files, so macOS no longer asks about them.
 
+## Rows drawn by their schema — 2027-01-02
+
+`view for g in Game where …:` in a `schema.beetle` says how a table's rows are drawn at their own
+addresses, the first that matches winning, and `to={g}` links to a row by its stable address (to a
+person's profile for a `Person`). The view is asked for as `for:Game` with the row's stable key as
+`for`; `no-view` answers a row that none matches, which then shows its plain page. In a browser the
+host draws them too, and a page that is one view no longer repeats its address as a heading.
+`packages/beetle/examples/games` is an app made this way: `_index.md`, `all-games.md` and
+`all-lists.md` with view blocks, `author.beetle` for a person's games, and the rows in `games/`.
+
 ## Views as screens, and Story's own evaluator — 2027-01-01
 
 A `.beetle` file opens in Story as the screen its view draws for the link's query, and links go
 from screen to screen (`StoryViewScreen`). Its window is named by the view's first heading, and
 its source is one button away. A collection folder whose `schema.beetle` declares an unnamed
 `view():` opens as that view, with its plain table one button away. In a browser it still opens as
-the table. `packages/beetle/examples/games` is such a folder: a games library with likes. Its other
-screens are named views in that same schema, linked as `?view=AllGames`, because a typed node holds
-only its schema and rows: Story Sync refuses a folder with a `.beetle` file beside them. A
+the table. A typed node holds only its schema and
+rows, so an app's other screens are pages beside it ("Rows drawn by their schema" above). A
 like rewrites its table's file even when that file spells the accepted rows in its own field or
 line order, and still refuses one whose rows differ (`node-install.ts`).
 

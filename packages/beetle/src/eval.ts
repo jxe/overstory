@@ -8,6 +8,7 @@
 // Nulls have no third truth value: `null == null` holds, any other comparison with null
 // doesn't, and a path through null is null (§3.4).
 
+import { encodeStableKey } from "@ovst/protocol";
 import type { Attribute, Binding, Child, DataRecord, Element, Expr, OrderTerm, Param, TextPart, ViewDecl } from "./ast.ts";
 import { boundNames, ruleCondition } from "./plan.ts";
 import { translateWhere, type LeafValue } from "./sql.ts";
@@ -36,7 +37,7 @@ export interface ViewNode {
 
 /** A failure the caller may see, with one of the public codes (§4.2). */
 export class BeetleError extends Error {
-  constructor(readonly code: "unauthorized" | "forbidden" | "missing" | "invalid" | "conflict", message: string,
+  constructor(readonly code: "unauthorized" | "forbidden" | "missing" | "invalid" | "conflict" | "no-view", message: string,
     /** What is wrong with each parameter at fault, when the input is: a client shows it at the control that gave it. */
     readonly fields?: Readonly<Record<string, string>>) {
     super(message);
@@ -607,6 +608,7 @@ export class Evaluator {
 
   /** A view of the file, by name (`""` for its unnamed view), evaluated into its tree. */
   view(name: string, input: unknown): ViewNode[] {
+    if (name.startsWith("for:")) return this.rowView(name.slice(4), input);
     const decl = this.declaredView(name);
     if (!decl) throw new BeetleError("missing", name ? `There is no view ${name}` : "The file has no unnamed view");
     if (decl.data) throw new BeetleError("invalid", `${name} is a data view`);
@@ -614,6 +616,54 @@ export class Evaluator {
       this.readAhead(decl, input, this.shapes!);
       return this.drawView(decl, this.bind(decl.params, input, new Map(), this.shapes!.params));
     });
+  }
+
+  /**
+   * The page of one of `table`'s rows: the first `view for` it whose `where` holds. `input.for`
+   * is the row's stable key, and the rest the view's own parameters.
+   */
+  private rowView(table: string, input: unknown): ViewNode[] {
+    const { for: key, ...given } = (input && typeof input === "object" && !Array.isArray(input) ? input : {}) as Record<string, unknown>;
+    const decls = this.checker.source.file.declarations.flatMap(({ decl }) => (decl.kind === "view" && decl.rows?.table === table ? [decl] : []));
+    const row = decls.length ? this.rowWithKey(table, key) : null;
+    if (decls.length && !row) throw new BeetleError("missing", `No ${table} has this key`);
+    for (const decl of decls) {
+      const at = { ...given, [decl.rows!.name]: row };
+      const drawn = this.withShapes(viewShapes(this.checker, decl), () => {
+        const env = this.bind(decl.params, at, new Map(), this.shapes!.params);
+        return decl.rows!.where.every((c) => truthy(this.expr(c, env))) ? this.drawView(decl, env) : null;
+      });
+      if (drawn) return drawn;
+    }
+    throw new BeetleError("no-view", `No view for ${table} draws this row`);
+  }
+
+  /** The row with a stable key, `[["id","p1"]]`. */
+  private rowWithKey(table: string, key: unknown): Row | null {
+    let pairs: unknown;
+    try { pairs = JSON.parse(typeof key === "string" ? key : ""); } catch { return null; }
+    if (!Array.isArray(pairs) || !pairs.length || !pairs.every((p) => Array.isArray(p) && p.length === 2)) return null;
+    const store = this.storeOf(table), stored = store?.schema.tableOf(table);
+    if (!store || !stored) return null;
+    const columns = store.schema.keyOf(stored);
+    if (columns.length !== pairs.length) return null;
+    const values = pairs.map((p) => p[1]);
+    return this.resolveRow(table, columns.length === 1 ? values[0] : Object.fromEntries(columns.map((c, i) => [c, values[i]])), this.shapes?.params.get(table));
+  }
+
+  /** An address or a row as a link from the drawn file's folder; null when it leads nowhere. */
+  private linkOf(v: Value): string | null {
+    return typeof v === "string" ? linkFrom(this.checker.source.path, v, this.files.keys().next().value!) : v instanceof Row ? this.addressOf(v) : null;
+  }
+
+  /** The address of a row's page, from the drawn file's folder, or a person's profile; null when it has none. */
+  private addressOf(row: Row): string | null {
+    if (row.model === "Person") return typeof row.data.id === "string" && row.data.id.startsWith("tr_") ? `overstory://${row.data.id}` : null;
+    const model = this.checker.models.get(row.model);
+    if (model?.kind !== "data" || model.key.length !== row.key.length) return null;
+    const token = encodeStableKey(JSON.stringify(model.key.map((name, i) => [name, row.data[row.key[i]!]])));
+    const main = this.checker.schemas.get(model.schema)?.result.models.find((m) => m.name === row.model)?.main;
+    return linkFrom(model.schema, `${main ? "" : `${row.model}/`}@(${token})`, this.files.keys().next().value!);
   }
 
   /** A data view of the file, by name, evaluated into its JSON. */
@@ -645,7 +695,12 @@ export class Evaluator {
     return (source.kind === "name" ? this.shapes?.tables.get(source.name) : undefined) ?? own();
   }
 
+  /** A view by its handle's name; for `for:Table`, the first of the views for its rows. */
   declaredView(name: string): ViewDecl | undefined {
+    if (name.startsWith("for:")) {
+      for (const { decl } of this.checker.source.file.declarations) if (decl.kind === "view" && decl.rows && decl.name === name) return decl;
+      return undefined;
+    }
     if (name.startsWith("#")) {
       // A page's n-th unnamed view, counting bare elements as views.
       let n = 0;
@@ -1069,12 +1124,12 @@ export class Evaluator {
       if (a.value.kind === "expr" && (a.name === "do" || a.name === "then")) {
         const action = this.action(a.value.expr, env);
         // A control on state only sets what it shows, which a client that holds the state knows.
-        if (!(a.name === "do" && this.checker.shown.has(el) && action instanceof Action && action.kind === "set")) props[a.name === "do" ? "action" : a.name] = toProp(action);
+        if (!(a.name === "do" && this.checker.shown.has(el) && action instanceof Action && action.kind === "set")) props[a.name === "do" ? "action" : a.name] = this.linkOf(action) ?? toProp(action);
         continue;
       }
       const v = this.attribute(a, env);
       if (el.type === "Count" && a.name === "of") props.of = Array.isArray(v) ? v.length : v === null ? 0 : 1;
-      else if (typeof v === "string" && a.name === LINKS[el.type]) props[a.name] = linkFrom(this.checker.source.path, v, this.files.keys().next().value!);
+      else if ((a.name === LINKS[el.type] || a.name === "then") && (typeof v === "string" || v instanceof Row)) props[a.name] = this.linkOf(v);
       else props[a.name] = SHOWN[el.type]?.includes(a.name) ? toShown(v) : toProp(v);
     }
     // What the checker knows and a client needs: what a control shows, and the values an enum offers.

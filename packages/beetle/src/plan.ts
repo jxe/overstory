@@ -117,6 +117,11 @@ export class ElementPlanner {
     return this.plan(el, env, lookup)[0] ?? null;
   }
 
+  /** Conditions over names in `scope`. */
+  conditions(where: Expr[], scope: { get(name: string): { kind: string } | undefined }): PlanExpr[] {
+    return where.map((e) => this.expr(e, { kinds: new Map(), subst: new Map(), depth: 0 }, (name) => scope.get(name)?.kind as Kind | undefined));
+  }
+
   /** The plan of a data view's record; `scope` holds its parameters. */
   data(record: DataRecord, scope: { get(name: string): { kind: string } | undefined }): DataPlan {
     const env: Env = { kinds: new Map(), subst: new Map(), depth: 0 };
