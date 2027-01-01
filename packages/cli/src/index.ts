@@ -8,8 +8,8 @@ import { resolveUserPath, STORY_VERSION } from "@ovst/story-sync";
 import { runStorySyncDaemon } from "@ovst/story-sync/cli";
 import { StorySyncRESTClient, type AgentRunView, type DeclinedChanges } from "./daemon-client.ts";
 import { agentLabel, hasClaudeCode, hookReport, installAgentPresence, textReport, uninstallAgentPresence } from "./agent-presence.ts";
-import { basisDirectories, loadIgnorePolicy, materializeTree, writeNodePlacement, membershipSkip, snapshotDirectory, trackedEntries } from "@ovst/fs";
-import { listLocalAccounts } from "@ovst/story-sync/state";
+import { basisDirectories, loadIgnorePolicy, materializeTree, writeNodePlacement, membershipSkip, scanNodePlacement, snapshotDirectory, trackedEntries } from "@ovst/fs";
+import { CollectionProjections, listLocalAccounts } from "@ovst/story-sync/state";
 import { accountProtocolClient, addLocalPlacement, cancelInvitation, createInvitation, pendingInvitations, renewInvitation, backupIsEncrypted, connectPlacementAccount, loadLocalPlacements, ProfileIdentityStore } from "@ovst/client";
 import type { Document } from "yaml";
 import { STORY_SYNC_PORT, storyDaemonSupervisor } from "./daemon.ts";
@@ -1330,6 +1330,13 @@ async function cloudPlacementsReady(
     const remote = (await wire.descriptor(target.treeID)).tree;
     if (remote.access !== "write") return { ready: false, reason: `${target.relativePath} lost write access` };
     if (descriptor.update !== remote.update) return { ready: false, reason: `${target.relativePath} has not accepted the current host update` };
+    const head = await wire.object(target.treeID, remote.root);
+    if (hasNodeRoot(remote.root, new Map([[remote.root, head]]))) {
+      const projections = new CollectionProjections();
+      const scan = await scanNodePlacement(target.path, Date.now(), projections.readNode.bind(projections), await wire.snapshot(target.treeID, remote.root));
+      if (scan.issues.length || scan.root !== remote.root) return { ready: false, reason: `${target.relativePath} differs from the host` };
+      continue;
+    }
     // Roots only; the folder's ignored, untracked content is not part of its tree.
     const skip = membershipSkip(await loadIgnorePolicy(target.path),
       trackedEntries(remote.root as ObjectHash, (hash) => wire.object(target.treeID, hash)));

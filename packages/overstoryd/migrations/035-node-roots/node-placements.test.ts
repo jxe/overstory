@@ -164,7 +164,8 @@ for (const reserved of [false, true]) test(`story place across converted hosts w
         } : undefined);
         try {
           const child = Bun.spawn(["bun", "packages/cli/src/index.ts", ...args], {
-            env: { ...process.env, STORY_SYNC_URL: daemon.url }, stdout: "pipe", stderr: "pipe",
+            env: { ...process.env, STORY_SYNC_URL: args[0] === "agent" ? undefined : daemon.url, CLAUDE_CONFIG_DIR: join(sandbox, "claude"),
+              STORY_CLOUD_HOME: join(sandbox, "cloud-sessions") }, stdout: "pipe", stderr: "pipe",
           });
           expect(await child.exited, await new Response(child.stderr).text()).toBe(0);
           return await new Response(child.stdout).text();
@@ -195,6 +196,20 @@ for (const reserved of [false, true]) test(`story place across converted hosts w
       expect(await story("place", host.url + "/", communityPath)).toContain(communityPath);
       expect(await readFile(join(childPath, "remote.txt"), "utf8")).toBe("From the host\n");
       expect(await readFile(join(communityPath, "_index.md"), "utf8")).toContain(home.url + "/~ada");
+      if (!reserved) {
+        // An agent's own checkout is ready, and its work sent, against a host that serves node roots.
+        const notes = await mkdtemp(join(sandbox, "agent-"));
+        await writeFile(join(notes, "_index.md"), "# Before the run\n");
+        await story("place", notes, home.url + "/~ada/agent");
+        const bundle = (await story("agent", "create", "--place", home.url + "/~ada/agent", "checkout")).trim();
+        expect(await story("agent", "run", bundle, "--root", join(sandbox, "run"), "--timeout", "15s", "--",
+          "sh", "-c", "cat checkout/_index.md; echo '# From the agent' > checkout/new.md")).toContain("# Before the run");
+        const agent = await accountProtocolClient({ configurationTree, origin: home.url }, { required: true });
+        const { ref } = await agent.client.resolve("/~ada/agent");
+        const { root } = (await agent.client.descriptor(ref.tree)).tree;
+        expect([...(await agent.client.snapshot(ref.tree, root)).objects.values()]
+          .some(bytes => new TextDecoder().decode(bytes).includes("# From the agent"))).toBe(true);
+      }
       expect(await store.safe()).toEqual(before);
       expect(host.overstoryd.get(configurationTree)).toBeNull();
     } finally { await stop(host); await stop(home); }
