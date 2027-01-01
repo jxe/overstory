@@ -3,12 +3,14 @@ import { resetControl } from "../../../story-sync/src/cli.ts";
 import { compareReset } from "./compare.ts";
 import { applyReset } from "./apply.ts";
 import { expect, test } from "bun:test";
-import { cp, mkdtemp, rm, writeFile, readFile } from "node:fs/promises";
+import { cp, mkdir, mkdtemp, rm, writeFile, readFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { serveHost } from "@ovst/overstoryd";
 import { storySyncHeaders, hashObject, ProtocolTransportError, treeConfigurationID } from "@ovst/protocol";
-import { StorySyncDaemon } from "@ovst/story-sync";
+import { serveStorySyncControl, StorySyncDaemon } from "@ovst/story-sync";
+import { savePlacementSyncMetadata } from "@ovst/story-sync/state";
+import { scanNodePlacement } from "@ovst/fs";
 import { FileControlStore } from "@ovst/working-tree/node";
 import { checkPreviousPublications, folderStateRoot } from "../../../story-sync/src/folder-sync.ts";
 import { deviceClient, testAccount, testDevice } from "../../../../tests/helpers/devices.ts";
@@ -190,6 +192,35 @@ test("an uncertain legacy publication settles under its original identity before
         await helper.exited;
         clearTimeout(timeout);
       }
+      // A tree placed since the reset isn't in its inventory. It syncs at once, and after a restart.
+      const later = join(sandbox, "later");
+      await mkdir(later);
+      await writeFile(join(later, "_index.md"), "# Later\n");
+      const serve = async (run: () => Promise<void>) => {
+        const control = await serveStorySyncControl({ port: 0 }, (await resetControl())!);
+        try {
+          const child = Bun.spawn([process.execPath, join(import.meta.dir, "../../../cli/src/index.ts"), "place", later, origin + "/~owner/later"], {
+            env: { ...process.env, STORY_SYNC_URL: control.url }, stdout: "ignore", stderr: "pipe",
+          });
+          expect(await child.exited, await new Response(child.stderr).text()).toBe(0);
+          await control.service.synchronizeNow();
+          await run();
+        } finally { control.server.stop(true); await control.service[Symbol.asyncDispose](); }
+      };
+      let added = "";
+      await serve(async () => {
+        added = (await client.resolve("/~owner/later")).ref.tree;
+        expect(added).not.toBe(tree);
+      });
+      await writeFile(join(later, "_index.md"), "# Edited later\n");
+      expect((await resetControl())!.convertedTrees).toEqual(selected);
+      await serve(async () => {
+        const head = (await client.descriptor(added)).tree;
+        expect((await scanNodePlacement(later, 1, undefined, await client.snapshot(added, head.root))).root).toBe(head.root);
+      });
+      // One last synced before the reset still holds the older format, so it is refused.
+      await savePlacementSyncMetadata(added, { ref: resets.get(tree)!.previousRoot, update: resets.get(tree)!.previousCommit }, configuration);
+      await expect(resetControl()).rejects.toThrow("Missing placement in reset inventory");
     } finally { converted.server.stop(true); await converted.overstoryd[Symbol.asyncDispose](); }
   } finally {
     for (const [key, value] of Object.entries(previous)) {

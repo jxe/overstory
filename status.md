@@ -48,8 +48,13 @@ StoryEditor suites on a Mac; Mac and iOS builds. In a lab copy of the Mac app, o
 copy of the games tree with its 133 games: links, Back and Forward, search, the tag toggle, likes,
 window titles, a contact's name on a game, and collections with and without a view. Turning the
 games copy into the app by file changes in its folder kept every row's id, dates, authors and
-order. Not checked: choosing from a picker and coming back to a kept sort, clicking Home in the
+order. The live `games-sandbox` tree became the app the same day (update 33947), its rows
+unchanged. Not checked: choosing from a picker and coming back to a kept sort, clicking Home in the
 sidebar, and drawing on an iPhone ([Joe's to check](plans/joe.md#view-blocks-in-story-pages)).
+
+A tree placed since the node-roots reset now syncs, and no longer stops Story Sync from starting
+(`reset-inventory.ts`, `service.ts`). Only a folder last synced before the reset must be in its
+inventory.
 
 ## Invitation pages on converted hosts — 2027-01-01
 

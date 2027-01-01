@@ -62,9 +62,10 @@ export async function resetControl() {
   const registry = await loadTreeRegistry();
   if (registry.diagnostics.length || registry.invalidAccounts.length || !registry.placementsValid) throw new Error("Resolve placement diagnostics before reset");
   const placements = registry.placements.filter(p => p.endpoint === origin);
-  const convertedTrees = new Set(placements.map(p => p.tree));
-  if (!placements.length || convertedTrees.size !== placements.length) throw new Error("Missing or duplicate reset placements");
-  const resets = await readResets(bundle, digest, convertedTrees);
+  const placed = new Map(placements.map(p => [p.tree as string, p.update]));
+  if (!placements.length || placed.size !== placements.length) throw new Error("Missing or duplicate reset placements");
+  const resets = await readResets(bundle, digest, new Set(placed.keys()), placed);
+  const convertedTrees = new Set(resets.keys());
   if ([...resets.values()].some(reset => reset.behind)) throw new Error("Recovery inventory requires separate review");
   return { convertedTrees, resetOrigin: origin, resetFor: (placement: { tree: string }) => resets.get(placement.tree) };
 }

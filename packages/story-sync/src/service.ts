@@ -806,7 +806,7 @@ export class StorySyncDaemon implements AsyncDisposable {
         this.syncRequested = false;
         const remoteTreesByAccount = new Map<string, ReturnType<ProtocolClient["listWithFormat"]>>();
         const placements = this.trees.sharedPlacements()
-          .filter(placement => !this.convertedTrees || this.convertedTrees.has(placement.tree) || (this.resetOrigin && placement.endpoint !== this.resetOrigin))
+          .filter(placement => !this.convertedTrees || this.convertedTrees.has(placement.tree) || this.resetOrigin)
           .filter((placement) => !configurationTree || placement.configurationTree === configurationTree)
           .sort((left, right) =>
             Number(right.kind === "tree-configuration") - Number(left.kind === "tree-configuration")
@@ -815,7 +815,9 @@ export class StorySyncDaemon implements AsyncDisposable {
           try {
             const resetTree = this.convertedTrees?.has(placement.tree);
             if (resetTree && (this.resetOrigin ? placement.endpoint !== this.resetOrigin : new URL(placement.endpoint).hostname !== "127.0.0.1")) throw new Error("Unexpected reset placement");
-            if (this.resetOrigin && !resetTree) {
+            // A tree placed since the reset has nothing to reset, and its host serves only node roots.
+            if (this.resetOrigin && !resetTree && placement.endpoint === this.resetOrigin) this.discoveredNodes.add(placement.tree);
+            else if (this.resetOrigin && !resetTree) {
               const connection = await new HostPlacementStore(placement.configurationTree, placement.endpoint).safe();
               if (connection?.homeHost !== this.resetOrigin) continue;
             }

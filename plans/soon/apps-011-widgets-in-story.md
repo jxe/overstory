@@ -105,9 +105,6 @@ go on from there.
   decided above.
 - A view that reads `page` is drawn by the host, so its state can't be changed. Give the
   evaluator the page's properties and children.
-- **The games tree as Supplies screens** (Joe, 2027-01-01): his live games tree keeps its rows and
-  opens as home, list, game and search screens, with likes on lists and games. They are built and
-  tried on a copy; changing the live tree waits for his go-ahead.
 
 ## 3. The evaluator in Story, the `rows` answer and reader state
 
