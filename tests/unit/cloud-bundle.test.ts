@@ -1,16 +1,19 @@
 import { afterEach, describe, expect, test } from "bun:test";
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
   MAX_CLOUD_BUNDLE_LENGTH,
   cloudPlacementPath,
+  cloudSessionForPath,
   decodeCloudBundle,
   encodeCloudBundle,
   loadCloudBundles,
   saveCloudBundleRecord,
+  saveCloudSession,
   validateCloudPlacementPaths,
   type CloudBundlePayload,
+  type CloudSessionRecord,
 } from "../../packages/cli/src/cloud.ts";
 
 const originalCloudHome = process.env.STORY_CLOUD_HOME;
@@ -129,6 +132,21 @@ describe("agent bundle strings", () => {
     expect(await loadCloudBundles()).toEqual([record]);
     await writeFile(join(home, "bundles.json"), JSON.stringify([{ ...record, trees: ["code"] }]));
     expect(loadCloudBundles()).rejects.toThrow("tree 1 must be a TreeID");
+  });
+
+  test("finds the open session in a folder an earlier one finished in", async () => {
+    const home = await realpath(await mkdtemp(join(tmpdir(), "cloud-sessions-")));
+    temporaryHomes.push(home);
+    process.env.STORY_CLOUD_HOME = home;
+    const session = (sessionID: string, phase: CloudSessionRecord["phase"]): CloudSessionRecord => ({
+      version: 1, sessionID, bundleID: "cb_0123456789abcdefghij", configurationTree: "tr_abcdefghijklmnopqrstuvwxyz234567abcdefghijklmnopqrst",
+      root: home, dataHome: join(home, "sessions", sessionID, "data"), instanceID: "one", phase,
+      placements: [{ ...payload().placements[0]!, path: join(home, payload().placements[0]!.relativePath) }],
+      createdAt: "2026-09-06T12:00:00.000Z", updatedAt: "2026-09-06T12:00:00.000Z",
+    });
+    await saveCloudSession(session("cs_aaaaaaaaaaaaaaaaaaaaaaaa", "finished"));
+    await saveCloudSession(session("cs_bbbbbbbbbbbbbbbbbbbbbbbb", "ready"));
+    expect((await cloudSessionForPath(home))?.sessionID).toBe("cs_bbbbbbbbbbbbbbbbbbbbbbbb");
   });
 
   test("rejects injected registry fields instead of echoing them", async () => {

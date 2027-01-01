@@ -359,7 +359,9 @@ export async function cloudSessionForPath(pathInput: string): Promise<CloudSessi
   const candidates = (await loadCloudSessions()).filter((session) => {
     const rel = relative(session.root, path);
     return rel === "" || (!rel.startsWith("..") && !isAbsolute(rel));
-  }).sort((left, right) => right.root.length - left.root.length);
+  // A folder used again keeps its finished sessions, so an open one comes first.
+  }).sort((left, right) => right.root.length - left.root.length
+    || Number(left.phase === "finished") - Number(right.phase === "finished"));
   return candidates[0] ?? null;
 }
 
