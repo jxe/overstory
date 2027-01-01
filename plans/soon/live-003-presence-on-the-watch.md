@@ -37,6 +37,8 @@ In `packages/overstoryd/src/host.ts` and `presence.ts`:
 - Check for `presence` on `POST /@@{TreeID}` before reading the body as an update.
 - Refuse `presence` from an execution token (`403`), and `agent`, `device` or `runner` without
   `presence` (`400`).
+- Add the new presence requests to the check in `host.ts` that lists what a converted host serves,
+  and test them on a converted host.
 - Raise `HOST_PROTOCOL` to 3. Keep the old routes working on the same hub, so old and new clients
   see each other.
 

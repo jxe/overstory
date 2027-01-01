@@ -1,0 +1,642 @@
+import Foundation
+import Observation
+import OverstoryWorkspace
+import SwiftUI
+
+/// What the app supplies to a drawn view: running its mutations, following its links, and
+/// drawing what needs the tree the view came from.
+public struct ViewTreeHost: Sendable {
+    /// Run a mutation; a public error is thrown as `ViewActionError`.
+    public var run: @MainActor @Sendable (ViewAction) async throws -> Void
+    /// Follow a link, as the view's file wrote it.
+    public var open: @MainActor @Sendable (String) -> Void
+    /// Draw Markdown source, keeping to a number of lines when the view asks.
+    public var markdown: @MainActor @Sendable (_ source: String, _ lines: Int?) -> AnyView
+    /// Draw the image at `src`.
+    public var image: @MainActor @Sendable (_ source: String, _ description: String?) -> AnyView
+    /// Draw a person's portrait, from their profile TreeID.
+    public var portrait: @MainActor @Sendable (String) -> AnyView
+    public var personName: @MainActor @Sendable (String) -> String?
+
+    public init(
+        run: @escaping @MainActor @Sendable (ViewAction) async throws -> Void,
+        open: @escaping @MainActor @Sendable (String) -> Void,
+        markdown: @escaping @MainActor @Sendable (String, Int?) -> AnyView,
+        image: @escaping @MainActor @Sendable (String, String?) -> AnyView,
+        portrait: @escaping @MainActor @Sendable (String) -> AnyView,
+        personName: @escaping @MainActor @Sendable (String) -> String?
+    ) {
+        self.run = run
+        self.open = open
+        self.markdown = markdown
+        self.image = image
+        self.portrait = portrait
+        self.personName = personName
+    }
+}
+
+/// A mutation's public error (Beetle, "Public errors"): what to tell the reader, and which
+/// of the input's fields it is about.
+public struct ViewActionError: LocalizedError, Equatable, Sendable {
+    public var code: String
+    public var message: String
+    public var fields: [String: String]
+
+    public init(code: String, message: String, fields: [String: String] = [:]) {
+        self.code = code
+        self.message = message
+        self.fields = fields
+    }
+
+    public var errorDescription: String? { message }
+}
+
+/// One action a reader started: whether it is running, and how it failed.
+@MainActor
+@Observable
+final class ViewActionRun {
+    private(set) var isRunning = false
+    var error: ViewActionError?
+
+    /// Run `action`, then do what `then` says. True when the mutation succeeded.
+    @discardableResult
+    func start(_ action: ViewAction, then: JSONValue?, host: ViewTreeHost) async -> Bool {
+        guard !isRunning else { return false }
+        isRunning = true
+        error = nil
+        defer { isRunning = false }
+        do {
+            try await host.run(action)
+            if let next = ViewAction(then) {
+                try await host.run(next)
+            } else if case let .string(link)? = then {
+                host.open(link)
+            }
+            return true
+        } catch let failure as ViewActionError {
+            error = failure
+        } catch is CancellationError {
+        } catch {
+            self.error = ViewActionError(code: "unavailable", message: error.localizedDescription)
+        }
+        return false
+    }
+}
+
+/// A form's controls' values, which are its action's input.
+@MainActor
+@Observable
+final class ViewFormModel {
+    var values: [String: JSONValue] = [:]
+    let run = ViewActionRun()
+    @ObservationIgnored private(set) var action: ViewAction?
+    @ObservationIgnored private var then: JSONValue?
+    @ObservationIgnored private var initial: [String: JSONValue] = [:]
+    /// The parameters the form's controls give.
+    @ObservationIgnored private var names: Set<String> = []
+    @ObservationIgnored private var host: ViewTreeHost?
+
+    /// What to show for the whole form: an error about no field, or about one no control here
+    /// gives. A control shows its own field's error.
+    var errorText: String? {
+        guard let error = run.error else { return nil }
+        let elsewhere = error.fields.filter { !names.contains($0.key) }.sorted { $0.key < $1.key }
+        if error.fields.isEmpty { return error.message }
+        return elsewhere.isEmpty ? nil : elsewhere.map { "\($0.key): \($0.value)" }.joined(separator: "\n")
+    }
+
+    /// Take the form as last drawn. What the reader has typed stays.
+    func update(_ element: ViewElement, host: ViewTreeHost) {
+        action = ViewAction(element.props["action"])
+        then = element.props["then"]
+        self.host = host
+        initial = [:]
+        names = []
+        gather(element)
+    }
+
+    private func gather(_ element: ViewElement) {
+        for child in element.elements {
+            if let name = child.string("name"), ViewTreeView.controls.contains(child.type) || child.flag("editable") {
+                names.insert(name)
+                initial[name] = child.props["initial"].map(ViewValue.input) ?? (child.type == "Toggle" ? .bool(false) : nil)
+            }
+            if child.type != "Form" { gather(child) }
+        }
+    }
+
+    func value(_ name: String) -> JSONValue? { values[name] ?? initial[name] }
+
+    /// The input the form would send: what its action gives, and each control's value. A
+    /// control nobody has filled gives nothing, so its parameter is absent.
+    var input: [String: JSONValue] { initial.merging(values) { _, typed in typed } }
+
+    func submit() async {
+        guard let action, let host else { return }
+        if await run.start(action.giving(input), then: then, host: host) { values = [:] }
+    }
+}
+
+/// Draws a view tree natively (Apps 011). It draws what the host evaluated, so a control
+/// bound to the view's state shows its value but can't change it until Story evaluates
+/// views itself.
+public struct ViewTreeView: View {
+    static let controls: Set<String> = ["TextField", "Toggle", "Picker"]
+
+    let tree: [ViewTreeItem]
+    let host: ViewTreeHost
+
+    public init(tree: [ViewTreeItem], host: ViewTreeHost) {
+        self.tree = tree
+        self.host = host
+    }
+
+    public var body: some View {
+        ViewColumnLayout(spacing: ViewLayoutFacts.Step.medium.points, fills: true) {
+            ViewItems(items: tree, context: ViewContext(host: host), container: .root)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+}
+
+@MainActor
+struct ViewContext {
+    var host: ViewTreeHost
+    var form: ViewFormModel?
+}
+
+enum ViewContainer { case root, column, row }
+
+/// An element's children, each told how its container places it.
+private struct ViewItems: View {
+    let items: [ViewTreeItem]
+    let context: ViewContext
+    let container: ViewContainer
+
+    private struct Identified: Identifiable {
+        var id: String
+        var item: ViewTreeItem
+    }
+
+    /// Siblings are told apart by their keys, so a row keeps its controls when rows around it
+    /// come and go, and otherwise by their places.
+    private var identified: [Identified] {
+        var seen: [String: Int] = [:]
+        return items.enumerated().map { index, item in
+            let own = if case let .element(element) = item, let key = element.key { "\(element.type) \(key)" } else { "# \(index)" }
+            let repeats = seen[own, default: 0]
+            seen[own] = repeats + 1
+            return Identified(id: repeats == 0 ? own : "\(own) \(repeats)", item: item)
+        }
+    }
+
+    var body: some View {
+        ForEach(identified) { child in
+            switch child.item {
+            case let .text(text):
+                Text(text).layoutValue(key: ViewFlowItem.self, value: ViewFlowItem(placement: container == .row ? .center : .start))
+            case let .element(element):
+                ViewElementView(element: element, context: context, container: container)
+            }
+        }
+    }
+}
+
+private struct ViewElementView: View {
+    let element: ViewElement
+    let context: ViewContext
+    let container: ViewContainer
+    /// An `em` of the reader's body text.
+    @ScaledMetric(relativeTo: .body) private var em: CGFloat = 16
+
+    var body: some View {
+        let facts = ViewLayoutFacts(element, inRow: container == .row)
+        // A view's own element has the whole width, so that its children can be placed across it.
+        let fillsWidth = container == .root || (container == .row ? facts.grow > 0 : facts.placement == .stretch)
+        let fillsHeight = container == .row ? facts.placement == .stretch : facts.grow > 0
+        content(facts, fillsWidth: fillsWidth)
+            .frame(maxWidth: fillsWidth ? .infinity : nil, maxHeight: fillsHeight ? .infinity : nil, alignment: .topLeading)
+            .padding(facts.padding.points)
+            .modifier(ViewRoleModifier(role: facts.role))
+            .modifier(ViewWidthModifier(minimum: facts.minWidth.map { $0 * em }, maximum: facts.maxWidth.map { $0 * em }))
+            .layoutValue(key: ViewFlowItem.self, value: ViewFlowItem(grow: facts.grow, placement: container == .root ? .start : facts.placement))
+    }
+
+    @ViewBuilder
+    private func content(_ facts: ViewLayoutFacts, fillsWidth: Bool) -> some View {
+        switch element.type {
+        case "Text":
+            if element.flag("editable") {
+                ViewTextControl(element: element, context: context, isPlain: true)
+            } else {
+                Text(element.text)
+            }
+        case "Markdown":
+            let lines: Int? = if case let .number(count)? = element.props["lines"], count >= 1, count < 10_000 { Int(count) } else { nil }
+            context.host.markdown(element.string("source") ?? "", lines)
+        case "Link":
+            Button {
+                if let to = element.string("to") { context.host.open(to) }
+            } label: {
+                children(facts, fills: fillsWidth)
+            }
+            .buttonStyle(.plain)
+            .foregroundStyle(.tint)
+            .accessibilityAddTraits(.isLink)
+            .disabled(element.string("to") == nil)
+        case "Image":
+            if let person = ViewValue.person(element.props["person"]) {
+                context.host.portrait(person)
+            } else if let source = element.string("src") {
+                context.host.image(source, element.string("alt"))
+            }
+        case "Button":
+            ViewButton(element: element, context: context)
+        case "TextField":
+            ViewTextControl(element: element, context: context, isPlain: false)
+        case "Toggle":
+            ViewToggle(element: element, context: context)
+        case "Picker":
+            ViewPicker(element: element, context: context)
+        case "Form":
+            ViewForm(element: element, context: context, spacing: facts.spacing.points, fills: fillsWidth)
+        case "Row":
+            ViewRowLayout(spacing: facts.spacing.points, fills: fillsWidth) {
+                ViewItems(items: element.children, context: context, container: .row)
+            }
+        case "Rows":
+            ViewRowsView(rows: ViewRows(element), context: context, spacing: facts.spacing.points)
+        case "Bullet":
+            ViewBullet(element: element, context: context)
+        case "People":
+            HStack(spacing: -4) {
+                ForEach(ViewValue.people(element.props["value"]), id: \.self) { person in
+                    context.host.portrait(person).accessibilityLabel(context.host.personName(person) ?? "Person")
+                }
+            }
+        case "Count":
+            Text(ViewValue.count(element.props["of"]).formatted()).foregroundStyle(.secondary).monospacedDigit()
+        case "Date":
+            if let value = ViewValue.date(element.props["value"]) {
+                Text(value.date, format: value.isDay ? .dateTime.day().month().year() : .dateTime.day().month().year().hour().minute())
+            }
+        case "#group":
+            VStack(alignment: .leading, spacing: facts.spacing.points) {
+                ViewGroupHeading(value: element.props["value"] ?? .null, context: context)
+                children(facts, fills: false)
+            }
+        default:
+            // `Column`, and a type this version doesn't know, whose children still read.
+            children(facts, fills: fillsWidth)
+        }
+    }
+
+    private func children(_ facts: ViewLayoutFacts, fills: Bool) -> some View {
+        ViewColumnLayout(spacing: facts.spacing.points, fills: fills) {
+            ViewItems(items: element.children, context: context, container: .column)
+        }
+    }
+}
+
+private struct ViewWidthModifier: ViewModifier {
+    var minimum: CGFloat?
+    var maximum: CGFloat?
+
+    func body(content: Content) -> some View {
+        if minimum == nil, maximum == nil {
+            content
+        } else {
+            ViewWidthBounds(minimum: minimum, maximum: maximum) { content }
+        }
+    }
+}
+
+/// How this client draws the roles a `style` names.
+private struct ViewRoleModifier: ViewModifier {
+    var role: ViewLayoutFacts.Role?
+
+    func body(content: Content) -> some View {
+        switch role {
+        case nil:
+            content
+        case .heading:
+            content.font(.title3.weight(.semibold)).accessibilityAddTraits(.isHeader)
+        case .secondary:
+            content.foregroundStyle(.secondary)
+        case .card:
+            content
+                .padding(12)
+                .background(.quaternary.opacity(0.35), in: RoundedRectangle(cornerRadius: 10))
+                .overlay { RoundedRectangle(cornerRadius: 10).strokeBorder(.quaternary) }
+        case .tag:
+            content
+                .font(.caption)
+                .padding(.horizontal, 7)
+                .padding(.vertical, 2)
+                .background(.quaternary.opacity(0.6), in: Capsule())
+        }
+    }
+}
+
+// MARK: - Actions and controls
+
+private struct ViewErrorText: View {
+    let message: String
+
+    var body: some View {
+        Label(message, systemImage: "exclamationmark.triangle")
+            .font(.caption)
+            .foregroundStyle(.red)
+            .fixedSize(horizontal: false, vertical: true)
+    }
+}
+
+private struct ViewButton: View {
+    let element: ViewElement
+    let context: ViewContext
+    @State private var run = ViewActionRun()
+
+    var body: some View {
+        // A button in a form with no action of its own sends the form.
+        let submits = element.props["action"] == nil && context.form != nil
+        let action = ViewAction(element.props["action"])
+        let isRunning = submits ? context.form?.run.isRunning == true : run.isRunning
+        VStack(alignment: .leading, spacing: 4) {
+            Button {
+                Task {
+                    if submits {
+                        await context.form?.submit()
+                    } else if let action {
+                        await run.start(action, then: element.props["then"], host: context.host)
+                    }
+                }
+            } label: {
+                HStack(spacing: 6) { ViewItems(items: element.children, context: context, container: .row) }
+                    .opacity(isRunning ? 0.4 : 1)
+                    .overlay { if isRunning { ProgressView().controlSize(.small) } }
+            }
+            .buttonStyle(.bordered)
+            .disabled(isRunning || (!submits && action == nil))
+            if let error = run.error { ViewErrorText(message: error.message) }
+        }
+    }
+}
+
+private struct ViewForm: View {
+    let element: ViewElement
+    let context: ViewContext
+    let spacing: CGFloat
+    let fills: Bool
+    @State private var model = ViewFormModel()
+
+    var body: some View {
+        let context = ViewContext(host: context.host, form: model)
+        ViewColumnLayout(spacing: spacing, fills: fills) {
+            ViewItems(items: element.children, context: context, container: .column)
+            if let message = model.errorText { ViewErrorText(message: message) }
+        }
+        .disabled(model.run.isRunning)
+        .onChange(of: element, initial: true) { model.update(element, host: context.host) }
+    }
+}
+
+/// What a control shows and where a change goes: a form's parameter, or a mutation the
+/// control runs on each change. One bound to state can only show it.
+@MainActor
+private struct ViewControlBinding {
+    let element: ViewElement
+    let context: ViewContext
+
+    var formName: String? { context.form == nil ? nil : element.string("name") }
+
+    /// The control's own action and the parameter a change fills.
+    var action: (call: ViewAction, parameter: String)? {
+        guard formName == nil, let call = ViewAction(element.props["action"]),
+              case let .object(fields)? = element.props["action"], case let .string(parameter)? = fields["fills"] else { return nil }
+        return (call, parameter)
+    }
+
+    var isEditable: Bool { formName != nil || action != nil }
+
+    var value: JSONValue? {
+        if let formName { return context.form?.value(formName) }
+        return element.props["value"].map(ViewValue.input)
+    }
+
+    func error(_ run: ViewActionRun) -> String? {
+        if let formName { return context.form?.run.error?.fields[formName] }
+        return run.error?.message
+    }
+
+    /// Give the new value. True unless the control's mutation refused it.
+    func commit(_ value: JSONValue, run: ViewActionRun) async -> Bool {
+        if let formName {
+            context.form?.values[formName] = value
+            return true
+        }
+        guard let action else { return false }
+        return await run.start(action.call.giving([action.parameter: value]), then: element.props["then"], host: context.host)
+    }
+}
+
+private struct ViewTextControl: View {
+    let element: ViewElement
+    let context: ViewContext
+    /// An editable `Text` reads as text until it is edited.
+    let isPlain: Bool
+    @State private var run = ViewActionRun()
+    @State private var draft: String?
+    @FocusState private var isFocused: Bool
+
+    private var binding: ViewControlBinding { ViewControlBinding(element: element, context: context) }
+
+    var body: some View {
+        let binding = binding
+        let shown = ViewValue.text(binding.value)
+        VStack(alignment: .leading, spacing: 4) {
+            if binding.isEditable {
+                field(shown: shown)
+                    .focused($isFocused)
+                    .disabled(run.isRunning)
+                    .onSubmit { submit(shown) }
+                    .onChange(of: isFocused) { _, focused in if !focused { commit(shown) } }
+                    #if os(macOS)
+                    .onExitCommand { draft = nil; isFocused = false }
+                    #endif
+            } else if isPlain {
+                Text(shown)
+            } else {
+                field(shown: shown).disabled(true)
+            }
+            if let error = binding.error(run) { ViewErrorText(message: error) }
+        }
+    }
+
+    @ViewBuilder
+    private func field(shown: String) -> some View {
+        let text = Binding(
+            get: { binding.formName == nil ? draft ?? shown : shown },
+            set: { typed in
+                if let name = binding.formName { context.form?.values[name] = .string(typed) } else { draft = typed }
+            })
+        if isPlain {
+            TextField(element.string("placeholder") ?? "", text: text).textFieldStyle(.plain)
+        } else {
+            TextField(element.string("placeholder") ?? "", text: text).textFieldStyle(.roundedBorder)
+        }
+    }
+
+    private func submit(_ shown: String) {
+        if binding.formName != nil {
+            Task { await context.form?.submit() }
+        } else {
+            commit(shown)
+        }
+    }
+
+    /// The new text stays shown while its mutation runs, and goes back to the field's on an error.
+    private func commit(_ shown: String) {
+        guard binding.formName == nil, let typed = draft, !run.isRunning else { return }
+        guard typed != shown else { draft = nil; return }
+        Task {
+            _ = await binding.commit(.string(typed), run: run)
+            draft = nil
+        }
+    }
+}
+
+private struct ViewToggle: View {
+    let element: ViewElement
+    let context: ViewContext
+    @State private var run = ViewActionRun()
+    @State private var pending: Bool?
+
+    var body: some View {
+        let binding = ViewControlBinding(element: element, context: context)
+        let shown = binding.value == .bool(true)
+        VStack(alignment: .leading, spacing: 4) {
+            Toggle(isOn: Binding(get: { pending ?? shown }, set: { value in
+                if binding.formName != nil { context.form?.values[binding.formName!] = .bool(value); return }
+                pending = value
+                Task {
+                    _ = await binding.commit(.bool(value), run: run)
+                    pending = nil
+                }
+            })) { ViewItems(items: element.children, context: context, container: .row) }
+                .disabled(!binding.isEditable || run.isRunning)
+            if let error = binding.error(run) { ViewErrorText(message: error) }
+        }
+    }
+}
+
+private struct ViewPicker: View {
+    let element: ViewElement
+    let context: ViewContext
+    @State private var run = ViewActionRun()
+    @State private var pending: JSONValue?
+
+    private struct Option: Identifiable {
+        var id: Int
+        var value: JSONValue
+        var label: String
+    }
+
+    var body: some View {
+        let binding = ViewControlBinding(element: element, context: context)
+        let given: [JSONValue] = if case let .array(options)? = element.props["options"] { options } else { [] }
+        let options = given.enumerated().map { index, option in
+            Option(id: index, value: ViewValue.input(option), label: ViewValue.text(option, people: context.host.personName))
+        }
+        let shown = pending ?? binding.value
+        VStack(alignment: .leading, spacing: 4) {
+            Picker(selection: Binding(get: { options.first { $0.value == shown }?.id ?? -1 }, set: { id in
+                guard let option = options.first(where: { $0.id == id }) else { return }
+                if let name = binding.formName { context.form?.values[name] = option.value; return }
+                pending = option.value
+                Task {
+                    _ = await binding.commit(option.value, run: run)
+                    pending = nil
+                }
+            })) {
+                // A value that isn't an option still shows, and nothing chosen shows as nothing.
+                if !options.contains(where: { $0.value == shown }) {
+                    Text(ViewValue.text(element.props["value"] ?? shown, people: context.host.personName)).tag(-1)
+                }
+                ForEach(options) { Text($0.label).tag($0.id) }
+            } label: {
+                ViewItems(items: element.children, context: context, container: .row)
+            }
+            .fixedSize()
+            .disabled(!binding.isEditable || run.isRunning)
+            if let error = binding.error(run) { ViewErrorText(message: error) }
+        }
+    }
+}
+
+// MARK: - Lists and values
+
+private struct ViewGroupHeading: View {
+    let value: JSONValue
+    let context: ViewContext
+
+    var body: some View {
+        let text = ViewValue.text(value, people: context.host.personName)
+        Text(text.isEmpty ? "None" : text).font(.headline).accessibilityAddTraits(.isHeader)
+    }
+}
+
+private struct ViewRowsView: View {
+    let rows: ViewRows
+    let context: ViewContext
+    let spacing: CGFloat
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: rows.isNative ? 0 : spacing) {
+            ForEach(Array(rows.groups.enumerated()), id: \.offset) { index, group in
+                if let value = group.value {
+                    ViewGroupHeading(value: value, context: context).padding(.top, index == 0 ? 0 : 12)
+                }
+                ForEach(Array(group.lines.enumerated()), id: \.offset) { _, line in
+                    if rows.isNative {
+                        HStack(alignment: .firstTextBaseline, spacing: 8) {
+                            ViewItems(items: line.children, context: context, container: .row)
+                            Spacer(minLength: 0)
+                        }
+                        .padding(.vertical, 5)
+                        Divider()
+                    } else {
+                        ViewRowLayout(spacing: spacing, fills: true) {
+                            ViewItems(items: line.children, context: context, container: .row)
+                        }
+                    }
+                }
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+}
+
+private struct ViewBullet: View {
+    let element: ViewElement
+    let context: ViewContext
+
+    var body: some View {
+        let value = element.props["value"]
+        let own: String? = if case let .object(fields)? = value, case let .string(color)? = fields["color"] { color } else { nil }
+        HStack(spacing: 5) {
+            Circle().fill(Color(viewHex: element.string("color") ?? own) ?? .secondary).frame(width: 8, height: 8)
+            Text(ViewValue.text(value, people: context.host.personName))
+        }
+    }
+}
+
+extension Color {
+    /// A color as rows store it: `#rgb` or `#rrggbb`.
+    init?(viewHex text: String?) {
+        guard let text, text.hasPrefix("#"), text.dropFirst().allSatisfy(\.isHexDigit) else { return nil }
+        var digits = String(text.dropFirst())
+        if digits.count == 3 { digits = digits.map { "\($0)\($0)" }.joined() }
+        guard digits.count == 6, let value = UInt32(digits, radix: 16) else { return nil }
+        self.init(red: Double(value >> 16 & 0xff) / 255, green: Double(value >> 8 & 0xff) / 255, blue: Double(value & 0xff) / 255)
+    }
+}

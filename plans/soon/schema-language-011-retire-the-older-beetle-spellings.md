@@ -5,7 +5,7 @@
 plan, finished on 2027-01-01, are in
 [status](../../status.md#beetle-caught-up-with-its-chapter--2027-01-01)). It also still reads
 spellings the chapter dropped, because stored schemas use them. Converting a live schema needs
-Joe's go-ahead, which is in [Joe's to-do](../joe.md#older-beetle-spellings).
+Joe's go-ahead, which is in [Joe's to-do](../joe.md#go-aheads).
 
 ## Status
 
