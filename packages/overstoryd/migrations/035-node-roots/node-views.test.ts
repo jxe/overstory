@@ -122,6 +122,30 @@ test("converted schema subscriptions follow accepted child changes", async () =>
         }
         const wildcard = await get("/Today");
         expect(wildcard.headers.get("content-type")).toContain("text/html");
+        for (const asset of ["story-icon.png", "story-card.png"]) {
+          const response = await fetch(converted.url + "/.overstory/assets/" + asset);
+          expect(response.status).toBe(200);
+          expect(response.headers.get("content-type")).toBe("image/png");
+          await response.arrayBuffer();
+        }
+        const presenceRoute = "/.overstory/trees/" + community + "/presence";
+        const joined = await get(presenceRoute);
+        expect(joined.status).toBe(200);
+        const roster = events(joined);
+        const ready = (await roster.next()).value!;
+        expect(ready.event).toBe("presence.ready");
+        const post = (path: string, body: unknown) => fetch(converted.url + presenceRoute + path, {
+          method: "POST", headers: { authorization: "Bearer " + token, "content-type": "application/json" }, body: JSON.stringify(body),
+        });
+        const self = encodeURIComponent(ready.data.self);
+        expect((await post("/" + self, { page: { path: "/Today", stableKey: null } })).status).toBe(204);
+        const phone = events(await get(presenceRoute + "?visible=false"));
+        const from = (await phone.next()).value!.data.self;
+        expect((await post("/" + encodeURIComponent(from) + "/messages", { to: ready.data.self, body: { kind: "stop", run: "r1" } })).status).toBe(204);
+        expect((await roster.next()).value).toEqual({ event: "presence.message", data: { from, body: { kind: "stop", run: "r1" } } });
+        await phone.return(undefined);
+        await roster.return(undefined);
+        expect((await get("/.overstory/trees/" + community + "/watch")).status).toBe(405);
         const unsupported = (path: string) => fetch(converted.url + path, {
           headers: { accept: "application/vnd.overstory.snapshot+cbor", authorization: "Bearer " + token },
         });

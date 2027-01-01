@@ -496,9 +496,13 @@ export async function serveHost(options: {
           path === "/.overstory/health" || path === "/.overstory/integrity" || path === "/.overstory/trees" ||
           path === "/.overstory/account" || path === "/.overstory/account/directory" ||
           /^\/\.overstory\/trees\/[^/]+\/objects\/sha256:[a-f0-9]{64}$/.test(path) || /^\/\.overstory\/trees\/[^/]+\/conflicts$/.test(path));
+        // Story and Story Sync still use these until presence moves onto the watch (Live 003).
+        const presenceRoutes = (request.method === "GET" && /^\/\.overstory\/trees\/[^/]+\/presence$/.test(path)) ||
+          (request.method === "POST" && /^\/\.overstory\/trees\/[^/]+\/presence\/[^/]+(?:\/messages)?$/.test(path));
+        const pageAsset = (request.method === "GET" || request.method === "HEAD") && Object.values<string>(PAGE_ASSETS).includes(path);
         const page = request.method === "GET" && !path.startsWith("/.");
         const mutation = request.method === "POST" && !path.startsWith("/.") && target.searchParams.has("mutation");
-        if (!mutation && !session && !read && !write && !list && !page) return protocolError("unsupported-operation", "Unsupported converted tree operation", 405);
+        if (!mutation && !session && !read && !write && !list && !presenceRoutes && !pageAsset && !page) return protocolError("unsupported-operation", "Unsupported converted tree operation", 405);
       }
       const token = bearer(request);
       const execution = token?.startsWith("execution_") ? overstoryd.execution.resolve(token) : undefined;
