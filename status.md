@@ -12,6 +12,20 @@ States used below: **implemented** (built and tested), **installed** (running
 in Joe's Mac and iPhone builds), **deployed** (running on the public host),
 **verified** (exercised by hand against live data).
 
+## Facts as actions, and menus — 2027-01-01
+
+Implemented in both evaluators, the host and Story; not tried by hand yet. An element's `do` can be
+a fact to make so ([facts and expressions](docs/overstory-spec/2.1-beetle.md#expressions-and-facts)):
+the host runs it as an unnamed mutation of one line, `do:12:9`, under the same rules as any other.
+A control's `do` leaves a blank, `_`, and the control shows what makes that fact so, also through a
+named mutation. `Menu` is a native menu in Story, or a panel when it holds more than buttons and
+links. `=` both asks and states, `^p.likes` is the value from before, and `else` replaces
+`fallback`. The older spellings are still read, and the formatter writes the new ones
+([plan](plans/soon/schema-language-011-retire-the-older-beetle-spellings.md)).
+
+Known gap: a control whose change the reader has no access to make isn't disabled, as the spec says
+it is; the change is refused when they try.
+
 ## Views as screens, and Story's own evaluator — 2027-01-01
 
 A `.beetle` file opens in Story as the screen its view draws for the link's query, and links go
