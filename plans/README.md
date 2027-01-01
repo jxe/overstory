@@ -153,9 +153,9 @@ SwiftUI (no web view, no React), with state owned by the app, the page or the re
 Absorbs Apps 001, 003 and 019; an HTML renderer comes later.
 
 **[Schema language 011: retire the older Beetle spellings](soon/schema-language-011-retire-the-older-beetle-spellings.md).**
-The code now accepts what the spec's Beetle chapter describes. Stored schemas still use
-spellings the chapter dropped. What is left is converting them, which needs Joe's go-ahead,
-and then no longer reading the old forms.
+The code now accepts what the spec's Beetle chapter describes. The schemas
+found on Joe's Mac were converted on 2027-01-01. What is left is checking trees that exist only
+on the host and other people's directories, a fingerprint fix, and no longer reading the old forms.
 
 **[Live 003: presence on the tree's watch](soon/live-003-presence-on-the-watch.md).**
 One stream per tree in place of two, with presence as an option on the watch and its POSTs at the

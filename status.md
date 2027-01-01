@@ -42,7 +42,9 @@ are still read: see [Schema language 011](plans/soon/schema-language-011-retire-
 Checked with typecheck and the affected TypeScript tests. On a Mac, the OverstoryWorkspace,
 Overstory, OverstoryWorkingTree and OverstoryClient tests, the Swift replica test and the Story
 app's Debug build passed. The fingerprints and layouts of the three stored schemas found in
-older spellings are the same before and after. `recover.test.ts` in the 035 migration fails now
+older spellings are the same before and after. Those schemas (`games-sandbox`, and `people` and
+`trees` in Joe's directory) were converted live the same day, as updates 33776 to 33778, with no
+row changed. `recover.test.ts` in the 035 migration fails now
 and then, as it does without this work.
 
 ## Elements and forms in Beetle — 2027-01-01

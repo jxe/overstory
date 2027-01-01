@@ -4,14 +4,15 @@
 [Beetle chapter](../../docs/overstory-spec/2.1-beetle.md) describes (the other steps of this
 plan, finished on 2027-01-01, are in
 [status](../../status.md#beetle-caught-up-with-its-chapter--2027-01-01)). It also still reads
-spellings the chapter dropped, because stored schemas use them. Converting a live schema needs
-Joe's go-ahead, which is in [Joe's to-do](../joe.md#go-aheads).
+spellings the chapter dropped, because stored schemas may use them. `games-sandbox` and the
+`people` and `trees` schemas of Joe's directory were converted on 2027-01-01. Converting any
+other live schema needs Joe's go-ahead.
 
 ## Status
 
 - **Effort:** S.
 - **Risk:** MEDIUM for the live schemas, LOW for the code.
-- **State:** TODO, waiting on Joe's go-ahead for step 1.
+- **State:** TODO. The schemas found on Joe's Mac are converted; the rest of step 1 is next.
 
 ## 1. Convert the stored schemas
 
@@ -19,20 +20,21 @@ The older forms are `<->`, `connection table`, `@table`, `@column`, `@index`, `@
 after a connection, a data view whose attributes follow its record, and a data view's header
 without a colon. `~views` is older still: a view in the schema replaces it.
 
-Found on Joe's Mac on 2027-01-01, all readable today:
+What is left:
 
-- `games-sandbox`: `schema.beetle` uses `<->` and `~views`.
-- Joe's `directory`: the `people` and `trees` schemas use `<->` and `~views`.
+- **Trees that exist only on the host.** They weren't looked at. List their schemas before step 3.
+- **Other people's directories.** They were made from the same seed, so they need the same
+  conversion. The seed in `tools/directory-seed` now uses `(inverse …)`, with its version still 5,
+  because a directory with a lower version than the seed is replaced (`PersonalDirectory.open`).
+- **`~views`.** The three converted schemas still have their `~views` lines. Nothing draws them.
+  Write the views that replace them, or drop the lines, before `~views` stops being read.
 
-Trees that exist only on the host weren't looked at. List their schemas before step 3.
-Other people's directories were made from the same seed, so they need the same conversion.
-The seed in `tools/directory-seed` now uses `(inverse …)`, with its version still 5, because a
-directory with a lower version than the seed is replaced (`PersonalDirectory.open`).
-
-For each one: write the new source, check that its schema fingerprint is unchanged, and
-submit the schema and its data as one update. An n:m connection that had no `as array` was a
-file of its own beside the tables (`List_games.jsonl`). Written with `(inverse …)` it is an
-array on the declaring table's rows, so the old file goes away in the same update.
+The script that converted the first three is in git history as `tools/convert-live.ts` (commit
+`b8cf4730`). It replaces one typed node's schema text, guarded by the current head, and refuses
+if the fingerprint or anything besides the schema would change. It refuses an n:m connection that
+had neither `as array` nor `ordered`: that was a file of its own beside the tables
+(`List_games.jsonl`), and written with `(inverse …)` it is an array on the declaring table's rows,
+so the schema and its data have to change in one update.
 
 ## 2. One form for a fingerprint's connections
 
@@ -41,7 +43,8 @@ list each connection with its declaring end first. The code lists the two ends i
 name (`modelLayer` in `packages/beetle/src/tables/fingerprint.ts`), so moving a declaration to
 the other table changes which rows hold the members and leaves the fingerprint as it was.
 Following the spec changes the fingerprint of any schema whose declaring end sorts second, so
-do it in the same conversion as step 1, in TypeScript and the conformance vectors together.
+change TypeScript and the conformance vectors together, and first check what a live tree does
+when its schema's fingerprint changes. That needs its own rehearsal and go-ahead.
 
 ## 3. Stop reading them
 
