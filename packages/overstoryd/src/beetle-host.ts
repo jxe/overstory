@@ -505,6 +505,8 @@ export class BeetleHost implements AsyncDisposable {
     const file = await this.fileAt(root, path);
     if (!file) return null;
     const named = query.get("view");
+    // A collection's own page lists its rows; its schema has no unnamed view.
+    if (named === null && isSchemaPath(file)) return null;
     const input: Record<string, string | string[]> = {};
     for (const key of new Set(query.keys())) {
       if (key === "view") continue;
