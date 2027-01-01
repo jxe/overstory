@@ -7,16 +7,17 @@
 
 const PREC = {
   choice: 1,
-  coalesce: 2,
-  or: 3,
-  and: 4,
-  membership: 5,
-  comparison: 6,
-  additive: 7,
-  multiplicative: 8,
-  unary: 9,
-  call: 10,
-  field: 11,
+  or: 2,
+  and: 3,
+  not: 4,
+  comparison: 5,
+  membership: 6,
+  coalesce: 7,
+  additive: 8,
+  multiplicative: 9,
+  unary: 10,
+  call: 11,
+  field: 12,
 };
 
 const ERROR_CODES = ["unauthorized", "forbidden", "missing", "invalid", "conflict"];
@@ -28,6 +29,7 @@ module.exports = grammar({
   conflicts: ($) => [
     [$.record, $.data_record],
     [$.data_entry, $.pair],
+    [$.valued_attribute, $._expression],
   ],
 
   rules: {
@@ -118,13 +120,13 @@ module.exports = grammar({
         ":",
         repeat(choice($._newline, seq($._mutation_line, $._newline))),
       )),
-    _mutation_line: ($) => choice($.if_line, $.for_line, $.error_line, $.let_line, $.set_line, $._expression),
+    _mutation_line: ($) => choice($.if_line, $.for_line, $.error_line, $.let_line, $.new_row, $._expression),
     if_line: ($) => seq("if", $._expression, ":"),
     for_line: ($) => seq("for", sep1($, choice($._expression, $.pair_binding)), optional(seq("where", sep1($, $._expression))), ":"),
     error_line: ($) => seq(field("code", $.error_code), optional($.string)),
     error_code: (_) => choice(...ERROR_CODES),
-    let_line: ($) => seq("let", field("name", $.identifier), "=", $._expression),
-    set_line: ($) => prec(-1, seq($._expression, "=", $._expression)),
+    let_line: ($) => seq("let", field("name", $.identifier), "=", choice($.new_row, $._expression)),
+    new_row: ($) => seq("new", $.call),
 
     // ------------------------------------------------------------ tables
 
@@ -210,7 +212,9 @@ module.exports = grammar({
         $.call,
         $.field_expression,
         $.unary_expression,
+        $.not_expression,
         $.binary_expression,
+        $.with_expression,
         $.choice_expression,
         $.parenthesized,
         $.element,
@@ -234,7 +238,12 @@ module.exports = grammar({
         prec.right(seq(choice($._expression, $.pair_binding), optional(seq("where", sep1($, $._expression))))),
       ),
     field_expression: ($) => prec(PREC.field, seq(field("object", $._expression), ".", field("field", $.identifier))),
-    unary_expression: ($) => prec(PREC.unary, seq(field("operator", choice("not", "-")), $._expression)),
+    unary_expression: ($) => prec(PREC.unary, seq(field("operator", choice("-", "^")), $._expression)),
+    // `not` covers the comparison or membership after it.
+    not_expression: ($) => prec(PREC.not, seq(field("operator", "not"), $._expression)),
+    // `x in row.field with name: value, …`: a connection's own fields for a member.
+    with_expression: ($) => prec.right(PREC.membership, seq($._expression, "with", sep1($, $.with_field))),
+    with_field: ($) => prec.left(PREC.membership, seq(field("name", $.identifier), ":", field("value", $._expression))),
     binary_expression: ($) =>
       choice(
         ...[
@@ -242,7 +251,7 @@ module.exports = grammar({
           [PREC.or, "or"],
           [PREC.and, "and"],
           [PREC.membership, choice("in", "excludes", "∈", "∉")],
-          [PREC.comparison, choice("==", "!=", "<", "<=", ">", ">=")],
+          [PREC.comparison, choice("=", "==", "!=", "<", "<=", ">", ">=")],
           [PREC.additive, choice("+", "-")],
           [PREC.multiplicative, choice("*", "/")],
         ].map(([p, op]) => prec.left(p, seq(field("left", $._expression), field("operator", op), field("right", $._expression)))),

@@ -1,6 +1,6 @@
 // The conventional form of a Beetle file (`beetle fmt`): two-space indentation, one fact or
 // field per line, field names and connections lined up, and an element's language
-// attributes after its own, in the order for, where, if, group, orderBy, limit, fallback. Lines are kept within WIDTH where a break is allowed. Comments are kept;
+// attributes after its own, in the order for, where, if, group, orderBy, limit, else. Lines are kept within WIDTH where a break is allowed. Comments are kept;
 // formatting refuses a source with syntax errors rather than lose any text.
 
 import type {
@@ -11,7 +11,7 @@ import type {
 import { parseView } from "./parse.ts";
 
 const WIDTH = 100;
-const LANGUAGE_ATTRIBUTES = ["for", "where", "if", "group", "orderBy", "limit", "fallback"];
+const LANGUAGE_ATTRIBUTES = ["for", "where", "if", "group", "orderBy", "limit", "else"];
 
 export class FormatError extends Error {}
 
@@ -59,7 +59,7 @@ export function expr(e: Expr): string {
     case "record": return e.entries.length ? `{ ${e.entries.map((x) => `${/^[A-Za-z_][A-Za-z0-9_]*$/.test(x.name) ? x.name : quote(x.name)}: ${expr(x.value)}`).join(", ")} }` : "{}";
     case "field": return `${wrap(e.object, 11)}.${e.name}`;
     case "call": return e.as ? askedText(e.as) : e.callee + argsText(e.args);
-    case "unary": return e.operator === "not" ? `not ${wrap(e.operand, 4)}` : `-${wrap(e.operand, 10)}`;
+    case "unary": return e.operator === "not" ? `not ${wrap(e.operand, 4)}` : `${e.operator}${wrap(e.operand, e.operator === "^" ? 11 : 10)}`;
     case "binary": {
       const p = PRECEDENCE[e.operator]!;
       // Older spellings are written as they are now.
@@ -225,17 +225,17 @@ function mutationLine(line: Line, indent: string): string[] {
     case "error":
       return withComments([`${indent}${line.code}${line.message !== undefined ? " " + quote(line.message) : ""}`], line.comments, indent);
     case "set":
-      return withComments([`${indent}${expr(line.target)} = ${expr(line.value)}`], line.comments, indent);
+      return withComments([`${indent}${expr(line.target)} = ${wrap(line.value, 6)}`], line.comments, indent);
     case "fact": {
       const head = `${line.name ? `let ${line.name} = ` : ""}${line.negated ? "not " : ""}${line.fresh ? "new " : ""}`;
       const lines = callLines(head, line.call, indent);
-      if (line.when) lines[lines.length - 1] += ` = ${expr(line.when)}`;
+      if (line.when) lines[lines.length - 1] += ` = ${wrap(line.when, 6)}`;
       return withComments(lines, line.comments, indent);
     }
     case "pair":
     {
       const [member, ...fields] = line.args;
-      const text = `${line.negated ? "not " : ""}${member ? wrap(member.value, 7) : ""} in ${expr(line.target)}${fields.length ? ` with ${withText(fields)}` : ""}${line.when ? ` = ${expr(line.when)}` : ""}`;
+      const text = `${line.negated ? "not " : ""}${member ? wrap(member.value, 7) : ""} in ${expr(line.target)}${fields.length ? ` with ${withText(fields)}` : ""}${line.when ? ` = ${wrap(line.when, 6)}` : ""}`;
       return withComments([indent + text], line.comments, indent);
     }
     case "gone":

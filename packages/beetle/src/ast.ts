@@ -42,7 +42,7 @@ export type Expr =
    * It is read as the `exists(…)` this call is.
    */
   | { kind: "call"; callee: string; calleeSpan: Span; args: Arg[]; span: Span; as?: AskedFact }
-  | { kind: "unary"; operator: "not" | "-"; operand: Expr; span: Span }
+  | { kind: "unary"; operator: "not" | "-" | "^"; operand: Expr; span: Span }
   | { kind: "binary"; operator: BinaryOperator; left: Expr; right: Expr; span: Span }
   | { kind: "choice"; test: Expr; then: Expr; otherwise: Expr; span: Span }
   | { kind: "element"; element: Element; span: Span }

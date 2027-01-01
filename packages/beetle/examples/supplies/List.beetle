@@ -9,7 +9,7 @@ view(id):
   <Column spacing="large"
     for={l in List}
     where={l.id = id}
-    fallback={<Text style="heading">List unavailable</Text>}
+    else={<Text style="heading">List unavailable</Text>}
   >
     <Text style="heading">{l.name}</Text>
 
@@ -23,10 +23,10 @@ view(id):
       />
     </Row>
 
-    <Button action={toggleListReaction(l: l)} if={l.visibility = Public, me != null}>
+    <Button do={toggleListReaction(l: l)} if={l.visibility = Public, me != null}>
       👍 {count(l.reactions)}
     </Button>
-    <Toggle value={showTags}>Tags</Toggle>
+    <Toggle do={showTags = _}>Tags</Toggle>
 
     <Markdown source={l.about} />
 

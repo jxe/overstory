@@ -26,7 +26,6 @@ export type PlanExpr =
   | { call: string; args: PlanExpr[] }
   | { call: string; over: BindingPlan; where: PlanExpr[] }
   | { action: string; args: Record<string, PlanExpr> }
-  | { set: string; value: PlanExpr }
   | { element: string };
 
 /** A name bound to each of `source`'s rows, and `pair` to the connection's own fields for it. */
@@ -67,7 +66,7 @@ export interface ElementPlan {
   reads?: PlanExpr[];
   /** A named view drawn here, whose plan joins this one with these arguments. */
   draws?: { view: string; from: string; args: Record<string, PlanExpr> };
-  fallback?: ElementPlan;
+  else?: ElementPlan;
   children?: ElementPlan[];
 }
 
@@ -98,7 +97,7 @@ interface Env {
   depth: number;
 }
 
-const LANGUAGE = new Set(["for", "where", "if", "orderBy", "group", "limit", "fallback", "key"]);
+const LANGUAGE = new Set(["for", "where", "if", "orderBy", "group", "limit", "else", "key"]);
 const AGGREGATES = new Set(["count", "exists", "sum", "min", "max"]);
 
 export class ElementPlanner {
@@ -173,10 +172,10 @@ export class ElementPlanner {
   private plan(el: Element, env: Env, lookup: (name: string) => Kind | undefined): ElementPlan[] {
     const get = (name: string) => el.attributes.find((a) => a.name === name)?.value;
     const result: ElementPlan = { type: el.type, at: `${el.span.line}:${el.span.column}` };
-    const fallback = get("fallback");
+    const fallback = get("else");
     if (fallback?.kind === "expr" && fallback.expr.kind === "element") {
       const planned = this.plan(fallback.expr.element, env, lookup);
-      if (planned.length) result.fallback = planned.length === 1 ? planned[0]! : { type: fallback.expr.element.type, at: "", children: planned };
+      if (planned.length) result.else = planned.length === 1 ? planned[0]! : { type: fallback.expr.element.type, at: "", children: planned };
     }
     const inner: Env = { ...env, kinds: new Map(env.kinds) };
     const introduced: string[] = [];
@@ -253,9 +252,13 @@ export class ElementPlanner {
     } else {
       for (const a of el.attributes) {
         if (LANGUAGE.has(a.name) && a.name !== "key") continue;
+        // A fact to make so is read where it runs; what its control shows is read here.
+        if (a.value.kind === "expr" && this.checker.actions.get(a.value.expr)?.kind === "line") continue;
         if (a.value.kind === "expr") this.reads(this.expr(a.value.expr, inner, innerLookup), addRead);
         if (a.value.kind === "text") this.reads(this.expr(a.value.text, inner, innerLookup), addRead);
       }
+      const shown = this.checker.shown.get(el);
+      if (shown) this.reads(this.expr(shown, inner, innerLookup), addRead);
     }
     const children: ElementPlan[] = [];
     for (const child of el.children ?? []) {
@@ -266,7 +269,7 @@ export class ElementPlanner {
     if (children.length) result.children = children;
     const meaningful = result.for || result.where || result.clientWhere || result.if || result.clientIf || result.group
       || result.clientGroup || result.orderBy || result.clientOrderBy
-      || result.limit || result.reads || result.draws || result.fallback;
+      || result.limit || result.reads || result.draws || result.else;
     // An element that reads nothing itself is left out, and its children take its place.
     return meaningful ? [result] : children;
   }
@@ -344,7 +347,6 @@ export class ElementPlanner {
     if ("op" in p) return p.args.forEach((x) => this.reads(x, add));
     if ("call" in p && "args" in p) return p.args.forEach((x) => this.reads(x, add));
     if ("action" in p) return Object.values(p.args).forEach((x) => this.reads(x, add));
-    if ("set" in p) return this.reads(p.value, add);
   }
 
   expr(e: Expr, env: Env, lookup: (name: string) => Kind | undefined): PlanExpr {
@@ -388,10 +390,6 @@ export class ElementPlanner {
             over: { name: first.binding.name, ...(first.binding.pair ? { pair: first.binding.pair.name } : {}), source: this.expr(first.binding.source, env, lookup) },
             where: first.where.map((c) => this.expr(c, inner, innerLookup)),
           };
-        }
-        if (e.callee === "set") {
-          const target = e.args[0]?.value;
-          return { set: target?.kind === "name" ? target.name : "", value: e.args[1] ? this.expr(e.args[1].value, env, lookup) : { value: null } };
         }
         const rule = this.checker.rules.get(e.callee);
         if (rule && env.depth < 32) {

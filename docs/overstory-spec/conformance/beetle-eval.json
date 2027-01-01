@@ -20,10 +20,10 @@
     }
   },
   "files": {
-    "/games/schema.beetle": "// ~/src/supplies-remake: games, their authors, and lists of games, in\n// layered USL (plan 003). Authors are Story accounts, so there is no Person\n// model to declare. Who may edit a game is access policy now\n// (`who: {property: authors}` in access.yaml), not schema.\n\n// as array: in data files, authors and games are arrays on Game and List rows\n// rather than files of their own. A storage default; a placement may choose otherwise.\n\nmain table Game:\n  name:        Text\n  status:      Status (inverse Status.games[])  // stored as \"Draft\"\n  description: Markdown?\n  tags:        Text[]  // values, stored on the row\n  authors:     unordered Person[] (inverse Person.games[])\n  likes:       unordered Person[] (inverse Person.likedGames[])\n\ntable List:\n  name:  Text\n  games: ordered Game[] (inverse Game.lists[])\n  likes: unordered Person[] (inverse Person.likedLists[])\n\nenum Status:\n  color: Text\n  Draft      { color: \"#9aa0aa\" }\n  Playtested { color: \"#bd861a\" }\n  Polished   { color: \"#27815a\" }\n\nre Game:\n  ~views([{ label: \"By game\", line: [status ~bullet, name, authors, description], sort: modified }, { label: \"By author\", group: authors }, { label: \"By list\", group: lists, sort: modified }])\n\n// What the folder opens as: the most liked lists, then the most liked games.\nview():\n  <Column spacing=\"large\">\n    <Text style=\"heading\">Games</Text>\n    <Row>\n      <Link to=\"?view=AllGames\">All games</Link>\n      <Link to=\"?view=AllLists\">All lists</Link>\n    </Row>\n    <NewList g={null} />\n\n    <Text style=\"heading\">Popular lists</Text>\n    <Row>\n      <ListCard l={l}\n        for={l in List}\n        orderBy={count(l.likes) desc, l.name}\n        limit={12}\n      />\n    </Row>\n\n    <Text style=\"heading\">Popular games</Text>\n    <Row>\n      <GameCard g={g}\n        for={g in Game}\n        orderBy={count(g.likes) desc, g.name}\n        limit={12}\n      />\n    </Row>\n  </Column>\n\n// The other screens, each at this folder's own address: `?view=AllGames`.\n\n// Every game: search by name, pick a status, and sort.\nview AllGames():\n  state q = \"\"\n  state status = \"All\"\n  keep sortBy = \"name\"\n\n  <Column>\n    <Text style=\"heading\">All games</Text>\n    <Row>\n      <TextField value={q} placeholder=\"Search\" />\n      <Picker value={status} options={[\"All\", \"Draft\", \"Playtested\", \"Polished\"]}>Status</Picker>\n      <Picker value={sortBy} options={[\"name\", \"likes\"]}>Sort by</Picker>\n    </Row>\n    <Row>\n      <GameCard g={g}\n        for={g in Game}\n        where={q = \"\" or lower(q) in lower(g.name), status = \"All\" or g.status = status}\n        orderBy={sortBy = \"likes\" ? count(g.likes) : 0 desc, g.name}\n        fallback={<Text style=\"secondary\">No games match.</Text>}\n      />\n    </Row>\n  </Column>\n\n// Every list, the newest first, so one just made is at the top.\nview AllLists():\n  <Column>\n    <Text style=\"heading\">All lists</Text>\n    <NewList g={null} />\n    <Row>\n      <ListCard l={l}\n        for={l in List}\n        orderBy={l.created desc, l.name}\n        fallback={<Text style=\"secondary\">No lists yet.</Text>}\n      />\n    </Row>\n  </Column>\n\n// One game: who wrote it, how it is played, the lists it is on, and the ones it could join.\nview GamePage(id):\n  <Column spacing=\"large\"\n    for={g in Game}\n    where={g.id = id}\n    fallback={<Text style=\"heading\">Game unavailable</Text>}\n  >\n    <Text style=\"heading\">{g.name}</Text>\n    <Authors g={g} />\n    <Row>\n      <GameLike g={g} />\n      <Bullet value={g.status} />\n    </Row>\n\n    // Above the description, which can be long.\n    <Column spacing=\"small\">\n      <Row>\n        <Text style=\"secondary\">On these lists:</Text>\n        <Row spacing=\"small\"\n          for={l in g.lists}\n          orderBy={l.name}\n          fallback={<Text style=\"secondary\">none yet</Text>}\n        >\n          <Link to=\"?view=ListPage&id={l.id}\">{l.name}</Link>\n          <Button action={setListGame(l: l, g: g, included: false)}>Remove</Button>\n        </Row>\n      </Row>\n      <Row>\n        <Text style=\"secondary\">Add to:</Text>\n        <Button action={setListGame(l: l, g: g, included: true)}\n          for={l in List}\n          where={not g in l.games}\n          orderBy={l.name}\n        >\n          + {l.name}\n        </Button>\n        <NewList g={g} />\n      </Row>\n    </Column>\n\n    <Markdown source={g.description} />\n  </Column>\n\n// One list: its games in the list's own order.\nview ListPage(id):\n  <Column spacing=\"large\"\n    for={l in List}\n    where={l.id = id}\n    fallback={<Text style=\"heading\">List unavailable</Text>}\n  >\n    <Text style=\"heading\" editable value={l.name} action={renameList(l)} />\n    <ListLike l={l} />\n    <Row>\n      <Column\n        for={g in l.games}\n        fallback={<Text style=\"secondary\">No games yet. Add one from the game's own page.</Text>}\n      >\n        <GameCard g={g} />\n        <Button action={setListGame(l: l, g: g, included: false)}>Remove from list</Button>\n      </Column>\n    </Row>\n  </Column>\n\n// A person's page: the games they wrote, and the lists those are on.\nview ProfilePage(id):\n  <Column spacing=\"large\"\n    for={person in Person}\n    where={person.id = id}\n    fallback={<Text style=\"heading\">Profile not found</Text>}\n  >\n    <Text style=\"heading\">{person.name}</Text>\n\n    <Text style=\"heading\">Games</Text>\n    <Row>\n      <GameCard g={g}\n        for={g in person.games}\n        orderBy={g.name}\n        fallback={<Text style=\"secondary\">None yet.</Text>}\n      />\n    </Row>\n\n    <Column if={count(l in List where person in l.games.authors) > 0}>\n      <Text style=\"heading\">Lists featuring their games</Text>\n      <Row>\n        <ListCard l={l}\n          for={l in List}\n          where={person in l.games.authors}\n          orderBy={l.name}\n        />\n      </Row>\n    </Column>\n  </Column>\n\n// Cards, and the people beside them.\nview GameCard(g: Game):\n  <Column top style=\"card\" minWidth=\"20em\" maxWidth=\"20em\">\n    <Link style=\"heading\" to=\"?view=GamePage&id={g.id}\">{g.name}</Link>\n    <Authors g={g} />\n    <Markdown source={g.description} lines={6} />\n    <Row>\n      <GameLike g={g} />\n      <Bullet value={g.status} />\n    </Row>\n  </Column>\n\nview ListCard(l: List):\n  <Column top style=\"card\" minWidth=\"20em\" maxWidth=\"20em\">\n    <Link style=\"heading\" to=\"?view=ListPage&id={l.id}\">{l.name}</Link>\n    <Text style=\"secondary\">{count(l.games)} {count(l.games) = 1 ? \"game\" : \"games\"}</Text>\n    <ListLike l={l} />\n  </Column>\n\n// A field that makes a list: holding `g` from its page, empty and then shown among all lists elsewhere.\nview NewList(g: Game?):\n  <Column>\n    <Form action={createList(game: g)} if={g != null}>\n      <Row>\n        <TextField name=\"name\" placeholder=\"New list with this game\" />\n        <Button>Create list</Button>\n      </Row>\n    </Form>\n    <Form action={createList()} then=\"?view=AllLists\" if={g = null}>\n      <Row>\n        <TextField name=\"name\" placeholder=\"New list\" />\n        <Button>Create list</Button>\n      </Row>\n    </Form>\n  </Column>\n\nview Authors(g: Game):\n  <Row if={count(g.authors) > 0}>\n    <Text style=\"secondary\">by</Text>\n    <Avatar person={a}\n      for={a in g.authors}\n      orderBy={a.name}\n    />\n  </Row>\n\nview Avatar(person: Person):\n  <Link to=\"?view=ProfilePage&id={person.id}\">\n    <Row spacing=\"small\">\n      <Image person={person} />\n      <Text>{person.name}</Text>\n    </Row>\n  </Link>\n\nview GameLike(g: Game):\n  <Button action={toggleGameLike(g: g)}>👍 {count(g.likes)}</Button>\n\nview ListLike(l: List):\n  <Button action={toggleListLike(l: l)}>👍 {count(l.likes)}</Button>\n\n// Lists. Anyone who may write in this folder may change any of them.\nmutation createList(name: Text, game: Game?):\n  if me = null:\n    unauthorized \"Sign in to make a list\"\n  if name = \"\":\n    invalid \"Give the list a name\"\n  let l = new List(name: name)\n  if game != null:\n    game in l.games\n\nmutation renameList(l: List, name: Text):\n  if me = null:\n    unauthorized \"Sign in to rename a list\"\n  if name = \"\":\n    invalid \"Give the list a name\"\n  l.name = name\n\nmutation setListGame(l: List, g: Game, included: Bool):\n  if me = null:\n    unauthorized \"Sign in to change a list\"\n  g in l.games = included\n\n// Likes. Games themselves are edited in the folder's `Game.jsonl`.\nmutation toggleGameLike(g: Game):\n  if me = null:\n    unauthorized \"Sign in to like a game\"\n  if me in g.likes:\n    not me in g.likes\n  if not me in g.likes:\n    me in g.likes\n\nmutation toggleListLike(l: List):\n  if me = null:\n    unauthorized \"Sign in to like a list\"\n  if me in l.likes:\n    not me in l.likes\n  if not me in l.likes:\n    me in l.likes\n",
+    "/games/schema.beetle": "// ~/src/supplies-remake: games, their authors, and lists of games, in\n// layered USL (plan 003). Authors are Story accounts, so there is no Person\n// model to declare. Who may edit a game is access policy now\n// (`who: {property: authors}` in access.yaml), not schema.\n\n// as array: in data files, authors and games are arrays on Game and List rows\n// rather than files of their own. A storage default; a placement may choose otherwise.\n\nmain table Game:\n  name:        Text\n  status:      Status (inverse Status.games[])  // stored as \"Draft\"\n  description: Markdown?\n  tags:        Text[]  // values, stored on the row\n  authors:     unordered Person[] (inverse Person.games[])\n  likes:       unordered Person[] (inverse Person.likedGames[])\n\ntable List:\n  name:  Text\n  games: ordered Game[] (inverse Game.lists[])\n  likes: unordered Person[] (inverse Person.likedLists[])\n\nenum Status:\n  color: Text\n  Draft      { color: \"#9aa0aa\" }\n  Playtested { color: \"#bd861a\" }\n  Polished   { color: \"#27815a\" }\n\nre Game:\n  ~views([{ label: \"By game\", line: [status ~bullet, name, authors, description], sort: modified }, { label: \"By author\", group: authors }, { label: \"By list\", group: lists, sort: modified }])\n\n// What the folder opens as: the most liked lists, then the most liked games.\nview():\n  <Column spacing=\"large\">\n    <Text style=\"heading\">Games</Text>\n    <Row>\n      <Link to=\"?view=AllGames\">All games</Link>\n      <Link to=\"?view=AllLists\">All lists</Link>\n    </Row>\n    <NewList g={null} />\n\n    <Text style=\"heading\">Popular lists</Text>\n    <Row>\n      <ListCard l={l}\n        for={l in List}\n        orderBy={count(l.likes) desc, l.name}\n        limit={12}\n      />\n    </Row>\n\n    <Text style=\"heading\">Popular games</Text>\n    <Row>\n      <GameCard g={g}\n        for={g in Game}\n        orderBy={count(g.likes) desc, g.name}\n        limit={12}\n      />\n    </Row>\n  </Column>\n\n// The other screens, each at this folder's own address: `?view=AllGames`.\n\n// Every game: search by name, pick a status, and sort.\nview AllGames():\n  state q = \"\"\n  state status = \"All\"\n  keep sortBy = \"name\"\n\n  <Column>\n    <Text style=\"heading\">All games</Text>\n    <Row>\n      <TextField do={q = _} placeholder=\"Search\" />\n      <Picker do={status = _} options={[\"All\", \"Draft\", \"Playtested\", \"Polished\"]}>Status</Picker>\n      <Picker do={sortBy = _} options={[\"name\", \"likes\"]}>Sort by</Picker>\n    </Row>\n    <Row>\n      <GameCard g={g}\n        for={g in Game}\n        where={q = \"\" or lower(q) in lower(g.name), status = \"All\" or g.status = status}\n        orderBy={sortBy = \"likes\" ? count(g.likes) : 0 desc, g.name}\n        else={<Text style=\"secondary\">No games match.</Text>}\n      />\n    </Row>\n  </Column>\n\n// Every list, the newest first, so one just made is at the top.\nview AllLists():\n  <Column>\n    <Text style=\"heading\">All lists</Text>\n    <NewList g={null} />\n    <Row>\n      <ListCard l={l}\n        for={l in List}\n        orderBy={l.created desc, l.name}\n        else={<Text style=\"secondary\">No lists yet.</Text>}\n      />\n    </Row>\n  </Column>\n\n// One game: who wrote it, how it is played, and the lists it is on, with a menu that puts it on others.\nview GamePage(id):\n  <Column spacing=\"large\"\n    for={g in Game}\n    where={g.id = id}\n    else={<Text style=\"heading\">Game unavailable</Text>}\n  >\n    <Text style=\"heading\">{g.name}</Text>\n    <Authors g={g} />\n    <Row>\n      <GameLike g={g} />\n      <Bullet value={g.status} />\n      <Menu label=\"Add to list\">\n        <Toggle do={g in l.games = _}\n          for={l in List}\n          orderBy={l.name}\n        >\n          {l.name}\n        </Toggle>\n        <NewList g={g} />\n      </Menu>\n    </Row>\n\n    // Above the description, which can be long.\n    <Row if={count(g.lists) > 0}>\n      <Text style=\"secondary\">On</Text>\n      <Link to=\"?view=ListPage&id={l.id}\"\n        for={l in g.lists}\n        orderBy={l.name}\n      >\n        {l.name}\n      </Link>\n    </Row>\n\n    <Markdown source={g.description} />\n  </Column>\n\n// One list: its games in the list's own order.\nview ListPage(id):\n  <Column spacing=\"large\"\n    for={l in List}\n    where={l.id = id}\n    else={<Text style=\"heading\">List unavailable</Text>}\n  >\n    <Text style=\"heading\" do={renameList(l, name: _)} />\n    <ListLike l={l} />\n    <Row>\n      <Column\n        for={g in l.games}\n        else={<Text style=\"secondary\">No games yet. Add one from the game's own page.</Text>}\n      >\n        <GameCard g={g} />\n        <Menu label=\"…\">\n          <Button do={not g in l.games}>Remove from list</Button>\n        </Menu>\n      </Column>\n    </Row>\n  </Column>\n\n// A person's page: the games they wrote, and the lists those are on.\nview ProfilePage(id):\n  <Column spacing=\"large\"\n    for={person in Person}\n    where={person.id = id}\n    else={<Text style=\"heading\">Profile not found</Text>}\n  >\n    <Text style=\"heading\">{person.name}</Text>\n\n    <Text style=\"heading\">Games</Text>\n    <Row>\n      <GameCard g={g}\n        for={g in person.games}\n        orderBy={g.name}\n        else={<Text style=\"secondary\">None yet.</Text>}\n      />\n    </Row>\n\n    <Column if={count(l in List where person in l.games.authors) > 0}>\n      <Text style=\"heading\">Lists featuring their games</Text>\n      <Row>\n        <ListCard l={l}\n          for={l in List}\n          where={person in l.games.authors}\n          orderBy={l.name}\n        />\n      </Row>\n    </Column>\n  </Column>\n\n// Cards, and the people beside them.\nview GameCard(g: Game):\n  <Column top style=\"card\" minWidth=\"20em\" maxWidth=\"20em\">\n    <Link style=\"heading\" to=\"?view=GamePage&id={g.id}\">{g.name}</Link>\n    <Authors g={g} />\n    <Markdown source={g.description} lines={6} />\n    <Row>\n      <GameLike g={g} />\n      <Bullet value={g.status} />\n    </Row>\n  </Column>\n\nview ListCard(l: List):\n  <Column top style=\"card\" minWidth=\"20em\" maxWidth=\"20em\">\n    <Link style=\"heading\" to=\"?view=ListPage&id={l.id}\">{l.name}</Link>\n    <Text style=\"secondary\">{count(l.games)} {count(l.games) = 1 ? \"game\" : \"games\"}</Text>\n    <ListLike l={l} />\n  </Column>\n\n// A field that makes a list: holding `g` from its page, empty and then shown among all lists elsewhere.\nview NewList(g: Game?):\n  <Column>\n    <Form do={createList(game: g)} if={g != null}>\n      <Row>\n        <TextField name=\"name\" placeholder=\"New list with this game\" />\n        <Button>Create list</Button>\n      </Row>\n    </Form>\n    <Form do={createList()} then=\"?view=AllLists\" if={g = null}>\n      <Row>\n        <TextField name=\"name\" placeholder=\"New list\" />\n        <Button>Create list</Button>\n      </Row>\n    </Form>\n  </Column>\n\nview Authors(g: Game):\n  <Row if={count(g.authors) > 0}>\n    <Text style=\"secondary\">by</Text>\n    <Avatar person={a}\n      for={a in g.authors}\n      orderBy={a.name}\n    />\n  </Row>\n\nview Avatar(person: Person):\n  <Link to=\"?view=ProfilePage&id={person.id}\">\n    <Row spacing=\"small\">\n      <Image person={person} />\n      <Text>{person.name}</Text>\n    </Row>\n  </Link>\n\nview GameLike(g: Game):\n  <Button do={toggleGameLike(g: g)}>👍 {count(g.likes)}</Button>\n\nview ListLike(l: List):\n  <Button do={toggleListLike(l: l)}>👍 {count(l.likes)}</Button>\n\n// Lists. Anyone who may write in this folder may change any of them.\nmutation createList(name: Text, game: Game?):\n  if me = null:\n    unauthorized \"Sign in to make a list\"\n  if name = \"\":\n    invalid \"Give the list a name\"\n  let l = new List(name: name)\n  if game != null:\n    game in l.games\n\nmutation renameList(l: List, name: Text):\n  if me = null:\n    unauthorized \"Sign in to rename a list\"\n  if name = \"\":\n    invalid \"Give the list a name\"\n  l.name = name\n\n// Likes. Games themselves are edited in the folder's `Game.jsonl`.\nmutation toggleGameLike(g: Game):\n  if me = null:\n    unauthorized \"Sign in to like a game\"\n  if me in g.likes:\n    not me in g.likes\n  if not me in g.likes:\n    me in g.likes\n\nmutation toggleListLike(l: List):\n  if me = null:\n    unauthorized \"Sign in to like a list\"\n  if me in l.likes:\n    not me in l.likes\n  if not me in l.likes:\n    me in l.likes\n",
     "/invalid/cycle.beetle": "// expect: use-cycle\nimport uses.beetle\n",
     "/invalid/data.beetle": "// Data views that don't check.\nimport ../supplies/data/schema.beetle\n\nview Bad(id):\n  {\n    // expect: data-entry-key\n    name\n    lists: [\n      for={l in List}\n      where={l.id = id}\n      {\n        // expect: unknown-field\n        colour\n        // expect: not-a-relationship\n        name: { size }\n        // expect: duplicate-key\n        colour: 1\n        // expect: to-many-path\n        tags: { name }\n        // expect: to-many-path\n        people: l.contributors { name }\n        // expect: not-a-relationship\n        size: count(l.items) { name }\n        // expect: unknown-name\n        other: nobody { name }\n      }\n    ]\n    // expect: not-data\n    go: <Text>x</Text>\n    few: [\n      for={p in Practice}\n      // expect: limit\n      limit={\"ten\"}\n      { name }\n    ]\n    one: [\n      for={p in Practice}\n      // expect: unknown-attribute\n      key={1}\n      { a: 1 }\n    ]\n    two: [\n      // expect: where-without-for\n      where={id = \"\"}\n      { a: 1 }\n    ]\n    // expect: data-entry-key\n    three: { a: 1 }\n  }\n",
-    "/invalid/elements.beetle": "// Drawing views, limits, conditions and state.\nimport ../supplies/data/schema.beetle\nimport ../supplies/parts/cards.beetle\nimport ../supplies/mutations.beetle\n\nview():\n  state q = \"\"\n\n  <Column>\n    // expect: missing-attribute\n    <PracticeCard />\n    // expect: unknown-attribute\n    <Avatar person={me} size={3} />\n    // expect: type-mismatch\n    <PracticeCard p={l} for={l in List} />\n    // expect: limit-reads-state\n    <PracticeCard p={p}\n      for={p in Practice}\n      where={q in p.name}\n      limit={10}\n    />\n    // expect: not-a-condition\n    <Text\n      for={p in Practice}\n      where={p.name}\n    >\n      {p.name}\n    </Text>\n    // expect: not-a-collection\n    <Text\n      for={l in List}\n      where={me in l.owner}\n    >\n      {l.name}\n    </Text>\n    // expect: set-comparison\n    <Text\n      for={p in Practice}\n      where={p.authors = me}\n    >\n      {p.name}\n    </Text>\n    // expect: where-without-for\n    <Text where={q = \"\"}>Type to search</Text>\n    // expect: if-with-for\n    <Text\n      for={l in List}\n      if={q = \"\"}\n    >\n      {l.name}\n    </Text>\n    // expect: group-without-for\n    <Rows group={q} />\n    // expect: set-target\n    <Button action={set(p, 1)}>Go</Button>\n    // expect: fallback-element\n    <Text fallback=\"none\">x</Text>\n    // expect: unknown-element\n    <Card />\n    // expect: unknown-attribute\n    <Column title=\"Practices\" />\n    // expect: unknown-attribute\n    <Text spacing=\"small\">x</Text>\n    // expect: attribute-value\n    <Column padding=\"huge\" />\n    // expect: attribute-value\n    <Column maxWidth=\"40px\" />\n    // expect: unknown-attribute\n    <Text top>x</Text>\n    // expect: missing-attribute\n    <Image />\n    // expect: missing-attribute\n    <Button>Go</Button>\n    // expect: unexpected-children\n    <Text>\n      <Row />\n    </Text>\n    // expect: type-mismatch\n    <Count of=\"three\" />\n  </Column>\n\n// Controls and forms.\nview Controls(l: List):\n  state q = \"\"\n\n  <Column>\n    // expect: type-mismatch\n    <Toggle value={l.name} action={renameList(l)}>Name</Toggle>\n    // expect: control-action\n    <TextField value={l.about} action={renameList(l)} />\n    // expect: control-action\n    <TextField value={l.name} action={renameList(l, name: \"x\")} />\n    // expect: missing-argument\n    <TextField value={l.name} action={renameList()} />\n    // expect: control-binding\n    <TextField value={q} action={renameList(l)} />\n    // expect: control-binding\n    <TextField value={l.name} name=\"name\" />\n    // expect: missing-attribute\n    <Picker value={l.name} />\n    // expect: missing-attribute\n    <TextField placeholder=\"Search\" />\n    // expect: form-action\n    <Form action={set(q, \"\")} />\n    // expect: missing-argument\n    <Form action={renameList(l: l)} />\n\n    <Form action={renameList(l: l)}>\n      <TextField name=\"name\" initial={l.name} />\n      // expect: arguments\n      <TextField name=\"title\" />\n      // expect: arguments\n      <TextField name=\"l\" />\n      <Button>Rename</Button>\n      // expect: nested-form\n      <Form action={renameList(l: l, name: q)} />\n    </Form>\n\n    // Nothing wrong here: an enum's values are a Picker's options.\n    <Text editable value={l.name} action={renameList(l)} />\n    <Picker value={l.visibility} action={setListSharing(l, openToEdits: l.openToEdits)} />\n  </Column>\n",
+    "/invalid/elements.beetle": "// Drawing views, limits, conditions and state.\nimport ../supplies/data/schema.beetle\nimport ../supplies/parts/cards.beetle\nimport ../supplies/mutations.beetle\n\nview():\n  state q = \"\"\n\n  <Column>\n    // expect: missing-attribute\n    <PracticeCard />\n    // expect: unknown-attribute\n    <Avatar person={me} size={3} />\n    // expect: type-mismatch\n    <PracticeCard p={l} for={l in List} />\n    // expect: limit-reads-state\n    <PracticeCard p={p}\n      for={p in Practice}\n      where={q in p.name}\n      limit={10}\n    />\n    // expect: not-a-condition\n    <Text\n      for={p in Practice}\n      where={p.name}\n    >\n      {p.name}\n    </Text>\n    // expect: not-a-collection\n    <Text\n      for={l in List}\n      where={me in l.owner}\n    >\n      {l.name}\n    </Text>\n    // expect: set-comparison\n    <Text\n      for={p in Practice}\n      where={p.authors = me}\n    >\n      {p.name}\n    </Text>\n    // expect: where-without-for\n    <Text where={q = \"\"}>Type to search</Text>\n    // expect: if-with-for\n    <Text\n      for={l in List}\n      if={q = \"\"}\n    >\n      {l.name}\n    </Text>\n    // expect: group-without-for\n    <Rows group={q} />\n    // expect: set-target\n    <Button do={p = 1}>Go</Button>\n    // expect: not-an-action\n    <Button do={q}>Go</Button>\n    // expect: blank\n    <Button do={q = _}>Go</Button>\n    // expect: reads-itself\n    <Button do={q = q + \"!\"}>Go</Button>\n    // expect: no-before\n    <Text>{^q}</Text>\n    // expect: missing-attribute\n    <Menu />\n    // expect: else-element\n    <Text else=\"none\">x</Text>\n    // expect: unknown-element\n    <Card />\n    // expect: unknown-attribute\n    <Column title=\"Practices\" />\n    // expect: unknown-attribute\n    <Text spacing=\"small\">x</Text>\n    // expect: attribute-value\n    <Column padding=\"huge\" />\n    // expect: attribute-value\n    <Column maxWidth=\"40px\" />\n    // expect: unknown-attribute\n    <Text top>x</Text>\n    // expect: missing-attribute\n    <Image />\n    // expect: missing-attribute\n    <Button>Go</Button>\n    // expect: unexpected-children\n    <Text>\n      <Row />\n    </Text>\n    // expect: type-mismatch\n    <Count of=\"three\" />\n  </Column>\n\n// Controls and forms.\nview Controls(l: List):\n  state q = \"\"\n\n  <Column>\n    // expect: type-mismatch\n    <Toggle do={renameList(l, name: _)}>Name</Toggle>\n    // expect: arguments\n    <TextField value={l.about} do={renameList(l, name: \"x\", about: _)} />\n    // expect: control-action\n    <TextField do={renameList(l, name: \"x\")} />\n    // expect: missing-argument\n    <TextField value={l.name} do={renameList(name: _)} />\n    // expect: blank\n    <TextField value={l.name} do={renameList(_, name: _)} />\n    // expect: control-action\n    <TextField do={l.name = trim(_)} />\n    // expect: control-action\n    <Toggle do={not me in l.contributors}>Contributor</Toggle>\n    // expect: control-binding\n    <TextField value={q} do={q = _} />\n    // expect: control-binding\n    <TextField value={l.name} name=\"name\" />\n    // expect: missing-attribute\n    <Picker do={l.name = _} />\n    // expect: reads-itself\n    <Button do={me in l.contributors = (not me in l.contributors)}>Join</Button>\n    // expect: missing-attribute\n    <TextField placeholder=\"Search\" />\n    // expect: form-action\n    <Form do={q = \"\"} />\n    // expect: missing-argument\n    <Form do={renameList(l: l)} />\n\n    <Form do={renameList(l: l)}>\n      <TextField name=\"name\" initial={l.name} />\n      // expect: arguments\n      <TextField name=\"title\" />\n      // expect: arguments\n      <TextField name=\"l\" />\n      <Button>Rename</Button>\n      // expect: nested-form\n      <Form do={renameList(l: l, name: q)} />\n    </Form>\n\n    // Nothing wrong here: each shows what makes its fact so, and an enum's values are a Picker's options.\n    <Text do={renameList(l, name: _)} />\n    <TextField do={renameList(l, name: trim(_))} />\n    <TextField do={l.name = _} />\n    <Toggle do={me in l.contributors = _}>Contributor</Toggle>\n    <Button do={me in l.contributors = (not me in ^l.contributors)}>Join or leave</Button>\n    <Picker do={setListSharing(l, visibility: _, openToEdits: l.openToEdits)} />\n    <Menu label=\"…\">\n      <Button do={not l}>Delete</Button>\n    </Menu>\n  </Column>\n",
     "/invalid/more-cards.beetle": "// Used by uses.beetle, to make Avatar ambiguous there.\nimport ../supplies/data/schema.beetle\n\nview Avatar(person: Person):\n  <Text>{person.name}</Text>\n",
     "/invalid/mutations.beetle": "// Mutations that write what they can't.\nimport ../supplies/data/schema.beetle\n\nmutation bad(l: List, p: Practice):\n  // expect: implicit-field\n  l.modified = now\n  // expect: missing-field\n  Tag(list: l)\n  // expect: unknown-field\n  me in l.contributors with when: today\n  // expect: type-mismatch\n  l.items = [l]\n  // expect: not-writable\n  Visibility(name: \"Hidden\")\n  // expect: fact-argument\n  Practice(\"walking\")\n  // expect: unknown-table\n  Nothing(a: 1)\n  // expect: conflicting-writes\n  l.name = \"b\"\n  l.name = \"c\"\n  // expect: error-outside-if\n  forbidden \"never\"\n\nmutation guarded(l: List):\n  if me = null:\n    // expect: error-not-alone\n    unauthorized \"Sign in\"\n    l.name = \"x\"\n\n// expect: row-action\nmutation edit(name: Text) for List.edit:\n  if me = null:\n    unauthorized\n",
     "/invalid/names.beetle": "// Names that don't resolve, or clash.\nimport ../supplies/data/schema.beetle\n// expect: unknown-pick\nfrom ../supplies/parts/cards.beetle import PracticeCard, Missing\n\n// expect: builtin-name\nrule count(x: List):\n  x.name = \"\"\n\nview(id):\n  <Column\n    for={l in List}\n    where={l.id = id}\n  >\n    // expect: unknown-name\n    <Text>{nobody.name}</Text>\n    // expect: unknown-field\n    <Text>{l.colour}</Text>\n    // expect: enum-value\n    <Text if={l.visibility = Hidden}>hidden</Text>\n    // expect: duplicate-name\n    <Text for={l in List}>{l.name}</Text>\n    // expect: no-clock\n    <Text>{today}</Text>\n    // expect: unknown-element\n    <card />\n  </Column>\n\n// expect: two-unnamed-views\nview():\n  <Text>again</Text>\n",
@@ -33,16 +33,17 @@
     "/invalid/uses.beetle": "// Uses that don't resolve.\n// expect: use-not-found\nimport nowhere.beetle\n// expect: use-cycle\nimport cycle.beetle\n// expect: ambiguous-use\nimport ../supplies/parts/cards.beetle\nimport more-cards.beetle\n\nview():\n  <Text>hi</Text>\n",
     "/supplies/Feeds.beetle": "// Data views: JSON for other programs, with the same reads, plans and live results as\n// the UI views. Feeds?view=ListsByOwner&owner=… returns { \"lists\": [ … ] }.\nimport data/schema.beetle\n\nview ListsByOwner(owner: Person):\n  {\n    lists: [\n      for={l in List}\n      where={l.owner = owner}\n      orderBy={l.modified desc}\n      limit={20}\n      {\n        name\n        size: count(l.items)\n        owner: { name, handle }\n        practices: [\n          for={p in l.items}\n          orderBy={p.name}\n          { name }\n        ]\n      }\n    ]\n  }\n\nview OnePractice(id):\n  {\n    practice: [\n      for={p in Practice}\n      where={p.id = id}\n      {\n        name\n        about\n        authors: [\n          for={a in p.authors}\n          orderBy={a.name}\n          { name }\n        ]\n        lists: count(l in List where p in l.items)\n        tagged: if={count(p.tags) > 0} {\n          tags: [\n            for={t in p.tags}\n            { name, color }\n          ]\n        }\n      }\n    ]\n  }\n",
     "/supplies/Home.beetle": "// Supplies' home page: the most liked public lists.\nimport data/schema.beetle\nimport parts/cards.beetle\n\nview():\n  <Column spacing=\"large\">\n    <Text style=\"heading\">Meaning Supplies</Text>\n    <Text style=\"secondary\">a directory of social practices</Text>\n\n    <Text style=\"heading\">Popular lists</Text>\n    <Row>\n      <ListCard list={l}\n        for={l in List}\n        where={l.visibility = Public}\n        orderBy={count(l.reactions) desc}\n        limit={12}\n      />\n    </Row>\n  </Column>\n",
-    "/supplies/List.beetle": "// The view at List: its curators, a like button, and its practices with this list's tags.\nimport data/schema.beetle\nfrom parts/cards.beetle import PracticeCard, Avatar\nfrom mutations.beetle import toggleListReaction\n\nview(id):\n  state showTags = true\n\n  <Column spacing=\"large\"\n    for={l in List}\n    where={l.id = id}\n    fallback={<Text style=\"heading\">List unavailable</Text>}\n  >\n    <Text style=\"heading\">{l.name}</Text>\n\n    <Row>\n      <Text style=\"secondary\">a list by</Text>\n      <Avatar person={l.owner} />\n      <Avatar person={c}\n        for={c in l.contributors}\n        where={c != l.owner}\n        orderBy={c.name}\n      />\n    </Row>\n\n    <Button action={toggleListReaction(l: l)} if={l.visibility = Public, me != null}>\n      👍 {count(l.reactions)}\n    </Button>\n    <Toggle value={showTags}>Tags</Toggle>\n\n    <Markdown source={l.about} />\n\n    <Row spacing=\"large\">\n      <Column top minWidth=\"20em\" maxWidth=\"20em\" for={p in l.items}>\n        <PracticeCard p={p} />\n        <Row if={showTags}>\n          <Bullet value={t}\n            for={t in p.tags}\n            where={t.list = l}\n          />\n        </Row>\n      </Column>\n    </Row>\n  </Column>\n",
-    "/supplies/Practice.beetle": "// The view at Practice: what it is, who wrote it, and the lists it is on.\nimport data/schema.beetle\nimport parts/cards.beetle\n\nview(id):\n  <Column spacing=\"large\"\n    for={p in Practice}\n    where={p.id = id}\n    fallback={<Text style=\"heading\">Practice unavailable</Text>}\n  >\n    <Text style=\"heading\">{p.name}</Text>\n\n    <Row>\n      <Text style=\"secondary\">by</Text>\n      <Avatar person={a}\n        for={a in p.authors}\n        orderBy={a.name}\n      />\n    </Row>\n\n    <Markdown source={p.about} />\n\n    <Column>\n      <Text style=\"heading\">On these lists</Text>\n      <Row>\n        <ListCard list={l}\n          for={l in p.lists}\n          where={l.visibility = Public or l.owner = me}\n          orderBy={l.name}\n          fallback={<Text style=\"secondary\">None that you can see.</Text>}\n        />\n      </Row>\n    </Column>\n  </Column>\n",
-    "/supplies/Practices.beetle": "// Search and sort practices. The search text is state, so it never leaves the device:\n// the host returns every practice and the client filters them.\nimport data/schema.beetle\nimport parts/cards.beetle\n\nview():\n  state q = \"\"\n  keep sortBy = \"name\"\n\n  <Column>\n    <Text style=\"heading\">Practices</Text>\n    <Row>\n      <TextField value={q} placeholder=\"Search\" />\n      <Picker value={sortBy} options={[\"name\", \"authors\"]}>Sort by</Picker>\n    </Row>\n    <Row>\n      <PracticeCard p={p}\n        for={p in Practice}\n        where={q = \"\" or lower(q) in lower(p.name)}\n        orderBy={sortBy = \"authors\" ? count(p.authors) : 0 desc, p.name}\n        fallback={<Text style=\"secondary\">No practices match “{q}”.</Text>}\n      />\n    </Row>\n  </Column>\n",
-    "/supplies/Profile.beetle": "// A person's page. There are no per-table read rules: what a view may read is what its\n// caller may read.\nimport data/schema.beetle\nimport parts/cards.beetle\n\nrule curatedBy(l: List, person: Person):\n  l.owner = person\nrule curatedBy(l: List, person: Person):\n  person in l.contributors\n\nview(id):\n  <Column spacing=\"large\"\n    for={person in Person}\n    where={person.id = id}\n    fallback={<Text style=\"heading\">Profile not found</Text>}\n  >\n    <Text style=\"heading\">{person.name}</Text>\n    <Text style=\"secondary\">@{person.handle}</Text>\n\n    <Column>\n      <Text style=\"heading\">Practices</Text>\n      <Row>\n        <PracticeCard p={p}\n          for={p in Practice}\n          where={person in p.authors}\n          orderBy={p.name}\n        />\n      </Row>\n    </Column>\n\n    <Column>\n      <Text style=\"heading\">Lists featuring their practices</Text>\n      <Row>\n        <ListCard list={l}\n          for={l in List}\n          where={person in l.items.authors}\n        />\n      </Row>\n    </Column>\n\n    <Column>\n      <Text style=\"heading\">Lists they curate</Text>\n      <Row>\n        <ListCard list={l}\n          for={l in List}\n          where={curatedBy(l, person)}\n          orderBy={l.name}\n        />\n      </Row>\n    </Column>\n\n    <Column>\n      <Text style=\"heading\">Collaborators</Text>\n      <Row>\n        <Avatar person={other}\n          for={p in Practice, other in p.authors}\n          where={person in p.authors, other != person}\n          orderBy={other.name}\n        />\n      </Row>\n    </Column>\n\n    <Column>\n      <Text style=\"heading\">Who wrote what with them</Text>\n      <Text\n        for={p in Practice, other in p.authors}\n        where={person in p.authors, other != person}\n      >\n        {other.name} on {p.name}\n      </Text>\n    </Column>\n  </Column>\n",
-    "/supplies/Timer.beetle": "// A widget with its own tables, declared beside the view that uses them.\n\nmy table Lap:  // one viewer's rows, across the whole app\n  at:    Date\n  label: Text\n\nmutation lap(label: Text):\n  new Lap(at: now, label: label)\n\nview(minutes: Int?):  // configuration is the view block's attributes\n  state running = false  // state x = v is a one-row session table\n  state elapsed = 0\n  every 1s → set(elapsed, running ? elapsed + 1 : elapsed)\n\n  <Column>\n    <Text style=\"heading\">{elapsed} s of {(minutes ?? 25) * 60}</Text>\n    <Row>\n      <Button action={set(running, not running)}>{running ? \"Stop\" : \"Start\"}</Button>\n      <Button action={lap(label: \"Lap \" + (count(Lap) + 1))}>Lap</Button>\n    </Row>\n    <Text\n      for={l in Lap}\n      orderBy={l.at desc}\n    >\n      {l.label}\n    </Text>\n  </Column>\n",
+    "/supplies/List.beetle": "// The view at List: its curators, a like button, and its practices with this list's tags.\nimport data/schema.beetle\nfrom parts/cards.beetle import PracticeCard, Avatar\nfrom mutations.beetle import toggleListReaction\n\nview(id):\n  state showTags = true\n\n  <Column spacing=\"large\"\n    for={l in List}\n    where={l.id = id}\n    else={<Text style=\"heading\">List unavailable</Text>}\n  >\n    <Text style=\"heading\">{l.name}</Text>\n\n    <Row>\n      <Text style=\"secondary\">a list by</Text>\n      <Avatar person={l.owner} />\n      <Avatar person={c}\n        for={c in l.contributors}\n        where={c != l.owner}\n        orderBy={c.name}\n      />\n    </Row>\n\n    <Button do={toggleListReaction(l: l)} if={l.visibility = Public, me != null}>\n      👍 {count(l.reactions)}\n    </Button>\n    <Toggle do={showTags = _}>Tags</Toggle>\n\n    <Markdown source={l.about} />\n\n    <Row spacing=\"large\">\n      <Column top minWidth=\"20em\" maxWidth=\"20em\" for={p in l.items}>\n        <PracticeCard p={p} />\n        <Row if={showTags}>\n          <Bullet value={t}\n            for={t in p.tags}\n            where={t.list = l}\n          />\n        </Row>\n      </Column>\n    </Row>\n  </Column>\n",
+    "/supplies/Practice.beetle": "// The view at Practice: what it is, who wrote it, and the lists it is on.\nimport data/schema.beetle\nimport parts/cards.beetle\n\nview(id):\n  <Column spacing=\"large\"\n    for={p in Practice}\n    where={p.id = id}\n    else={<Text style=\"heading\">Practice unavailable</Text>}\n  >\n    <Text style=\"heading\">{p.name}</Text>\n\n    <Row>\n      <Text style=\"secondary\">by</Text>\n      <Avatar person={a}\n        for={a in p.authors}\n        orderBy={a.name}\n      />\n    </Row>\n\n    <Markdown source={p.about} />\n\n    <Column>\n      <Text style=\"heading\">On these lists</Text>\n      <Row>\n        <ListCard list={l}\n          for={l in p.lists}\n          where={l.visibility = Public or l.owner = me}\n          orderBy={l.name}\n          else={<Text style=\"secondary\">None that you can see.</Text>}\n        />\n      </Row>\n    </Column>\n  </Column>\n",
+    "/supplies/Practices.beetle": "// Search and sort practices. The search text is state, so it never leaves the device:\n// the host returns every practice and the client filters them.\nimport data/schema.beetle\nimport parts/cards.beetle\n\nview():\n  state q = \"\"\n  keep sortBy = \"name\"\n\n  <Column>\n    <Text style=\"heading\">Practices</Text>\n    <Row>\n      <TextField do={q = _} placeholder=\"Search\" />\n      <Picker do={sortBy = _} options={[\"name\", \"authors\"]}>Sort by</Picker>\n    </Row>\n    <Row>\n      <PracticeCard p={p}\n        for={p in Practice}\n        where={q = \"\" or lower(q) in lower(p.name)}\n        orderBy={sortBy = \"authors\" ? count(p.authors) : 0 desc, p.name}\n        else={<Text style=\"secondary\">No practices match “{q}”.</Text>}\n      />\n    </Row>\n  </Column>\n",
+    "/supplies/Profile.beetle": "// A person's page. There are no per-table read rules: what a view may read is what its\n// caller may read.\nimport data/schema.beetle\nimport parts/cards.beetle\n\nrule curatedBy(l: List, person: Person):\n  l.owner = person\nrule curatedBy(l: List, person: Person):\n  person in l.contributors\n\nview(id):\n  <Column spacing=\"large\"\n    for={person in Person}\n    where={person.id = id}\n    else={<Text style=\"heading\">Profile not found</Text>}\n  >\n    <Text style=\"heading\">{person.name}</Text>\n    <Text style=\"secondary\">@{person.handle}</Text>\n\n    <Column>\n      <Text style=\"heading\">Practices</Text>\n      <Row>\n        <PracticeCard p={p}\n          for={p in Practice}\n          where={person in p.authors}\n          orderBy={p.name}\n        />\n      </Row>\n    </Column>\n\n    <Column>\n      <Text style=\"heading\">Lists featuring their practices</Text>\n      <Row>\n        <ListCard list={l}\n          for={l in List}\n          where={person in l.items.authors}\n        />\n      </Row>\n    </Column>\n\n    <Column>\n      <Text style=\"heading\">Lists they curate</Text>\n      <Row>\n        <ListCard list={l}\n          for={l in List}\n          where={curatedBy(l, person)}\n          orderBy={l.name}\n        />\n      </Row>\n    </Column>\n\n    <Column>\n      <Text style=\"heading\">Collaborators</Text>\n      <Row>\n        <Avatar person={other}\n          for={p in Practice, other in p.authors}\n          where={person in p.authors, other != person}\n          orderBy={other.name}\n        />\n      </Row>\n    </Column>\n\n    <Column>\n      <Text style=\"heading\">Who wrote what with them</Text>\n      <Text\n        for={p in Practice, other in p.authors}\n        where={person in p.authors, other != person}\n      >\n        {other.name} on {p.name}\n      </Text>\n    </Column>\n  </Column>\n",
+    "/supplies/Timer.beetle": "// A widget with its own tables, declared beside the view that uses them.\n\nmy table Lap:  // one viewer's rows, across the whole app\n  at:    Date\n  label: Text\n\nmutation lap(label: Text):\n  new Lap(at: now, label: label)\n\nview(minutes: Int?):  // configuration is the view block's attributes\n  state running = false  // state x = v is a one-row session table\n  state elapsed = 0\n  every 1s → elapsed = (running ? ^elapsed + 1 : ^elapsed)\n\n  <Column>\n    <Text style=\"heading\">{elapsed} s of {(minutes ?? 25) * 60}</Text>\n    <Row>\n      <Button do={running = (not ^running)}>{running ? \"Stop\" : \"Start\"}</Button>\n      <Button do={lap(label: \"Lap \" + (count(Lap) + 1))}>Lap</Button>\n    </Row>\n    <Text\n      for={l in Lap}\n      orderBy={l.at desc}\n    >\n      {l.label}\n    </Text>\n  </Column>\n",
     "/supplies/Today.md": "---\ndate: 2026-11-11\n---\n\n# Today\n\n```view\nfrom Timer.beetle import view as Timer\n<Timer minutes={50} />\n```\n\n```view\nview Late():\n  <Column>\n    <Text\n      for={c in page.children}\n      where={not c.done, c.due < page.date}\n    >\n      {c.name}\n    </Text>\n  </Column>\n```\n",
     "/supplies/data/schema.beetle": "// Supplies' schema, in the one language. A collection's data tables can only be\n// declared here; views, rules and mutations may sit beside them.\n\nmain table List:\n  name:         Text\n  about:        Markdown?\n  visibility:   Visibility (inverse Visibility.lists[])\n  kind:         ListKind (inverse ListKind.lists[])\n  openToEdits:  Bool\n  owner:        Person (inverse Person.ownedLists[])\n  items:        ordered Practice[] (inverse Practice.lists[])\n  reactions:    unordered Person[] (inverse Person.reactions[]):\n    emoji: Text\n  contributors: unordered Person[] (inverse Person.contributions[]):\n    first: Date = today  // a default, written only when someone first contributes\n    last:  Date\n\n  index owner, modified  // my lists, newest first\n\ntable Practice:\n  name:    unique Text\n  about:   Markdown?\n  authors: unordered Person[] (inverse Person.practices[])\n\n// A tag's id is unique only within its list.\ntable Tag (list, id):\n  name:      Text\n  color:     Text?\n  list:      List (inverse List.tags[])\n  practices: unordered Practice[] (inverse Practice.tags[])\n\nenum Visibility:\n  Public\n  Private\n\nenum ListKind:\n  Standard\n  Tagged\n\n// --------------------------------------------------------------- arrangements\n// What `~views` used to say: ordinary views over the standard Rows element, which\n// Story draws natively and lets readers edit. Addressed as data/schema?view=ByOwner.\n\nview ByOwner():\n  <Rows\n    for={l in List}\n    group={l.owner}\n    orderBy={l.modified desc}\n  >\n    <Bullet value={l.visibility} />\n    <Text>{l.name}</Text>\n    <Count of={l.items} />\n  </Rows>\n\n// Rules and mutations: ../mutations.beetle (they could sit here just as well).\n",
-    "/supplies/mutations.beetle": "// Supplies' mutations as facts: each line says what holds afterwards. (Joe chose facts\n// over statements, 2026-11-11.)\n//\n//   Table(field: value, …)      a row with these key fields exists with these values:\n//                               inserted if missing, updated if there. With no key\n//                               fields given (an id-keyed table), it is a new row.\n//   not Table(field: value, …)  no row matches: matching rows are deleted\n//   row.field = value           the field has this value\n//   row.field(member, name: value)\n//                               the connection has this member, with these of its own fields;\n//                               `not row.field(member)` says it hasn't\n//   let name = Table(…)         names the new row for the lines below (no return value)\n//                               (the receipt carries every row written, by table)\n//   other(arg: value)           another mutation's facts hold too\n//   if …:                       the facts below hold only if the condition does\n//   for … where …:              the facts below hold for each match, as on a view element\n//   unauthorized | forbidden | missing | invalid | conflict \"message\"\n//                               fail with that public error (HTTP 401/403/404/422/409);\n//                               if any failure applies, nothing is written\n//\n// Every fact reads the state from before the mutation. A field written only on creation\n// takes its default (a contributor's `first: Date = today` in the schema).\nimport data/schema.beetle\n\nrule editor(l: List):\n  l.owner = me or l.openToEdits\n\n// ------------------------------------------------------------- shared steps\n\nmutation recordContributor(l: List):\n  if l.owner != me:\n    me in l.contributors with last: today\n\n// ------------------------------------------------------------- lists\n\nmutation createList(name: Text, visibility: Visibility):\n  if me = null:\n    unauthorized \"This operation requires a Story user\"\n  new List(owner: me, name: name, visibility: visibility, kind: Standard, openToEdits: false)\n\nmutation renameList(l: List, name: Text):\n  if l.owner != me:\n    forbidden \"Only the owner can rename this list\"\n  l.name = name\n\nmutation setListSharing(l: List, visibility: Visibility, openToEdits: Bool):\n  if l.owner != me:\n    forbidden \"Only the owner can change sharing\"\n  l.visibility = visibility\n  l.openToEdits = openToEdits\n\nmutation setListKind(l: List, kind: ListKind):\n  if l.owner != me:\n    forbidden \"Only the owner can change the list kind\"\n  l.kind = kind\n\nmutation toggleListReaction(l: List):\n  if me = null:\n    unauthorized \"This operation requires a Story user\"\n  if l.visibility != Public:\n    missing \"Only public lists can be liked\"\n  if me in l.reactions:\n    not me in l.reactions\n  if not me in l.reactions:\n    me in l.reactions with emoji: \"👍\"\n\nmutation duplicateList(original: List):\n  if me = null:\n    unauthorized \"This operation requires a Story user\"\n  if original.visibility != Public and original.owner != me:\n    missing \"List not found\"\n  new List(owner: me, name: \"Copy of \" + original.name, about: original.about,\n           visibility: original.visibility, kind: Standard, openToEdits: false,\n           items: original.items)\n\n// ------------------------------------------------------------- membership and order\n\nmutation setListPractice(l: List, p: Practice, included: Bool):\n  if not editor(l):\n    forbidden \"You cannot edit this list\"\n  if included and not p in l.items:\n    p in l.items\n    recordContributor(l: l)\n  if not included and p in l.items:\n    not p in l.items\n    recordContributor(l: l)\n\nmutation reorderList(l: List, practices: Practice[]):\n  if not editor(l):\n    forbidden \"You cannot edit this list\"\n  l.items = practices\n  recordContributor(l: l)\n\n// ------------------------------------------------------------- tags\n\nmutation createListTag(l: List, name: Text, color: Text?):\n  if l.owner != me:\n    forbidden \"Only the owner can create tags\"\n  new Tag(list: l, name: name, color: color)\n\nmutation deleteListTag(l: List, t: Tag):\n  if l.owner != me:\n    forbidden \"Only the owner can delete tags\"\n  if t.list != l:\n    missing \"Tag not found\"\n  not Tag(list: l, id: t.id)  // its taggings go with it\n\nmutation setPracticeTag(l: List, p: Practice, t: Tag, included: Bool):\n  if not editor(l):\n    forbidden \"You cannot edit this list\"\n  if not p in l.items:\n    invalid \"The practice is not on this list\"\n  // A connection may also be written as a whole.\n  if included and not p in t.practices:\n    t.practices = t.practices + p\n    recordContributor(l: l)\n  if not included and p in t.practices:\n    t.practices = t.practices - p\n    recordContributor(l: l)\n\n// ------------------------------------------------------------- practices\n\nmutation createPractice(name: Text, about: Markdown, addToList: List?):\n  if me = null:\n    unauthorized \"This operation requires a Story user\"\n  if addToList != null and not editor(addToList):\n    forbidden \"You cannot edit this list\"\n  let practice = Practice(name: name, about: about, authors: [me])\n  if addToList != null:\n    practice in addToList.items\n    recordContributor(l: addToList)\n\nmutation updatePractice(p: Practice, name: Text, about: Markdown):\n  if me = null:\n    unauthorized \"This operation requires a Story user\"\n  if count(p.authors) > 0 and not me in p.authors:\n    forbidden \"Only an author can edit this practice\"\n  p.name = name\n  p.about = about\n",
+    "/supplies/mutations.beetle": "// Supplies' mutations as facts: each line says what holds afterwards. (Joe chose facts\n// over statements, 2026-11-11.)\n//\n//   Table(field: value, …)      a row with these key fields exists with these values:\n//                               inserted if missing, updated if there. With no key\n//                               fields given (an id-keyed table), it is a new row.\n//   not Table(field: value, …)  no row matches: matching rows are deleted\n//   row.field = value           the field has this value\n//   row.field(member, name: value)\n//                               the connection has this member, with these of its own fields;\n//                               `not row.field(member)` says it hasn't\n//   let name = Table(…)         names the new row for the lines below (no return value)\n//                               (the receipt carries every row written, by table)\n//   other(arg: value)           another mutation's facts hold too\n//   if …:                       the facts below hold only if the condition does\n//   for … where …:              the facts below hold for each match, as on a view element\n//   unauthorized | forbidden | missing | invalid | conflict \"message\"\n//                               fail with that public error (HTTP 401/403/404/422/409);\n//                               if any failure applies, nothing is written\n//\n// Every fact reads the state from before the mutation. A field written only on creation\n// takes its default (a contributor's `first: Date = today` in the schema).\nimport data/schema.beetle\n\nrule editor(l: List):\n  l.owner = me or l.openToEdits\n\n// ------------------------------------------------------------- shared steps\n\nmutation recordContributor(l: List):\n  if l.owner != me:\n    me in l.contributors with last: today\n\n// ------------------------------------------------------------- lists\n\nmutation createList(name: Text, visibility: Visibility):\n  if me = null:\n    unauthorized \"This operation requires a Story user\"\n  new List(owner: me, name: name, visibility: visibility, kind: Standard, openToEdits: false)\n\nmutation renameList(l: List, name: Text):\n  if l.owner != me:\n    forbidden \"Only the owner can rename this list\"\n  l.name = name\n\nmutation setListSharing(l: List, visibility: Visibility, openToEdits: Bool):\n  if l.owner != me:\n    forbidden \"Only the owner can change sharing\"\n  l.visibility = visibility\n  l.openToEdits = openToEdits\n\nmutation setListKind(l: List, kind: ListKind):\n  if l.owner != me:\n    forbidden \"Only the owner can change the list kind\"\n  l.kind = kind\n\nmutation toggleListReaction(l: List):\n  if me = null:\n    unauthorized \"This operation requires a Story user\"\n  if l.visibility != Public:\n    missing \"Only public lists can be liked\"\n  if me in l.reactions:\n    not me in l.reactions\n  if not me in l.reactions:\n    me in l.reactions with emoji: \"👍\"\n\nmutation duplicateList(original: List):\n  if me = null:\n    unauthorized \"This operation requires a Story user\"\n  if original.visibility != Public and original.owner != me:\n    missing \"List not found\"\n  new List(owner: me, name: \"Copy of \" + original.name, about: original.about,\n           visibility: original.visibility, kind: Standard, openToEdits: false,\n           items: original.items)\n\n// ------------------------------------------------------------- membership and order\n\nmutation setListPractice(l: List, p: Practice, included: Bool):\n  if not editor(l):\n    forbidden \"You cannot edit this list\"\n  if included and not p in l.items:\n    p in l.items\n    recordContributor(l: l)\n  if not included and p in l.items:\n    not p in l.items\n    recordContributor(l: l)\n\nmutation reorderList(l: List, practices: Practice[]):\n  if not editor(l):\n    forbidden \"You cannot edit this list\"\n  l.items = practices\n  recordContributor(l: l)\n\n// ------------------------------------------------------------- tags\n\nmutation createListTag(l: List, name: Text, color: Text?):\n  if l.owner != me:\n    forbidden \"Only the owner can create tags\"\n  new Tag(list: l, name: name, color: color)\n\nmutation deleteListTag(l: List, t: Tag):\n  if l.owner != me:\n    forbidden \"Only the owner can delete tags\"\n  if t.list != l:\n    missing \"Tag not found\"\n  not Tag(list: l, id: t.id)  // its taggings go with it\n\nmutation setPracticeTag(l: List, p: Practice, t: Tag, included: Bool):\n  if not editor(l):\n    forbidden \"You cannot edit this list\"\n  if not p in l.items:\n    invalid \"The practice is not on this list\"\n  // A connection may also be written as a whole.\n  if included and not p in t.practices:\n    t.practices = ^t.practices + p\n    recordContributor(l: l)\n  if not included and p in t.practices:\n    t.practices = ^t.practices - p\n    recordContributor(l: l)\n\n// ------------------------------------------------------------- practices\n\nmutation createPractice(name: Text, about: Markdown, addToList: List?):\n  if me = null:\n    unauthorized \"This operation requires a Story user\"\n  if addToList != null and not editor(addToList):\n    forbidden \"You cannot edit this list\"\n  let practice = Practice(name: name, about: about, authors: [me])\n  if addToList != null:\n    practice in addToList.items\n    recordContributor(l: addToList)\n\nmutation updatePractice(p: Practice, name: Text, about: Markdown):\n  if me = null:\n    unauthorized \"This operation requires a Story user\"\n  if count(p.authors) > 0 and not me in p.authors:\n    forbidden \"Only an author can edit this practice\"\n  p.name = name\n  p.about = about\n",
     "/supplies/parts/cards.beetle": "// Views drawn as elements. Used with: use \"parts/cards.beetle\" (ListCard, PracticeCard)\nimport ../data/schema.beetle\n\nview ListCard(list: List):\n  <Column top style=\"card\" minWidth=\"20em\" maxWidth=\"20em\">\n    <Row>\n      <Link style=\"heading\" to=\"../List.beetle?id={list.id}\">{list.name}</Link>\n      <Text style=\"secondary\">\n        {count(list.items)} {count(list.items) = 1 ? \"practice\" : \"practices\"}\n      </Text>\n    </Row>\n    <Markdown source={list.about} />\n  </Column>\n\nview PracticeCard(p: Practice):\n  <Column top style=\"card\" minWidth=\"20em\" maxWidth=\"20em\">\n    <Link style=\"heading\" to=\"../Practice.beetle?id={p.id}\">{p.name}</Link>\n    <Row>\n      <Text style=\"secondary\">by</Text>\n      <Avatar person={a}\n        for={a in p.authors}\n        orderBy={a.name}\n      />\n    </Row>\n    <Markdown source={p.about} lines={6} />\n  </Column>\n\nview Avatar(person: Person):\n  <Link to=\"../Profile.beetle?id={person.id}\">\n    <Row spacing=\"small\">\n      <Image person={person} />\n      <Text>{person.name}</Text>\n    </Row>\n  </Link>\n",
     "/supplies/Notes.md": "# A page\n\n```view\nfrom drawing.beetle import Named\n<Column><Text>{page.title}</Text><Text>{me.name}</Text></Column>\n```\n\nSome words, and a block that isn't one:\n\n```\nview Nope():\n```\n\n  ~~~ view\n  import data/schema.beetle\n\n  view(who: Person):\n    <Text for={l in who.ownedLists}>{l.name}</Text>\n\n  view Shared():\n    <Named l=\"L1\" on={null} />\n  ~~~\n",
+    "/supplies/controls.beetle": "// Actions and controls as facts.\nfrom data/schema.beetle import List, Practice, Person, Visibility\nimport mutations.beetle\n\nmutation pin(l: List, p: Practice, on: Bool):\n  p in l.items = on\n\nview(l: List):\n  state q = \"\"\n  keep by = \"name\"\n\n  <Column>\n    <TextField do={q = _} placeholder=\"Search\" />\n    <Picker do={by = _} options={[\"name\", \"authors\"]}>Sort by</Picker>\n    <Button do={q = ^q + \"!\"}>Shout</Button>\n    <Text style=\"heading\" do={l.name = _} />\n    <Text do={renameList(l, name: _)} />\n    <TextField do={renameList(l, name: trim(_))} then={q = \"\"} />\n    <Picker do={l.visibility = _}>Visibility</Picker>\n    <Menu label=\"Practices\">\n      <Toggle do={p in l.items = _}\n        for={p in Practice}\n        orderBy={p.name}\n      >\n        {p.name}\n      </Toggle>\n    </Menu>\n    <Menu label=\"…\">\n      <Toggle do={pin(l, p, _)}\n        for={p in Practice}\n        orderBy={p.name}\n      >\n        {p.name}\n      </Toggle>\n      <Button do={not p in l.items}\n        for={p in l.items}\n      >\n        Remove {p.name}\n      </Button>\n      <Button do={me in l.reactions with emoji: \"👍\" = (not me in ^l.reactions)}>Like</Button>\n      <Button do={not l}>Delete</Button>\n    </Menu>\n    <Text if={l.items = [], l.tags != l.tags}>Empty</Text>\n    <Text\n      for={o in List}\n      where={o.contributors = [], o.items != l.items}\n      orderBy={o.name}\n    >\n      {o.name}\n    </Text>\n    <Text if={l.items = l.items}>Same</Text>\n  </Column>\n",
     "/supplies/drawing.beetle": "from data/schema.beetle import List as L, Practice\nfrom more.beetle import mine, retitle as rename\nimport parts/cards.beetle\n\nview Named(l: L, on: Bool?):\n  state open = on ?? true\n  keep size = count(l.items)\n\n  <Column key={l.id} stretch grow={2}>\n    Some text   over\n    two lines, {l.name}{size} and \\{braces}\n    // a comment between\n    more <Text>inline</Text> after\n    // a comment before\n\n    <Toggle value={open}>Open</Toggle>\n    <Button action={set(open, not open)} if={open}>Close</Button>\n    <Text if={not open} fallback={<Text style=\"secondary\">It is open</Text>}>Closed</Text>\n    <Button action={rename(l, name: l.name + \"!\")} then=\"../Home.beetle\">Shout</Button>\n  </Column>\n\nview():\n  <Column>\n    <Named l={l} on={null} for={l in L} where={mine(l)} orderBy={l.name desc} />\n    <Named l=\"L2\" on={false} />\n    <Link to=\"https://example.com/a\" /><Link to={\"#top\"} />\n  </Column>\n\nview Grouped():\n  <Column>\n    <Row for={l in L, p in l.items} group={p.authors} orderBy={l.name, p.name desc}>\n      <Text>{l.name}</Text>\n      <Text>{p.name}</Text>\n    </Row>\n    <Rows for={p in Practice} where={\"a\" in p.name} group={p.lists}><Text>{p.name}</Text></Rows>\n    <Rows for={p in Practice} where={p.name == \"no\"} fallback={<Text>None</Text>}><Text>{p.name}</Text></Rows>\n    <Text for={l in L, o in L} orderBy={l.about, l.name} limit={4}>{l.visibility}</Text>\n    <Text for={(p, r) in L.reactions} key={p.name}>{p.name}{r.emoji}</Text>\n  </Column>\n\nview Inputs(i: Int?, n: Number?, b: Bool?, d: Date?, t, l: L?, p: Person?, v: Visibility?, tag: Tag?, many: L[]):\n  { i: i, n: n, b: b, d: d, t: t, l: l, p: p, v: v, tag: tag.name, many: many.name }\n",
     "/supplies/expressions.beetle": "import data/schema.beetle\n\nenum Mood:\n  Calm\n  \"Very loud\"\n\nview Values(l: List, n: Int?, day: Date?, moods: Mood[]):\n  {\n    order: 1 + 2 * 3 - 4 / 2\n    chained: 1 - 2 - 3\n    negative: -n\n    divided: 1 / 0\n    decimals: 0.1 + 0.2\n    logic: not false and n == null or false\n    choice: n == null ? \"none\" : n > 2 ? \"many\" : \"few\"\n    coalesced: l.about ?? \"nothing\"\n    nulls: [null == null, null != 1, null < 1, n >= 3, not null]\n    compared: [\"a\" < \"b\", \"B\" < \"a\", \"é\" > \"z\", 2 >= 2, true > false, \"1\" == 1]\n    joined: \"a\" + 1 + true + null\n    inside: [\"b\" in \"abc\", \"\" in \"abc\", \"B\" in \"abc\", 2 in [1, 2], 3 ∉ [1, 2], [1, 2] excludes 2]\n    lists: [[1, 2] + [2, 3], [1, 2] + 4, [1, 2, 3] - [2], [1, 2] - 1]\n    texts: [lower(\"ÀB\"), upper(\"straße\"), trim(\"  a b \"), length(\"👍🏽é\"), length([1, 2])]\n    escaped: \"a\\\"b\\\\c\\n\\{d}\"\n    days: [day + 1d, day - 36h, day + 1ms]\n    between: [day - \"2026-11-01\", \"2026-11-11T12:00:00Z\" - day, l.created - \"2026-10-31\"]\n    notDates: [\"List 1\" + 2, \"List 1\" - 2, \"2026-02-30\" + 1d]\n    zones: [\"2026-11-01T10:00:00+02:00\" + 0s, \"2026-11-01T10:00\" + 0s]\n    record: [{ b: 1, a: [l, l.visibility], c: null }]\n    who: [me, me.name, me.handle, community, page.title]\n    row: [l, l == \"L1\", l.visibility == Public, l.visibility, l.visibility.name]\n    enums: [moods, Calm, Calm in moods, Visibility]\n    counts: [count(l.items), count(List), count(x in l.items where \"Say\" in x.about), exists(x in List where x.owner == me)]\n    totals: [sum([1, 2.5, null]), min(List.name), max(List.name), min([]), max([3, null, 9])]\n    reached: [l.items.name, l.items.authors.name, List.owner, l.tags.practices.name]\n    people: [Person, count(Person), me.ownedLists.name, me.practices.name]\n    pairs: [for={(p, r) in l.reactions} { who: p.name, with: r.emoji }]\n    counted: count((p, r) in l.reactions where r.emoji == \"👍\")\n  }\n",
     "/supplies/more.beetle": "import data/schema.beetle\n\nmutation clash(l: List, m: List):\n  l.name = \"One\"\n  m.name = \"Two\"\n\nmutation renameAll(owner: Person, prefix: Text):\n  for l in List where l.owner == owner:\n    l.name = prefix + l.name\n\nmutation existsAndNot(l: List, p: Practice):\n  l.items(p)\n  not l.items(p)\n\nview SameOwner():\n  {\n    lists: [for={l in List} orderBy={l.name} {\n      name\n      others: [for={o in List} where={o.owner == l.owner and o.id != l.id} orderBy={o.name} limit={1} { name }]\n    }]\n  }\n\nrule mine(l: List):\n  l.owner == me\nrule mine(l: List):\n  me in l.contributors\n\nview Conditions(who: Person, since: Text, names: Text[], minimum: Int):\n  {\n    equal: [for={l in List} where={l.owner == who} { name }]\n    notEqual: [for={l in List} where={l.owner != who} { name }]\n    enumValue: [for={l in List} where={l.visibility == Public and not l.openToEdits} { name }]\n    either: [for={l in List} where={l.name == \"Open\" or l.kind == Tagged} { name }]\n    dates: [for={l in List} where={l.modified > since} { name }]\n    inList: [for={l in List} where={l.name in names} { name }]\n    notInList: [for={l in List} where={l.name ∉ names} { name }]\n    joined: [for={l in List} where={l.name + \"!\" == \"Open!\"} { name }]\n    lengths: [for={l in List} where={length(l.name) >= minimum} { name }]\n    fallbackValue: [for={l in List} where={(l.about ?? \"none\") == \"none\"} { name }]\n    through: [for={p in Practice} where={who in p.authors} { name }]\n    chain: [for={l in List} where={who in l.items.authors} { name }]\n    rule: [for={l in List} where={mine(l)} { name }]\n    flag: [for={l in List} where={l.openToEdits} { name }]\n    text: [for={l in List} where={l.about != null} { name }]\n    signedIn: [for={l in List} where={me != null} { name }]\n    arithmetic: [for={p in Practice} where={length(p.name) * 2 - 1 > 10} { name }]\n    firstOpen: [for={l in List} where={l.visibility == Public} orderBy={l.name} limit={1} { name }]\n  }\n\nview Shapes():\n  {\n    lists: [for={l in List} orderBy={l.name} {\n      title: name\n      by: l.owner { name }\n      kind: { name }\n      firstTag: if={count(l.tags) > 0} { count: count(l.tags), name: l.name }\n      tags: [for={t in l.tags} { name, of: list { name }, curator: list.owner { handle } }]\n    }]\n  }\n\nview Owners():\n  <Column for={l in List} orderBy={l.name}>\n    <Text for={o in List} where={o.owner == l.owner, o != l}>{o.name} {count(o.items)}</Text>\n  </Column>\n\nmutation retitle(l: List, name: Text):\n  l.name = name\nmutation share(l: List, visibility: Visibility):\n  l.visibility = visibility\nmutation tagAll(l: List, tags: Tag[], since: Date?):\n  l.openToEdits = true\n\nview NameField():\n  <TextField name=\"name\" />\n\nview Controls(l: List):\n  <Column>\n    <Text editable value={l.name} action={retitle(l)} />\n    <Picker value={l.visibility} action={share(l)} />\n    <Form action={share(l: l)}>\n      <Picker name=\"visibility\" initial={Private}>Who sees it</Picker>\n      <Button>Save</Button>\n    </Form>\n    <Form action={retitle(l: l)}>\n      <NameField />\n    </Form>\n    <Count of={l.items} />\n    <Bullet value={l.owner} />\n  </Column>\n"
@@ -3513,8 +3514,8 @@
                 {
                   "type": "TextField",
                   "props": {
-                    "value": "",
-                    "placeholder": "Search"
+                    "placeholder": "Search",
+                    "value": ""
                   },
                   "children": [],
                   "key": null
@@ -3522,11 +3523,11 @@
                 {
                   "type": "Picker",
                   "props": {
-                    "value": "name",
                     "options": [
                       "name",
                       "authors"
-                    ]
+                    ],
+                    "value": "name"
                   },
                   "children": [
                     "Sort by"
@@ -3835,10 +3836,7 @@
                 {
                   "type": "Button",
                   "props": {
-                    "action": {
-                      "set": "running",
-                      "value": true
-                    }
+                    "action": false
                   },
                   "children": [
                     "Start"
@@ -4333,7 +4331,6 @@
             {
               "type": "Text",
               "props": {
-                "editable": true,
                 "value": "Rituals",
                 "action": {
                   "action": "retitle",
@@ -4345,7 +4342,8 @@
                     }
                   },
                   "fills": "name"
-                }
+                },
+                "editable": true
               },
               "children": [],
               "key": null
@@ -4476,6 +4474,433 @@
                 }
               },
               "children": [],
+              "key": null
+            }
+          ],
+          "key": null
+        }
+      ]
+    },
+    {
+      "path": "/supplies/controls.beetle",
+      "view": "",
+      "me": "tr_alice",
+      "input": {
+        "l": "L1"
+      },
+      "tree": [
+        {
+          "type": "Column",
+          "props": {},
+          "children": [
+            {
+              "type": "TextField",
+              "props": {
+                "placeholder": "Search",
+                "value": ""
+              },
+              "children": [],
+              "key": null
+            },
+            {
+              "type": "Picker",
+              "props": {
+                "options": [
+                  "name",
+                  "authors"
+                ],
+                "value": "name"
+              },
+              "children": [
+                "Sort by"
+              ],
+              "key": null
+            },
+            {
+              "type": "Button",
+              "props": {
+                "action": {
+                  "set": "q",
+                  "value": "!"
+                }
+              },
+              "children": [
+                "Shout"
+              ],
+              "key": null
+            },
+            {
+              "type": "Text",
+              "props": {
+                "style": "heading",
+                "action": {
+                  "action": "do:16:31",
+                  "from": "/supplies/controls.beetle",
+                  "args": {
+                    "l": {
+                      "row": "List",
+                      "key": "L1"
+                    }
+                  },
+                  "fills": "_"
+                },
+                "value": "Rituals",
+                "editable": true
+              },
+              "children": [],
+              "key": null
+            },
+            {
+              "type": "Text",
+              "props": {
+                "action": {
+                  "action": "renameList",
+                  "from": "/supplies/mutations.beetle",
+                  "args": {
+                    "l": {
+                      "row": "List",
+                      "key": "L1"
+                    }
+                  },
+                  "fills": "name"
+                },
+                "value": "Rituals",
+                "editable": true
+              },
+              "children": [],
+              "key": null
+            },
+            {
+              "type": "TextField",
+              "props": {
+                "action": {
+                  "action": "do:18:20",
+                  "from": "/supplies/controls.beetle",
+                  "args": {
+                    "l": {
+                      "row": "List",
+                      "key": "L1"
+                    }
+                  },
+                  "fills": "_"
+                },
+                "then": {
+                  "set": "q",
+                  "value": ""
+                },
+                "value": "Rituals"
+              },
+              "children": [],
+              "key": null
+            },
+            {
+              "type": "Picker",
+              "props": {
+                "action": {
+                  "action": "do:19:17",
+                  "from": "/supplies/controls.beetle",
+                  "args": {
+                    "l": {
+                      "row": "List",
+                      "key": "L1"
+                    }
+                  },
+                  "fills": "_"
+                },
+                "value": {
+                  "enum": "Visibility",
+                  "name": "Public"
+                },
+                "options": [
+                  {
+                    "enum": "Visibility",
+                    "name": "Public"
+                  },
+                  {
+                    "enum": "Visibility",
+                    "name": "Private"
+                  }
+                ]
+              },
+              "children": [
+                "Visibility"
+              ],
+              "key": null
+            },
+            {
+              "type": "Menu",
+              "props": {
+                "label": "Practices"
+              },
+              "children": [
+                {
+                  "type": "Toggle",
+                  "props": {
+                    "action": {
+                      "action": "do:21:19",
+                      "from": "/supplies/controls.beetle",
+                      "args": {
+                        "p": {
+                          "row": "Practice",
+                          "key": "P3"
+                        },
+                        "l": {
+                          "row": "List",
+                          "key": "L1"
+                        }
+                      },
+                      "fills": "_"
+                    },
+                    "value": false
+                  },
+                  "children": [
+                    "Feasts"
+                  ],
+                  "key": "[\"P3\"]"
+                },
+                {
+                  "type": "Toggle",
+                  "props": {
+                    "action": {
+                      "action": "do:21:19",
+                      "from": "/supplies/controls.beetle",
+                      "args": {
+                        "p": {
+                          "row": "Practice",
+                          "key": "P1"
+                        },
+                        "l": {
+                          "row": "List",
+                          "key": "L1"
+                        }
+                      },
+                      "fills": "_"
+                    },
+                    "value": true
+                  },
+                  "children": [
+                    "Gratitude"
+                  ],
+                  "key": "[\"P1\"]"
+                },
+                {
+                  "type": "Toggle",
+                  "props": {
+                    "action": {
+                      "action": "do:21:19",
+                      "from": "/supplies/controls.beetle",
+                      "args": {
+                        "p": {
+                          "row": "Practice",
+                          "key": "P2"
+                        },
+                        "l": {
+                          "row": "List",
+                          "key": "L1"
+                        }
+                      },
+                      "fills": "_"
+                    },
+                    "value": true
+                  },
+                  "children": [
+                    "Walks"
+                  ],
+                  "key": "[\"P2\"]"
+                }
+              ],
+              "key": null
+            },
+            {
+              "type": "Menu",
+              "props": {
+                "label": "…"
+              },
+              "children": [
+                {
+                  "type": "Toggle",
+                  "props": {
+                    "action": {
+                      "action": "pin",
+                      "from": "/supplies/controls.beetle",
+                      "args": {
+                        "l": {
+                          "row": "List",
+                          "key": "L1"
+                        },
+                        "p": {
+                          "row": "Practice",
+                          "key": "P3"
+                        }
+                      },
+                      "fills": "on"
+                    },
+                    "value": false
+                  },
+                  "children": [
+                    "Feasts"
+                  ],
+                  "key": "[\"P3\"]"
+                },
+                {
+                  "type": "Toggle",
+                  "props": {
+                    "action": {
+                      "action": "pin",
+                      "from": "/supplies/controls.beetle",
+                      "args": {
+                        "l": {
+                          "row": "List",
+                          "key": "L1"
+                        },
+                        "p": {
+                          "row": "Practice",
+                          "key": "P1"
+                        }
+                      },
+                      "fills": "on"
+                    },
+                    "value": true
+                  },
+                  "children": [
+                    "Gratitude"
+                  ],
+                  "key": "[\"P1\"]"
+                },
+                {
+                  "type": "Toggle",
+                  "props": {
+                    "action": {
+                      "action": "pin",
+                      "from": "/supplies/controls.beetle",
+                      "args": {
+                        "l": {
+                          "row": "List",
+                          "key": "L1"
+                        },
+                        "p": {
+                          "row": "Practice",
+                          "key": "P2"
+                        }
+                      },
+                      "fills": "on"
+                    },
+                    "value": true
+                  },
+                  "children": [
+                    "Walks"
+                  ],
+                  "key": "[\"P2\"]"
+                },
+                {
+                  "type": "Button",
+                  "props": {
+                    "action": {
+                      "action": "do:35:19",
+                      "from": "/supplies/controls.beetle",
+                      "args": {
+                        "p": {
+                          "row": "Practice",
+                          "key": "P2"
+                        },
+                        "l": {
+                          "row": "List",
+                          "key": "L1"
+                        }
+                      }
+                    }
+                  },
+                  "children": [
+                    "Remove Walks"
+                  ],
+                  "key": "[\"P2\"]"
+                },
+                {
+                  "type": "Button",
+                  "props": {
+                    "action": {
+                      "action": "do:35:19",
+                      "from": "/supplies/controls.beetle",
+                      "args": {
+                        "p": {
+                          "row": "Practice",
+                          "key": "P1"
+                        },
+                        "l": {
+                          "row": "List",
+                          "key": "L1"
+                        }
+                      }
+                    }
+                  },
+                  "children": [
+                    "Remove Gratitude"
+                  ],
+                  "key": "[\"P1\"]"
+                },
+                {
+                  "type": "Button",
+                  "props": {
+                    "action": {
+                      "action": "do:40:19",
+                      "from": "/supplies/controls.beetle",
+                      "args": {
+                        "l": {
+                          "row": "List",
+                          "key": "L1"
+                        }
+                      }
+                    }
+                  },
+                  "children": [
+                    "Like"
+                  ],
+                  "key": null
+                },
+                {
+                  "type": "Button",
+                  "props": {
+                    "action": {
+                      "action": "do:41:19",
+                      "from": "/supplies/controls.beetle",
+                      "args": {
+                        "l": {
+                          "row": "List",
+                          "key": "L1"
+                        }
+                      }
+                    }
+                  },
+                  "children": [
+                    "Delete"
+                  ],
+                  "key": null
+                }
+              ],
+              "key": null
+            },
+            {
+              "type": "Text",
+              "props": {},
+              "children": [
+                "Open"
+              ],
+              "key": "[\"L3\"]"
+            },
+            {
+              "type": "Text",
+              "props": {},
+              "children": [
+                "Secret"
+              ],
+              "key": "[\"L2\"]"
+            },
+            {
+              "type": "Text",
+              "props": {},
+              "children": [
+                "Same"
+              ],
               "key": null
             }
           ],
@@ -5526,7 +5951,7 @@
             {
               "type": "Toggle",
               "props": {
-                "value": true
+                "action": false
               },
               "children": [
                 "Open"
@@ -5536,10 +5961,7 @@
             {
               "type": "Button",
               "props": {
-                "action": {
-                  "set": "open",
-                  "value": false
-                }
+                "action": false
               },
               "children": [
                 "Close"
@@ -6096,8 +6518,8 @@
                 {
                   "type": "TextField",
                   "props": {
-                    "value": "",
-                    "placeholder": "Search"
+                    "placeholder": "Search",
+                    "value": ""
                   },
                   "children": [],
                   "key": null
@@ -6105,13 +6527,13 @@
                 {
                   "type": "Picker",
                   "props": {
-                    "value": "All",
                     "options": [
                       "All",
                       "Draft",
                       "Playtested",
                       "Polished"
-                    ]
+                    ],
+                    "value": "All"
                   },
                   "children": [
                     "Status"
@@ -6121,11 +6543,11 @@
                 {
                   "type": "Picker",
                   "props": {
-                    "value": "name",
                     "options": [
                       "name",
                       "likes"
-                    ]
+                    ],
+                    "value": "name"
                   },
                   "children": [
                     "Sort by"
@@ -6723,89 +7145,37 @@
                   },
                   "children": [],
                   "key": null
-                }
-              ],
-              "key": null
-            },
-            {
-              "type": "Column",
-              "props": {
-                "spacing": "small"
-              },
-              "children": [
-                {
-                  "type": "Row",
-                  "props": {},
-                  "children": [
-                    {
-                      "type": "Text",
-                      "props": {
-                        "style": "secondary"
-                      },
-                      "children": [
-                        "On these lists:"
-                      ],
-                      "key": null
-                    },
-                    {
-                      "type": "Row",
-                      "props": {
-                        "spacing": "small"
-                      },
-                      "children": [
-                        {
-                          "type": "Link",
-                          "props": {
-                            "to": "?view=ListPage&id=L1"
-                          },
-                          "children": [
-                            "Favorites"
-                          ],
-                          "key": null
-                        },
-                        {
-                          "type": "Button",
-                          "props": {
-                            "action": {
-                              "action": "setListGame",
-                              "from": "/games/schema.beetle",
-                              "args": {
-                                "l": {
-                                  "row": "List",
-                                  "key": "L1"
-                                },
-                                "g": {
-                                  "row": "Game",
-                                  "key": "G1"
-                                },
-                                "included": false
-                              }
-                            }
-                          },
-                          "children": [
-                            "Remove"
-                          ],
-                          "key": null
-                        }
-                      ],
-                      "key": "[\"L1\"]"
-                    }
-                  ],
-                  "key": null
                 },
                 {
-                  "type": "Row",
-                  "props": {},
+                  "type": "Menu",
+                  "props": {
+                    "label": "Add to list"
+                  },
                   "children": [
                     {
-                      "type": "Text",
+                      "type": "Toggle",
                       "props": {
-                        "style": "secondary"
+                        "action": {
+                          "action": "do:112:21",
+                          "from": "/games/schema.beetle",
+                          "args": {
+                            "g": {
+                              "row": "Game",
+                              "key": "G1"
+                            },
+                            "l": {
+                              "row": "List",
+                              "key": "L1"
+                            }
+                          },
+                          "fills": "_"
+                        },
+                        "value": true
                       },
                       "children": [
-                        "Add to:"
+                        "Favorites"
                       ],
-                      "key": null
+                      "key": "[\"L1\"]"
                     },
                     {
                       "type": "Column",
@@ -6858,6 +7228,33 @@
                     }
                   ],
                   "key": null
+                }
+              ],
+              "key": null
+            },
+            {
+              "type": "Row",
+              "props": {},
+              "children": [
+                {
+                  "type": "Text",
+                  "props": {
+                    "style": "secondary"
+                  },
+                  "children": [
+                    "On"
+                  ],
+                  "key": null
+                },
+                {
+                  "type": "Link",
+                  "props": {
+                    "to": "?view=ListPage&id=L1"
+                  },
+                  "children": [
+                    "Favorites"
+                  ],
+                  "key": "[\"L1\"]"
                 }
               ],
               "key": null
@@ -6933,78 +7330,35 @@
                   },
                   "children": [],
                   "key": null
-                }
-              ],
-              "key": null
-            },
-            {
-              "type": "Column",
-              "props": {
-                "spacing": "small"
-              },
-              "children": [
-                {
-                  "type": "Row",
-                  "props": {},
-                  "children": [
-                    {
-                      "type": "Text",
-                      "props": {
-                        "style": "secondary"
-                      },
-                      "children": [
-                        "On these lists:"
-                      ],
-                      "key": null
-                    },
-                    {
-                      "type": "Text",
-                      "props": {
-                        "style": "secondary"
-                      },
-                      "children": [
-                        "none yet"
-                      ],
-                      "key": null
-                    }
-                  ],
-                  "key": null
                 },
                 {
-                  "type": "Row",
-                  "props": {},
+                  "type": "Menu",
+                  "props": {
+                    "label": "Add to list"
+                  },
                   "children": [
                     {
-                      "type": "Text",
-                      "props": {
-                        "style": "secondary"
-                      },
-                      "children": [
-                        "Add to:"
-                      ],
-                      "key": null
-                    },
-                    {
-                      "type": "Button",
+                      "type": "Toggle",
                       "props": {
                         "action": {
-                          "action": "setListGame",
+                          "action": "do:112:21",
                           "from": "/games/schema.beetle",
                           "args": {
-                            "l": {
-                              "row": "List",
-                              "key": "L1"
-                            },
                             "g": {
                               "row": "Game",
                               "key": "G3"
                             },
-                            "included": true
-                          }
-                        }
+                            "l": {
+                              "row": "List",
+                              "key": "L1"
+                            }
+                          },
+                          "fills": "_"
+                        },
+                        "value": false
                       },
                       "children": [
-                        "+ Favorites"
+                        "Favorites"
                       ],
                       "key": "[\"L1\"]"
                     },
@@ -7093,8 +7447,6 @@
               "type": "Text",
               "props": {
                 "style": "heading",
-                "editable": true,
-                "value": "Favorites",
                 "action": {
                   "action": "renameList",
                   "from": "/games/schema.beetle",
@@ -7105,7 +7457,9 @@
                     }
                   },
                   "fills": "name"
-                }
+                },
+                "value": "Favorites",
+                "editable": true
               },
               "children": [],
               "key": null
@@ -7208,26 +7562,34 @@
                       "key": null
                     },
                     {
-                      "type": "Button",
+                      "type": "Menu",
                       "props": {
-                        "action": {
-                          "action": "setListGame",
-                          "from": "/games/schema.beetle",
-                          "args": {
-                            "l": {
-                              "row": "List",
-                              "key": "L1"
-                            },
-                            "g": {
-                              "row": "Game",
-                              "key": "G2"
-                            },
-                            "included": false
-                          }
-                        }
+                        "label": "…"
                       },
                       "children": [
-                        "Remove from list"
+                        {
+                          "type": "Button",
+                          "props": {
+                            "action": {
+                              "action": "do:152:23",
+                              "from": "/games/schema.beetle",
+                              "args": {
+                                "g": {
+                                  "row": "Game",
+                                  "key": "G2"
+                                },
+                                "l": {
+                                  "row": "List",
+                                  "key": "L1"
+                                }
+                              }
+                            }
+                          },
+                          "children": [
+                            "Remove from list"
+                          ],
+                          "key": null
+                        }
                       ],
                       "key": null
                     }
@@ -7399,26 +7761,34 @@
                       "key": null
                     },
                     {
-                      "type": "Button",
+                      "type": "Menu",
                       "props": {
-                        "action": {
-                          "action": "setListGame",
-                          "from": "/games/schema.beetle",
-                          "args": {
-                            "l": {
-                              "row": "List",
-                              "key": "L1"
-                            },
-                            "g": {
-                              "row": "Game",
-                              "key": "G1"
-                            },
-                            "included": false
-                          }
-                        }
+                        "label": "…"
                       },
                       "children": [
-                        "Remove from list"
+                        {
+                          "type": "Button",
+                          "props": {
+                            "action": {
+                              "action": "do:152:23",
+                              "from": "/games/schema.beetle",
+                              "args": {
+                                "g": {
+                                  "row": "Game",
+                                  "key": "G1"
+                                },
+                                "l": {
+                                  "row": "List",
+                                  "key": "L1"
+                                }
+                              }
+                            }
+                          },
+                          "children": [
+                            "Remove from list"
+                          ],
+                          "key": null
+                        }
                       ],
                       "key": null
                     }
@@ -7724,7 +8094,7 @@
         "/supplies/mutations.beetle",
         "/supplies/parts/cards.beetle"
       ],
-      "version": "sha256:b690389c833d2b72df632ca0c78ec2c385d2e45655109a7c2ae4104c253da485"
+      "version": "sha256:d228ee9a6c5bb62d204e76993bae1213752312f5ab034318e26992b22590fbf1"
     },
     {
       "file": "/supplies/mutations.beetle",
@@ -7732,7 +8102,7 @@
         "/supplies/data/schema.beetle",
         "/supplies/mutations.beetle"
       ],
-      "version": "sha256:fcfb822385791ea5ae20925646357a733b6b7174813fb042e1f51960fe333564"
+      "version": "sha256:2af75825e58f4546d6e6bf43c81e4270413fb8fec5b1031993f54e1bba2d14c2"
     },
     {
       "file": "/supplies/Notes.md",

@@ -1,0 +1,52 @@
+// Actions and controls as facts.
+from data/schema.beetle import List, Practice, Person, Visibility
+import mutations.beetle
+
+mutation pin(l: List, p: Practice, on: Bool):
+  p in l.items = on
+
+view(l: List):
+  state q = ""
+  keep by = "name"
+
+  <Column>
+    <TextField do={q = _} placeholder="Search" />
+    <Picker do={by = _} options={["name", "authors"]}>Sort by</Picker>
+    <Button do={q = ^q + "!"}>Shout</Button>
+    <Text style="heading" do={l.name = _} />
+    <Text do={renameList(l, name: _)} />
+    <TextField do={renameList(l, name: trim(_))} then={q = ""} />
+    <Picker do={l.visibility = _}>Visibility</Picker>
+    <Menu label="Practices">
+      <Toggle do={p in l.items = _}
+        for={p in Practice}
+        orderBy={p.name}
+      >
+        {p.name}
+      </Toggle>
+    </Menu>
+    <Menu label="…">
+      <Toggle do={pin(l, p, _)}
+        for={p in Practice}
+        orderBy={p.name}
+      >
+        {p.name}
+      </Toggle>
+      <Button do={not p in l.items}
+        for={p in l.items}
+      >
+        Remove {p.name}
+      </Button>
+      <Button do={me in l.reactions with emoji: "👍" = (not me in ^l.reactions)}>Like</Button>
+      <Button do={not l}>Delete</Button>
+    </Menu>
+    <Text if={l.items = [], l.tags != l.tags}>Empty</Text>
+    <Text
+      for={o in List}
+      where={o.contributors = [], o.items != l.items}
+      orderBy={o.name}
+    >
+      {o.name}
+    </Text>
+    <Text if={l.items = l.items}>Same</Text>
+  </Column>

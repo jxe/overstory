@@ -12,7 +12,7 @@ view(id):
   <Column spacing="large"
     for={person in Person}
     where={person.id = id}
-    fallback={<Text style="heading">Profile not found</Text>}
+    else={<Text style="heading">Profile not found</Text>}
   >
     <Text style="heading">{person.name}</Text>
     <Text style="secondary">@{person.handle}</Text>

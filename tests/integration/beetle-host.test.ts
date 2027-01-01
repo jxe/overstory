@@ -51,6 +51,7 @@ beforeAll(async () => {
   await writeFile(join(folder, "supplies", "Today.md"), "---\ntitle: Today's lists\n---\n# Today\n\n```view\n<Text>{page.title}: {count(page.children)}</Text>\n```\n");
   await writeFile(join(folder, "supplies", "Broken.md"), "---\ntitle: Broken\n---\n\n```view\n<Text>{page.title}</Text>\n```\n\n```view\n<Text>{nothing}</Text>\n```\n\n```view\n<Text>{1 + }</Text>\n```\n\n```view\n<Text>still here</Text>\n```\n");
   await writeFile(join(folder, "supplies", "Import.md"), "```view\nfrom data/schema.beetle import List, Lisst\n\n<Text>{count(List)}</Text>\n```\n\n```view\n<Text>{count(List)} lists</Text>\n```\n\n```view\n<Text>plain</Text>\n```\n");
+  await writeFile(join(folder, "supplies", "Names.md"), "# Names\n\n```view\nfrom data/schema.beetle import List\n\n<TextField do={l.name = _} for={l in List} orderBy={l.id} />\n```\n");
   for (const name of ["a", "b"]) await writeFile(join(folder, "supplies", "Today", `${name}.md`), `---\ndone: true\n---\n# ${name}\n`);
   host = await serveHost({
     dataRoot, accounts: [testAccount("owner", token, { communityWriter: true })],
@@ -505,6 +506,26 @@ describe.serial("Beetle on the host", () => {
       const directory = encodeProtocolDirectory({ ...root, entries: root.entries.map((entry) => entry.name === "_index.md" ? { name: entry.name, page: file, created: 0, modified: 0 } : entry) });
       await owner.submitUpdate(me, current.tree.update, { root: hashObject(directory), objects: new Map([...snapshot.objects, [file, named], [hashObject(directory), directory]]) } as never);
       expect(owners(await nextResult(stream))).toContainEqual({ name: "Olive Owner", handle: "owner" });
+    } finally { controller.abort(); }
+  }, 30_000);
+
+  test("a control whose action is a fact sends it back as a mutation of one line", async () => {
+    const controller = new AbortController();
+    try {
+      const response = await requestViews(controller, [{ id: "names", handle: { tree, path: "/supplies/Names", name: "#1" }, form: "tree" }]);
+      const stream = events(response);
+      const field = nodes((await nextResult(stream)).value).find((n) => n.type === "TextField")!.props;
+      expect(field.action).toMatchObject({ args: { l: { row: "List" } }, fills: "_" });
+      expect(field.action.version).toStartWith("sha256:");
+      const session = await deviceSession(host.url, token);
+      const run = (version: string, mutationID: string) => fetch(`${host.url}/@@${tree}${field.action.from}?mutation=${encodeURIComponent(field.action.action)}`, {
+        method: "POST", headers: { authorization: `Bearer ${session}`, "content-type": "application/json" },
+        body: JSON.stringify({ version, mutationID, input: { l: field.action.args.l.key, _: "Named by a fact" } }),
+      });
+      const receipt = await run(field.action.version, "beetle-fact");
+      expect({ status: receipt.status, body: receipt.status === 200 ? null : await receipt.text() }).toEqual({ status: 200, body: null });
+      expect(nodes((await nextResult(stream)).value).find((n) => n.type === "TextField")!.props.value).toBe("Named by a fact");
+      expect((await run("sha256:0", "beetle-fact-old")).status).toBe(404);
     } finally { controller.abort(); }
   }, 30_000);
 });

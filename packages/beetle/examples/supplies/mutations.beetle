@@ -112,10 +112,10 @@ mutation setPracticeTag(l: List, p: Practice, t: Tag, included: Bool):
     invalid "The practice is not on this list"
   // A connection may also be written as a whole.
   if included and not p in t.practices:
-    t.practices = t.practices + p
+    t.practices = ^t.practices + p
     recordContributor(l: l)
   if not included and p in t.practices:
-    t.practices = t.practices - p
+    t.practices = ^t.practices - p
     recordContributor(l: l)
 
 // ------------------------------------------------------------- practices

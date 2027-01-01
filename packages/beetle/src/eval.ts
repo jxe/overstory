@@ -12,14 +12,16 @@ import type { Attribute, Binding, Child, DataRecord, Element, Expr, OrderTerm, P
 import { boundNames, ruleCondition } from "./plan.ts";
 import { translateWhere, type LeafValue } from "./sql.ts";
 import { bindingShape, comprehensionShape, ReadShape, viewShapes, type ViewShapes } from "./shape.ts";
-import { compileProgram, dirname, resolvePath, type Checker, type Program } from "./check.ts";
+import { compileProgram, dirname, isControlElement, resolvePath, type Checker, type Program } from "./check.ts";
 import { canonical, compareRows, EnumValue, Row, Store, StoreSchema, type PersonFields, type PrefetchRead, type RowQuery } from "./store.ts";
 import type { Relationship, RowsByTable } from "./tables/index.ts";
 
 /** A mutation call or a `set` an attribute or event holds, which a client runs. */
 export class Action {
   /** `from` is the logical path of the file that declares the mutation, and `name` its name there. */
-  constructor(readonly name: string, readonly args: Record<string, Value>, readonly kind: "mutation" | "set" = "mutation", readonly from?: string) {}
+  constructor(readonly name: string, readonly args: Record<string, Value>, readonly kind: "mutation" | "set" = "mutation", readonly from?: string,
+    /** The argument a control's reader gives. */
+    readonly fills?: string) {}
 }
 
 export type Value = null | boolean | number | string | Row | EnumValue | Action | Value[] | { [name: string]: Value };
@@ -58,7 +60,7 @@ export type BoundRows = Record<string, RowsByTable>;
 
 type Env = Map<string, Value>;
 
-const LANGUAGE = new Set(["for", "where", "if", "orderBy", "group", "limit", "fallback", "key"]);
+const LANGUAGE = new Set(["for", "where", "if", "orderBy", "group", "limit", "else", "key"]);
 const isRecord = (v: Value): v is { [name: string]: Value } =>
   v !== null && typeof v === "object" && !Array.isArray(v) && !(v instanceof Row) && !(v instanceof EnumValue) && !(v instanceof Action);
 
@@ -96,6 +98,8 @@ export function equal(a: Value, b: Value): boolean {
   if (b instanceof Row) return equal(b, a);
   if (a instanceof EnumValue) return b instanceof EnumValue ? a.name === b.name : a.name === b;
   if (b instanceof EnumValue) return equal(b, a);
+  // Many values are equal when they have the same members, whatever their order.
+  if (Array.isArray(a) && Array.isArray(b)) return a.every((x) => contains(b, x)) && b.every((x) => contains(a, x));
   if (typeof a === "object" || typeof b === "object") return identity(a) === identity(b);
   return a === b;
 }
@@ -160,7 +164,7 @@ export function display(v: Value): string {
 export function toJSON(v: Value): unknown {
   if (v instanceof Row) return v.keyValue ?? null;
   if (v instanceof EnumValue) return v.name;
-  if (v instanceof Action) return v.kind === "set" ? { set: v.name, value: toJSON(v.args.value ?? null) } : { action: v.name, from: v.from ?? null, args: toJSON(v.args) };
+  if (v instanceof Action) return v.kind === "set" ? { set: v.name, value: toJSON(v.args.value ?? null) } : { action: v.name, from: v.from ?? null, args: toJSON(v.args), ...(v.fills ? { fills: v.fills } : {}) };
   if (Array.isArray(v)) return v.map(toJSON);
   if (isRecord(v)) return Object.fromEntries(Object.entries(v).map(([k, x]) => [k, toJSON(x)]));
   return v;
@@ -199,7 +203,7 @@ export function linkFrom(from: string, link: string, to: string): string {
 export function toProp(v: Value): unknown {
   if (v instanceof Row) return { row: v.model, key: v.keyValue ?? null };
   if (v instanceof EnumValue) return { enum: v.enumName, name: v.name, ...v.values };
-  if (v instanceof Action) return v.kind === "set" ? { set: v.name, value: toProp(v.args.value ?? null) } : { action: v.name, from: v.from ?? null, args: toProp(v.args) };
+  if (v instanceof Action) return v.kind === "set" ? { set: v.name, value: toProp(v.args.value ?? null) } : { action: v.name, from: v.from ?? null, args: toProp(v.args), ...(v.fills ? { fills: v.fills } : {}) };
   if (Array.isArray(v)) return v.map(toProp);
   if (isRecord(v)) return Object.fromEntries(Object.entries(v).map(([k, x]) => [k, toProp(x)]));
   return v;
@@ -368,6 +372,8 @@ export class Evaluator {
       case "field": return this.field(this.expr(e.object, env), e.name);
       case "unary": {
         const v = this.expr(e.operand, env);
+        // A mutation's lines all read the rows from before it, so ^ only says so.
+        if (e.operator === "^") return v;
         if (e.operator === "not") return !truthy(v);
         return typeof v === "number" ? -v : null;
       }
@@ -376,6 +382,15 @@ export class Evaluator {
       case "call": return this.call(e, env);
       case "element": case "comprehension": case "annotated": return null;
     }
+  }
+
+  /** What a `do` or a `then` runs. */
+  private action(e: Expr, env: Env): Value {
+    const planned = this.checker.actions.get(e);
+    if (!planned || planned.kind === "call") return this.expr(e, env);
+    if (planned.kind === "state") return new Action(planned.name, { value: planned.value ? this.expr(planned.value, env) : null }, "set");
+    const args = Object.fromEntries(planned.args.map((name) => [name, env.get(name) ?? null]));
+    return new Action(planned.name, args, "mutation", this.checker.source.path, planned.fills);
   }
 
   text(parts: TextPart[], env: Env): string {
@@ -468,10 +483,6 @@ export class Evaluator {
       case "upper": { const v = arg(0); return typeof v === "string" ? v.toUpperCase() : null; }
       case "trim": { const v = arg(0); return typeof v === "string" ? v.trim() : null; }
       case "length": { const v = arg(0); return typeof v === "string" ? [...v].length : Array.isArray(v) ? v.length : null; }
-      case "set": {
-        const target = e.args[0]?.value;
-        return new Action(target?.kind === "name" ? target.name : "", { value: arg(1) }, "set");
-      }
     }
     const rule = this.checker.rules.get(e.callee);
     if (rule) {
@@ -491,8 +502,10 @@ export class Evaluator {
     const mutation = this.checker.mutations.get(e.callee);
     if (mutation) {
       const args: Record<string, Value> = {};
-      e.args.forEach((a, i) => { args[a.name ?? mutation.decl.params[i]?.name ?? String(i)] = this.expr(a.value, env); });
-      return new Action(mutation.decl.name, args, "mutation", mutation.from);
+      const planned = this.checker.actions.get(e);
+      const fills = planned?.kind === "call" ? planned.fills : undefined;
+      e.args.forEach((a, i) => { if ((a.name ?? mutation.decl.params[i]?.name) !== fills) args[a.name ?? mutation.decl.params[i]?.name ?? String(i)] = this.expr(a.value, env); });
+      return new Action(mutation.decl.name, args, "mutation", mutation.from, fills);
     }
     return null;
   }
@@ -945,7 +958,7 @@ export class Evaluator {
     const attr = (name: string) => el.attributes.find((a) => a.name === name)?.value;
     const forValue = attr("for");
     const fallback = () => {
-      const f = attr("fallback");
+      const f = attr("else");
       if (f?.kind === "expr" && f.expr.kind === "element") this.element(f.expr.element, env, out);
     };
     if (forValue?.kind !== "for") {
@@ -1051,15 +1064,24 @@ export class Evaluator {
     const props: Record<string, unknown> = {};
     for (const a of el.attributes) {
       if (LANGUAGE.has(a.name)) continue;
+      if (a.value.kind === "expr" && (a.name === "do" || a.name === "then")) {
+        const action = this.action(a.value.expr, env);
+        // A control on state only sets what it shows, which a client that holds the state knows.
+        if (!(a.name === "do" && this.checker.shown.has(el) && action instanceof Action && action.kind === "set")) props[a.name === "do" ? "action" : a.name] = toProp(action);
+        continue;
+      }
       const v = this.attribute(a, env);
       if (el.type === "Count" && a.name === "of") props.of = Array.isArray(v) ? v.length : v === null ? 0 : 1;
       else if (typeof v === "string" && a.name === LINKS[el.type]) props[a.name] = linkFrom(this.checker.source.path, v, this.files.keys().next().value!);
       else props[a.name] = SHOWN[el.type]?.includes(a.name) ? toShown(v) : toProp(v);
     }
-    // What the checker knows and a client needs: the parameter a control's change gives,
-    // and the values an enum offers.
-    const fills = this.checker.fills.get(el);
-    if (fills) props.action = { ...props.action as object, fills };
+    // What the checker knows and a client needs: what a control shows, and the values an enum offers.
+    const shown = this.checker.shown.get(el);
+    if (shown) {
+      const v = this.expr(shown, env);
+      props.value = SHOWN[el.type]?.includes("value") ? toShown(v) : toProp(v);
+    }
+    if (el.type === "Text" && isControlElement(el)) props.editable = true;
     const offered = this.checker.pickerEnums.get(el);
     if (offered) {
       for (const store of this.stores.values()) {

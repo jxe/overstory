@@ -52,9 +52,19 @@ view():
     // expect: group-without-for
     <Rows group={q} />
     // expect: set-target
-    <Button action={set(p, 1)}>Go</Button>
-    // expect: fallback-element
-    <Text fallback="none">x</Text>
+    <Button do={p = 1}>Go</Button>
+    // expect: not-an-action
+    <Button do={q}>Go</Button>
+    // expect: blank
+    <Button do={q = _}>Go</Button>
+    // expect: reads-itself
+    <Button do={q = q + "!"}>Go</Button>
+    // expect: no-before
+    <Text>{^q}</Text>
+    // expect: missing-attribute
+    <Menu />
+    // expect: else-element
+    <Text else="none">x</Text>
     // expect: unknown-element
     <Card />
     // expect: unknown-attribute
@@ -85,27 +95,35 @@ view Controls(l: List):
 
   <Column>
     // expect: type-mismatch
-    <Toggle value={l.name} action={renameList(l)}>Name</Toggle>
+    <Toggle do={renameList(l, name: _)}>Name</Toggle>
+    // expect: arguments
+    <TextField value={l.about} do={renameList(l, name: "x", about: _)} />
     // expect: control-action
-    <TextField value={l.about} action={renameList(l)} />
-    // expect: control-action
-    <TextField value={l.name} action={renameList(l, name: "x")} />
+    <TextField do={renameList(l, name: "x")} />
     // expect: missing-argument
-    <TextField value={l.name} action={renameList()} />
+    <TextField value={l.name} do={renameList(name: _)} />
+    // expect: blank
+    <TextField value={l.name} do={renameList(_, name: _)} />
+    // expect: control-action
+    <TextField do={l.name = trim(_)} />
+    // expect: control-action
+    <Toggle do={not me in l.contributors}>Contributor</Toggle>
     // expect: control-binding
-    <TextField value={q} action={renameList(l)} />
+    <TextField value={q} do={q = _} />
     // expect: control-binding
     <TextField value={l.name} name="name" />
     // expect: missing-attribute
-    <Picker value={l.name} />
+    <Picker do={l.name = _} />
+    // expect: reads-itself
+    <Button do={me in l.contributors = (not me in l.contributors)}>Join</Button>
     // expect: missing-attribute
     <TextField placeholder="Search" />
     // expect: form-action
-    <Form action={set(q, "")} />
+    <Form do={q = ""} />
     // expect: missing-argument
-    <Form action={renameList(l: l)} />
+    <Form do={renameList(l: l)} />
 
-    <Form action={renameList(l: l)}>
+    <Form do={renameList(l: l)}>
       <TextField name="name" initial={l.name} />
       // expect: arguments
       <TextField name="title" />
@@ -113,10 +131,17 @@ view Controls(l: List):
       <TextField name="l" />
       <Button>Rename</Button>
       // expect: nested-form
-      <Form action={renameList(l: l, name: q)} />
+      <Form do={renameList(l: l, name: q)} />
     </Form>
 
-    // Nothing wrong here: an enum's values are a Picker's options.
-    <Text editable value={l.name} action={renameList(l)} />
-    <Picker value={l.visibility} action={setListSharing(l, openToEdits: l.openToEdits)} />
+    // Nothing wrong here: each shows what makes its fact so, and an enum's values are a Picker's options.
+    <Text do={renameList(l, name: _)} />
+    <TextField do={renameList(l, name: trim(_))} />
+    <TextField do={l.name = _} />
+    <Toggle do={me in l.contributors = _}>Contributor</Toggle>
+    <Button do={me in l.contributors = (not me in ^l.contributors)}>Join or leave</Button>
+    <Picker do={setListSharing(l, visibility: _, openToEdits: l.openToEdits)} />
+    <Menu label="…">
+      <Button do={not l}>Delete</Button>
+    </Menu>
   </Column>

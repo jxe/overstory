@@ -6,7 +6,7 @@ view(id):
   <Column spacing="large"
     for={p in Practice}
     where={p.id = id}
-    fallback={<Text style="heading">Practice unavailable</Text>}
+    else={<Text style="heading">Practice unavailable</Text>}
   >
     <Text style="heading">{p.name}</Text>
 
@@ -27,7 +27,7 @@ view(id):
           for={l in p.lists}
           where={l.visibility = Public or l.owner = me}
           orderBy={l.name}
-          fallback={<Text style="secondary">None that you can see.</Text>}
+          else={<Text style="secondary">None that you can see.</Text>}
         />
       </Row>
     </Column>

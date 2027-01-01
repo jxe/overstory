@@ -100,7 +100,7 @@ mutation both(g: Guide, person: Person):
   not person in g.editors
 
 mutation dropAndKeep(g: Guide, person: Person):
-  g.editors = g.editors - person
+  g.editors = ^g.editors - person
   for (p, pair) in g.editors where p = person:
     pair.since = today
 `;

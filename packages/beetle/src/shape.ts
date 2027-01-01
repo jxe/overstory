@@ -189,7 +189,9 @@ class Walker {
   element(el: Element, aliases: Aliases): void {
     const forValue = el.attributes.find((a) => a.name === "for")?.value;
     const inner = forValue?.kind === "for" ? this.bind(forValue.bindings, aliases, filterOf(el.attributes)) : aliases;
-    for (const a of el.attributes) if (a.name !== "for") this.attribute(a, a.name === "fallback" ? aliases : inner);
+    for (const a of el.attributes) if (a.name !== "for") this.attribute(a, a.name === "else" ? aliases : inner);
+    const shown = this.checker.shown.get(el);
+    if (shown) this.expr(shown, inner);
     for (const child of el.children ?? []) {
       if (child.kind === "element") this.element(child.element, inner);
       else if (child.kind === "text") child.parts.forEach((p) => typeof p !== "string" && this.expr(p, inner));

@@ -10,15 +10,15 @@ view():
   <Column>
     <Text style="heading">Practices</Text>
     <Row>
-      <TextField value={q} placeholder="Search" />
-      <Picker value={sortBy} options={["name", "authors"]}>Sort by</Picker>
+      <TextField do={q = _} placeholder="Search" />
+      <Picker do={sortBy = _} options={["name", "authors"]}>Sort by</Picker>
     </Row>
     <Row>
       <PracticeCard p={p}
         for={p in Practice}
         where={q = "" or lower(q) in lower(p.name)}
         orderBy={sortBy = "authors" ? count(p.authors) : 0 desc, p.name}
-        fallback={<Text style="secondary">No practices match “{q}”.</Text>}
+        else={<Text style="secondary">No practices match “{q}”.</Text>}
       />
     </Row>
   </Column>

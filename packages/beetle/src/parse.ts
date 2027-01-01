@@ -12,6 +12,7 @@ import {
   type RuleLine, type SchemaAttribute, type Span, type TableDecl, type TableMember, type TextPart, type TypeRef,
   type UseDecl, type ViewDecl, type ViewFile, type ViewLine,
 } from "./ast.ts";
+import { actionNow, attributesNow, factLine, readBefore } from "./facts.ts";
 
 export class ViewSyntaxError extends Error {
   constructor(readonly code: string, message: string, readonly offset: number, readonly endOffset = offset + 1) {
@@ -306,7 +307,7 @@ function membership(c: Cursor): Expr {
   });
   if (e.kind !== "binary" || (e.operator !== "in" && e.operator !== "∈") || !c.keyword("with")) return e;
   if (e.right.kind !== "field") c.fail("`with` gives a connection's own fields, so it follows a row's connection, such as `me in g.editors with since: today`");
-  return asked({ kind: "member", member: e.left, target: e.right, fields: withFields(c) }, e.span, c);
+  return asked({ kind: "member", member: e.left, target: e.right, fields: withFields(c) }, e.span, c.span(c.pos));
 }
 
 /** `name: value, …` after `with`, as long as names follow the commas. */
@@ -343,7 +344,7 @@ function anotherField(c: Cursor): boolean {
 }
 
 /** A fact asked as a condition, read as an `exists(…)` over the rows it is about. */
-function asked(fact: AskedFact, span: Span, c: Cursor): Expr {
+export function asked(fact: AskedFact, span: Span, end: Span): Expr {
   const at = fact.kind === "row" ? fact.call.calleeSpan : fact.target.span;
   const row: Expr = { kind: "name", name: "#it", span: at };
   const pair: Expr = { kind: "name", name: "#pair", span: at };
@@ -356,7 +357,7 @@ function asked(fact: AskedFact, span: Span, c: Cursor): Expr {
   const where = fact.kind === "row"
     ? fact.call.args.map((a) => given(row, a))
     : [{ kind: "binary", operator: "==", left: row, right: fact.member, span } as Expr, ...fact.fields.map((a) => given(pair, a))];
-  return { kind: "call", callee: "exists", calleeSpan: at, args: [{ value: { kind: "comprehension", binding, where, span } }], span: joinSpan(span, c.span(c.pos)), as: fact };
+  return { kind: "call", callee: "exists", calleeSpan: at, args: [{ value: { kind: "comprehension", binding, where, span } }], span: joinSpan(span, end), as: fact };
 }
 
 function coalesce(c: Cursor): Expr {
@@ -386,6 +387,12 @@ function unary(c: Cursor): Expr {
     c.pos += 1;
     const operand = unary(c);
     return { kind: "unary", operator: "-", operand, span: joinSpan(c.src.span(start, start + 1), operand.span) };
+  }
+  // The value from before, in a mutation or an action.
+  if (c.peek() === "^") {
+    c.pos += 1;
+    const operand = postfix(c);
+    return { kind: "unary", operator: "^", operand, span: joinSpan(c.src.span(start, start + 1), operand.span) };
   }
   return postfix(c);
 }
@@ -460,7 +467,7 @@ function call(c: Cursor, callee: string, calleeSpan: Span, start: number): Expr 
   const span = c.span(start);
   const e: Extract<Expr, { kind: "call" }> = { kind: "call", callee, calleeSpan, args, span };
   // A table's name starts with a capital, a rule's or a function's doesn't.
-  return /^[A-Z]/.test(callee) && args.length && args.every((a) => a.name) ? asked({ kind: "row", call: e }, span, c) : e;
+  return /^[A-Z]/.test(callee) && args.length && args.every((a) => a.name) ? asked({ kind: "row", call: e }, span, span) : e;
 }
 
 /** `(a, name: b)`, the cursor at its opening parenthesis. */
@@ -799,7 +806,7 @@ function parseElement(c: Cursor): Element {
     if (c.atEnd()) c.fail(`Unclosed <${type}>`, start, start + 1 + type.length);
     attributes.push(attribute(c));
   }
-  return { type, typeSpan, attributes, children, span: c.span(start), comments };
+  return { type, typeSpan, attributes: attributesNow(type, attributes), children, span: c.span(start), comments };
 }
 
 function elementType(c: Cursor): string {
@@ -1004,7 +1011,7 @@ function viewLine(c: Cursor): ViewLine {
     c.ws();
     const detail = c.peek() === '"' ? plainString(c) : undefined;
     arrow(c);
-    const action = expression(c);
+    const action = actionNow(expression(c));
     const span = c.span(start);
     finish(c, "the action");
     return { kind: "on", event, detail, action, span, comments: comments() };
@@ -1014,7 +1021,7 @@ function viewLine(c: Cursor): ViewLine {
     const duration = primary(c);
     if (duration.kind !== "duration") c.fail("Expected a duration such as 16ms or 2s");
     arrow(c);
-    const action = expression(c);
+    const action = actionNow(expression(c));
     const span = c.span(start);
     finish(c, "the action");
     return { kind: "every", text: duration.text, milliseconds: duration.milliseconds, action, span, comments: comments() };
@@ -1225,18 +1232,18 @@ function mutationLine(src: Source, item: Item, diagnostics: Diagnostic[]): Mutat
       when = expression(c);
     }
   }
-  if (when && target.kind === "field") return end({ kind: "set" as const, target, value: when }, "the value");
-  const member = target.kind === "binary" && (target.operator === "in" || target.operator === "∈") ? { member: target.left, target: target.right, fields: [] as Arg[] }
-    : target.kind === "call" && target.as?.kind === "member" ? target.as : null;
-  if (member) {
-    if (member.target.kind !== "field") c.fail("A membership line names one row's field, such as `p in g.practices`", start, c.pos);
-    return end({ kind: "pair" as const, negated, target: member.target as Extract<Expr, { kind: "field" }>, args: [{ value: member.member }, ...member.fields], ...(when ? { when } : {}) }, "the fact");
+  if (name || fresh) {
+    if (target.kind !== "call") c.fail("Expected a row, such as new List(name: name)", start, c.pos);
+    return end({ kind: "fact" as const, negated, name, nameSpan, call: target as Extract<Expr, { kind: "call" }>, ...(fresh ? { fresh } : {}) }, "the fact");
   }
-  if (target.kind === "name" && negated) return end({ kind: "gone" as const, row: target }, "the fact");
-  if (target.kind !== "call") {
-    c.fail(when ? "The left of `=` is a fact about a row, such as l.name" : "Expected a fact (row.field = value, x in row.field, Table(…), new Table(…), or not before one), a mutation call, if, for or an error", start, c.pos);
+  const fact = factLine(read, negated, when);
+  if (!fact) {
+    const member = read.kind === "binary" && (read.operator === "in" || read.operator === "∈");
+    c.fail(member ? "A membership line names one row's field, such as `p in g.practices`"
+      : when ? "The left of `=` is a fact about a row, such as l.name"
+        : "Expected a fact (row.field = value, x in row.field, Table(…), new Table(…), or not before one), a mutation call, if, for or an error", start, c.pos);
   }
-  return end({ kind: "fact" as const, negated, name, nameSpan, call: target as Extract<Expr, { kind: "call" }>, ...(fresh ? { fresh } : {}), ...(when ? { when } : {}) }, "the fact");
+  return end(fact!.kind === "set" ? { ...fact!, value: readBefore(fact!.target, fact!.value) } : fact!, "the fact");
 }
 
 // ---------------------------------------------------------------- tables

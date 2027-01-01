@@ -68,16 +68,16 @@ view AllGames():
   <Column>
     <Text style="heading">All games</Text>
     <Row>
-      <TextField value={q} placeholder="Search" />
-      <Picker value={status} options={["All", "Draft", "Playtested", "Polished"]}>Status</Picker>
-      <Picker value={sortBy} options={["name", "likes"]}>Sort by</Picker>
+      <TextField do={q = _} placeholder="Search" />
+      <Picker do={status = _} options={["All", "Draft", "Playtested", "Polished"]}>Status</Picker>
+      <Picker do={sortBy = _} options={["name", "likes"]}>Sort by</Picker>
     </Row>
     <Row>
       <GameCard g={g}
         for={g in Game}
         where={q = "" or lower(q) in lower(g.name), status = "All" or g.status = status}
         orderBy={sortBy = "likes" ? count(g.likes) : 0 desc, g.name}
-        fallback={<Text style="secondary">No games match.</Text>}
+        else={<Text style="secondary">No games match.</Text>}
       />
     </Row>
   </Column>
@@ -91,50 +91,44 @@ view AllLists():
       <ListCard l={l}
         for={l in List}
         orderBy={l.created desc, l.name}
-        fallback={<Text style="secondary">No lists yet.</Text>}
+        else={<Text style="secondary">No lists yet.</Text>}
       />
     </Row>
   </Column>
 
-// One game: who wrote it, how it is played, the lists it is on, and the ones it could join.
+// One game: who wrote it, how it is played, and the lists it is on, with a menu that puts it on others.
 view GamePage(id):
   <Column spacing="large"
     for={g in Game}
     where={g.id = id}
-    fallback={<Text style="heading">Game unavailable</Text>}
+    else={<Text style="heading">Game unavailable</Text>}
   >
     <Text style="heading">{g.name}</Text>
     <Authors g={g} />
     <Row>
       <GameLike g={g} />
       <Bullet value={g.status} />
+      <Menu label="Add to list">
+        <Toggle do={g in l.games = _}
+          for={l in List}
+          orderBy={l.name}
+        >
+          {l.name}
+        </Toggle>
+        <NewList g={g} />
+      </Menu>
     </Row>
 
     // Above the description, which can be long.
-    <Column spacing="small">
-      <Row>
-        <Text style="secondary">On these lists:</Text>
-        <Row spacing="small"
-          for={l in g.lists}
-          orderBy={l.name}
-          fallback={<Text style="secondary">none yet</Text>}
-        >
-          <Link to="?view=ListPage&id={l.id}">{l.name}</Link>
-          <Button action={setListGame(l: l, g: g, included: false)}>Remove</Button>
-        </Row>
-      </Row>
-      <Row>
-        <Text style="secondary">Add to:</Text>
-        <Button action={setListGame(l: l, g: g, included: true)}
-          for={l in List}
-          where={not g in l.games}
-          orderBy={l.name}
-        >
-          + {l.name}
-        </Button>
-        <NewList g={g} />
-      </Row>
-    </Column>
+    <Row if={count(g.lists) > 0}>
+      <Text style="secondary">On</Text>
+      <Link to="?view=ListPage&id={l.id}"
+        for={l in g.lists}
+        orderBy={l.name}
+      >
+        {l.name}
+      </Link>
+    </Row>
 
     <Markdown source={g.description} />
   </Column>
@@ -144,17 +138,19 @@ view ListPage(id):
   <Column spacing="large"
     for={l in List}
     where={l.id = id}
-    fallback={<Text style="heading">List unavailable</Text>}
+    else={<Text style="heading">List unavailable</Text>}
   >
-    <Text style="heading" editable value={l.name} action={renameList(l)} />
+    <Text style="heading" do={renameList(l, name: _)} />
     <ListLike l={l} />
     <Row>
       <Column
         for={g in l.games}
-        fallback={<Text style="secondary">No games yet. Add one from the game's own page.</Text>}
+        else={<Text style="secondary">No games yet. Add one from the game's own page.</Text>}
       >
         <GameCard g={g} />
-        <Button action={setListGame(l: l, g: g, included: false)}>Remove from list</Button>
+        <Menu label="…">
+          <Button do={not g in l.games}>Remove from list</Button>
+        </Menu>
       </Column>
     </Row>
   </Column>
@@ -164,7 +160,7 @@ view ProfilePage(id):
   <Column spacing="large"
     for={person in Person}
     where={person.id = id}
-    fallback={<Text style="heading">Profile not found</Text>}
+    else={<Text style="heading">Profile not found</Text>}
   >
     <Text style="heading">{person.name}</Text>
 
@@ -173,7 +169,7 @@ view ProfilePage(id):
       <GameCard g={g}
         for={g in person.games}
         orderBy={g.name}
-        fallback={<Text style="secondary">None yet.</Text>}
+        else={<Text style="secondary">None yet.</Text>}
       />
     </Row>
 
@@ -211,13 +207,13 @@ view ListCard(l: List):
 // A field that makes a list: holding `g` from its page, empty and then shown among all lists elsewhere.
 view NewList(g: Game?):
   <Column>
-    <Form action={createList(game: g)} if={g != null}>
+    <Form do={createList(game: g)} if={g != null}>
       <Row>
         <TextField name="name" placeholder="New list with this game" />
         <Button>Create list</Button>
       </Row>
     </Form>
-    <Form action={createList()} then="?view=AllLists" if={g = null}>
+    <Form do={createList()} then="?view=AllLists" if={g = null}>
       <Row>
         <TextField name="name" placeholder="New list" />
         <Button>Create list</Button>
@@ -243,10 +239,10 @@ view Avatar(person: Person):
   </Link>
 
 view GameLike(g: Game):
-  <Button action={toggleGameLike(g: g)}>👍 {count(g.likes)}</Button>
+  <Button do={toggleGameLike(g: g)}>👍 {count(g.likes)}</Button>
 
 view ListLike(l: List):
-  <Button action={toggleListLike(l: l)}>👍 {count(l.likes)}</Button>
+  <Button do={toggleListLike(l: l)}>👍 {count(l.likes)}</Button>
 
 // Lists. Anyone who may write in this folder may change any of them.
 mutation createList(name: Text, game: Game?):
@@ -264,11 +260,6 @@ mutation renameList(l: List, name: Text):
   if name = "":
     invalid "Give the list a name"
   l.name = name
-
-mutation setListGame(l: List, g: Game, included: Bool):
-  if me = null:
-    unauthorized "Sign in to change a list"
-  g in l.games = included
 
 // Likes. Games themselves are edited in the folder's `Game.jsonl`.
 mutation toggleGameLike(g: Game):

@@ -7,7 +7,7 @@ export type AttributeKind =
   | "value"
   /** One value, or a row or several: what a control shows or starts from. */
   | "any"
-  | "bool" | "number" | "action"
+  | "bool" | "number" | "do"
   /** A person's row. */
   | "person"
   /** People, one or many. */
@@ -27,18 +27,19 @@ export interface ElementType {
   holds: "nothing" | "text" | "elements";
 }
 
-const CONTROL = { value: "any", name: "value", initial: "any", action: "action", then: "then" } as const;
+const CONTROL = { value: "any", name: "value", initial: "any", do: "do", then: "then" } as const;
 
 export const ELEMENT_TYPES: Readonly<Record<string, ElementType>> = {
-  Text: { attributes: { editable: "bool", ...CONTROL }, holds: "text" },
+  Text: { attributes: CONTROL, holds: "text" },
   Markdown: { attributes: { source: "value", lines: "number" }, requires: [["source"]], holds: "nothing" },
   Link: { attributes: { to: "value" }, requires: [["to"]], holds: "elements" },
   Image: { attributes: { src: "value", alt: "value", person: "person" }, requires: [["src", "person"]], holds: "nothing" },
-  Button: { attributes: { action: "action", then: "then" }, holds: "elements" },
+  Button: { attributes: { do: "do", then: "then" }, holds: "elements" },
   TextField: { attributes: { ...CONTROL, placeholder: "value" }, holds: "nothing" },
   Toggle: { attributes: CONTROL, holds: "elements" },
   Picker: { attributes: { ...CONTROL, options: "options" }, holds: "elements" },
-  Form: { attributes: { action: "action", then: "then" }, requires: [["action"]], holds: "elements" },
+  Form: { attributes: { do: "do", then: "then" }, requires: [["do"]], holds: "elements" },
+  Menu: { attributes: { label: "value" }, requires: [["label"]], holds: "elements" },
   Column: { attributes: {}, holds: "elements" },
   Row: { attributes: {}, holds: "elements" },
   Rows: { attributes: {}, holds: "elements" },

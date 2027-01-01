@@ -276,7 +276,7 @@ describe("beetle parsing", () => {
 
 function find(plan: ElementPlan | null, type: string): ElementPlan[] {
   if (!plan) return [];
-  return [...(plan.type === type ? [plan] : []), ...(plan.children ?? []).flatMap((c) => find(c, type)), ...find(plan.fallback ?? null, type)];
+  return [...(plan.type === type ? [plan] : []), ...(plan.children ?? []).flatMap((c) => find(c, type)), ...find(plan.else ?? null, type)];
 }
 
 describe("beetle plans", () => {

@@ -81,6 +81,7 @@ const CASES: Case[] = [
   { path: "/supplies/more.beetle", view: "Shapes" },
   { path: "/supplies/more.beetle", view: "Owners" },
   { path: "/supplies/more.beetle", view: "Controls", me: ALICE, input: { l: "L1" } },
+  { path: "/supplies/controls.beetle", view: "", me: ALICE, input: { l: "L1" } },
   { path: "/supplies/expressions.beetle", view: "Values", me: ALICE, input: { l: "L1", n: 3, day: "2026-12-31", moods: ["Very loud"] } },
   { path: "/supplies/expressions.beetle", view: "Values", input: { l: "L2" } },
   { path: "/supplies/drawing.beetle", view: "", me: BOB },

@@ -5,10 +5,11 @@
 
 import { IMPLICIT_FIELDS, VALUE_TYPES, type CheckResult as TablesResult, type ResolvedModel } from "./tables/index.ts";
 import type {
-  Arg, Attribute, Binding, DataRecord, Declaration, Diagnostic, Element, ErrorCode, Expr, Line, MutationDecl, Param,
+  Arg, Attribute, Binding, DataRecord, Declaration, Diagnostic, Element, ErrorCode, Expr, Line, LineBody, MutationDecl, Param,
   RuleDecl, Span, TextPart, TypeRef, ViewDecl, ViewFile,
 } from "./ast.ts";
-import { parseView } from "./parse.ts";
+import { asked, parseView } from "./parse.ts";
+import { actionLine, BLANK, isBlank, replaced } from "./facts.ts";
 import { pageSource, type PageSource } from "./blocks.ts";
 import { CONTROLS, ELEMENT_TYPES, PLACEMENTS, SPACED, STEPS, WIDTH, type AttributeKind } from "./elements.ts";
 import { ElementPlanner, type DataPlan, type ElementPlan, type PlanExpr } from "./plan.ts";
@@ -224,9 +225,9 @@ export interface CheckOptions {
 }
 
 export const BUILTIN_NAMES = ["me", "community", "page", "now", "today"] as const;
-export const BUILTIN_FUNCTIONS = ["count", "exists", "sum", "min", "max", "lower", "upper", "trim", "length", "set"] as const;
+export const BUILTIN_FUNCTIONS = ["count", "exists", "sum", "min", "max", "lower", "upper", "trim", "length"] as const;
 const ROW_OPS = ["create", "edit", "delete", "move"];
-const LANGUAGE_ATTRIBUTES = new Set(["for", "where", "if", "orderBy", "group", "limit", "fallback", "key"]);
+const LANGUAGE_ATTRIBUTES = new Set(["for", "where", "if", "orderBy", "group", "limit", "else", "key"]);
 const DATA_ATTRIBUTES = new Set(["for", "where", "if", "orderBy", "limit"]);
 
 // ---------------------------------------------------------------- paths
@@ -357,7 +358,7 @@ function nameTables(path: string, file: ViewFile, read: CheckOptions["read"]): v
 
 interface Name {
   ty: Ty;
-  kind: "param" | "binding" | "state" | "keep" | "let" | "builtin";
+  kind: "param" | "binding" | "state" | "keep" | "let" | "builtin" | "blank";
 }
 
 class Scope {
@@ -377,7 +378,9 @@ class Scope {
 interface Context {
   /** Inside a mutation: `now` and `today` are allowed. */
   mutation: boolean;
-  /** An attribute or event value: mutation calls and `set` are allowed. */
+  /** `^` may read the value from before: in a mutation or an action. */
+  before?: boolean;
+  /** An attribute or event value: mutation calls are allowed. */
   action: boolean;
   /** The tables read, for a mutation's reads. */
   reads?: Set<string>;
@@ -385,6 +388,16 @@ interface Context {
 
 type Fact = Extract<Line, { kind: "fact" }>;
 type Call = Extract<Expr, { kind: "call" }>;
+
+/**
+ * What an action does, when it isn't a mutation call with every argument given: sets state,
+ * calls the mutation `name` with `fills` left to the reader, or runs its one line as the
+ * unnamed mutation `name`, whose parameters are the names it uses.
+ */
+export type PlannedAction =
+  | { kind: "state"; name: string; value: Expr | null }
+  | { kind: "call"; fills: string }
+  | { kind: "line"; name: string; args: string[]; fills?: string };
 
 /** Where an element is written: the type it is a child of, when the source says, and the form around it. */
 interface Place {
@@ -408,8 +421,10 @@ export class Checker {
   private readonly effectsMemo = new Map<string, { writes: Write[]; errors: ErrorCode[] }>();
   /** The parameters a form's or a control's action is given by what the reader enters. */
   private readonly supplied = new Map<Expr, ReadonlySet<string>>();
-  /** For the evaluator: the parameter each control's change gives its own action. */
-  readonly fills = new Map<Element, string>();
+  /** For the evaluator: what each action that isn't a plain mutation call does. */
+  readonly actions = new Map<Expr, PlannedAction>();
+  /** For the evaluator: what each control shows, when no `value` says. */
+  readonly shown = new Map<Element, Expr>();
   /** For the evaluator: the enum whose values a `Picker` without `options` offers. */
   readonly pickerEnums = new Map<Element, string>();
   readonly planner: ElementPlanner;
@@ -760,6 +775,10 @@ export class Checker {
       case "call": return this.callType(e, scope, ctx);
       case "unary": {
         const operand = this.typeOf(e.operand, scope, ctx);
+        if (e.operator === "^") {
+          if (!ctx.mutation && !ctx.before) this.error("no-before", "^ reads a value from before a change, in a mutation or an action", e.span);
+          else if (e.operand.kind !== "field" && e.operand.kind !== "name") this.error("no-before", "^ goes before a path, such as ^p.likes", e.span);
+        }
         return e.operator === "not" ? BOOL : operand;
       }
       case "choice": {
@@ -839,6 +858,10 @@ export class Checker {
       this.error("not-a-value", `${e.name} is a rule; call it with its arguments`, e.span);
       return BOOL;
     }
+    if (e.name === BLANK) {
+      this.error("blank", "_ is what a control's reader gives, in its do: do={g.name = _} or do={rename(g, name: _)}", e.span);
+      return ANY;
+    }
     this.error("unknown-name", `Nothing named ${e.name} is in scope`, e.span);
     return ANY;
   }
@@ -888,17 +911,6 @@ export class Checker {
         arity(1);
         plain();
         return INT;
-      case "set": {
-        if (!ctx.action) this.error("not-a-value", "set(…) is an action; it belongs in an action attribute", e.span);
-        arity(2);
-        const target = e.args[0]?.value;
-        const bound = target?.kind === "name" ? scope.get(target.name) : undefined;
-        if (!bound || (bound.kind !== "state" && bound.kind !== "keep")) {
-          this.error("set-target", "set's first argument names a state or keep value of this view", target?.span ?? e.span);
-        }
-        if (e.args[1]) this.typeOf(e.args[1].value, scope, { ...ctx, action: false });
-        return { k: "action" };
-      }
     }
     const rule = this.rules.get(e.callee);
     if (rule) {
@@ -1023,7 +1035,10 @@ export class Checker {
       case ">":
       case ">=":
         if (isMany(left) || isMany(right) || left.k === "list" || right.k === "list") {
-          this.error("set-comparison", `A set is compared by membership (in, excludes) or count, not ${e.operator}`, e.span);
+          const sets = [left, right].every((t) => t.k === "any" || isMany(t) || t.k === "list");
+          if (!sets || (e.operator !== "==" && e.operator !== "!=")) {
+            this.error("set-comparison", `A set is compared with another set by = or !=, and otherwise by membership (in) or count`, e.span);
+          }
           return BOOL;
         }
         if (left.k === "enum") this.enumValue(left.name, e.right);
@@ -1121,11 +1136,11 @@ export class Checker {
       seen.add(a.name);
     }
     const get = (name: string) => el.attributes.find((a) => a.name === name);
-    const fallback = get("fallback");
-    if (fallback) {
-      if (fallback.value.kind !== "expr" || fallback.value.expr.kind !== "element") {
-        this.error("fallback-element", "fallback takes an element: fallback={<Text>…</Text>}", fallback.span);
-      } else this.checkElement(fallback.value.expr.element, scope, inMutation, place);
+    const otherwise = get("else");
+    if (otherwise) {
+      if (otherwise.value.kind !== "expr" || otherwise.value.expr.kind !== "element") {
+        this.error("else-element", "else takes an element: else={<Text>…</Text>}", otherwise.span);
+      } else this.checkElement(otherwise.value.expr.element, scope, inMutation, place);
     }
     const inner = scope.child();
     const forAttribute = get("for");
@@ -1230,9 +1245,11 @@ export class Checker {
       return;
     }
     if (el.type === "Form") this.form(el, place);
-    const isControl = CONTROLS.has(el.type) || (el.type === "Text" && own.some((a) => a.name === "editable"));
+    const isControl = isControlElement(el);
     if (isControl) this.control(el, scope, ctx, place);
     for (const a of own) {
+      // A control's action is checked with what it shows, and a form's as a form.
+      if (a.name === "do" && (isControl || (el.type === "Form" && !this.calledMutation(el)))) continue;
       const kind = Object.hasOwn(type.attributes, a.name) ? type.attributes[a.name] : undefined;
       if (kind && (el.type !== "Text" || isControl)) this.attributeKind(el, a, kind, scope, ctx);
       else this.layoutAttribute(el, a, scope, ctx, place);
@@ -1240,28 +1257,31 @@ export class Checker {
     for (const names of type.requires ?? []) {
       if (!own.some((a) => names.includes(a.name))) this.error("missing-attribute", `${el.type} needs ${names.join(" or ")}`, el.typeSpan);
     }
-    if (el.type === "Button" && !place.form && !place.drawnElsewhere && !own.some((a) => a.name === "action")) {
-      this.error("missing-attribute", "A Button outside a Form needs an action", el.typeSpan);
+    if (el.type === "Button" && !place.form && !place.drawnElsewhere && !own.some((a) => a.name === "do")) {
+      this.error("missing-attribute", "A Button outside a Form needs a do", el.typeSpan);
     }
     const stray = el.children?.find((c) => c.kind === "element" ? type.holds !== "elements" : c.kind === "text" && (type.holds === "nothing" || (el.type === "Text" && isControl)));
     if (stray) {
-      this.error("unexpected-children", type.holds === "text" && !isControl ? "Text holds only text; put elements beside it in a Row" : `${el.type}${isControl && el.type === "Text" ? " with editable shows its value, and" : ""} holds nothing between its tags`,
+      this.error("unexpected-children", type.holds === "text" && !isControl ? "Text holds only text; put elements beside it in a Row" : `${el.type}${isControl && el.type === "Text" ? " with a do or name shows its value, and" : ""} holds nothing between its tags`,
         stray.kind === "element" ? stray.element.typeSpan : stray.span);
     }
   }
 
   /** What an attribute's value must be, by its kind. */
   private attributeKind(el: Element, a: Attribute, kind: AttributeKind, scope: Scope, ctx: Context): void {
-    const acts = kind === "action" || kind === "then";
-    const expected = el.type === "Picker" && (a.name === "value" || a.name === "initial") ? this.pickerEnums.get(el) : undefined;
-    const ty = acts ? this.attributeType(a, scope, ctx)
+        const expected = el.type === "Picker" && (a.name === "value" || a.name === "initial") ? this.pickerEnums.get(el) : undefined;
+    if (a.value.kind === "expr" && (kind === "do" || (kind === "then" && actionLine(a.value.expr)))) {
+      this.action(a.value.expr, scope, ctx);
+      return;
+    }
+    const ty = kind === "do" || kind === "then" ? this.attributeType(a, scope, ctx)
       : a.value.kind === "expr" ? this.valueOf(a.value.expr, scope, { ...ctx, action: false }, expected ? { k: "enum", name: expected } : undefined)
         : this.attributeType(a, scope, ctx);
     if (ty.k === "any") return;
     const wrong = (wanted: string) => this.error("type-mismatch", `${a.name} takes ${wanted}, and this is ${describe(ty)}`, a.span);
     switch (kind) {
       case "any": return;
-      case "action": if (ty.k !== "action") this.error("not-an-action", `${a.name} takes a mutation call or set(…)`, a.span); return;
+      case "do": this.error("not-an-action", NOT_AN_ACTION, a.span); return;
       case "then": if (ty.k !== "action" && !(ty.k === "value" && !ty.many)) this.error("not-an-action", "then takes an action or a link", a.span); return;
       case "value": if ((ty.k !== "value" && ty.k !== "enum" && ty.k !== "null") || isMany(ty) || a.value.kind === "bare") wrong("one value"); return;
       case "bool": if (!(ty.k === "value" && ty.t === "Bool" && !ty.many)) wrong("true or false"); return;
@@ -1317,9 +1337,108 @@ export class Checker {
     this.error("unknown-attribute", `${el.type} takes no ${a.name}`, a.nameSpan);
   }
 
-  /** The mutation call an element's `action` holds. */
+  /**
+   * What an action does: a mutation call, or one fact to make so, about a row or about the
+   * view's state. `blank` is the type of what a control's reader gives it, where one does.
+   */
+  private action(e: Expr, scope: Scope, ctx: Context, blank?: Ty): void {
+    const reader = blank ? scope.child() : scope;
+    if (blank) reader.set(BLANK, { ty: blank, kind: "blank" });
+    const blanks = e.kind === "call" ? e.args.filter((a) => holds(a.value, isBlank)) : [];
+    if (blanks.length > 1) this.error("blank", "A control fills in one blank", blanks[1]!.value.span);
+    const line = actionLine(e);
+    if (!line) {
+      const ty = this.typeOf(e, reader, { ...ctx, action: true, before: true });
+      if (ty.k !== "action" && ty.k !== "any") this.error("not-an-action", NOT_AN_ACTION, e.span);
+      const given = blanks[0];
+      if (!blank || !given || e.kind !== "call") return;
+      const decl = this.mutations.get(e.callee)?.decl;
+      const fills = given.name ?? decl?.params[e.args.indexOf(given)]?.name;
+      if (isBlank(given.value)) {
+        if (fills) this.actions.set(e, { kind: "call", fills });
+      } else this.unnamed(e, { kind: "fact", negated: false, call: e }, reader);
+      return;
+    }
+    if (line.kind === "state") {
+      const bound = scope.get(line.name)?.kind;
+      if (bound !== "state" && bound !== "keep") this.error("set-target", `${line.name} isn't a state or keep value of this view, or a row's field`, e.span);
+      this.readsItself({ kind: "name", name: line.name, span: e.span }, line.value);
+      this.typeOf(line.value, reader, { ...ctx, action: false, before: true });
+      this.actions.set(e, { kind: "state", name: line.name, value: isBlank(line.value) ? null : line.value });
+      return;
+    }
+    this.lines([{ ...line, span: e.span, blankBefore: false, comments: [] }], reader, { mutation: true, action: false }, null, null, []);
+    this.unnamed(e, line, reader);
+  }
+
+  /** Keeps an action's one line as an unnamed mutation, its parameters the names the line uses. */
+  private unnamed(e: Expr, line: LineBody, scope: Scope): void {
+    const params = new Map<string, Param>();
+    walk(e, (x) => {
+      if (x.kind !== "name" || params.has(x.name)) return;
+      const bound = scope.get(x.name);
+      if (!bound) return;
+      const type = this.refOf(bound.ty);
+      if (type === null) this.error("not-an-action", `${x.name} can't be given to an action on its own; write this as a mutation`, x.span);
+      params.set(x.name, { name: x.name, span: x.span, ...(type ? { type: { ...type, span: x.span } } : {}) });
+    });
+    const name = `do:${e.span.line}:${e.span.column}`;
+    const decl: MutationDecl = { kind: "mutation", name, nameSpan: e.span, params: [...params.values()], body: [{ ...line, span: e.span, blankBefore: false, comments: [] }], span: e.span };
+    this.mutations.set(name, { decl, from: this.source.path });
+    this.actions.set(e, { kind: "line", name, args: [...params.keys()].filter((n) => n !== BLANK), ...(params.has(BLANK) ? { fills: BLANK } : {}) });
+  }
+
+  /** How a parameter says a type: undefined for one that isn't known, and null for one no parameter has. */
+  private refOf(ty: Ty): Omit<TypeRef, "span"> | null | undefined {
+    const arity = isMany(ty) ? "many" : "optional";
+    switch (ty.k) {
+      case "value": return { name: ty.t, arity };
+      case "enum": return ty.name.startsWith("#") ? undefined : { name: ty.name, arity };
+      case "row": return ty.model.startsWith("#") || this.models.get(ty.model)?.kind === "connection" ? null : { name: ty.model, arity };
+      case "list": { const of = this.refOf(ty.of); return of ? { ...of, arity: "many" } : of; }
+      case "any": case "null": return undefined;
+      default: return null;
+    }
+  }
+
+  /** A line can't say what it sets by what it sets: `p.likes = p.likes + 1` is never so. */
+  private readsItself(target: Expr, value: Expr): void {
+    const name = pathText(target);
+    const before = new Set<Expr>();
+    walk(value, (x) => x.kind === "unary" && x.operator === "^" && before.add(x.operand));
+    walk(value, (x) => {
+      if (x.kind === target.kind && pathText(x) === name && !before.has(x)) {
+        this.error("reads-itself", `${name} is what this sets; for its value from before, write ^${name}`, x.span);
+      }
+    });
+  }
+
+  /**
+   * What a control whose change goes through a mutation shows: what makes the one line that
+   * sets a fact to that parameter alone so now, in the call's own terms.
+   */
+  private shownThrough(call: Call, decl: MutationDecl, param: string): Expr | null {
+    const facts = decl.body.flatMap((line): Expr[] => {
+      const gives = line.kind === "set" ? line.value : line.kind === "pair" || line.kind === "fact" ? line.when : undefined;
+      if (gives?.kind !== "name" || gives.name !== param) return [];
+      if (line.kind === "set") return [line.target];
+      if (line.kind === "pair" && line.args.length === 1) return [{ kind: "binary", operator: "in", left: line.args[0]!.value, right: line.target, span: line.span }];
+      return line.kind === "fact" ? [asked({ kind: "row", call: line.call }, line.span, line.span)] : [];
+    });
+    if (facts.length !== 1) return null;
+    const args = new Map(decl.params.map((p, i): [string, Expr] => [p.name,
+      (call.args.find((a) => a.name === p.name) ?? (call.args[i]?.name ? undefined : call.args[i]))?.value ?? { kind: "literal", value: null, span: call.span }]));
+    let known = true;
+    walk(facts[0]!, (x) => {
+      if (x.kind === "name" && !x.name.startsWith("#") && (x.name === param || (!args.has(x.name) && x.name !== "me" && !this.models.has(x.name)))) known = false;
+      if (x.kind === "call" && !x.as) known = false;
+    });
+    return known ? replaced(facts[0]!, (x) => (x.kind === "name" ? args.get(x.name) : undefined)) : null;
+  }
+
+  /** The mutation call an element's `do` holds. */
   private calledMutation(el: Element): { decl: MutationDecl; call: Call } | null {
-    const value = el.attributes.find((a) => a.name === "action")?.value;
+    const value = el.attributes.find((a) => a.name === "do")?.value;
     if (value?.kind !== "expr" || value.expr.kind !== "call") return null;
     const mutation = this.mutations.get(value.expr.callee);
     return mutation ? { decl: mutation.decl, call: value.expr } : null;
@@ -1333,11 +1452,11 @@ export class Checker {
   /** A form: its named controls give its action's parameters. */
   private form(el: Element, place: Place): void {
     if (place.form) this.error("nested-form", "A Form can't be inside another", el.typeSpan);
-    const action = el.attributes.find((a) => a.name === "action");
+    const action = el.attributes.find((a) => a.name === "do");
     if (!action) return;
     const called = this.calledMutation(el);
     if (!called) {
-      this.error("form-action", "A Form's action is a call of one mutation: action={addPractice(guide: g)}", action.span);
+      this.error("form-action", "A Form's do is a call of one mutation: do={addPractice(guide: g)}", action.span);
       return;
     }
     const names = new Set<string>();
@@ -1353,14 +1472,14 @@ export class Checker {
       if (name) {
         names.add(name);
         const at = drawnBy?.typeSpan ?? e.attributes.find((a) => a.name === "name")!.span;
-        if (given.has(name)) this.error("arguments", `The form already gives ${name} in its action`, at);
+        if (given.has(name)) this.error("arguments", `The form already gives ${name} in its do`, at);
         else if (drawnBy && !called.decl.params.some((p) => p.name === name)) this.error("arguments", `${called.decl.name} has no parameter ${name}, which ${drawnBy.type} gives`, at);
       }
       inside(e, drawnBy, from);
     };
     const inside = (e: Element, drawnBy: Element | null, from: readonly string[]) => {
-      const fallback = e.attributes.find((a) => a.name === "fallback")?.value;
-      if (fallback?.kind === "expr" && fallback.expr.kind === "element") gather(fallback.expr.element, drawnBy, from);
+      const otherwise = e.attributes.find((a) => a.name === "else")?.value;
+      if (otherwise?.kind === "expr" && otherwise.expr.kind === "element") gather(otherwise.expr.element, drawnBy, from);
       for (const child of e.children ?? []) if (child.kind === "element") gather(child.element, drawnBy, from);
     };
     inside(el, null, []);
@@ -1369,7 +1488,7 @@ export class Checker {
 
   /** The parameter a control names, when it is written as text. */
   private controlName(el: Element): string | null {
-    if (!CONTROLS.has(el.type) && !(el.type === "Text" && el.attributes.some((a) => a.name === "editable"))) return null;
+    if (!isControlElement(el)) return null;
     const value = el.attributes.find((a) => a.name === "name")?.value;
     if (value?.kind !== "text" || !value.text.parts.every((p) => typeof p === "string")) return null;
     return value.text.parts.join("");
@@ -1378,13 +1497,13 @@ export class Checker {
   /** A control: what its value is, and where a change goes. */
   private control(el: Element, scope: Scope, ctx: Context, place: Place): void {
     const get = (name: string) => el.attributes.find((a) => a.name === name);
-    const value = get("value"), name = get("name"), action = get("action"), initial = get("initial");
-    if (value && name) this.error("control-binding", "A control has a value, or a name in its form, not both", name.span);
-    if (!value && !name) this.error("missing-attribute", `${el.type} needs value or name`, el.typeSpan);
+    const value = get("value"), name = get("name"), action = get("do"), initial = get("initial");
+    if (value && name) this.error("control-binding", "A control shows a value, or has a name in its form, not both", name.span);
+    if (!action && !name) this.error("missing-attribute", `${el.type} needs a do, or a name in its form`, el.typeSpan);
     if (initial && !name) this.error("control-binding", "initial starts a form's control, which has a name", initial.span);
     let ty: Ty = ANY;
     if (name) {
-      if (action) this.error("control-binding", "A form's control gives its value to the form's action and has none of its own", action.span);
+      if (action) this.error("control-binding", "A form's control gives its value to the form's action and has no do of its own", action.span);
       if (!place.form && !place.drawnElsewhere) this.error("control-binding", "name gives a Form's parameter, and this isn't in a Form", name.span);
       const param = this.controlName(el);
       if (param === null) this.error("attribute-value", "name is a parameter's name, written as text", name.span);
@@ -1395,24 +1514,37 @@ export class Checker {
         // One the action already gives is reported with the form.
         else if (!this.givenIn(call, decl).has(param)) ty = this.paramType(declared.type);
       }
-    } else if (value?.value.kind === "expr") {
-      const shown = value.value.expr;
-      const reported = this.diagnostics.length;
-      ty = this.typeOf(shown, scope, { ...ctx, action: false });
-      this.diagnostics.length = reported; // reported with the attribute
-      const bound = shown.kind === "name" ? scope.get(shown.name) : undefined;
-      if (action) {
+    } else if (action?.value.kind === "expr") {
+      const does = action.value.expr;
+      const line = actionLine(does);
+      let shown: Expr | null = value?.value.kind === "expr" ? value.value.expr : null;
+      if (line) {
+        if (value) this.error("control-binding", "A control shows what makes its fact so; leave out its value", value.span);
+        if (does.kind === "binary" && isBlank(does.right) && !holds(does.left, isBlank)) this.shown.set(el, shown = does.left);
+        else {
+          this.error("control-action", "A control's do is a fact with a blank after =, such as do={g.name = _}", action.span);
+          return;
+        }
+      } else {
         const called = this.calledMutation(el);
-        // Until the control is known to give a parameter, whichever is missing isn't the mistake.
-        if (called) this.supplied.set(called.call, new Set(called.decl.params.map((p) => p.name)));
-        if (bound?.kind === "state" || bound?.kind === "keep") {
-          this.error("control-binding", "A control bound to state only sets it; leave out its action", action.span);
-        } else if (shown.kind !== "field") {
-          this.error("control-binding", "A control with an action shows one of a row's fields, such as value={g.name}", value.span);
-        } else if (!called) {
-          this.error("control-action", "A control's action is a call of one mutation: action={rename(g)}", action.span);
-        } else this.fill(el, shown.name, ty, called);
+        const given = called?.call.args.filter((a) => holds(a.value, isBlank)) ?? [];
+        if (!called || !given.length) {
+          this.error("control-action", "A control's do leaves a blank to the reader: do={g.name = _}, or do={rename(g, name: _)}", action.span);
+          return;
+        }
+        const param = given[0]!.name ?? called.decl.params[called.call.args.indexOf(given[0]!)]?.name;
+        if (!shown && param) {
+          shown = this.shownThrough(called.call, called.decl, param);
+          if (shown) this.shown.set(el, shown);
+          else if (called.decl.params.some((p) => p.name === param)) this.error("missing-attribute", `${called.decl.name} doesn't say what ${param} is now in one line of its own, so ${el.type} needs a value`, el.typeSpan);
+        }
       }
+      if (shown) {
+        const reported = this.diagnostics.length;
+        ty = this.typeOf(shown, scope, { ...ctx, action: false });
+        this.diagnostics.length = reported; // reported with the attribute
+      }
+      this.action(does, scope, ctx, ty);
     }
     if (get("then") && !action) this.error("control-binding", "then follows an action", get("then")!.span);
     if (ty.k === "any") {
@@ -1422,32 +1554,11 @@ export class Checker {
     const fits = el.type === "Toggle" ? ty.k === "value" && ty.t === "Bool" && !ty.many
       : el.type === "Picker" ? !isMany(ty)
         : ty.k === "null" || (ty.k === "value" && ty.t !== "Bool" && !ty.many);
-    if (!fits) this.error("type-mismatch", `A ${el.type === "Text" ? "Text with editable" : el.type} can't change ${describe(ty)}`, (name ?? value)!.span);
+    if (!fits) this.error("type-mismatch", `A ${el.type === "Text" ? "Text" : el.type} can't change ${describe(ty)}`, (name ?? value ?? action)!.span);
     if (el.type === "Picker" && !get("options")) {
       if (ty.k === "enum" && !ty.name.startsWith("#")) this.pickerEnums.set(el, ty.name);
       else this.error("missing-attribute", "Picker needs options, unless its value is of an enum type", el.typeSpan);
     }
-  }
-
-  /** A control on a row's field: its action has a parameter named after the field, which the change gives. */
-  private fill(el: Element, field: string, ty: Ty, called: { decl: MutationDecl; call: Call }): void {
-    const { decl, call } = called;
-    const param = decl.params.find((p) => p.name === field);
-    if (!param) {
-      this.error("control-action", `${decl.name} has no parameter ${field} to take the new value`, call.calleeSpan);
-      return;
-    }
-    if (this.givenIn(call, decl).has(field)) {
-      this.error("control-action", `The control gives ${field}; leave it out of the call`, call.span);
-      return;
-    }
-    const wanted = this.paramType(param.type);
-    if (wanted.k !== "any" && ty.k !== "any" && describe({ ...wanted, optional: false } as Ty) !== describe({ ...ty, optional: false } as Ty)) {
-      this.error("control-action", `${decl.name}'s ${field} is ${describe(wanted)}, and the control changes ${describe(ty)}`, call.calleeSpan);
-      return;
-    }
-    this.supplied.set(call, new Set([field]));
-    this.fills.set(el, field);
   }
 
   /** True when `e` reads state: a `state` or `keep` name, a state table, or a row of one. */
@@ -1485,8 +1596,7 @@ export class Checker {
     const events: string[] = [];
     for (const line of decl.lines) {
       if (line.kind === "on" || line.kind === "every") {
-        const ty = this.typeOf(line.action, scope, { mutation: false, action: true });
-        if (ty.k !== "action" && ty.k !== "any") this.error("not-an-action", "An event runs an action: a mutation call or set(…)", line.action.span);
+        this.action(line.action, scope, { mutation: false, action: false });
         events.push(line.kind === "on" ? `on ${line.event}${line.detail !== undefined ? " " + JSON.stringify(line.detail) : ""}` : `every ${line.text}`);
         continue;
       }
@@ -1674,7 +1784,7 @@ export class Checker {
   }
 
   /** Checks a block of mutation lines; `block` is the `if` or `for` holding them, if any. */
-  private lines(list: Line[], outer: Scope, ctx: Context, decl: MutationDecl, block: "if" | "for" | null, lets: CheckedMutation["lets"]): void {
+  private lines(list: Line[], outer: Scope, ctx: Context, decl: MutationDecl | null, block: "if" | "for" | null, lets: CheckedMutation["lets"]): void {
     const scope = outer.child();
     // Every line reads the rows as they were before the mutation, so a block's let names are
     // usable on any of its lines and in the blocks inside it.
@@ -1712,6 +1822,7 @@ export class Checker {
         }
         case "set": {
           this.setLine(line, scope, ctx);
+          this.readsItself(line.target, line.value);
           // Two values for one field of one row can't both hold.
           if (line.target.object.kind === "name") {
             const key = `${line.target.object.name}.${line.target.name}`;
@@ -1726,7 +1837,10 @@ export class Checker {
           break;
         case "pair":
           this.pairFact(line, scope, ctx);
-          if (line.when) this.condition(line.when, scope, ctx);
+          if (line.when) {
+            this.condition(line.when, scope, ctx);
+            this.readsItself(line.target, line.when);
+          }
           break;
         case "gone": {
           const ty = this.typeOf(line.row, scope, ctx);
@@ -1826,7 +1940,7 @@ export class Checker {
     return [field.type];
   }
 
-  private fact(line: Fact, scope: Scope, ctx: Context, decl: MutationDecl): void {
+  private fact(line: Fact, scope: Scope, ctx: Context, decl: MutationDecl | null): void {
     const { call } = line;
     const mutation = this.mutations.get(call.callee);
     if (mutation && !this.models.has(call.callee)) {
@@ -2076,6 +2190,20 @@ function factOp(model: ModelInfo, given: Set<string>): "insert" | "upsert" | nul
 /** A path as written, for a message. */
 function pathText(e: Expr): string {
   return e.kind === "field" ? (e.object.kind === "name" && e.object.name === "#row" ? e.name : `${pathText(e.object)}.${e.name}`) : e.kind === "name" ? e.name : "…";
+}
+
+const NOT_AN_ACTION = "An action is a mutation call, or a fact to make so, such as q = \"\" or not p in g.practices";
+
+/** True when `is` holds of `e` or of something in it. */
+function holds(e: Expr, is: (e: Expr) => boolean): boolean {
+  let found = false;
+  walk(e, (x) => { if (is(x)) found = true; });
+  return found;
+}
+
+/** A control: an element a reader changes, `Text` being one when it has a `do` or a form's `name`. */
+export function isControlElement(el: Element): boolean {
+  return CONTROLS.has(el.type) || (el.type === "Text" && el.attributes.some((a) => a.name === "do" || a.name === "name"));
 }
 
 /** Visits `e` and every expression inside it, elements' attributes and text included. */

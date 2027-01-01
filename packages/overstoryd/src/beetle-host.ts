@@ -331,7 +331,8 @@ export class BeetleHost implements AsyncDisposable {
     if (!isSchemaPath(handle.path)) return await this.fileAt(head.root as ObjectHash, handle.path) !== undefined;
     try {
       const { program } = await this.check(head.root as ObjectHash, handle.path);
-      const declared = program.check.views.some((v) => v.name === handle.name) || program.check.mutations.some((m) => m.name === handle.name);
+      const declared = program.check.views.some((v) => v.name === handle.name) || program.check.mutations.some((m) => m.name === handle.name)
+        || (handle.name.startsWith("do:") && program.checker.mutations.has(handle.name));
       return declared;
     } catch {
       return false;

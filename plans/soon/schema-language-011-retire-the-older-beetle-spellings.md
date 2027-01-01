@@ -20,6 +20,15 @@ The older forms are `<->`, `connection table`, `@table`, `@column`, `@index`, `@
 after a connection, a data view whose attributes follow its record, and a data view's header
 without a colon. `~views` is older still: a view in the schema replaces it.
 
+Views and mutations have older forms too, since facts and expressions became one language
+(January 2027): `==`, `excludes`, `row.field(member, …)`, `Table(…)` for a new row of a table keyed
+by `id`, `row.field = …` that reads itself without `^`, `action`, `fallback`, `editable`, a control's
+`value` with an action that leaves its field out, and `set(…)`. `beetle fmt` writes all of them the
+new way except `Table(…)` for a new row, which becomes `new Table(…)` by hand. They are in
+`facts.ts`, in the parser's `readBefore`, `excludes` and `==`, and in the last lines of `mutationLine`.
+The value of a mutation's `=` line may also still be a `not`, `and`, `or` or choice without
+parentheses.
+
 What is left:
 
 - **Trees that exist only on the host.** They weren't looked at. List their schemas before step 3.

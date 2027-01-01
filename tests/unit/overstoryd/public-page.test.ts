@@ -10,6 +10,15 @@ const page = (sourceDirectory: string, source: string) => renderPublicMarkdownPa
 });
 
 describe("public Markdown pages", () => {
+  test("a view's Menu opens without a script", () => {
+    const html = renderPublicMarkdownPage({
+      source: "```view\n```\n", fallbackTitle: "Page", origin: "https://garden.example.org", treeCanonicalPath: "/", sourceDirectory: "/",
+      views: [[{ type: "Menu", props: { label: "Add <to> list" }, children: [{ type: "Toggle", props: { value: true }, children: ["Best"], key: null }], key: null }]],
+    });
+    expect(html).toContain('<summary class="v-Button">Add &lt;to&gt; list</summary>');
+    expect(html).toContain('checked>Best</label></div></details>');
+  });
+
   test("resolve relative links from the directory holding the source file", () => {
     // `Picture-of-Life.md` sits beside `Picture-of-Life/`; `Amends/_index.md` sits inside `Amends/`.
     expect(page("/", "[C](Calendar.md#overstory-key=id:h31mlm)\n[F](Picture-of-Life/Foo.md)\n"))

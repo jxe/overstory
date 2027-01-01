@@ -21,9 +21,12 @@ mutations in `.beetle` files and in pages' fenced `view` blocks.
 - `formatView(source)`: the conventional form (`beetle fmt`): two-space indentation, field
   names and connections lined up, long facts wrapped under their first argument, an
   element's own attributes before `for`, `where`, `if`, `group`, `orderBy`, `limit`,
-  `key` and `fallback`, and an opening tag written on one line kept on one when it fits.
+  `key` and `else`, and an opening tag written on one line kept on one when it fits.
   Every comment is kept, and a source with syntax errors is refused rather than changed.
   `formatPage` formats a page's view blocks and leaves its prose alone.
+- `facts.ts` reads an action as a fact, and older spellings (`action`, `fallback`, `editable`,
+  `value` with an action, `set(…)`) as what they are now, so nothing after the parser knows them
+  and the formatter writes the new ones.
 - `checkView(source, { path, read })`: binds the nearest `schema.beetle` (the file itself,
   for a schema), resolves `use` (all names, or a pick list with renames), every table,
   field, enum value and path, parameters, rules (alternatives, no recursion), state tables
@@ -36,7 +39,7 @@ mutations in `.beetle` files and in pages' fenced `view` blocks.
   - each view's **plan**, an `ElementPlan` per element that reads, nested as the elements
     are: `for`, `where`, `if`, `group`, `orderBy`, `limit`, `expandsBy` (the names it
     appears once per), `reads` (paths and aggregates), `draws` (a named view drawn there,
-    with its arguments) and `fallback`. Rules are expanded in place. What reads `state`,
+    with its arguments) and `else`. Rules are expanded in place. What reads `state`,
     `keep` or a state table is split into `clientWhere`, `clientIf`, `clientGroup` and
     `clientOrderBy`, and a `limit` beside it is an error.
   - each mutation's **writes** (`insert`, `upsert`, `update`, `delete` by table, called
@@ -70,12 +73,15 @@ Paths in `use` resolve within the tree at `--root` (default: the current directo
   A to-many read is in position order for an `ordered` end, otherwise in key order.
 - `new Evaluator(program, rows, { me, now, page, person })`: `view(name, input)` draws a
   view into plain `{type, props, children, key}` nodes: `for`, `where`, `if`, `orderBy`,
-  `group` (`#group` nodes), `limit`, `fallback`, `key` and `slot`; one element per
+  `group` (`#group` nodes), `limit`, `else`, `key` and `slot`; one element per
   distinct combination of the names it uses (§3.5); named views drawn in place with
   their state at its initial values, each in its own file's names; rules (alternatives
   are *or*); built-ins; spec nulls. A `Rows` element is one node whose children are
   `#row` lines. Props carry a row as `{ row, key }`, an enum value with its fields, and an
-  action as `{ action, from, args }` or `{ set, value }`. `data(name, input)` answers a
+  action as `{ action, from, args }` or `{ set, value }`. A fact as an action is the call
+  of an unnamed mutation of one line, named for its place (`do:12:9`), which the checker adds to
+  the file's mutations; a control's `value` is what makes its fact so, and `fills` names the
+  argument its reader gives. `data(name, input)` answers a
   data view's JSON, rows as their keys. Table-typed inputs resolve keys to rows, and a
   key with no row is `missing`; other inputs are checked against their types (`invalid`).
 - `runMutation(evaluator, name, input, { mutationID })`: gathers the mutation's facts

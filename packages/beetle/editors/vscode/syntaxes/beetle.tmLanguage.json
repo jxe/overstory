@@ -302,7 +302,7 @@
               "include": "#comment"
             },
             {
-              "match": "\\b(for|where|if|orderBy|group|limit|fallback|key|slot)\\b(?=\\s*=)",
+              "match": "\\b(for|where|if|orderBy|group|limit|else|fallback|key|slot)\\b(?=\\s*=)",
               "name": "keyword.control.attribute.beetle"
             },
             {
@@ -385,7 +385,7 @@
           "name": "keyword.operator.word.beetle"
         },
         {
-          "match": "\\b(where|desc|asc|for|if)\\b",
+          "match": "\\b(where|desc|asc|for|if|new|with)\\b",
           "name": "keyword.control.beetle"
         },
         {
@@ -446,7 +446,7 @@
           }
         },
         {
-          "match": "→|->|==|!=|<=|>=|\\?\\?|[-+*/<>?=]",
+          "match": "→|->|==|!=|<=|>=|\\?\\?|[-+*/<>?=^]",
           "name": "keyword.operator.beetle"
         },
         {

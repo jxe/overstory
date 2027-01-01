@@ -12,7 +12,7 @@
 
 [
   "import" "from" "as" "view" "rule" "mutation" "table" "enum" "re"
-  "state" "keep" "on" "every" "if" "for" "where" "let"
+  "state" "keep" "on" "every" "if" "for" "where" "let" "new" "with"
   "desc" "asc"
 ] @keyword
 (table kind: _ @keyword)
@@ -69,10 +69,10 @@
 (tag_name) @tag
 (attribute
   name: (identifier) @attribute
-  (#not-any-of? @attribute "for" "where" "if" "orderBy" "group" "limit" "fallback" "key" "slot"))
+  (#not-any-of? @attribute "for" "where" "if" "orderBy" "group" "limit" "else" "fallback" "key" "slot"))
 (attribute
   name: (identifier) @keyword
-  (#any-of? @keyword "for" "where" "if" "orderBy" "group" "limit" "fallback" "key" "slot"))
+  (#any-of? @keyword "for" "where" "if" "orderBy" "group" "limit" "else" "fallback" "key" "slot"))
 (text) @text
 
 ; Expressions.
@@ -82,6 +82,7 @@
   (#not-any-of? @function "count" "exists" "sum" "min" "max" "lower" "upper" "trim" "length" "set"))
 (field_expression field: (identifier) @property)
 (argument name: (identifier) @variable.parameter)
+(with_field name: (identifier) @property)
 (pair key: (_) @property)
 (data_entry key: (identifier) @property)
 ; A name in an expression: a built-in, a table or enum value (capitalized), or a name in
@@ -92,6 +93,8 @@
 (binary_expression right: (identifier) @variable.builtin
   (#any-of? @variable.builtin "me" "community" "page" "now" "today"))
 (unary_expression (identifier) @variable.builtin
+  (#any-of? @variable.builtin "me" "community" "page" "now" "today"))
+(not_expression (identifier) @variable.builtin
   (#any-of? @variable.builtin "me" "community" "page" "now" "today"))
 (interpolation (identifier) @variable.builtin
   (#any-of? @variable.builtin "me" "community" "page" "now" "today"))
@@ -109,7 +112,7 @@
   (#any-of? @variable.builtin "me" "community" "page" "now" "today"))
 (let_line "=" (identifier) @variable.builtin
   (#any-of? @variable.builtin "me" "community" "page" "now" "today"))
-(set_line "=" (identifier) @variable.builtin
+(with_field value: (identifier) @variable.builtin
   (#any-of? @variable.builtin "me" "community" "page" "now" "today"))
 (field_declaration default: (identifier) @variable.builtin
   (#any-of? @variable.builtin "me" "community" "page" "now" "today"))
@@ -122,6 +125,8 @@
 (binary_expression right: (identifier) @type
   (#match? @type "^[A-Z]"))
 (unary_expression (identifier) @type
+  (#match? @type "^[A-Z]"))
+(not_expression (identifier) @type
   (#match? @type "^[A-Z]"))
 (interpolation (identifier) @type
   (#match? @type "^[A-Z]"))
@@ -139,7 +144,7 @@
   (#match? @type "^[A-Z]"))
 (let_line "=" (identifier) @type
   (#match? @type "^[A-Z]"))
-(set_line "=" (identifier) @type
+(with_field value: (identifier) @type
   (#match? @type "^[A-Z]"))
 (field_declaration default: (identifier) @type
   (#match? @type "^[A-Z]"))
@@ -149,7 +154,7 @@
   (#match? @type "^[A-Z]"))
 
 [
-  "==" "!=" "<=" ">=" "+" "-" "*" "/" "??" "?" "<->" "=" "→" "->"
+  "==" "!=" "<=" ">=" "+" "-" "*" "/" "??" "?" "<->" "=" "→" "->" "^"
 ] @operator
 (binary_expression operator: ["<" ">"] @operator)
 (arity) @operator

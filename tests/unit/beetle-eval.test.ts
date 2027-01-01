@@ -185,8 +185,13 @@ describe("beetle mutations", () => {
     const held = game(ALICE, "createList", { name: "New", game: "G3" });
     expect(on(held, made(held))).toEqual(["G3"]);
     expect(on(held, "L1")).toEqual(["G2", "G1"]);
-    expect(on(game(ALICE, "setListGame", { l: "L1", g: "G3", included: true }), "L1")).toEqual(["G2", "G1", "G3"]);
-    expect(on(game(ALICE, "setListGame", { l: "L1", g: "G2", included: false }), "L1")).toEqual(["G1"]);
+    // The game's page puts it on lists from a menu, whose toggles are facts.
+    const program = compileProgram(files[path]!, { path, read });
+    const page = nodes(new Evaluator(program, { [path]: gameRows() }, { me: ALICE, now: new Date("2026-11-11T12:00:00Z") }).view("GamePage", { id: "G3" }));
+    const toggle = page.find((n) => n.type === "Toggle")!.props as { value: boolean; action: { action: string; fills: string } };
+    expect(toggle.value).toBe(false);
+    expect(on(game(ALICE, toggle.action.action, { l: "L1", g: "G3", [toggle.action.fills]: true }), "L1")).toEqual(["G2", "G1", "G3"]);
+    expect(on(game(ALICE, toggle.action.action, { l: "L1", g: "G2", [toggle.action.fills]: false }), "L1")).toEqual(["G1"]);
     expect(game(ALICE, "renameList", { l: "L1", name: "Best" }).List!.map((l) => l.name)).toEqual(["Best"]);
     expect(failure(() => game(null, "createList", { name: "New" }))?.[0]).toBe("unauthorized");
     expect(failure(() => game(ALICE, "createList", { name: "" }))?.[0]).toBe("invalid");
@@ -255,6 +260,46 @@ view():
     expect(tags(run("swap", { g: "G1" }))).toEqual(["b"]);
     expect(failure(() => run("clash", { g: "G1" }))?.[0]).toBe("conflict");
     expect(run("drop", { g: "G2" }).Game!.map((r) => r.id)).toEqual(["G1"]);
+  });
+
+  test("an action that is a fact runs as a mutation of one line, and a control shows what makes its fact so", () => {
+    const path = "/supplies/controls.beetle";
+    const all = nodes(evaluator(path, ALICE).view("", { l: "L1" }));
+    const calls = all.filter((n) => n.props.action).map((n) => n.props as { action: { action: string; args: Record<string, unknown>; fills?: string }; value?: unknown });
+    const find = (type: string, label: string) => all.find((n) => n.type === type && text(n).trim() === label)!.props as (typeof calls)[number];
+    // State is set where it is held.
+    expect(find("Button", "Shout").action).toEqual({ set: "q", value: "!" } as never);
+    // A fact's parameters are the names it uses, and the blank is one of them.
+    const walks = find("Toggle", "Walks");
+    expect(walks).toMatchObject({ value: true, action: { from: path, args: { l: { row: "List", key: "L1" }, p: { row: "Practice", key: "P2" } }, fills: "_" } });
+    const run = (me: string, action: { action: string; args: Record<string, unknown> }, given: Record<string, unknown> = {}) => {
+      const input = Object.fromEntries(Object.entries({ ...action.args, ...given }).map(([k, v]) => [k, (v as { key?: unknown } | null)?.key ?? v]));
+      const program = compileProgram(files[path]!, { path, read });
+      return runMutation(new Evaluator(program, { [SCHEMA]: rows() }, { me, now: new Date("2026-11-11T12:00:00Z") }), action.action, input, { mutationID: "m-1" }).rows[SCHEMA]!;
+    };
+    const items = (out: RowsByTable) => out.List_items!.filter((i) => i.list === "L1").map((i) => i.practice);
+    expect(items(run(ALICE, walks.action, { _: false }))).toEqual(["P1"]);
+    expect(items(run(ALICE, find("Button", "Remove Walks").action))).toEqual(["P1"]);
+    // Through mutations: of the same file, of another, and with the blank inside an argument.
+    const [named, renamed, trimmed] = calls.filter((p) => p.value === "Rituals");
+    expect(named!.action.fills).toBe("_");
+    expect(renamed!.action).toMatchObject({ action: "renameList", from: "/supplies/mutations.beetle", fills: "name" });
+    expect(trimmed!.action.fills).toBe("_");
+    expect(run(ALICE, trimmed!.action, { _: " Mine " }).List!.find((l) => l.id === "L1")!.name).toBe("Mine");
+    expect(failure(() => run(BOB, trimmed!.action, { _: "x" }))?.[0]).toBe("forbidden");
+    expect(run(BOB, named!.action, { _: "Ours" }).List!.find((l) => l.id === "L1")!.name).toBe("Ours");
+    const pinned = all.filter((n) => n.props.action && (n.props.action as { action: string }).action === "pin").map((n) => n.props.value);
+    expect(pinned).toEqual(all.filter((n) => n.type === "Toggle").slice(0, 3).map((n) => n.props.value));
+    // ^ reads the rows from before, as every line does.
+    const reacted = (out: RowsByTable) => out.List_reactions!.filter((r) => r.list === "L1").map((r) => r.person);
+    const like = find("Button", "Like").action;
+    expect(reacted(run(CARA, like))).not.toEqual(reacted(rows()));
+    const drop = find("Button", "Delete").action;
+    expect(failure(() => run(ALICE, drop))?.[1]).toBe("List is still referred to by Tag");
+    expect(run(ALICE, { ...drop, args: { l: "L3" } }).List!.map((l) => l.id)).toEqual(["L1", "L2"]);
+    expect(all.filter((n) => n.type === "Text").map(text)).toContain("Open");
+    expect(all.filter((n) => n.type === "Text" && text(n) === "Same")).toHaveLength(1);
+    expect(all.filter((n) => n.type === "Text" && text(n) === "Empty")).toEqual([]);
   });
 
   test("reorderList writes the connection as a whole, in order", () => {
@@ -389,6 +434,7 @@ mutation add(l: List, p: Practice):
     ["/supplies/Feeds.beetle", null, "ListsByOwner", { owner: ALICE }, true],
     ["/supplies/Feeds.beetle", null, "OnePractice", { id: "P1" }, true],
     [SCHEMA, null, "ByOwner", {}, false],
+    ["/supplies/controls.beetle", ALICE, "", { l: "L1" }, false],
     ["/supplies/more.beetle", null, "SameOwner", {}, true],
     ["/supplies/more.beetle", null, "Owners", {}, false],
     ["/supplies/more.beetle", null, "Shapes", {}, true],
