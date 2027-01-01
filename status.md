@@ -12,6 +12,16 @@ States used below: **implemented** (built and tested), **installed** (running
 in Joe's Mac and iPhone builds), **deployed** (running on the public host),
 **verified** (exercised by hand against live data).
 
+## Invitation pages on converted hosts — 2027-01-01
+
+A browser at a reserved address on a converted host got a JSON `404` in place of the invitation
+page, because the typed-node route in `host.ts` answered first. That route now draws the
+invitation page, and the notice for a claimed account whose profile isn't hosted yet. `story`'s
+check for a reserved address reads the same answer, so it works there again. A browser also gets
+a "Not found" page, not JSON, and a private tree's is the same as an unused name's. Other clients
+still get the JSON error. Checked in the converted-host claim test before, during and after a
+claim. Not deployed yet, and not tried in a browser.
+
 ## Beetle caught up with its chapter — 2027-01-01
 
 Implemented and tested. The parser, checker, both evaluators, the host and the Swift schema
