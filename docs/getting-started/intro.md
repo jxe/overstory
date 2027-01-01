@@ -220,7 +220,7 @@ view(status):
     <Row for={e in Essay} where={e.status = (status ?? Published)} orderBy={e.date desc}>
       <Link to="../essays/{e.id}">{e.title}</Link>
       <Text style="secondary">{e.date}</Text>
-      <Button action={recommend(e: e)}>Recommend</Button>
+      <Button do={recommend(e: e)}>Recommend</Button>
     </Row>
   </Column>
 ```
