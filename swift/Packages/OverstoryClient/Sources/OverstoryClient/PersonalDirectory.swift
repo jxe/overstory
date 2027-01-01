@@ -161,6 +161,15 @@ public struct DirectoryTree: Sendable, Equatable {
     /// Whether `title` is the tree's own name (its root page's title, a
     /// person's name), which replaces one made up from its path.
     public var named: Bool
+    /// Whether its root page was read and has no title. A row still titled "Home", as such a
+    /// tree once was, then takes `title`.
+    public var isUntitled = false
+
+    /// Whether `title` replaces the one a row has: a tree's own name does, and the name of an
+    /// untitled tree's place replaces only "Home".
+    func renames(_ before: JSONValue) -> Bool {
+        before != .string(title ?? "") && (named || isUntitled && before == .string("Home"))
+    }
 
     public init(id: String, title: String? = nil, path: String? = nil, host: String? = nil, owner: String? = nil,
                 parent: String? = nil, kind: DirectoryTreeKind = .tree, named: Bool = false) {
@@ -384,8 +393,7 @@ public actor PersonalDirectoryKeeper {
                 var filled = row
                 for (field, value) in [("title", tree.title), ("path", tree.path), ("host", tree.host), ("owner", tree.owner), ("parent", parent)] {
                     let before = row[field] ?? .null
-                    // A tree's own name replaces a title made up from its path.
-                    let renames = field == "title" && tree.named && before != .string(value ?? "")
+                    let renames = field == "title" && tree.renames(before)
                     guard let value, !value.isEmpty, before == .null || before == .string("") || renames else { continue }
                     waiting.append((PersonalDirectory.trees, .set(table: "Tree", row: RowEdit.rowKey(tree.id), field: field,
                         before: before, value: .string(value), at: ProtocolSourceOperation.rowTime(at))))

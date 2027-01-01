@@ -1202,13 +1202,14 @@ public actor WorkingTree {
         }
     }
 
-    func search(_ query: String) throws -> [WorkingTreeSearchIndex.Entry] {
+    /// `rootName` is what the root is called when its page has no title.
+    func search(_ query: String, rootName: String? = nil) throws -> [WorkingTreeSearchIndex.Entry] {
         try requireOpen()
         if index.generation != control.generation { try rebuildIndex() }
         let needle = query.localizedLowercase
         return index.entries.filter {
             needle.isEmpty
-                || $0.title.localizedLowercase.contains(needle)
+                || ($0.path == "/" ? WorkingTreeSemantics.title(source: $0.source, path: "/", rootName: rootName) : $0.title).localizedLowercase.contains(needle)
                 || $0.source.localizedLowercase.contains(needle)
         }
     }

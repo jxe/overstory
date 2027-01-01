@@ -123,11 +123,13 @@ enum WorkingTreeSemantics {
         )
     }
 
-    static func title(for node: WorkingTreeNode) -> String {
-        WorkspaceDisplayTitle.derived(
-            from: node.source,
-            fallback: node.path == "/" ? "Home" : name(of: node.path)
-        )
+    /// A page's title, or the name of its place: `rootName` for the tree's root.
+    static func title(for node: WorkingTreeNode, rootName: String? = nil) -> String {
+        title(source: node.source, path: node.path, rootName: rootName)
+    }
+
+    static func title(source: String?, path: String, rootName: String?) -> String {
+        WorkspaceDisplayTitle.derived(from: source, fallback: path == "/" ? rootName ?? "Home" : name(of: path))
     }
 
     /// `children` are the nodes whose parent is `node`, in any order.

@@ -317,12 +317,14 @@ extension UpdateCoordinator {
     /// never a replacement of the accepted working tree.
     func sourceReadProvider(
         readOnly: Bool = false,
-        materializedRoot: URL? = nil
+        materializedRoot: URL? = nil,
+        rootName: String? = nil
     ) async throws -> WorkingTreeProvider {
         WorkingTreeProvider(
             workingTree: try await currentLocalView(changeLog().retained()) ?? workingTree,
             readOnly: readOnly,
-            materializedRoot: materializedRoot
+            materializedRoot: materializedRoot,
+            rootName: rootName
         )
     }
 

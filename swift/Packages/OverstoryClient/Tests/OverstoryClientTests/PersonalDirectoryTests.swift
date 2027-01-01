@@ -34,6 +34,43 @@ struct PersonalDirectoryTests {
         }
     }
 
+    @Test("A tree is called by its address, else its folder, else its host, and only an untitled one corrects Home")
+    func placeNames() throws {
+        func tree(_ path: String?) -> ProtocolTreeDescriptor {
+            ProtocolTreeDescriptor(id: "tr_x", kind: "ordinary", root: "sha256:\(String(repeating: "a", count: 64))", access: "write",
+                canonical: path.map { ProtocolCanonicalDescriptor(path: $0, endpoint: "https://arb.example/.well-known/overstory") }, update: "up")
+        }
+        let folder = URL(filePath: "/Users/ada/games")
+        #expect(tree("/~ada/play").placeName(folder: folder) == "play")
+        #expect(tree(nil).placeName(folder: folder) == "games")
+        #expect(tree("/").placeName(folder: folder) == "games")
+        #expect(tree("/").placeName() == "arb.example")
+        #expect(tree(nil).placeName() == nil)
+
+        var directory = DirectoryTree(id: "tr_x", title: "play", path: "/~ada/play", host: "arb.example")
+        directory.named = false
+        #expect(!directory.renames(.string("Home")))
+        directory.isUntitled = true
+        #expect(directory.renames(.string("Home")))
+        #expect(!directory.renames(.string("My games")) && !directory.renames(.string("play")))
+        directory.named = true
+        #expect(directory.renames(.string("My games")))
+    }
+
+    @Test("An untitled root takes the tree's name when read and searched, and a titled one keeps its own")
+    func rootNames() async throws {
+        try await withSeedTree { provider, tree in
+            let root = WorkspaceReference(tree: tree, path: "/")
+            let titled = try await provider.resolve(root)
+            let named = try await WorkingTreeProvider(workingTree: provider.workingTree, rootName: "play").resolve(root)
+            #expect(titled.isUntitled == named.isUntitled)
+            #expect(named.title == (named.isUntitled ? "play" : titled.title))
+            let people = try await WorkingTreeProvider(workingTree: provider.workingTree, rootName: "play")
+                .resolve(WorkspaceReference(tree: tree, path: PersonalDirectory.people))
+            #expect(people.title != "play")
+        }
+    }
+
     @Test("The seed is a valid tree with empty People and Trees collections")
     func seed() async throws {
         try await withSeedTree { provider, tree in

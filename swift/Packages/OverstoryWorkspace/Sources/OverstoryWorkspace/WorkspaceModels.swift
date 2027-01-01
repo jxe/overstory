@@ -260,6 +260,8 @@ public struct WorkspaceNode: Hashable, Codable, Sendable, Identifiable {
     /// Where the node's Markdown body file lives, nil when it has none. When a provider does not
     /// say, a Markdown surface is a sibling `x.md` and a stored directory document is `x/_index.md`.
     public var markdownBody: MarkdownBodyOrigin?
+    /// Whether `title` was made up from the page's place, because its source has no title.
+    public var isUntitled = false
 
     public init(
         reference: WorkspaceReference,

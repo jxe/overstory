@@ -267,6 +267,17 @@ struct ViewActionTests {
         #expect(!ViewPress(ViewElement(type: "Button"), ViewContext(host: host(calls))).isEnabled)
     }
 
+    @Test("A menu keeps what was typed in its form while it is closed, for that row and code change alike")
+    func menuDrafts() throws {
+        func form(_ key: String, version: String) throws -> ViewElement {
+            try element(#"{"type":"Form","props":{"action":{"action":"createList","from":"/s.beetle","version":"\#(version)","args":{"game":{"row":"Game","key":"\#(key)"}}}},"children":[],"key":null}"#)
+        }
+        let drafts = ViewFormDrafts()
+        drafts.form(try form("p1", version: "a")).values["name"] = .string("Tri")
+        #expect(drafts.form(try form("p1", version: "b")).values == ["name": .string("Tri")])
+        #expect(drafts.form(try form("p2", version: "a")).values.isEmpty)
+    }
+
     #if os(macOS)
     /// Set STORY_MENU_IMAGE to a path to look at the panel.
     @Test("A menu's panel is as tall as its content, up to a limit it scrolls past")

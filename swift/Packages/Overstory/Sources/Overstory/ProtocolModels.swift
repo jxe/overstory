@@ -106,6 +106,14 @@ public struct ProtocolTreeDescriptor: Codable, Sendable, Equatable {
     public var update: String
 
     public var canonicalPath: String? { canonical?.path }
+
+    /// What to call the tree when its root page has no title: the last name of its canonical
+    /// address, else its folder's name, else, for a community's own tree at "/", its host.
+    public func placeName(folder: URL? = nil) -> String? {
+        if let name = canonical?.path.split(separator: "/").last { return String(name) }
+        if let folder, folder.path != "/" { return folder.lastPathComponent }
+        return canonical.flatMap { URL(string: $0.endpoint)?.host() }
+    }
     public var parentTree: String? { canonical?.parentTree }
     public var httpURL: String? { canonical?.httpURL }
     public var overstoryURL: String? { canonical?.overstoryURL }

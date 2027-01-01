@@ -15,15 +15,19 @@ public struct WorkingTreeProvider: WorkspaceProvider, Sendable {
     /// The daemon-owned folder this working tree projects onto, when it has
     /// one. Remote replicas and iOS working trees deliberately leave this nil.
     public let materializedRoot: URL?
+    /// What the root is called when its page has no title.
+    public let rootName: String?
     private let coordinator: UpdateCoordinator?
 
     public init(
         workingTree: WorkingTree,
         readOnly: Bool = false,
         materializedRoot: URL? = nil,
-        coordinator: UpdateCoordinator? = nil
+        coordinator: UpdateCoordinator? = nil,
+        rootName: String? = nil
     ) {
         self.workingTree = workingTree
+        self.rootName = rootName
         self.materializedRoot = materializedRoot?.standardizedFileURL
         self.coordinator = coordinator
         self.readOnly = readOnly
@@ -42,7 +46,7 @@ public struct WorkingTreeProvider: WorkspaceProvider, Sendable {
         try await workingTree.ensureLoaded(reference.path)
         if let coordinator {
             return try await coordinator
-                .sourceReadProvider(readOnly: readOnly, materializedRoot: materializedRoot)
+                .sourceReadProvider(readOnly: readOnly, materializedRoot: materializedRoot, rootName: rootName)
                 .resolve(reference)
         }
         if let diagnostic = try await diagnostic(for: reference) { return diagnostic }
@@ -59,7 +63,7 @@ public struct WorkingTreeProvider: WorkspaceProvider, Sendable {
         try await workingTree.ensureLoaded(reference.path, children: true)
         if let coordinator {
             return try await coordinator
-                .sourceReadProvider(readOnly: readOnly, materializedRoot: materializedRoot)
+                .sourceReadProvider(readOnly: readOnly, materializedRoot: materializedRoot, rootName: rootName)
                 .children(of: reference)
         }
         var nodes = try await workingTree.children(of: reference).asyncMap { try await workspaceNode($0) }
@@ -70,13 +74,13 @@ public struct WorkingTreeProvider: WorkspaceProvider, Sendable {
     }
 
     public func search(_ query: String, in tree: TreeID) async throws -> [WorkspaceSearchResult] {
-        if let coordinator { return try await coordinator.sourceReadProvider(readOnly: readOnly).search(query, in: tree) }
+        if let coordinator { return try await coordinator.sourceReadProvider(readOnly: readOnly, rootName: rootName).search(query, in: tree) }
         let replicaTree = await workingTree.treeID()
         guard tree == replicaTree else { return [] }
         guard try await workingTree.heads().generation >= 0 else { return [] }
         // Search reads every page, so a lazy tree loads them all once.
         try await workingTree.loadEverything()
-        let entries = try await workingTree.search(query)
+        let entries = try await workingTree.search(query, rootName: rootName)
         let backlinkCounts = try await workingTree.backlinkCountsByPath()
         var results: [WorkspaceSearchResult] = []
         for entry in entries {
@@ -87,7 +91,7 @@ public struct WorkingTreeProvider: WorkspaceProvider, Sendable {
             )
             results.append(WorkspaceSearchResult(
                 reference: reference,
-                title: entry.title,
+                title: WorkingTreeSemantics.title(source: entry.source, path: entry.path, rootName: rootName),
                 excerpt: entry.source.isEmpty ? nil : entry.source,
                 modifiedAt: entry.modifiedAt,
                 backlinkCount: backlinkCounts[entry.path, default: 0],
@@ -98,7 +102,7 @@ public struct WorkingTreeProvider: WorkspaceProvider, Sendable {
     }
 
     public func backlinks(to reference: WorkspaceReference) async throws -> [WorkspaceSearchResult] {
-        if let coordinator { return try await coordinator.sourceReadProvider(readOnly: readOnly).backlinks(to: reference) }
+        if let coordinator { return try await coordinator.sourceReadProvider(readOnly: readOnly, rootName: rootName).backlinks(to: reference) }
         return try await workingTree.backlinks(to: reference).map { entry in
             WorkspaceSearchResult(
                 reference: WorkspaceReference(
@@ -106,7 +110,7 @@ public struct WorkingTreeProvider: WorkspaceProvider, Sendable {
                     path: entry.path,
                     stableKey: entry.pageID.map(markdownStableKey)
                 ),
-                title: entry.title,
+                title: WorkingTreeSemantics.title(source: entry.source, path: entry.path, rootName: rootName),
                 excerpt: reference.path,
                 markdownBody: entry.markdownBody
             )
@@ -162,7 +166,7 @@ public struct WorkingTreeProvider: WorkspaceProvider, Sendable {
 
     public func readFile(_ reference: WorkspaceReference) async throws -> Data {
         try await workingTree.ensureLoaded(reference.path)
-        if let coordinator { return try await coordinator.sourceReadProvider(readOnly: readOnly).readFile(reference) }
+        if let coordinator { return try await coordinator.sourceReadProvider(readOnly: readOnly, rootName: rootName).readFile(reference) }
         return try await workingTree.fileBytes(reference)
     }
 
@@ -184,7 +188,7 @@ public struct WorkingTreeProvider: WorkspaceProvider, Sendable {
         try await workingTree.ensureLoaded(reference.path)
         if let coordinator {
             var collection = try await coordinator
-                .sourceReadProvider(readOnly: readOnly, materializedRoot: materializedRoot)
+                .sourceReadProvider(readOnly: readOnly, materializedRoot: materializedRoot, rootName: rootName)
                 .collectionRows(reference)
             // Queued row edits show over the rows last received, one at a
             // time: one the rows no longer allow is left out, not the rest.
@@ -262,9 +266,9 @@ public struct WorkingTreeProvider: WorkspaceProvider, Sendable {
         // A file held by hash is available until a read finds no store that can
         // serve it; only that miss presents the node as a placeholder.
         let knownMissing = await workingTree.isKnownMissing(record)
-        return WorkspaceNode(
+        var node = WorkspaceNode(
             reference: reference,
-            title: WorkingTreeSemantics.title(for: record),
+            title: WorkingTreeSemantics.title(for: record, rootName: rootName),
             surface: surface,
             provenance: WorkspaceProvenance(
                 authority: .local,
@@ -277,6 +281,8 @@ public struct WorkingTreeProvider: WorkspaceProvider, Sendable {
             isWritable: !readOnly && record.kind != .boundary,
             markdownBody: record.markdownBody
         )
+        node.isUntitled = WorkspaceDisplayTitle.heading(in: record.source) == nil
+        return node
     }
 
     /// Resolve the authored filesystem representation, not merely the logical

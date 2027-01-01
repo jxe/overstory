@@ -1685,6 +1685,11 @@ struct StoryAppTests {
         let patched = try #require(pending.applying(to: [stale], providerRefresh: true).first)
         #expect(patched.title == "Edited")
         #expect(patched.modifiedAt == now)
+        // An edited page with no title keeps the name its provider gave it.
+        var untitled = StorySidebarRetentions()
+        untitled.retain(StoryLocalRetention(reference: reference, title: nil, source: "Text\n", retainedAt: now))
+        let unnamed = try #require(untitled.applying(to: [stale], providerRefresh: true).first)
+        #expect(unnamed.title == "Old" && unnamed.excerpt == "Text\n")
         var moved = stale
         moved.reference.path = "/renamed"
         pending.relocate(from: reference, to: moved.reference)

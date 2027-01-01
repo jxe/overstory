@@ -271,6 +271,8 @@ final class StoryWorkspaceState {
     var currentTreeCanonicalPath: String? { currentTreeCanonical?.path }
     /// Where the open tree is published, when it has a canonical location.
     private(set) var currentTreeCanonical: ProtocolCanonicalDescriptor?
+    /// What the open tree is called when its root page has no title.
+    var rootName: String? { (provider as? WorkingTreeProvider)?.rootName }
     var isCommunityMembershipTree: Bool { currentTreeCanonicalPath == "/" }
     private(set) var syncPresentation = WorkspaceSyncPresentation(
         state: .offline,
@@ -1876,7 +1878,8 @@ final class StoryWorkspaceState {
                     WorkingTreeProvider(
                         workingTree: preview,
                         readOnly: true,
-                        materializedRoot: URL(filePath: osPath, directoryHint: .isDirectory)
+                        materializedRoot: URL(filePath: osPath, directoryHint: .isDirectory),
+                        rootName: record.tree.placeName(folder: URL(filePath: osPath))
                     ),
                     home: WorkspaceReference(tree: tree, path: "/"),
                     detail: "Connecting · \(record.displayName) · \(osPath)",
@@ -2983,8 +2986,7 @@ struct StorySidebarRetentions {
             reference.path = change.reference.identity == original.identity
                 ? destination.path : destination.path + change.reference.path.dropFirst(original.path.count)
             let relocated = StoryLocalRetention(reference: reference,
-                title: WorkspaceDisplayTitle.derived(from: change.source,
-                    fallback: String(reference.path.split(separator: "/").last ?? "Home")),
+                title: WorkspaceDisplayTitle.heading(in: change.source) ?? reference.path.split(separator: "/").last.map(String.init),
                 source: change.source, retainedAt: change.retainedAt)
             return (reference.identity, relocated)
         })
@@ -3000,7 +3002,7 @@ struct StorySidebarRetentions {
                 return result
             }
             var updated = result
-            updated.title = change.title
+            if let title = change.title { updated.title = title }
             updated.excerpt = change.source
             updated.modifiedAt = max(result.modifiedAt ?? .distantPast, change.retainedAt)
             return updated
@@ -4288,9 +4290,7 @@ enum StoryLaunchPhase: Equatable {
 
 extension NativePlacementRecord {
     var displayName: String {
-        tree.canonicalPath.flatMap { $0.split(separator: "/").last.map(String.init) }
-            ?? osPath.map { URL(filePath: $0).lastPathComponent }
-            ?? tree.id
+        tree.placeName(folder: osPath.map { URL(filePath: $0) }) ?? tree.id
     }
 }
 
@@ -4405,13 +4405,13 @@ extension StoryWorkspaceState {
         guard node.reference.tree.rawValue.hasPrefix("tr_") else { return }
         let endpoint = currentTreeCanonical.flatMap { URL(string: $0.endpoint) }
         let host = endpoint?.host()
-        // A tree is titled by its root page, else its URL's last name; the
-        // community's own tree, at "/", by its host.
-        let treeTitle = node.reference.path == "/" && !node.title.isEmpty ? node.title
-            : currentTreeCanonical?.path.split(separator: "/").last.map(String.init) ?? host
+        // A tree is titled by its root page, else by its place.
+        let isTitledRoot = node.reference.path == "/" && !node.isUntitled && !node.title.isEmpty
+        let treeTitle = isTitledRoot ? node.title : rootName ?? host
         var tree = directoryTree(node.reference.tree.rawValue, title: treeTitle, path: currentTreeCanonical?.path,
                                  host: host, parent: currentTreeCanonical?.parentTree)
-        tree.named = node.reference.path == "/" && !node.title.isEmpty
+        tree.named = isTitledRoot
+        tree.isUntitled = node.reference.path == "/" && node.isUntitled
         let visit = DirectoryVisit(tree: tree, path: node.reference.path, title: node.title)
         // The page a launch restores opens before the directory does.
         guard personalDirectory != nil else {

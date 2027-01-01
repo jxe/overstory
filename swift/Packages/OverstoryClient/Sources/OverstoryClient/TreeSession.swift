@@ -263,7 +263,8 @@ public struct TreeSession: Sendable {
             workingTree: workingTree,
             readOnly: settings.readOnly,
             materializedRoot: settings.folder,
-            coordinator: coordinator
+            coordinator: coordinator,
+            rootName: (descriptor.canonical == nil ? tree : descriptor).placeName(folder: settings.folder)
         )
         return TreeSession(
             tree: descriptor,

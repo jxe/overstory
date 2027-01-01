@@ -116,7 +116,7 @@ struct StoryPresenceAccountMenu: View {
             if !elsewhere.isEmpty {
                 Section("Elsewhere") {
                     ForEach(elsewhere) { peer in
-                        Text(Self.line(for: peer, page: Self.pageName(for: peer)))
+                        Text(Self.line(for: peer, page: Self.pageName(for: peer, rootName: workspace.rootName)))
                     }
                 }
             }
@@ -206,8 +206,8 @@ struct StoryPresenceAccountMenu: View {
         .contentShape(.rect)
     }
 
-    static func pageName(for peer: ProtocolPresencePeer) -> String {
-        peer.page.map { $0.path.split(separator: "/").last.map(String.init) ?? "Home" } ?? "No page"
+    static func pageName(for peer: ProtocolPresencePeer, rootName: String?) -> String {
+        peer.page.map { $0.path.split(separator: "/").last.map(String.init) ?? rootName ?? "Home" } ?? "No page"
     }
 
     private static func line(for peer: ProtocolPresencePeer, page: String?) -> String {
@@ -235,7 +235,7 @@ private struct StoryPresenceList: View {
             VStack(alignment: .leading, spacing: 14) {
                 section("On This Page", peers: here) { Self.detail(for: $0) }
                 section("Elsewhere", peers: elsewhere) { peer in
-                    [StoryPresenceAccountMenu.pageName(for: peer), Self.detail(for: peer)]
+                    [StoryPresenceAccountMenu.pageName(for: peer, rootName: workspace.rootName), Self.detail(for: peer)]
                         .compactMap(\.self)
                         .joined(separator: " · ")
                 }

@@ -8,11 +8,12 @@ import Quagmire
 /// A source change acknowledged by local storage, independently of publication.
 public struct StoryLocalRetention: Sendable {
     public let reference: WorkspaceReference
-    public let title: String
+    /// Nil for a tree's root with no title of its own, which keeps the name its provider gives it.
+    public let title: String?
     public let source: String
     public let retainedAt: Date
 
-    public init(reference: WorkspaceReference, title: String, source: String, retainedAt: Date) {
+    public init(reference: WorkspaceReference, title: String?, source: String, retainedAt: Date) {
         self.reference = reference
         self.title = title
         self.source = source
@@ -693,8 +694,8 @@ public final class StoryDocumentBinding {
     private func acknowledge(_ confirmed: WorkspaceDocumentSnapshot) {
         let retained = StoryLocalRetention(
             reference: confirmed.reference,
-            title: WorkspaceDisplayTitle.derived(from: confirmed.source,
-                fallback: confirmed.reference.path == "/" ? "Home" : String(confirmed.reference.path.split(separator: "/").last ?? "")),
+            title: WorkspaceDisplayTitle.heading(in: confirmed.source)
+                ?? confirmed.reference.path.split(separator: "/").last.map(String.init),
             source: confirmed.source,
             retainedAt: Date()
         )

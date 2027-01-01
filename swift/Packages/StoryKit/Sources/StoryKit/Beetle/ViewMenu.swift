@@ -34,6 +34,7 @@ struct ViewMenu: View {
     /// The native menu's action, which outlives the menu, so the button shows how it went.
     @State private var run = ViewActionRun()
     @State private var isOpen = false
+    @State private var drafts = ViewFormDrafts()
     #if os(iOS)
     @Environment(\.horizontalSizeClass) private var widthClass
     #endif
@@ -82,6 +83,7 @@ struct ViewMenu: View {
     /// Following a link closes the panel first, so it doesn't stay over the page it opens.
     private var panelContext: ViewContext {
         var context = context
+        context.drafts = drafts
         let open = context.host.open
         context.host.open = { link in
             isOpen = false

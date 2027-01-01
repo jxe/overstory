@@ -178,6 +178,8 @@ public struct ViewTreeView: View {
 struct ViewContext {
     var host: ViewTreeHost
     var form: ViewFormModel?
+    /// Where forms keep what was typed while they aren't drawn: a menu's, for its closed panel.
+    var drafts: ViewFormDrafts?
 }
 
 enum ViewContainer { case root, column, row }
@@ -370,6 +372,22 @@ struct ViewErrorText: View {
     }
 }
 
+/// The forms of a menu's panel, which outlive its closing. Each is known by what it does, so a
+/// page that turns to another row starts a new one.
+@MainActor
+final class ViewFormDrafts {
+    private var forms: [(action: ViewAction?, form: ViewFormModel)] = []
+
+    func form(_ element: ViewElement) -> ViewFormModel {
+        var action = ViewAction(element.props["action"])
+        action?.version = nil
+        if let known = forms.first(where: { $0.action == action }) { return known.form }
+        let form = ViewFormModel()
+        forms.append((action, form))
+        return form
+    }
+}
+
 /// What pressing a `Button` does, wherever it is drawn: its action, or, in a form with none of
 /// its own, sending the form.
 @MainActor
@@ -430,9 +448,10 @@ private struct ViewForm: View {
     let context: ViewContext
     let spacing: CGFloat
     let fills: Bool
-    @State private var model = ViewFormModel()
+    @State private var own = ViewFormModel()
 
     var body: some View {
+        let model = context.drafts?.form(element) ?? own
         let context = ViewContext(host: context.host, form: model)
         ViewColumnLayout(spacing: spacing, fills: fills) {
             ViewItems(items: element.children, context: context, container: .column)

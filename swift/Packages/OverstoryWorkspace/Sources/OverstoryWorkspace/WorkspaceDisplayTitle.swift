@@ -26,6 +26,11 @@ public enum WorkspaceDisplayTitle {
     }
 
     public static func derived(from source: String?, fallback: String) -> String {
+        heading(in: source) ?? fallback
+    }
+
+    /// The source's own title, its first `# ` line.
+    public static func heading(in source: String?) -> String? {
         if let source {
             // Line by line until the title, without splitting the whole page.
             var rest = source[...]
@@ -39,6 +44,6 @@ public enum WorkspaceDisplayTitle {
                 rest = end < rest.endIndex ? rest[rest.index(after: end)...] : rest[rest.endIndex...]
             }
         }
-        return fallback
+        return nil
     }
 }
