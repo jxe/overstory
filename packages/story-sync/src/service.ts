@@ -71,6 +71,8 @@ class UnsynchronizedTreeError extends ProtocolError {
   }
 }
 
+const nodeJournalPath = (tree: string) => join(folderStateRoot(tree), "converted.sqlite3");
+
 /**
  * The daemon's top-level coordinator: one process-wide event bus, a root
  * manager owning N per-root Workspaces, one `FolderSync` per placed tree (the
@@ -194,8 +196,16 @@ export class StorySyncDaemon implements AsyncDisposable {
     return this.objectCache.bytes(tree, hash);
   }
 
+  /**
+   * Whether the tree's objects are node roots. Its host says so in this run's first listing;
+   * before that, and offline, the accepted root in the folder's journal says the same.
+   */
   usesNodeRoots(tree: string): boolean {
-    return this.convertedTrees?.has(tree) === true || this.discoveredNodes.has(tree);
+    if (this.convertedTrees?.has(tree) || this.discoveredNodes.has(tree)) return true;
+    const root = this.trees.placementFor(tree)?.ref;
+    if (!root || !existsSync(nodeJournalPath(tree)) || !this.nodeJournal(tree).acceptedBytes(root)) return false;
+    this.discoveredNodes.add(tree);
+    return true;
   }
 
   /**
@@ -748,7 +758,7 @@ export class StorySyncDaemon implements AsyncDisposable {
   private nodeJournal(tree: string): NodePublication {
     let journal = this.nodeJournals.get(tree);
     if (!journal) {
-      journal = new NodePublication(join(folderStateRoot(tree), "converted.sqlite3"));
+      journal = new NodePublication(nodeJournalPath(tree));
       this.nodeJournals.set(tree, journal);
     }
     return journal;

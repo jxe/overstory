@@ -451,7 +451,7 @@ describe.serial("Beetle on the host", () => {
     const practice = await fetch(new URL(link, `${base}/supplies/List?id=${LIST}`), { headers: { accept: "text/html", authorization: `Bearer ${session}` } });
     expect(practice.status).toBe(200);
     expect(await practice.text()).toContain("On these lists");
-    expect(drawn).toContain('style="min-width:calc(20 * var(--view-em));max-width:calc(20 * var(--view-em));align-self:flex-start"');
+    expect(drawn).toContain('style="min-width:min(20 * var(--view-em), 100%);max-width:min(20 * var(--view-em), 100%);align-self:flex-start"');
     // Controls show what they hold; changing one needs a client.
     const practices = await (await get("/supplies/Practices")).text();
     expect(practices).toContain('<option selected>name</option><option>authors</option></select>');

@@ -79,7 +79,7 @@ function layoutCSS(props: Record<string, unknown>, inRow: boolean): string {
   if (padding !== undefined) css.push(`padding:${padding}px`);
   for (const [name, property] of [["minWidth", "min-width"], ["maxWidth", "max-width"]] as const) {
     const width = props[name];
-    if (typeof width === "string" && /^\d+(\.\d+)?em$/.test(width)) css.push(`${property}:calc(${width.slice(0, -2)} * var(--view-em))`);
+    if (typeof width === "string" && /^\d+(\.\d+)?em$/.test(width)) css.push(`${property}:min(${width.slice(0, -2)} * var(--view-em), 100%)`);
   }
   const grow = props.grow === true ? 1 : typeof props.grow === "number" && props.grow > 0 ? props.grow : 0;
   if (grow) css.push(`flex:${grow} 1 0`);

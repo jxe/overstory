@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { resolveSnapshot, snapshotDirectory } from "@ovst/fs";
 import { hostTree } from "../../../../tests/helpers/tree-config.ts";
 import { CollectionProjections, NodePublication } from "@ovst/story-sync/state";
-import { serveStorySyncControl } from "@ovst/story-sync";
+import { serveStorySyncControl, StorySyncDaemon } from "@ovst/story-sync";
 import { accountProtocolClient, claimHostAccountBootstrap, connectPlacementAccount, createInvitation, pendingInvitations, ProfileIdentityStore } from "@ovst/client";
 import { serveHost, type HostBootstrapAccount } from "@ovst/overstoryd";
 import { HostAccountStore, HostPlacementStore, canonicalCBORHash, encodeNodeRoot, hashObject, hasNodeRoot, prepareNodeUpdates, ProtocolClient,
@@ -192,6 +192,10 @@ for (const reserved of [false, true]) test(`story place across converted hosts w
         authoredAt: new Date().toISOString(), operations: [{ kind: "create", at: { path: ["remote.txt"] },
           value: { file: hashObject(bytes), supply: [{ bytes }] } }],
       }]));
+      // A new run knows the tree holds node roots before it has asked any host.
+      const restarted = await StorySyncDaemon.openControl({ autoSync: false });
+      expect(restarted.usesNodeRoots(child)).toBe(true);
+      await restarted[Symbol.asyncDispose]();
       const communityPath = await mkdtemp(join(sandbox, "community-"));
       expect(await story("place", host.url + "/", communityPath)).toContain(communityPath);
       expect(await readFile(join(childPath, "remote.txt"), "utf8")).toBe("From the host\n");

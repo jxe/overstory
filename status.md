@@ -14,7 +14,8 @@ in Joe's Mac and iPhone builds), **deployed** (running on the public host),
 
 ## Facts as actions, and menus — 2027-01-01
 
-Implemented in both evaluators, the host and Story; not tried by hand yet. An element's `do` can be
+Implemented in both evaluators, the host and Story, and tried in a lab app on a copy of the games
+tree; not yet on a live tree or an iPhone. An element's `do` can be
 a fact to make so ([facts and expressions](docs/overstory-spec/2.1-beetle.md#expressions-and-facts)):
 the host runs it as an unnamed mutation of one line, `do:12:9`, under the same rules as any other.
 A control's `do` leaves a blank, `_`, and the control shows what makes that fact so, also through a
@@ -25,6 +26,11 @@ links. `=` both asks and states, `^p.likes` is the value from before, and `else`
 
 Known gap: a control whose change the reader has no access to make isn't disabled, as the spec says
 it is; the change is refused when they try.
+
+A tree whose top page has no heading, as a collection's hasn't, is named by the last part of its
+address, not "Home", also in the People directory. Story Sync knows from the folder's own journal
+that a tree holds node roots, so Story can read it before the host has answered. The conflict lab
+and the hosted smoke test keep their keys in files, so macOS no longer asks about them.
 
 ## Views as screens, and Story's own evaluator — 2027-01-01
 
