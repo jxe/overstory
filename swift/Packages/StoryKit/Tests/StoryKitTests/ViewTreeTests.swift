@@ -25,7 +25,7 @@ struct ViewTreeTests {
 
     @Test("An action's input is keys and names, and a form's own arguments win")
     func actions() throws {
-        let button = try element(#"{"type":"Button","props":{"action":{"action":"setVisibility","from":"/m.beetle","args":{"g":{"row":"Guide","key":"g1"},"visibility":{"enum":"Visibility","name":"Public","color":"#fff"},"n":3}}},"children":[],"key":null}"#)
+        let button = try element(##"{"type":"Button","props":{"action":{"action":"setVisibility","from":"/m.beetle","args":{"g":{"row":"Guide","key":"g1"},"visibility":{"enum":"Visibility","name":"Public","color":"#fff"},"n":3}}},"children":[],"key":null}"##)
         let action = try #require(ViewAction(button.props["action"]))
         #expect(action == ViewAction(name: "setVisibility", from: "/m.beetle", input: ["g": .string("g1"), "visibility": .string("Public"), "n": .number(3)]))
         #expect(action.giving(["n": .number(4), "name": .string("x")]).input["n"] == .number(3))
@@ -68,7 +68,7 @@ struct ViewTreeTests {
     @Test("Rows are a native list only when every cell is a native kind")
     func rows() throws {
         func rows(_ cell: String) throws -> ViewRows {
-            ViewRows(try element(#"{"type":"Rows","props":{},"children":[{"type":"#group","props":{"value":{"enum":"V","name":"Public"}},"children":[{"type":"#row","props":{},"children":[{"type":"Text","props":{},"children":["a"],"key":null},"# + cell + #"],"key":"[1]"}],"key":"enum:Public"}],"key":null}"#))
+            ViewRows(try element(##"{"type":"Rows","props":{},"children":[{"type":"#group","props":{"value":{"enum":"V","name":"Public"}},"children":[{"type":"#row","props":{},"children":[{"type":"Text","props":{},"children":["a"],"key":null},"## + cell + ##"],"key":"[1]"}],"key":"enum:Public"}],"key":null}"##))
         }
         let native = try rows(#"{"type":"Count","props":{"of":[]},"children":[],"key":null}"#)
         #expect(native.isNative && native.groups.count == 1 && native.groups[0].lines.count == 1)
