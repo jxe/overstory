@@ -1269,7 +1269,7 @@ export class Checker {
 
   /** What an attribute's value must be, by its kind. */
   private attributeKind(el: Element, a: Attribute, kind: AttributeKind, scope: Scope, ctx: Context): void {
-        const expected = el.type === "Picker" && (a.name === "value" || a.name === "initial") ? this.pickerEnums.get(el) : undefined;
+    const expected = el.type === "Picker" && (a.name === "value" || a.name === "initial") ? this.pickerEnums.get(el) : undefined;
     if (a.value.kind === "expr" && (kind === "do" || (kind === "then" && actionLine(a.value.expr)))) {
       this.action(a.value.expr, scope, ctx);
       return;
