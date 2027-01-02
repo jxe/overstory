@@ -244,7 +244,9 @@ public struct TreeSession: Sendable {
             ))
             if settings.prefetch != .openedPages { try await workingTree.loadEverything() }
         case let .disk(storage):
-            workingTree = try await openOrPlaceReplica(tree, storage: storage, changeLog: settings.changeLog, transport: transport, platform: objects)
+            // A tree placed before its host moved to node roots, and not opened since, is saved as it was then.
+            if !tree.usesNodeRoots, let current = try? await client.descriptor(tree: tree.id).tree, current.usesNodeRoots { descriptor = current }
+            workingTree = try await openOrPlaceReplica(descriptor, storage: storage, changeLog: settings.changeLog, transport: transport, platform: objects)
         }
         var coordinator: UpdateCoordinator?
         if let changeLog = settings.changeLog {

@@ -277,6 +277,15 @@ func convertedBrowseSession() async throws {
     #expect(try await coordinator.watchCursor() == response.head.commitId)
     await coordinator.close()
     await replica.workingTree.close()
+    // A tree placed before its host moved to node roots is placed again from what the host has now.
+    let old = ProtocolTreeDescriptor(id: id, kind: "ordinary", root: tree.root, access: tree.access, canonical: tree.canonical, update: "up_before")
+    let late = TreeReplicaStorage(root: home.appending(path: "late/tree"), format: "6",
+        recoveryArchive: { home.appending(path: "late/archive") }, recoveryName: "Tree", changeLogRecoveryName: "Sync")
+    let again = try await TreeSession.open(old, client: client, settings: .replica(late, changeLog: home.appending(path: "late/log")))
+    #expect(again.tree.usesNodeRoots)
+    #expect(try await again.workingTree.heads().acceptedUpdate == response.head.commitId)
+    await again.coordinator?.close()
+    await again.workingTree.close()
     let offline = ProtocolClient(origin: URL(string: "http://127.0.0.1:9")!)
     var disconnected = settings
     disconnected.transportAvailable = false

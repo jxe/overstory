@@ -533,8 +533,9 @@ final class StoryWorkspaceState {
         timing.mark("working-tree")
         guard let coordinator = session.coordinator else { throw ProtocolValidationError.invalidValue("A replica keeps a change log") }
         let nextProvider = session.provider
-        if remember {
-            try await nativePlacementStore.save(NativePlacementRecord(origin: origin, configurationTree: configurationTree, tree: tree))
+        // What is saved of a tree can be out of date.
+        if remember || session.tree != tree {
+            try await nativePlacementStore.save(NativePlacementRecord(origin: origin, configurationTree: configurationTree, tree: session.tree))
             nativePlacements = try await nativePlacementStore.loadAll()
         }
         await switchProvider(
@@ -544,7 +545,7 @@ final class StoryWorkspaceState {
             canonical: tree.canonical
         )
         timing.mark("switch")
-        try await installSyncCoordinator(coordinator, client: client, tree: tree)
+        try await installSyncCoordinator(coordinator, client: client, tree: session.tree)
         timing.mark("sync-install")
         // The first read builds the coordinator's local view (any edits not
         // yet accepted, laid over the tree). Doing it here, before the page
