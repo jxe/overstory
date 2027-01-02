@@ -141,6 +141,8 @@ final class StoryApplicationDelegate: NSObject, NSApplicationDelegate {
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
         guard let workspace, !terminationPending else { return terminationPending ? .terminateLater : .terminateNow }
         terminationPending = true
+        // Ends any typing that is written only when it ends.
+        for window in sender.windows { window.makeFirstResponder(nil) }
         Task { @MainActor in
             await workspace.shutdown()
             sender.reply(toApplicationShouldTerminate: true)
