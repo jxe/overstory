@@ -291,7 +291,7 @@ private struct ViewElementView: View {
         content(facts, fillsWidth: fillsWidth)
             .frame(maxWidth: fillsWidth ? .infinity : nil, maxHeight: fillsHeight ? .infinity : nil, alignment: .topLeading)
             .padding(facts.padding.points)
-            .modifier(ViewRoleModifier(role: element.type == "Link" && facts.role == .tag ? nil : facts.role, isPageTitle: element.isPageTitle))
+            .modifier(ViewRoleModifier(role: facts.role == .tag && element.drawsOwnTag ? nil : facts.role, isPageTitle: element.isPageTitle))
             .modifier(ViewWidthModifier(minimum: facts.minWidth.map { $0 * em }, maximum: facts.maxWidth.map { $0 * em }))
             .layoutValue(key: ViewFlowItem.self, value: ViewFlowItem(grow: facts.grow, placement: container == .root ? .start : facts.placement))
     }
@@ -318,7 +318,7 @@ private struct ViewElementView: View {
             .accessibilityAddTraits(.isLink)
             .disabled(element.string("to") == nil)
             if facts.role == .tag {
-                link.buttonStyle(ViewTagLinkStyle()).padding(.vertical, -ViewQuietButtonStyle.reach)
+                link.viewTagButton()
             } else {
                 link.buttonStyle(.plain)
             }
@@ -420,27 +420,42 @@ private struct ViewRoleModifier: ViewModifier {
     }
 }
 
-/// A tag that is a link: all of it takes the click, and it darkens under the pointer.
-private struct ViewTagLinkStyle: ButtonStyle {
-    @State private var isHovered = false
-    @Environment(\.isEnabled) private var isEnabled
-
-    /// 13 points on either, a little smaller than the text around it.
+/// The look of a tag the reader can use, a little smaller than the text around it: 13 points on either.
+private struct ViewTagShape: ViewModifier {
+    var isLit = false
     #if os(macOS)
     private let font = Font.body
     #else
     private let font = Font.footnote
     #endif
 
-    func makeBody(configuration: Configuration) -> some View {
-        configuration.label
+    func body(content: Content) -> some View {
+        content
             .font(font)
             .padding(.horizontal, 8)
             .padding(.vertical, 2)
-            .background(.quaternary.opacity(isEnabled && (isHovered || configuration.isPressed) ? 1 : 0.6), in: Capsule())
+            .background(.quaternary.opacity(isLit ? 1 : 0.6), in: Capsule())
+    }
+}
+
+/// A tag that is a link or a picker: all of it takes the click, and it darkens under the pointer.
+private struct ViewTagButtonStyle: ButtonStyle {
+    @State private var isHovered = false
+    @Environment(\.isEnabled) private var isEnabled
+
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .modifier(ViewTagShape(isLit: isEnabled && (isHovered || configuration.isPressed)))
             .onHover { isHovered = $0 }
             .padding(.vertical, ViewQuietButtonStyle.reach)
             .contentShape(.rect)
+    }
+}
+
+private extension View {
+    /// Draws a button or menu as a tag, taking only the tag's room in a row.
+    func viewTagButton() -> some View {
+        buttonStyle(ViewTagButtonStyle()).padding(.vertical, -ViewQuietButtonStyle.reach)
     }
 }
 
@@ -709,7 +724,7 @@ private struct ViewToggle: View {
             })) {
                 let words = ViewItems(items: element.children, context: context, container: .row)
                 if let symbol = element.symbol {
-                    ViewLitLabel(symbol: symbol, isOn: isOn) { HStack(spacing: 6) { words } }
+                    ViewLitLabel(symbol: symbol, isOn: isOn, isCount: element.saysOnlyACount) { HStack(spacing: 6) { words } }
                         .accessibilityLabel(element.spokenWithSymbol)
                 } else {
                     words
@@ -772,9 +787,12 @@ extension View {
 struct ViewLitLabel<Title: View>: View {
     let symbol: String
     let isOn: Bool
+    let isCount: Bool
     @ViewBuilder let title: Title
     @Environment(\.isEnabled) private var isEnabled
     @State private var isHovered = false
+    /// As wide as the widest usual symbol, so the words of one under another start together.
+    @ScaledMetric(relativeTo: .body) private var iconWidth: CGFloat = 20
 
     var body: some View {
         let quiet = ViewQuiet.style(isHovered: isHovered && isEnabled)
@@ -784,9 +802,10 @@ struct ViewLitLabel<Title: View>: View {
                 Image(systemName: symbol).symbolVariant(.fill).opacity(isOn ? 1 : 0).foregroundStyle(.tint)
                 Image(systemName: symbol).opacity(isOn ? 0 : 1).foregroundStyle(quiet)
             }
+            .frame(minWidth: iconWidth)
             .accessibilityHidden(true)
         }
-        .labelStyle(ViewIconLabelStyle())
+        .labelStyle(ViewIconLabelStyle(isCount: isCount))
         .onHover { isHovered = $0 }
     }
 }
@@ -850,9 +869,10 @@ private struct ViewPicker: View {
                 ViewItems(items: element.children, context: context, container: .row)
             }
             if element.readsAsValue {
+                let isTag = element.string("style") == "tag"
                 let value = ViewDotted(color: choice == nil ? Color(viewHex: ViewValue.color(element.props["value"])) : choice?.color, text: name)
                 if binding.isEditable {
-                    Menu {
+                    let menu = Menu {
                         picker.pickerStyle(.inline).labelsHidden()
                     } label: {
                         HStack(spacing: 5) {
@@ -865,8 +885,10 @@ private struct ViewPicker: View {
                     .menuStyle(.button)
                     .menuIndicator(.hidden)
                     .fixedSize()
-                    .viewQuietButton()
                     .accessibilityLabel(name)
+                    if isTag { menu.viewTagButton() } else { menu.viewQuietButton() }
+                } else if isTag {
+                    value.modifier(ViewTagShape())
                 } else {
                     value
                 }

@@ -130,6 +130,11 @@ struct ViewTreeTests {
         // A count is spoken after its symbol, and titles no panel.
         let count = try element(#"{"type":"Menu","props":{"label":"2","icon":"bookmark","on":true},"children":["Lists"],"key":null}"#)
         #expect(count.spokenWithSymbol.hasSuffix(", 2") && count.panelTitle == nil)
+        let number = try element(#"{"type":"Menu","props":{"label":2,"icon":"bookmark","on":true},"children":["Lists"],"key":null}"#)
+        #expect(number.isQuietMenu && number.menuName == "2" && number.spokenWithSymbol == count.spokenWithSymbol)
+        #expect(number.saysOnlyACount && count.saysOnlyACount)
+        #expect(try !element(#"{"type":"Menu","props":{"label":"Add 2"},"children":[],"key":null}"#).saysOnlyACount)
+        #expect(try element(#"{"type":"Toggle","props":{"icon":"hand.thumbsup"},"children":["12"],"key":null}"#).saysOnlyACount)
         #expect(try element(#"{"type":"Menu","props":{"label":"Add to list"},"children":[],"key":null}"#).panelTitle == "Add to list")
         // The words stay quiet on a system without the symbol.
         #expect(try menu(#""label":"Add to list","icon":"no.such.icon""#))
