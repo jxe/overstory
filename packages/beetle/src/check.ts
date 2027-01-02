@@ -6,13 +6,14 @@
 import { IMPLICIT_FIELDS, VALUE_TYPES, type CheckResult as TablesResult, type ResolvedModel, PROFILE_FIELDS } from "./tables/index.ts";
 import type {
   Arg, Attribute, Binding, DataRecord, Declaration, Diagnostic, Element, ErrorCode, Expr, Line, LineBody, MutationDecl, Param,
-  RuleDecl, Span, TextPart, TypeRef, ViewDecl, ViewFile,
+  RowsOf, RuleDecl, Span, TextPart, TypeRef, ViewDecl, ViewFile,
 } from "./ast.ts";
 import { addsTo } from "./ast.ts";
 import { asked, parseView } from "./parse.ts";
 import { actionLine, BLANK, isBlank, replaced } from "./facts.ts";
 import { pageSource, type PageSource } from "./blocks.ts";
 import { CONTROLS, ELEMENT_TYPES, PLACEMENTS, SPACED, STEPS, WIDTH, type AttributeKind } from "./elements.ts";
+import { Lets } from "./lets.ts";
 import { ElementPlanner, type DataPlan, type ElementPlan, type PlanExpr } from "./plan.ts";
 import { checkSchemaTables, tablesFileOf } from "./schema.ts";
 
@@ -435,12 +436,15 @@ export class Checker {
   readonly diagnostics: Diagnostic[] = [];
   readonly models = new Map<string, ModelInfo>();
   private readonly ambiguousModels = new Set<string>();
+  private readonly giving = new Set<RuleDecl>();
   /** Enum value names, to the enums that have each. */
   private readonly enumValues = new Map<string, string[]>();
   readonly views = new Map<string, { decl: ViewDecl; from: string }>();
   readonly rules = new Map<string, { decls: RuleDecl[]; from: string }>();
   readonly mutations = new Map<string, { decl: MutationDecl; from: string }>();
   private readonly uses: string[] = [];
+  /** What each used file's own rules are, by the file. */
+  private readonly owners = new Map<string, Checker["rules"]>();
   private readonly bound = new Set<string>();
   private readonly effectsMemo = new Map<string, { writes: Write[]; errors: ErrorCode[] }>();
   /** The parameters a form's or a control's action is given by what the reader enters. */
@@ -572,6 +576,7 @@ export class Checker {
       if (!this.uses.includes(path)) this.uses.push(path);
       const used = load(path, text, this.options.read);
       if (isSchemaPath(path)) this.bindSchema(path, decl.span);
+      this.owners.set(path, new Checker(used, { ...this.options, path }).written(true));
       const declared = declaredIn(used.file, path);
       const locals = isSchemaPath(path) ? [] : localModels(used.file, path);
       const unnamedName = path.endsWith(".beetle") ? nodeName(path) : null;
@@ -618,6 +623,33 @@ export class Checker {
     for (const [name, entry] of own.views) this.views.set(name, entry);
     for (const [name, entry] of own.rules) this.rules.set(name, entry);
     for (const [name, entry] of own.mutations) this.mutations.set(name, entry);
+  }
+
+  /** Writes out the file's `let`s where they are used, and gives the rules it can call. */
+  private written(bind = false): Checker["rules"] {
+    if (bind) {
+      this.bindAncestorSchema();
+      this.bindUses();
+    }
+    const lets = new Lets({
+      path: this.source.path,
+      find: (name) => this.rules.get(name),
+      called: (name, from) => {
+        const entry = this.owners.get(from)?.get(name);
+        if (!entry || this.rules.get(name) === entry) return name;
+        const as = `${from}#${name}`;
+        this.rules.set(as, entry);
+        return as;
+      },
+      report: (code, message, span) => this.error(code, message, span),
+    });
+    for (const { decl } of this.source.file.declarations) {
+      if (decl.kind === "view") lets.view(decl);
+      else if (decl.kind === "rule") lets.rule(decl);
+      else if (decl.kind === "mutation") lets.lines(decl.body, new Map(decl.params.map((p) => [p.name, null])));
+      else if (decl.kind === "element") lets.element(decl.element, new Map());
+    }
+    return this.rules;
   }
 
   private usesTransitively(path: string, seen: Set<string>): boolean {
@@ -882,7 +914,7 @@ export class Checker {
       return ANY;
     }
     if (this.rules.has(e.name)) {
-      this.error("not-a-value", `${e.name} is a rule; call it with its arguments`, e.span);
+      this.error("not-a-value", `${e.name} takes arguments; call it with them: ${e.name}(…)`, e.span);
       return BOOL;
     }
     if (e.name === BLANK) {
@@ -951,7 +983,7 @@ export class Checker {
         const param = decl?.params[i];
         if (param?.type) this.compatible(this.paramType(param.type), ty, arg.value);
       });
-      return BOOL;
+      return decl ? this.callGives(decl) : BOOL;
     }
     const mutation = this.mutations.get(e.callee);
     if (mutation) {
@@ -969,7 +1001,7 @@ export class Checker {
       plain();
       return ANY;
     }
-    this.error("unknown-function", `There is no rule, mutation or built-in function named ${e.callee}`, e.calleeSpan);
+    this.error("unknown-function", `There is no let, mutation or built-in function named ${e.callee}`, e.calleeSpan);
     plain();
     return ANY;
   }
@@ -1166,7 +1198,7 @@ export class Checker {
     const otherwise = get("else");
     if (otherwise) {
       if (otherwise.value.kind !== "expr" || otherwise.value.expr.kind !== "element") {
-        this.error("else-element", "else takes an element: else={<Text>…</Text>}", otherwise.span);
+        this.error("else-element", "else takes an element, beside which it is written", otherwise.span);
       } else this.checkElement(otherwise.value.expr.element, scope, inMutation, place);
     }
     const inner = scope.child();
@@ -1176,25 +1208,25 @@ export class Checker {
     }
     const where = get("where");
     if (where && !forAttribute) {
-      this.error("where-without-for", "where narrows a for's matches; on an element without for, write if={…}", where.nameSpan);
+      this.error("where-without-for", "where goes with an each; without one, say if beside the element", where.nameSpan);
     }
     if (where?.value.kind === "where") for (const c of where.value.conditions) this.condition(c, inner, ctx);
     const ifAttribute = get("if");
     if (ifAttribute && forAttribute) {
-      this.error("if-with-for", "if is for an element without for; narrow a for's matches with where={…}", ifAttribute.nameSpan);
+      this.error("if-with-for", "An element has an each or an if; narrow what an each matches with where", ifAttribute.nameSpan);
     }
     if (ifAttribute?.value.kind === "if") for (const c of ifAttribute.value.conditions) this.condition(c, inner, ctx);
     const order = get("orderBy");
     if (order?.value.kind === "orderBy") for (const t of order.value.terms) this.typeOf(t.value, inner, ctx);
     const group = get("group");
     if (group) {
-      if (!forAttribute) this.error("group-without-for", "group groups a for's matches", group.nameSpan);
+      if (!forAttribute) this.error("group-without-for", "group groups what an each matches", group.nameSpan);
       if (group.value.kind !== "expr") this.error("syntax", "group takes {expression}", group.span);
       else this.typeOf(group.value.expr, inner, ctx);
     }
     const limit = get("limit");
     if (limit) {
-      if (limit.value.kind !== "expr") this.error("limit", "limit takes a number: limit={12}", limit.span);
+      if (limit.value.kind !== "expr") this.error("limit", "limit takes a number: limit 12", limit.span);
       else {
         const ty = this.typeOf(limit.value.expr, scope, ctx);
         if (ty.k !== "any" && !(ty.k === "value" && (ty.t === "Int" || ty.t === "Number") && !ty.many)) {
@@ -1622,12 +1654,16 @@ export class Checker {
     this.paramsScope(decl.params, scope);
     for (const condition of decl.rows?.where ?? []) this.condition(condition, scope, { mutation: false, action: false });
     if (decl.data) {
+      for (const named of decl.lets ?? []) this.checkLet(named, scope);
       this.checkData(decl.data, scope, null);
       return { name, params: decl.params.map((p) => this.param(p)), state: [], events: [], plan: null, data: this.planner.data(decl.data, scope) };
     }
     const state: CheckedView["state"] = [];
     const events: string[] = [];
-    for (const line of decl.lines) {
+    const lets = (at: number) => { for (const named of decl.lets ?? []) if (named.at === at) this.checkLet(named, scope); };
+    for (const [i, line] of decl.lines.entries()) {
+      if (line.kind === "let") continue; // written out
+      lets(i);
       if (line.kind === "on" || line.kind === "every") {
         this.action(line.action, scope, { mutation: false, action: false });
         events.push(line.kind === "on" ? `on ${line.event}${line.detail !== undefined ? " " + JSON.stringify(line.detail) : ""}` : `every ${line.text}`);
@@ -1641,6 +1677,7 @@ export class Checker {
       scope.set(line.name, { ty: { ...(declared ?? ty), many: false } as Ty, kind: line.kind });
       state.push({ name: line.name, kind: line.kind, ...(line.type ? { type: line.type.name } : {}) });
     }
+    lets(decl.lines.length);
     if (decl.body) this.checkElement(decl.body, scope, false, { drawnElsewhere: decl.name !== null });
     return {
       name,
@@ -1650,6 +1687,43 @@ export class Checker {
       plan: decl.body ? this.planner.element(decl.body, scope) : null,
       ...(decl.rows?.where.length ? { where: this.planner.conditions(decl.rows.where, scope) } : {}),
     };
+  }
+
+  /** Checks what a `let` names, whether or not anything uses it. */
+  private checkLet(named: { rows?: RowsOf; value?: Expr }, scope: Scope): void {
+    const ctx: Context = { mutation: false, action: false };
+    if (named.value) this.letType(named.value, scope, ctx);
+    if (!named.rows) return;
+    const { binding, where, orderBy, limit } = named.rows;
+    const inner = scope.child();
+    this.bindNames(binding, scope, inner, ctx);
+    for (const condition of where) this.condition(condition, inner, ctx);
+    for (const term of orderBy) this.typeOf(term.value, inner, ctx);
+    if (!limit) return;
+    const ty = this.typeOf(limit, scope, ctx);
+    if (ty.k !== "any" && !(ty.k === "value" && (ty.t === "Int" || ty.t === "Number") && !ty.many)) {
+      this.error("limit", `limit takes a number, and this is ${describe(ty)}`, limit.span);
+    }
+  }
+
+  private letType(value: Expr, scope: Scope, ctx: Context): Ty {
+    const ty = this.typeOf(value, scope, ctx);
+    if (ty.k === "action" || ty.k === "element" || ty.k === "record") this.error("let-value", `A let names rows, a condition or a value, and this is ${describe(ty)}`, value.span);
+    return ty;
+  }
+
+  /** What calling a `let` of a file's gives: its value's type, or true or false for several conditions. */
+  private callGives(decl: RuleDecl): Ty {
+    const only = decl.let && !decl.rows && decl.body.filter((line) => line.kind === "condition");
+    if (!only || only.length !== 1 || this.giving.has(decl)) return BOOL;
+    this.giving.add(decl);
+    const reported = this.diagnostics.length; // reported where it is declared
+    const scope = new Scope();
+    for (const p of decl.params) scope.set(p.name, { ty: this.paramType(p.type), kind: "param" });
+    const ty = this.typeOf(only[0]!.condition, scope, { mutation: false, action: false });
+    this.diagnostics.length = reported;
+    this.giving.delete(decl);
+    return ty;
   }
 
   /** Checks a data view's record; `about` is the row its bare fields are of, or null at the top. */
@@ -1671,7 +1745,7 @@ export class Checker {
       return { kind: "field", object: { kind: "name", name: "#row", span: e.span }, name: e.name, nameSpan: e.span, span: e.span };
     };
     const follow = (ty: Ty, inner: DataRecord, what: string, span: Span) => {
-      if (isMany(ty)) this.error("to-many-path", `${what} reaches many rows; give a list of records with [for={x in ${what}} { … }]`, span);
+      if (isMany(ty)) this.error("to-many-path", `${what} reaches many rows; give a list of records: [{ … }]  | each x in ${what}`, span);
       if (ty.k === "any") this.checkData(inner, scope, { k: "any" });
       else if (ty.k === "enum" && !ty.name.startsWith("#")) this.checkData(inner, scope, { k: "enum", name: ty.name });
       else if (ty.k !== "row" || ty.model.startsWith("#")) this.error("not-a-relationship", `${what} is ${describe(ty)}, not a relationship to follow`, span);
@@ -1715,23 +1789,23 @@ export class Checker {
           for (const a of entry.attributes) {
             if (seen.has(a.name)) this.error("duplicate-attribute", `${a.name} is given twice`, a.nameSpan);
             seen.add(a.name);
-            if (!DATA_ATTRIBUTES.has(a.name)) this.error("unknown-attribute", `A data view's record takes for, where, orderBy, limit and if, not ${a.name}`, a.nameSpan);
+            if (!DATA_ATTRIBUTES.has(a.name)) this.error("unknown-attribute", `A data view's record takes an each or an if beside it, not ${a.name}`, a.nameSpan);
             else if (a.name !== "limit" && a.value.kind !== a.name) this.error("syntax", `${a.name} takes {…}`, a.span);
-            else if (a.name === "limit" && a.value.kind !== "expr") this.error("limit", "limit takes a number: limit={12}", a.span);
+            else if (a.name === "limit" && a.value.kind !== "expr") this.error("limit", "limit takes a number: limit 12", a.span);
           }
           const inner = scope.child();
           let row: Ty | null = about;
           const forAttribute = get("for");
-          if (!forAttribute && !get("if") && !get("where")) this.error("list-without-for", "A list of records needs for={…}", entry.keySpan);
+          if (!forAttribute && !get("if") && !get("where")) this.error("list-without-for", "A list of records has an each beside it: [{ … }]  | each g in Guide", entry.keySpan);
           if (forAttribute?.value.kind === "for") {
             // The record is about the first name's row.
             row = forAttribute.value.bindings.map((b) => this.bindNames(b, scope, inner, ctx))[0]!;
           }
           const where = get("where");
-          if (where && !forAttribute) this.error("where-without-for", "where narrows a for's matches; without for, write if={…}", where.nameSpan);
+          if (where && !forAttribute) this.error("where-without-for", "where goes with an each; without one, say if beside the record", where.nameSpan);
           if (where?.value.kind === "where") for (const c of where.value.conditions) this.condition(c, inner, ctx);
           const ifAttribute = get("if");
-          if (ifAttribute && forAttribute) this.error("if-with-for", "if is for a record without for; narrow a for's matches with where={…}", ifAttribute.nameSpan);
+          if (ifAttribute && forAttribute) this.error("if-with-for", "A record has an each or an if; narrow what an each matches with where", ifAttribute.nameSpan);
           if (ifAttribute?.value.kind === "if") for (const c of ifAttribute.value.conditions) this.condition(c, inner, ctx);
           const order = get("orderBy");
           if (order?.value.kind === "orderBy") for (const t of order.value.terms) this.typeOf(t.value, inner, ctx);
@@ -1756,7 +1830,13 @@ export class Checker {
   private checkRule(decl: RuleDecl): void {
     const scope = new Scope();
     this.paramsScope(decl.params, scope);
-    for (const line of decl.body) if (line.kind === "condition") this.condition(line.condition, scope, { mutation: false, action: false });
+    if (decl.rows) return this.checkLet(decl, scope);
+    const conditions = decl.body.flatMap((line) => (line.kind === "condition" ? [line.condition] : []));
+    if (decl.let && conditions.length === 1) {
+      this.letType(conditions[0]!, scope, { mutation: false, action: false });
+      return;
+    }
+    for (const condition of conditions) this.condition(condition, scope, { mutation: false, action: false });
     if (!decl.body.some((line) => line.kind === "condition")) this.error("empty-rule", `${decl.name} has no conditions`, decl.nameSpan);
   }
 
@@ -2157,12 +2237,14 @@ export class Checker {
       this.addModel(model);
     }
     this.checkOwnTables();
+    this.written();
     const builtins = new Set<string>([...BUILTIN_NAMES, ...BUILTIN_FUNCTIONS]);
     const names = new Map<string, string>();
     const declare = (name: string, kind: string, span: Span) => {
       if (builtins.has(name)) this.error("builtin-name", `${name} is a built-in name`, span);
       const previous = names.get(name);
-      if (previous && !(previous === "rule" && kind === "rule")) this.error("duplicate-name", `${name} is already declared as a ${previous}`, span);
+      const called = (k: string) => (k === "rule" ? "let" : k);
+      if (previous && !(previous === "rule" && kind === "rule")) this.error("duplicate-name", `${name} is already declared as a ${called(previous)}`, span);
       names.set(name, kind);
     };
     let unnamed = 0;
@@ -2237,6 +2319,10 @@ export class Checker {
       if (model.kind === "person" || model.kind === "connection") continue;
       tables[name] = { from: model.schema, kind: model.kind === "state" ? model.state! : model.kind };
     }
+    // What a let names is checked where it is declared and wherever it is used.
+    const once = new Set<string>();
+    const repeated = (d: Diagnostic) => { const key = JSON.stringify([d.path, d.line, d.column, d.code, d.message]); return once.has(key) || !once.add(key); };
+    this.diagnostics.splice(0, Infinity, ...this.diagnostics.filter((d) => !repeated(d)));
     this.diagnostics.sort((a, b) => (a.path ?? "").localeCompare(b.path ?? "") || a.line - b.line || a.column - b.column);
     return { diagnostics: this.diagnostics, views, rules, mutations, uses: this.uses, tables };
   }

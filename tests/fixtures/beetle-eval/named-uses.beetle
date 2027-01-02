@@ -1,0 +1,42 @@
+// Notes, and names used from another file, whose `shown` isn't this file's.
+import data/schema.beetle
+import parts/cards.beetle
+from named.beetle import lists, listsOf, latest
+
+let shown(p: Practice) = (p.name != "Feasts")
+let total = count(List)
+
+view(q: Text):
+  state open = true
+  let found = all p in Practice where q in p.name, shown(p) sort by p.name desc
+  let busy = count(l in found where count(l.lists) > 0) > 0
+
+  <Column>
+    <Text>{total} lists, {count(lists)} of them shown, {p.name} \| {owner.name}</Text>  | each p in found, owner in p.authors
+                                                                                         |   sort by owner.name
+    <Column>                 | each person in Person where count(listsOf(person)) > 0 // for each
+      <Text>{l.name}</Text>  | each l in listsOf(person)
+                             |   where
+                             |     count(l.items) > 0
+      <Text>None</Text>      | else
+    </Column>
+    <Text>{l.name}</Text>    | each l in latest
+    <Text                    | if busy, open
+      style="heading">Busy</Text>
+    <Text>{l.name}{p in found ? "!" : ""}</Text>   | each l in lists, p in l.items
+    <Text>Not {count(found)}</Text>  | if not (exists(found))
+    <Text>None at all</Text> | else
+  </Column>
+
+view Data(owner: Person):
+  let theirs = all l in listsOf(owner)
+
+  {
+    any: count(theirs) > 0
+    lists: [{                 | each l in theirs
+      name
+      items: [{ name }]       | each p in l.items sort by p.name limit 1
+      kind: { name: kind }    | if count(l.items) > 0
+    }]
+    latest: [{ name }]        | each l in latest
+  }

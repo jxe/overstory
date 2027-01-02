@@ -536,6 +536,8 @@ export class Evaluator {
       if (owner.depth > 32) return false;
       owner.depth++;
       try {
+        const named = rule.decls.find((d) => d.let && d.params.length === args.length);
+        if (named) return owner.expr(ruleCondition(named), new Map(named.params.map((p, i) => [p.name, args[i]!])));
         return rule.decls.filter((d) => d.params.length === args.length).some((d) => {
           const inner: Env = new Map(d.params.map((p, i) => [p.name, args[i]!]));
           return truthy(owner.expr(ruleCondition(d), inner));

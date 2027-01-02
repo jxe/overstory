@@ -5,45 +5,26 @@ view Bad(id):
   {
     // expect: data-entry-key
     name
-    lists: [
-      for={l in List}
-      where={l.id = id}
-      {
-        // expect: unknown-field
-        colour
-        // expect: not-a-relationship
-        name: { size }
-        // expect: duplicate-key
-        colour: 1
-        // expect: to-many-path
-        tags: { name }
-        // expect: to-many-path
-        people: l.contributors { name }
-        // expect: not-a-relationship
-        size: count(l.items) { name }
-        // expect: unknown-name
-        other: nobody { name }
-      }
-    ]
+    lists: [{        | each l in List where l.id = id
+      // expect: unknown-field
+      colour
+      // expect: not-a-relationship
+      name: { size }
+      // expect: duplicate-key
+      colour: 1
+      // expect: to-many-path
+      tags: { name }
+      // expect: to-many-path
+      people: l.contributors { name }
+      // expect: not-a-relationship
+      size: count(l.items) { name }
+      // expect: unknown-name
+      other: nobody { name }
+    }]
     // expect: not-data
     go: <Text>x</Text>
-    few: [
-      for={p in Practice}
-      // expect: limit
-      limit={"ten"}
-      { name }
-    ]
-    one: [
-      for={p in Practice}
-      // expect: unknown-attribute
-      key={1}
-      { a: 1 }
-    ]
-    two: [
-      // expect: where-without-for
-      where={id = ""}
-      { a: 1 }
-    ]
+    // expect: limit
+    few: [{ name }]  | each p in Practice limit "ten"
     // expect: data-entry-key
     three: { a: 1 }
   }

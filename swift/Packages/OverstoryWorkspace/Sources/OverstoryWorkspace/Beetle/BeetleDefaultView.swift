@@ -1,3 +1,5 @@
+import Foundation
+
 /// The view a schema without an unnamed one of its own is drawn with (Beetle, "Views of a typed
 /// node"): its main table as a list to search. The host writes the same one
 /// (`packages/beetle/src/default-view.ts`), down to the line and column its `do` is called by.
@@ -14,18 +16,25 @@ enum BeetleDefaultView {
         let single = table.fields.filter { $0.arity != .many && $0.type == "Markdown" }
         let body = single.first { $0.name == table.body } ?? single.first
         let found = [title, body].compactMap(\.self).map { "lower(search) in lower(\(row).\($0.name))" }.joined(separator: " or ")
+        let none = "    <Text style=\"secondary\">Nothing found</Text>"
+        let rows = "    <Rows>".padding(toLength: none.count, withPad: " ", startingAt: 0)
         var lines = [
             "view:",
             "  state search = \"\"",
+            "  let found =",
+            "    all \(row) in \(table.name)",
+            "      where \(found)",
+            "      sort by \(row).\(title.name)",
+            "",
             "  <Column>",
             "    <TextField do={search = _} placeholder=\"Search\" maxWidth=\"20em\" />",
-            "    <Rows for={\(row) in \(table.name)} where={\(found)} orderBy={\(row).\(title.name)} else={<Text style=\"secondary\">Nothing found</Text>}>",
+            "\(rows)  | each \(row) in found",
         ]
         if let status { lines.append("      <Bullet do={\(row).\(status.name) = _} />") }
         lines.append("      <Link to={\(row)}>{\(row).\(title.name)}</Link>")
         if let people { lines.append("      <People value={\(row).\(people.name)} />") }
         if let body { lines.append("      <Markdown source={\(row).\(body.name)} lines={2} />") }
-        return (lines + ["    </Rows>", "  </Column>", ""]).joined(separator: "\n")
+        return (lines + ["    </Rows>", "\(none)  | else", "  </Column>", ""]).joined(separator: "\n")
     }
 
     /// A schema's source with that view added at its end when it has none of its own, so that

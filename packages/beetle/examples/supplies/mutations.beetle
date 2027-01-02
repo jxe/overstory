@@ -24,7 +24,7 @@
 // takes its default (a contributor's `first: Date = today` in the schema).
 import data/schema.beetle
 
-rule editor(l: List):
+let editor(l: List) =
   l.owner = me or l.openToEdits
 
 // ------------------------------------------------------------- shared steps

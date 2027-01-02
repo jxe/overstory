@@ -4,22 +4,18 @@ import ../supplies/data/schema.beetle
 from ../supplies/parts/cards.beetle import PracticeCard, Missing
 
 // expect: builtin-name
-rule count(x: List):
-  x.name = ""
+let count(x: List) = (x.name = "")
 
 view(id):
-  <Column
-    for={l in List}
-    where={l.id = id}
-  >
+  <Column>                 | each l in List where l.id = id
     // expect: unknown-name
     <Text>{nobody.name}</Text>
     // expect: unknown-field
     <Text>{l.colour}</Text>
     // expect: enum-value
-    <Text if={l.visibility = Hidden}>hidden</Text>
+    <Text>hidden</Text>    | if l.visibility = Hidden
     // expect: duplicate-name
-    <Text for={l in List}>{l.name}</Text>
+    <Text>{l.name}</Text>  | each l in List
     // expect: no-clock
     <Text>{today}</Text>
     // expect: unknown-element

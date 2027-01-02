@@ -9,11 +9,7 @@ view:
 
     <Text style="heading">Popular lists</Text>
     <Row>
-      <ListCard list={l}
-        for={l in List}
-        where={l.visibility = Public}
-        orderBy={count(l.reactions) desc}
-        limit={12}
-      />
-    </Row>
-  </Column>
+      <ListCard list={l} />  | each l in List
+    </Row>                   |   where l.visibility = Public
+  </Column>                  |   sort by count(l.reactions) desc
+                             |   limit 12

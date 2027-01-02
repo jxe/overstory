@@ -38,20 +38,10 @@ panel for g in Game:
       label={count(g.lists) > 0 ? count(g.lists) : "Add to list"}
       icon="bookmark"
       on={count(g.lists) > 0}>
-      <Toggle do={g in l.games = _}
-        for={l in List}
-        orderBy={l.name}
-      >
-        {l.name}
-      </Toggle>
+      <Toggle do={g in l.games = _}>{l.name}</Toggle>  | each l in List sort by l.name
       <NewList g={g} />
     </Menu>
-    <Link style="tag" to={l}
-      for={l in g.lists}
-      orderBy={l.name}
-    >
-      {l.name}
-    </Link>
+    <Link style="tag" to={l}>{l.name}</Link>           | each l in g.lists sort by l.name
   </Row>
 
 // A list's page: its name and description, then its games in the list's own order.
@@ -60,15 +50,15 @@ panel for l in List:
 
 footer for l in List:
   <Row>
-    <Column
-      for={g in l.games}
-      else={<Text style="secondary">No games yet. Add one from the game's own page.</Text>}
-    >
+    <Column>                  | each g in l.games
       <GameCard g={g} />
       <Menu label="…">
         <Button icon="minus.circle" do={not g in l.games}>Remove from list</Button>
       </Menu>
     </Column>
+    <Text style="secondary">  | else
+      No games yet. Add one from the game's own page.
+    </Text>
   </Row>
 
 // One person: their games, and the lists those are on.
@@ -79,25 +69,18 @@ view for p in Person:
         <Image person={p} />
         <Text style="heading">{p.name}</Text>
       </Row>
-      <Link to={p.profile} if={p.profile != null}>Profile</Link>
+      <Link to={p.profile}>Profile</Link>           | if p.profile != null
     </Column>
     <Row>
-      <GameCard g={g}
-        for={g in p.games}
-        orderBy={g.name}
-        else={<Text style="secondary">No games yet.</Text>}
-      />
+      <GameCard g={g} />                            | each g in p.games sort by g.name
+      <Text style="secondary">No games yet.</Text>  | else
     </Row>
-    <Column if={count(l in List where p in l.games.authors) > 0}>
+    <Column>                                        | if count(l in List where p in l.games.authors) > 0
       <Text style="heading">Lists featuring their games</Text>
       <Row>
-        <ListCard l={l}
-          for={l in List}
-          where={p in l.games.authors}
-          orderBy={l.name}
-        />
-      </Row>
-    </Column>
+        <ListCard l={l} />                          | each l in List
+      </Row>                                        |   where p in l.games.authors
+    </Column>                                       |   sort by l.name
   </Column>
 
 // Cards, and the people beside them.
@@ -122,13 +105,13 @@ view ListCard(l: List):
 // A field that makes a list: holding `g` from its page, empty and then shown among all lists elsewhere.
 view NewList(g: Game?):
   <Column>
-    <Form do={createList(game: g)} if={g != null}>
+    <Form do={createList(game: g)}>                  | if g != null
       <Row>
         <TextField name="name" placeholder="New list with this game" />
         <Button>Create list</Button>
       </Row>
     </Form>
-    <Form do={createList()} then="../all-lists.md" if={g = null}>
+    <Form do={createList()} then="../all-lists.md">  | if g = null
       <Row>
         <TextField name="name" placeholder="New list" />
         <Button>Create list</Button>
@@ -137,12 +120,9 @@ view NewList(g: Game?):
   </Column>
 
 view Authors(g: Game):
-  <Row if={count(g.authors) > 0}>
+  <Row>                    | if count(g.authors) > 0
     <Text style="secondary">by</Text>
-    <Avatar person={a}
-      for={a in g.authors}
-      orderBy={a.name}
-    />
+    <Avatar person={a} />  | each a in g.authors sort by a.name
   </Row>
 
 view Avatar(person: Person):

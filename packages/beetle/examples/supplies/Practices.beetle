@@ -14,11 +14,9 @@ view:
       <Picker do={sortBy = _} options={["name", "authors"]}>Sort by</Picker>
     </Row>
     <Row>
-      <PracticeCard p={p}
-        for={p in Practice}
-        where={q = "" or lower(q) in lower(p.name)}
-        orderBy={sortBy = "authors" ? count(p.authors) : 0 desc, p.name}
-        else={<Text style="secondary">No practices match “{q}”.</Text>}
-      />
+      <PracticeCard p={p} />                                    | each p in Practice
+                                                                |   where q = "" or lower(q) in lower(p.name)
+                                                                |   sort by sortBy = "authors" ? count(p.authors) : 0 desc, p.name
+      <Text style="secondary">No practices match “{q}”.</Text>  | else
     </Row>
   </Column>

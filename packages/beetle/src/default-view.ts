@@ -19,17 +19,25 @@ export function defaultView(models: readonly ResolvedModel[]): string | null {
   const body = single.find((f) => f.name === table.body) ?? single[0];
   const row = table.name[0]!.toLowerCase();
   const found = [title, ...(body ? [body] : [])].map((f) => `lower(search) in lower(${row}.${f.name})`).join(" or ");
+  const none = '    <Text style="secondary">Nothing found</Text>';
+  const rows = "    <Rows>".padEnd(none.length);
   return [
     "view:",
     '  state search = ""',
+    "  let found =",
+    `    all ${row} in ${table.name}`,
+    `      where ${found}`,
+    `      sort by ${row}.${title.name}`,
+    "",
     "  <Column>",
     '    <TextField do={search = _} placeholder="Search" maxWidth="20em" />',
-    `    <Rows for={${row} in ${table.name}} where={${found}} orderBy={${row}.${title.name}} else={<Text style="secondary">Nothing found</Text>}>`,
+    `${rows}  | each ${row} in found`,
     ...(status ? [`      <Bullet do={${row}.${status.name} = _} />`] : []),
     `      <Link to={${row}}>{${row}.${title.name}}</Link>`,
     ...(people ? [`      <People value={${row}.${people.name}} />`] : []),
     ...(body ? [`      <Markdown source={${row}.${body.name}} lines={2} />`] : []),
     "    </Rows>",
+    `${none}  | else`,
     "  </Column>",
     "",
   ].join("\n");

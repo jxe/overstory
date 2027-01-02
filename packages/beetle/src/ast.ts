@@ -131,7 +131,18 @@ export interface Param {
   span: Span;
 }
 
+/** `all name in source where … sort by … limit n`: the rows a `let` names. */
+export interface RowsOf {
+  binding: Binding;
+  where: Expr[];
+  orderBy: OrderTerm[];
+  limit?: Expr;
+  span: Span;
+}
+
 export type ViewLine = (
+  /** `let name = …`: rows, or a value, whose several lines are joined by *and*. `lets.ts` writes it out where it is used. */
+  | { kind: "let"; name: string; nameSpan: Span; rows?: RowsOf; values: Expr[]; span: Span }
   | { kind: "state" | "keep"; name: string; nameSpan: Span; type?: TypeRef; value: Expr; span: Span }
   | { kind: "on"; event: string; detail?: string; action: Expr; span: Span }
   | { kind: "every"; text: string; milliseconds: number; action: Expr; span: Span }
@@ -156,6 +167,8 @@ export interface ViewDecl {
   name: string | null;
   nameSpan: Span;
   params: Param[];
+  /** Its `let`s, which checking writes out where they are used and keeps here. `at`: how many of `lines` come before. */
+  lets?: { name: string; nameSpan: Span; rows?: RowsOf; value?: Expr; at: number }[];
   lines: ViewLine[];
   body: Element | null;
   /**
@@ -219,8 +232,13 @@ export interface BlockElementDecl {
   span: Span;
 }
 
+/** `let name(params) = …` at the top of a file, and `rule name(params):` as it was once written. */
 export interface RuleDecl {
   kind: "rule";
+  /** Written with `let`: it gives its value, where a `rule` gives true or false, and may have no parameters. */
+  let?: boolean;
+  /** The rows it names, in place of conditions. */
+  rows?: RowsOf;
   name: string;
   nameSpan: Span;
   params: Param[];
@@ -238,7 +256,7 @@ export interface MutationDecl {
   name: string;
   nameSpan: Span;
   params: Param[];
-  /** `for Model.op`: the mutation is that model's row action. */
+  /** `as Model.op`: the mutation is that model's row action. */
   rowAction?: { model: string; op: string; span: Span };
   body: Line[];
   span: Span;

@@ -7,11 +7,8 @@ from games/schema.beetle import NewList, ListCard, List
 <Column>
   <NewList g={null} />
   <Row>
-    <ListCard l={l}
-      for={l in List}
-      orderBy={l.created desc, l.name}
-      else={<Text style="secondary">No lists yet.</Text>}
-    />
+    <ListCard l={l} />                            | each l in List sort by l.created desc, l.name
+    <Text style="secondary">No lists yet.</Text>  | else
   </Row>
 </Column>
 ```

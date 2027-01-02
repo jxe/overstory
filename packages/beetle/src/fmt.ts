@@ -1,17 +1,22 @@
 // The conventional form of a Beetle file (`beetle fmt`): two-space indentation, one fact or
-// field per line, field names and connections lined up, and an element's language
-// attributes after its own, in the order for, where, if, group, orderBy, limit, else. Lines are kept within WIDTH where a break is allowed. Comments are kept;
-// formatting refuses a source with syntax errors rather than lose any text.
+// field per line, field names and connections lined up, and a view's notes lined up beside
+// its elements. Lines are kept within WIDTH where a break is allowed. Older spellings are
+// written as they are now. Comments are kept; formatting refuses a source with syntax errors rather than lose any text.
 
 import type {
   AskedFact,
   Arg, Attribute, Binding, Child, DataEntry, DataRecord, Declaration, DeclarationEntry, Element, Expr, Line, OrderTerm, Param,
-  RuleLine, SchemaAttribute, TableMember, TextPart, TypeRef, ViewLine,
+  RowsOf, RuleLine, SchemaAttribute, TableMember, TextPart, TypeRef, ViewLine,
 } from "./ast.ts";
 import { parseView } from "./parse.ts";
 
 const WIDTH = 100;
-const LANGUAGE_ATTRIBUTES = ["for", "where", "if", "group", "orderBy", "limit", "else"];
+/** The widest a noted line's element or list is before it is broken, so its note stays near. */
+const NOTED = 64;
+/** Attributes written after an element's own. */
+const LAST = ["group", "key"];
+/** Between a line and its note, and between the parts of a note, until the notes are lined up. */
+const NOTE = "\u0001", PART = "\u0002";
 
 export class FormatError extends Error {}
 
@@ -68,7 +73,7 @@ export function expr(e: Expr): string {
     }
     case "choice": return `${wrap(e.test, 2)} ? ${expr(e.then)} : ${expr(e.otherwise)}`;
     // Multi-line only inside an attribute, where openTag indents its lines.
-    case "element": return elementLines(e.element, "      ").join("\n");
+    case "element": return elementLines(e.element, "      ", "", true).join("\n");
     case "comprehension": {
       const where = e.where.length ? ` where ${e.where.map(expr).join(", ")}` : "";
       return `${bindingsText([e.binding])}${where}`;
@@ -103,8 +108,6 @@ function params(ps: Param[]): string {
   return `(${ps.map((p) => (p.type ? `${p.name}: ${p.type.name}${arityText(p.type.arity)}` : p.name)).join(", ")})`;
 }
 
-// ---------------------------------------------------------------- elements
-
 function attribute(a: Attribute): string {
   switch (a.value.kind) {
     case "bare": return a.name;
@@ -118,49 +121,123 @@ function attribute(a: Attribute): string {
 }
 
 function textChild(parts: TextPart[]): string {
-  return templateText(parts, /[{}<]/g);
+  return templateText(parts, /[{}<|]/g);
 }
 
-function fits(indent: string, text: string): boolean {
-  return !text.includes("\n") && indent.length + text.length <= WIDTH;
+function fits(indent: string, text: string, width = WIDTH): boolean {
+  return !text.includes("\n") && indent.length + text.length <= width;
+}
+
+// ---------------------------------------------------------------- notes
+
+/** The clauses of an `each` or an `all`, a part for each and for each further condition. */
+function clauses(where: Expr[], order: OrderTerm[], limit?: Expr): string[] {
+  return [
+    ...where.map((c, i) => `${i ? "  " : "where "}${expr(c)}${i < where.length - 1 ? "," : ""}`),
+    ...(order.length ? [`sort by ${orderBy(order)}`] : []),
+    ...(limit ? [`limit ${expr(limit)}`] : []),
+  ];
+}
+
+/** What an element or a list says in its note, and the attributes it keeps. */
+function noted(attributes: Attribute[]): { note: string; own: Attribute[]; otherwise?: Element } {
+  const taken = new Set<Attribute>();
+  type Value<K> = K extends "if" | "where" ? { conditions: Expr[] } : Extract<Attribute["value"], { kind: K }>;
+  const take = <K extends "for" | "where" | "orderBy" | "expr" | "if">(name: string, kind: K): Value<K> | undefined => {
+    const a = attributes.find((x) => x.name === name && x.value.kind === kind);
+    if (a) taken.add(a);
+    return a?.value as unknown as Value<K> | undefined;
+  };
+  let note = "";
+  const source = take("for", "for");
+  if (source) {
+    note = NOTE + [`each ${bindingsText(source.bindings)}`, ...clauses(take("where", "where")?.conditions ?? [], take("orderBy", "orderBy")?.terms ?? [], take("limit", "expr")?.expr)].join(PART);
+  } else {
+    const when = take("if", "if");
+    if (when) note = NOTE + when.conditions.map((c, i) => `${i ? "" : "if "}${expr(c)}${i < when.conditions.length - 1 ? "," : ""}`).join(PART);
+  }
+  // What is drawn otherwise is the next element, unless that has a note of its own to write.
+  const other = attributes.find((a) => a.name === "else" && a.value.kind === "expr" && a.value.expr.kind === "element");
+  const element = note && other?.value.kind === "expr" && other.value.expr.kind === "element" ? other.value.expr.element : undefined;
+  const otherwise = element && !element.attributes.some((a) => ["for", "if", "else"].includes(a.name)) ? element : undefined;
+  if (otherwise) taken.add(other!);
+  const rest = attributes.filter((a) => !taken.has(a));
+  // Nothing may be said both ways, so what doesn't go in a note, which is a mistake, keeps the rest out of one.
+  if (note && rest.some((a) => ["for", "where", "if", "orderBy", "limit"].includes(a.name))) return { note: "", own: attributes };
+  return { note, own: [...rest.filter((a) => !LAST.includes(a.name)), ...rest.filter((a) => LAST.includes(a.name))], otherwise };
 }
 
 /**
- * The opening tag's lines, relative to the element's own column: one line when it fits and
- * has at most one language attribute. Otherwise the element's own attributes stay on the
- * first line, each language attribute has a line of its own, and with two or more of them
- * the closing bracket does too.
+ * Lines up a declaration's notes, two spaces after the longest line that has one. A note
+ * that is too long goes on below, a clause to a line, beside the lines there when they
+ * leave room for it.
  */
-function openTag(el: Element, indent: string, close: string): string[] {
-  const own = el.attributes.filter((a) => !LANGUAGE_ATTRIBUTES.includes(a.name));
-  const language = LANGUAGE_ATTRIBUTES.flatMap((name) => el.attributes.filter((a) => a.name === name));
-  // Two or more of the attributes that choose, order and group rows each take a line of
-  // their own, and so does the closing bracket.
-  const spread = language.length >= 2;
-  const all = [...own, ...language].map(attribute);
-  const single = `<${el.type}${all.map((a) => " " + a).join("")}${close}`;
-  if (!spread && fits(indent, single)) return [single];
-  const lines: string[] = [];
-  const first = `<${el.type}${own.map((a) => " " + attribute(a)).join("")}`;
-  if (fits(indent, first)) lines.push(first);
-  else {
-    lines.push(`<${el.type}`);
-    for (const a of own) lines.push("  " + attribute(a).replace(/\n/g, "\n  "));
+function alignNotes(lines: string[]): string[] {
+  const left = (line: string) => line.split(NOTE)[0]!;
+  const lefts = lines.filter((line) => line.includes(NOTE)).map((line) => left(line).length);
+  if (!lefts.length) return lines;
+  const column = Math.max(...lefts.filter((n) => n <= NOTED), lefts.some((n) => n <= NOTED) ? 0 : Math.min(...lefts)) + 2;
+  const out: string[] = [];
+  let below: string[] = [];
+  const beside = (text: string, note: string) => `${text.padEnd(Math.max(column, text ? text.length + 2 : 0))}| ${note}`;
+  const flush = () => { for (const part of below) out.push(beside("", `  ${part}`)); below = []; };
+  for (const line of lines) {
+    const [text, note] = line.split(NOTE) as [string, string?];
+    if (note === undefined) {
+      if (below.length && text && text.length + 2 <= column && !text.includes("//")) out.push(beside(text, `  ${below.shift()}`));
+      else {
+        flush();
+        out.push(line);
+      }
+      continue;
+    }
+    flush();
+    const parts = note.split(PART);
+    const whole = parts.map((part) => part.trim()).join(" ");
+    const at = Math.max(column, text.length + 2);
+    if (parts.length === 1 || at + 2 + whole.length <= WIDTH) out.push(beside(text, whole));
+    else {
+      out.push(beside(text, parts[0]!));
+      // Conditions share a line while they fit.
+      for (const part of parts.slice(1)) {
+        const last = below.at(-1);
+        if (part.startsWith("  ") && last && column + 4 + last.length + part.trim().length + 1 <= WIDTH) below[below.length - 1] = `${last} ${part.trim()}`;
+        else below.push(part);
+      }
+    }
   }
-  for (const a of language) lines.push("  " + attribute(a).replace(/\n/g, "\n  "));
-  if (spread) lines.push(close.trim());
-  else lines[lines.length - 1] += close;
+  flush();
+  return out;
+}
+
+// ---------------------------------------------------------------- elements
+
+/** The opening tag's lines, relative to the element's own column: one when it fits, and otherwise an attribute to a line. */
+function openTag(type: string, own: Attribute[], indent: string, close: string, width: number): string[] {
+  const single = `<${type}${own.map((a) => " " + attribute(a)).join("")}${close}`;
+  if (fits(indent, single, width) || !own.length) return [single];
+  const lines = [`<${type}`, ...own.map((a) => "  " + attribute(a).replace(/\n/g, "\n  "))];
+  lines[lines.length - 1] += close;
   return lines.flatMap((line) => line.split("\n"));
 }
 
-/** An element's lines, relative to its own column; `indent` is that column, for widths. */
-function elementLines(el: Element, indent: string): string[] {
-  if (!el.children || el.children.length === 0) return openTag(el, indent, " />");
-  const open = openTag(el, indent, ">");
+/**
+ * An element's lines, relative to its own column, and those of the one drawn otherwise;
+ * `indent` is that column, for widths. `given` is the note of one that is drawn otherwise.
+ * One inside an attribute's braces can have no note, which would end them: it is `braced`.
+ */
+function elementLines(el: Element, indent: string, given = "", braced = false): string[] {
+  const { note: own, own: attributes, otherwise } = braced ? { note: "", own: el.attributes, otherwise: undefined } : noted(el.attributes);
+  const note = given || own;
+  const width = note ? NOTED : WIDTH;
+  const after = otherwise ? [...otherwise.comments.map(comment), ...elementLines(otherwise, indent, `${NOTE}else`)] : [];
+  const beside = (lines: string[]) => [lines[0]! + note, ...lines.slice(1), ...after];
+  if (!el.children || el.children.length === 0) return beside(openTag(el.type, attributes, indent, " />", width));
+  const open = openTag(el.type, attributes, indent, ">", width);
   const closing = `</${el.type}>`;
   if (open.length === 1 && el.children.every((c) => c.kind === "text") && !el.children.some((c) => c.blankBefore)) {
     const single = open[0] + el.children.map((c) => textChild((c as Extract<Child, { kind: "text" }>).parts)).join(" ") + closing;
-    if (fits(indent, single)) return [single];
+    if (fits(indent, single, width)) return beside([single]);
   }
   const lines = [...open];
   el.children.forEach((child) => {
@@ -169,11 +246,11 @@ function elementLines(el: Element, indent: string): string[] {
     else if (child.kind === "text") lines.push("  " + textChild(child.parts));
     else {
       for (const c of child.element.comments) lines.push("  " + comment(c));
-      lines.push(...elementLines(child.element, indent + "  ").map((line) => (line ? "  " + line : line)));
+      lines.push(...elementLines(child.element, indent + "  ", "", braced).map((line) => (line ? "  " + line : line)));
     }
   });
   lines.push(closing);
-  return lines;
+  return beside(lines);
 }
 
 /** An element's lines at `indent`. */
@@ -244,7 +321,7 @@ function mutationLine(line: Line, indent: string): string[] {
     case "for": {
       const header = line.kind === "if"
         ? `if ${expr(line.condition)}:`
-        : `for ${bindingsText(line.bindings)}${line.where.length ? ` where ${line.where.map(expr).join(", ")}` : ""}:`;
+        : `each ${bindingsText(line.bindings)}${line.where.length ? ` where ${line.where.map(expr).join(", ")}` : ""}:`;
       return [...withComments([indent + header], line.comments, indent + "  "), ...mutationLines(line.body, indent + "  ")];
     }
   }
@@ -359,21 +436,25 @@ function memberLines(members: TableMember[], indent: string): string[] {
 
 /**
  * A data view's record: on one line, `{ a, b: x }`, when it was written on one and fits;
- * otherwise one entry per line. The first line continues `head`; the rest are at `indent`.
+ * otherwise one entry per line. The first line continues `head` and ends with `note`, the
+ * last one ends with `tail`, and the rest are at `indent`.
  */
-function dataRecordLines(record: DataRecord, head: string, indent: string): string[] {
+function dataRecordLines(record: DataRecord, head: string, indent: string, tail = "", note = ""): string[] {
   const oneLine = record.entries.every((e) => !e.newline && e.kind !== "comment" && !e.comments.length);
   if (oneLine) {
     const parts = record.entries.map((e) => dataEntryLines(e, "", "").join("\n"));
-    const text = parts.length ? `{ ${parts.join(", ")} }` : "{}";
-    if (!text.includes("\n") && fits("", head + text)) return [head + text];
+    const text = (parts.length ? `{ ${parts.join(", ")} }` : "{}") + tail;
+    if (!text.includes("\n") && !text.includes(NOTE) && fits("", head + text, note ? NOTED : WIDTH)) return [head + text + note];
   }
-  const lines = [head + "{"];
+  const lines = [`${head}{${note}`];
   record.entries.forEach((entry, i) => {
     if (entry.blankBefore && i > 0) lines.push("");
-    lines.push(...withComments(dataEntryLines(entry, indent + "  ", indent + "  "), entry.comments, indent + "  "));
+    const entryLines = dataEntryLines(entry, indent + "  ", indent + "  ");
+    // A comment after a note would be taken for a part of it.
+    if (entryLines.at(-1)!.includes(NOTE)) lines.push(...entry.comments.map((c) => `${indent}  ${comment(c)}`), ...entryLines);
+    else lines.push(...withComments(entryLines, entry.comments, indent + "  "));
   });
-  lines.push(indent + "}");
+  lines.push(indent + "}" + tail);
   return lines;
 }
 
@@ -385,29 +466,52 @@ function dataEntryLines(entry: DataEntry, first: string, indent: string): string
     case "field": return entry.record ? dataRecordLines(entry.record, `${first}${entry.name}: `, indent) : [first + entry.name];
     case "path": return dataRecordLines(entry.record, `${first}${entry.key}: ${expr(entry.value)} `, indent);
     case "record": {
-      const attributes = LANGUAGE_ATTRIBUTES.flatMap((name) => entry.attributes.filter((a) => a.name === name))
-        .concat(entry.attributes.filter((a) => !LANGUAGE_ATTRIBUTES.includes(a.name)));
-      // A conditional record follows its `if`; a list's attributes each take a line in its brackets.
-      if (!entry.list && !entry.attributes.some((a) => a.name === "for")) {
-        return dataRecordLines(entry.record, `${first}${entry.key}: ${attributes.map((a) => attribute(a) + " ").join("")}`, indent);
-      }
-      const inner = indent + "  ";
-      const above = (i: number) => (entry.list?.comments ?? []).filter((x) => x.above === i).map((x) => inner + comment(x.text));
-      return [
-        `${first}${entry.key}: [`,
-        ...attributes.flatMap((a) => [...above(entry.attributes.indexOf(a)), inner + attribute(a)]),
-        ...above(entry.attributes.length),
-        ...dataRecordLines(entry.record, inner, inner),
-        ...above(entry.attributes.length + 1),
-        indent + "]",
-      ];
+      const { note, own } = noted(entry.attributes);
+      const head = `${first}${entry.key}: ${own.map((a) => attribute(a) + " ").join("")}`;
+      if (!entry.list && !entry.attributes.some((a) => a.name === "for")) return dataRecordLines(entry.record, head, indent, "", note);
+      const lines = dataRecordLines(entry.record, `${head}[`, indent, "]", note);
+      // Comments among the attributes an older list has in its brackets go above it.
+      const above = (entry.list?.comments ?? []).map((x) => comment(x.text));
+      return above.length ? [first + above[0]!, ...above.slice(1).map((c) => indent + c), indent + lines[0]!.trimStart(), ...lines.slice(1)] : lines;
     }
   }
 }
 
 // ---------------------------------------------------------------- declarations
 
-function viewLine(line: ViewLine): string {
+/** A value after a `let`'s `=`: null when it has an `=` of its own that parentheses wouldn't make plain. */
+function besideEquals(e: Expr): string | null {
+  return precedence(e) === 5 ? `(${expr(e)})` : precedence(e) < 5 && / = /.test(expr(e)) ? null : expr(e);
+}
+
+/**
+ * `let name = …`, on one line when it fits. Otherwise what it names is on the lines below,
+ * a condition or a clause to each. `indent` is the column of the `let`.
+ */
+function letLines(head: string, rows: RowsOf | undefined, body: RuleLine[], indent: string): string[] {
+  const conditions = body.flatMap((line) => (line.kind === "condition" ? [line] : []));
+  const parts = rows ? [`all ${bindingsText([rows.binding])}`, ...clauses(rows.where, rows.orderBy, rows.limit)] : [];
+  const only = rows ? parts.map((part) => part.trim()).join(" ") : conditions.length === 1 ? besideEquals(conditions[0]!.condition) : null;
+  const plain = body.every((line) => line.kind === "condition" && !line.blankBefore);
+  if (only && plain && fits(indent, `${head} ${only}`)) {
+    return withComments([`${indent}${head} ${only}`], conditions.flatMap((line) => line.comments), indent);
+  }
+  if (rows) {
+    const whole = parts.map((part) => part.trim()).join(" ");
+    return [indent + head, ...(fits(`${indent}  `, whole) ? [`${indent}  ${whole}`] : parts.map((part, i) => `${indent}${i ? "    " : "  "}${part}`))];
+  }
+  return [indent + head, ...ruleLines(body).map((line) => (line ? indent + line : line))];
+}
+
+function viewLine(line: ViewLine): string[] {
+  if (line.kind === "let") {
+    const body = line.values.map((condition): RuleLine => ({ kind: "condition", condition, comments: [], blankBefore: false }) as RuleLine);
+    return letLines(`let ${line.name} =`, line.rows, body, "  ");
+  }
+  return ["  " + otherLine(line)];
+}
+
+function otherLine(line: Exclude<ViewLine, { kind: "let" }>): string {
   switch (line.kind) {
     case "state":
     case "keep": {
@@ -429,10 +533,14 @@ function ruleLines(body: RuleLine[]): string[] {
   return lines;
 }
 
+function viewLines(list: ViewLine[]): string[] {
+  return list.flatMap((line) => [...(line.leading ?? []).map((c) => "  " + comment(c)), ...withComments(viewLine(line), line.comments, "  ")]);
+}
+
 const TABLE_WORDS = { data: "table", main: "main table", connection: "connection table", my: "my table", session: "session table" } as const;
 
-/** `enums` names the file's enums: an older `re` block becomes one that starts with `...`, an `enum` for these and a `table` for anything else. */
-function declarationLines(entry: DeclarationEntry, enums: ReadonlySet<string>): string[] {
+/** `enums` names the file's enums, and `several` what it has more than one rule of: an older `re` block becomes one that starts with `...`, an `enum` for these and a `table` for anything else. */
+function declarationLines(entry: DeclarationEntry, enums: ReadonlySet<string>, several: ReadonlySet<string>): string[] {
   const decl: Declaration = entry.decl;
   const trailing = entry.trailing !== undefined ? "  " + comment(entry.trailing) : "";
   switch (decl.kind) {
@@ -441,23 +549,24 @@ function declarationLines(entry: DeclarationEntry, enums: ReadonlySet<string>): 
     case "use":
       return [`${decl.picks ? `from ${importPathText(decl.path)} import ${decl.picks.map((p) => p.name + (p.as ? ` as ${p.as}` : "")).join(", ")}` : `import ${importPathText(decl.path)}`}${trailing}`];
     case "rule":
+      if (decl.let || !several.has(decl.name)) {
+        const lines = letLines(`let ${decl.name}${decl.params.length ? params(decl.params) : ""} =`, decl.rows, decl.body, "");
+        lines[0] += trailing;
+        return lines;
+      }
       return [`rule ${decl.name}${params(decl.params)}:${trailing}`, ...ruleLines(decl.body)];
     case "element":
       return [...decl.element.comments.map(comment), ...indentElement(decl.element, "")];
     case "view": {
       if (decl.data) {
         const header = `view${decl.name ? " " + decl.name : ""}${decl.params.length ? params(decl.params) : ""}:${trailing}`;
-        return [header, ...(decl.leading ?? []).map((c) => "  " + comment(c)), ...dataRecordLines(decl.data, "  ", "  ")];
+        return [header, ...viewLines(decl.lines), ...(decl.lines.length ? [""] : []), ...(decl.leading ?? []).map((c) => "  " + comment(c)), ...dataRecordLines(decl.data, "  ", "  ")];
       }
       const given = decl.rows ? decl.params.slice(0, -1) : [];
       const header = decl.rows
         ? `${decl.part ?? "view"}${given.length ? params(given) : ""} for ${decl.rows.name} in ${decl.rows.table}${decl.rows.where.length ? ` where ${decl.rows.where.map(expr).join(", ")}` : ""}`
         : `view${decl.name ? " " + decl.name : ""}${decl.params.length ? params(decl.params) : ""}`;
-      const lines = [`${header}:${trailing}`];
-      for (const line of decl.lines) {
-        for (const c of line.leading ?? []) lines.push("  " + comment(c));
-        lines.push(...withComments(["  " + viewLine(line)], line.comments, "  "));
-      }
+      const lines = [`${header}:${trailing}`, ...viewLines(decl.lines)];
       if (decl.body) {
         if (decl.lines.length) lines.push("");
         for (const c of decl.body.comments) lines.push("  " + comment(c));
@@ -473,7 +582,7 @@ function declarationLines(entry: DeclarationEntry, enums: ReadonlySet<string>): 
       return lines;
     }
     case "mutation": {
-      const action = decl.rowAction ? ` for ${decl.rowAction.model}.${decl.rowAction.op}` : "";
+      const action = decl.rowAction ? ` as ${decl.rowAction.model}.${decl.rowAction.op}` : "";
       return [`mutation ${decl.name}${params(decl.params)}${action}:${trailing}`, ...mutationLines(decl.body, "  ")];
     }
     case "table": {
@@ -499,9 +608,11 @@ export function formatView(source: string): string {
   }
   const lines: string[] = [];
   const enums = new Set(parsed.file.declarations.flatMap(({ decl }) => (decl.kind === "enum" ? [decl.name] : [])));
+  const rules = parsed.file.declarations.flatMap(({ decl }) => (decl.kind === "rule" ? [decl.name] : []));
+  const several = new Set(rules.filter((name, i) => rules.indexOf(name) !== i));
   parsed.file.declarations.forEach((entry, i) => {
     if (entry.blankBefore && i > 0) lines.push("");
-    lines.push(...declarationLines(entry, enums));
+    lines.push(...alignNotes(declarationLines(entry, enums, several)));
   });
   const result = lines.map((line) => line.replace(/[ \t]+$/, "")).join("\n") + "\n";
   const again = parseView(result);

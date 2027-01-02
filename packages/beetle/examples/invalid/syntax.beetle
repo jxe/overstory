@@ -15,3 +15,25 @@ view Old:
     // expect: syntax
     lists: for l in List { name }
   }
+
+view Notes:
+  <Column>
+    // expect: syntax
+                    |   where b
+    // expect: syntax
+    <Text>a</Text>  | for l in List
+    // expect: syntax
+    <Text>a</Text>  | each l in
+    // expect: syntax
+    <Text if={true}>a</Text>  | if false
+    <Text>b</Text>
+    // expect: else-alone
+    <Text>a</Text>  | else
+    // expect: two-notes
+    <Text           | if true
+      style="tag">  | if false
+      a
+    </Text>
+    // expect: note-alone
+                    | if b
+  </Column>

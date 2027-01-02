@@ -17,10 +17,7 @@ view PracticeCard(p: Practice):
     <Link style="heading" to="../Practice.beetle?id={p.id}">{p.name}</Link>
     <Row>
       <Text style="secondary">by</Text>
-      <Avatar person={a}
-        for={a in p.authors}
-        orderBy={a.name}
-      />
+      <Avatar person={a} />  | each a in p.authors sort by a.name
     </Row>
     <Markdown source={p.about} lines={6} />
   </Column>

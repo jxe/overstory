@@ -12,11 +12,6 @@ from Timer.beetle import view as Timer
 ```view
 view Late:
   <Column>
-    <Text
-      for={c in page.children}
-      where={not c.done, c.due < page.date}
-    >
-      {c.name}
-    </Text>
+    <Text>{c.name}</Text>  | each c in page.children where not c.done, c.due < page.date
   </Column>
 ```

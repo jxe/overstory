@@ -29,6 +29,6 @@ mutation guarded(l: List):
     l.name = "x"
 
 // expect: row-action
-mutation edit(name: Text) for List.edit:
+mutation edit(name: Text) as List.edit:
   if name = "":
     invalid

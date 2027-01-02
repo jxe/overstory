@@ -6,24 +6,17 @@ from mutations.beetle import toggleListReaction
 view(id):
   state showTags = true
 
-  <Column spacing="large"
-    for={l in List}
-    where={l.id = id}
-    else={<Text style="heading">List unavailable</Text>}
-  >
+  <Column spacing="large">                          | each l in List where l.id = id
     <Text style="heading">{l.name}</Text>
 
     <Row>
       <Text style="secondary">a list by</Text>
       <Avatar person={l.owner} />
-      <Avatar person={c}
-        for={c in l.contributors}
-        where={c != l.owner}
-        orderBy={c.name}
-      />
-    </Row>
+      <Avatar person={c} />                         | each c in l.contributors
+    </Row>                                          |   where c != l.owner
+                                                    |   sort by c.name
 
-    <Button do={toggleListReaction(l: l)} if={l.visibility = Public, me != null}>
+    <Button do={toggleListReaction(l: l)}>          | if l.visibility = Public, me != null
       👍 {count(l.reactions)}
     </Button>
     <Toggle do={showTags = _}>Tags</Toggle>
@@ -31,14 +24,12 @@ view(id):
     <Markdown source={l.about} />
 
     <Row spacing="large">
-      <Column top minWidth="20em" maxWidth="20em" for={p in l.items}>
+      <Column top minWidth="20em" maxWidth="20em">  | each p in l.items
         <PracticeCard p={p} />
-        <Row if={showTags}>
-          <Bullet value={t}
-            for={t in p.tags}
-            where={t.list = l}
-          />
+        <Row>                                       | if showTags
+          <Bullet value={t} />                      | each t in p.tags where t.list = l
         </Row>
       </Column>
     </Row>
   </Column>
+  <Text style="heading">List unavailable</Text>     | else

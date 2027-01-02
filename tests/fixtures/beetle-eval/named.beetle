@@ -1,0 +1,17 @@
+// Names for rows, conditions and values, in a file of its own that named-uses imports.
+import data/schema.beetle
+
+let shown(l: List) =
+  l.visibility = Public or l.owner = me
+  l.name != ""
+
+let author(p: Practice) = (min(p.authors) ?? null)
+
+let lists = all l in List where shown(l) sort by l.modified desc, l.name
+
+let listsOf(person: Person) =
+  all l in lists
+    where l.owner = person
+    sort by l.name
+
+let latest = all l in lists limit 1

@@ -31,39 +31,28 @@ const APP = `import schema.beetle
 
 view Editors(g: Guide):
   {
-    editors: [
-      for={(person, pair) in g.editors}
-      where={pair.since > "2020-01-01"}
-      orderBy={pair.since}
-      { id: person.id, since: pair.since, roles: pair.roles }
-    ]
+    editors: [{                                             | each (person, pair) in g.editors
+      id: person.id                                         |   where pair.since > "2020-01-01"
+      since: pair.since                                     |   sort by pair.since
+      roles: pair.roles
+    }]
     recent: count((p, pair) in g.editors where pair.since > "2025-01-01")
-    tags: [
-      for={(t, pair) in g.tags}
-      { name, weight: pair.weight, note: pair.note }
-    ]
+    tags: [{ name, weight: pair.weight, note: pair.note }]  | each (t, pair) in g.tags
   }
 
 view Mine(who: Person):
   {
-    guides: [
-      for={(g, pair) in who.editableGuides}
-      { name, since: pair.since }
-    ]
+    guides: [{ name, since: pair.since }]  | each (g, pair) in who.editableGuides
   }
 
 view All:
   {
-    guides: [
-      for={g in Guide, (t, pair) in g.tags}
-      orderBy={pair.weight}
-      { name, tag: t.name, weight: pair.weight }
-    ]
-  }
+    guides: [{ name, tag: t.name, weight: pair.weight }]  | each g in Guide, (t, pair) in g.tags
+  }                                                       |   sort by pair.weight
 
 view Drawn(g: Guide):
   <Column>
-    <Text for={(person, pair) in g.editors}>{person.id} since {pair.since}</Text>
+    <Text>{person.id} since {pair.since}</Text>  | each (person, pair) in g.editors
   </Column>
 
 mutation setEditors(g: Guide, people: Person[]):
@@ -79,7 +68,7 @@ mutation removeEditor(g: Guide, person: Person):
   not person in g.editors
 
 mutation restart(g: Guide):
-  for (person, pair) in g.editors where pair.since < "2025-01-01":
+  each (person, pair) in g.editors where pair.since < "2025-01-01":
     pair.since = today
 
 mutation setTags(g: Guide, tags: Tag[]):
@@ -101,7 +90,7 @@ mutation both(g: Guide, person: Person):
 
 mutation dropAndKeep(g: Guide, person: Person):
   g.editors = ^g.editors - person
-  for (p, pair) in g.editors where p = person:
+  each (p, pair) in g.editors where p = person:
     pair.since = today
 `;
 const A = "tr_alice", B = "tr_bob", C = "tr_cara";

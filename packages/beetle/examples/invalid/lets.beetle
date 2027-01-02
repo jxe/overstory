@@ -1,0 +1,37 @@
+// Names for rows and conditions, and where they can go.
+import ../supplies/data/schema.beetle
+
+let mine(person: Person) = all l in List where l.owner = person sort by l.name
+
+let recent = all l in List sort by l.modified desc limit 3
+
+// expect: rule-recursion
+let round = all l in round
+
+// expect: unknown-field
+let unused = all l in List where l.colour = "red"
+
+view:
+  state q = ""
+  let shown = all l in mine(me) where q in l.name
+  let few = count(shown) < 3 and q != ""
+  // expect: duplicate-name
+  let q = 3
+
+  <Column>
+    // expect: let-rows
+    <Text>{shown}</Text>
+    // expect: let-rows
+    <Text>{l.name}</Text>  | each l in recent where l.name != ""
+    // expect: let-rows
+    <Text>{count(recent)}</Text>
+    // expect: arguments
+    <Text>{l.name}</Text>  | each l in mine()
+    // expect: type-mismatch
+    <Text>Mine</Text>      | if me in shown
+  </Column>
+
+mutation tidy():
+  // expect: let-rows
+  each l in recent:
+    not l

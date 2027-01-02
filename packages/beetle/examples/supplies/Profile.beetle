@@ -9,64 +9,41 @@ rule curatedBy(l: List, person: Person):
   person in l.contributors
 
 view(id):
-  <Column spacing="large"
-    for={person in Person}
-    where={person.id = id}
-    else={<Text style="heading">Profile not found</Text>}
-  >
+  <Column spacing="large">                        | each person in Person where person.id = id
     <Text style="heading">{person.name}</Text>
     <Text style="secondary">@{person.handle}</Text>
 
     <Column>
       <Text style="heading">Practices</Text>
       <Row>
-        <PracticeCard p={p}
-          for={p in Practice}
-          where={person in p.authors}
-          orderBy={p.name}
-        />
-      </Row>
-    </Column>
+        <PracticeCard p={p} />                    | each p in Practice
+      </Row>                                      |   where person in p.authors
+    </Column>                                     |   sort by p.name
 
     <Column>
       <Text style="heading">Lists featuring their practices</Text>
       <Row>
-        <ListCard list={l}
-          for={l in List}
-          where={person in l.items.authors}
-        />
+        <ListCard list={l} />                     | each l in List where person in l.items.authors
       </Row>
     </Column>
 
     <Column>
       <Text style="heading">Lists they curate</Text>
       <Row>
-        <ListCard list={l}
-          for={l in List}
-          where={curatedBy(l, person)}
-          orderBy={l.name}
-        />
-      </Row>
-    </Column>
+        <ListCard list={l} />                     | each l in List
+      </Row>                                      |   where curatedBy(l, person)
+    </Column>                                     |   sort by l.name
 
     <Column>
       <Text style="heading">Collaborators</Text>
       <Row>
-        <Avatar person={other}
-          for={p in Practice, other in p.authors}
-          where={person in p.authors, other != person}
-          orderBy={other.name}
-        />
-      </Row>
-    </Column>
+        <Avatar person={other} />                 | each p in Practice, other in p.authors
+      </Row>                                      |   where person in p.authors, other != person
+    </Column>                                     |   sort by other.name
 
     <Column>
       <Text style="heading">Who wrote what with them</Text>
-      <Text
-        for={p in Practice, other in p.authors}
-        where={person in p.authors, other != person}
-      >
-        {other.name} on {p.name}
-      </Text>
-    </Column>
+      <Text>{other.name} on {p.name}</Text>       | each p in Practice, other in p.authors
+    </Column>                                     |   where person in p.authors, other != person
   </Column>
+  <Text style="heading">Profile not found</Text>  | else

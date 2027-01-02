@@ -3,19 +3,12 @@ import data/schema.beetle
 import parts/cards.beetle
 
 view(id):
-  <Column spacing="large"
-    for={p in Practice}
-    where={p.id = id}
-    else={<Text style="heading">Practice unavailable</Text>}
-  >
+  <Column spacing="large">                                     | each p in Practice where p.id = id
     <Text style="heading">{p.name}</Text>
 
     <Row>
       <Text style="secondary">by</Text>
-      <Avatar person={a}
-        for={a in p.authors}
-        orderBy={a.name}
-      />
+      <Avatar person={a} />                                    | each a in p.authors sort by a.name
     </Row>
 
     <Markdown source={p.about} />
@@ -23,12 +16,11 @@ view(id):
     <Column>
       <Text style="heading">On these lists</Text>
       <Row>
-        <ListCard list={l}
-          for={l in p.lists}
-          where={l.visibility = Public or l.owner = me}
-          orderBy={l.name}
-          else={<Text style="secondary">None that you can see.</Text>}
-        />
+        <ListCard list={l} />                                  | each l in p.lists
+                                                               |   where l.visibility = Public or l.owner = me
+                                                               |   sort by l.name
+        <Text style="secondary">None that you can see.</Text>  | else
       </Row>
     </Column>
   </Column>
+  <Text style="heading">Practice unavailable</Text>            | else

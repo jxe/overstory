@@ -79,7 +79,7 @@ describe("beetle formatting", () => {
 
   test("a page's blocks are formatted and its prose kept", () => {
     const page = "# Title\n\nSome *prose*.\n\n```view\nview   Late( ) :\n  <Text   if={ not  page.done }>late</Text>\n```\n";
-    expect(formatPage(page, formatView)).toBe("# Title\n\nSome *prose*.\n\n```view\nview Late:\n  <Text if={not page.done}>late</Text>\n```\n");
+    expect(formatPage(page, formatView)).toBe("# Title\n\nSome *prose*.\n\n```view\nview Late:\n  <Text>late</Text>  | if not page.done\n```\n");
   });
 
   test("formatting keeps comments, lines up fields and connections, and wraps long facts", () => {
@@ -173,17 +173,12 @@ table List:
     const source = "view A(o: Person):{\n  x: [ for={l in List} limit={2} orderBy={l.name}\n // most\n {name, size: count(l.items)}]\n  // note\n\n  y: 1, z: if={ o != null } { a: 2 }\n  by: o.friend{name}, owner: {\n name }}\n";
     const formatted = `view A(o: Person):
   {
-    x: [
-      for={l in List}
-      orderBy={l.name}
-      limit={2}
-      // most
-      { name, size: count(l.items) }
-    ]
+    // most
+    x: [{ name, size: count(l.items) }]  | each l in List sort by l.name limit 2
     // note
 
     y: 1
-    z: if={o != null} { a: 2 }
+    z: { a: 2 }                          | if o != null
     by: o.friend { name }
     owner: {
       name
@@ -194,7 +189,53 @@ table List:
     expect(formatView(formatted)).toBe(formatted);
     // The forms stored views may still use, attributes after the record and no colon, are read and rewritten.
     expect(formatView("view A(o: Person) {\n  x: { name } orderBy={l.name} for={l in List}\n  z: { a: 2 } if={o != null}\n}\n"))
-      .toBe("view A(o: Person):\n  {\n    x: [\n      for={l in List}\n      orderBy={l.name}\n      { name }\n    ]\n    z: if={o != null} { a: 2 }\n  }\n");
+      .toBe("view A(o: Person):\n  {\n    x: [{ name }]  | each l in List sort by l.name\n    z: { a: 2 }    | if o != null\n  }\n");
+  });
+
+  test("the forms a view had before notes are read, and written as notes", () => {
+    const source = `rule mine(l: List):
+  l.owner = me
+
+view(q: Text):
+  <Column>
+    <Card l={l}
+      for={l in List}
+      where={q in l.name, mine(l)}
+      orderBy={l.modified desc, l.name}
+      limit={20}
+      else={<Text>None</Text>}
+    />
+    <Rows for={l in List} group={l.owner} orderBy={l.name}>
+      <Text>{l.name} \\| {l.about}</Text>
+    </Rows>
+    <Text if={q = ""} else={<Text if={q = "a"}>a</Text>}>b</Text>
+  </Column>
+
+mutation tidy(row: List) for List.update:
+  for p in row.items where p.name = "":
+    not p in row.items
+`;
+    const formatted = `let mine(l: List) = (l.owner = me)
+
+view(q: Text):
+  <Column>
+    <Card l={l} />                                     | each l in List
+                                                       |   where q in l.name, mine(l)
+                                                       |   sort by l.modified desc, l.name
+                                                       |   limit 20
+    <Text>None</Text>                                  | else
+    <Rows group={l.owner}>                             | each l in List sort by l.name
+      <Text>{l.name} \\| {l.about}</Text>
+    </Rows>
+    <Text else={<Text if={q = "a"}>a</Text>}>b</Text>  | if q = ""
+  </Column>
+
+mutation tidy(row: List) as List.update:
+  each p in row.items where p.name = "":
+    not p in row.items
+`;
+    expect(formatView(source)).toBe(formatted);
+    expect(formatView(formatted)).toBe(formatted);
   });
 
   test("a source with syntax errors isn't formatted", () => {
@@ -204,7 +245,7 @@ table List:
 
 describe("beetle parsing", () => {
   test("expressions follow the spec's precedence", () => {
-    const written = (line: string) => formatView(`rule r(a, b, c):\n  ${line}\n`).split("\n")[1]!.trim();
+    const written = (line: string) => formatView(`let r(a, b, c) =\n  ${line}\n  c\n`).split("\n")[1]!.trim();
     const shape = (line: string): string => {
       const decl = parseView(`rule r(a, b, c):\n  ${line}\n`).file.declarations[0]!.decl;
       const first = decl.kind === "rule" ? decl.body[0]! : null;
@@ -226,7 +267,7 @@ describe("beetle parsing", () => {
     const codes = (text: string) => parseView(text).diagnostics.map((d) => d.message);
     expect(codes("view(): <Text/>\n")[0]).toContain("Nothing follows ':'");
     expect(codes("model List:\n  name Text\n")[0]).toContain("Write `table`");
-    expect(codes("r(a): a == 1\n")[0]).toContain("rule r(…):");
+    expect(codes("r(a): a == 1\n")[0]).toContain("let r(…) =");
   });
 
   test("element text collapses whitespace; spans are 1-based", () => {

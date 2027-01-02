@@ -91,6 +91,17 @@ class Walker {
       const object = this.chain(e.object, aliases);
       return object ? object.child(e.name) : null;
     }
+    if (e.kind === "call") {
+      // A `let` may give a row of what it is given: owner(g).name.
+      const decl = this.checker.rules.get(e.callee)?.decls.find((d) => d.let && d.params.length === e.args.length);
+      if (!decl || this.depth >= MAX_DEPTH) return null;
+      const inner = new Map<string, ReadShape>();
+      decl.params.forEach((p, i) => { const s = this.chain(e.args[i]!.value, aliases); if (s) inner.set(p.name, s); });
+      this.depth++;
+      const given = this.chain(ruleCondition(decl), inner);
+      this.depth--;
+      return given;
+    }
     return null;
   }
 

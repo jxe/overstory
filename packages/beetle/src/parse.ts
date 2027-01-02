@@ -8,7 +8,7 @@ import {
   ERROR_CODES,
   type Arg, type Attribute, type AttributeValue, type Binding, type BinaryOperator, type Child,
   type AskedFact, type DataEntry, type Link, type DataRecord, type Declaration, type DeclarationEntry, type Diagnostic, type Element, type EnumDecl, type ErrorCode,
-  type Expr, type Line as MutationLine, type MutationDecl, type OrderTerm, type Param, type ReDecl, type RuleDecl,
+  type Expr, type RowsOf, type Line as MutationLine, type MutationDecl, type OrderTerm, type Param, type ReDecl, type RuleDecl,
   type RuleLine, type SchemaAttribute, type Span, type TableDecl, type TableMember, type TextPart, type TypeRef,
   type UseDecl, type ViewDecl, type ViewFile, type ViewLine,
 } from "./ast.ts";
@@ -41,8 +41,17 @@ interface Line {
 const IDENT_START = /[A-Za-z_]/;
 const IDENT_PART = /[A-Za-z0-9_]/;
 
+/** What a note can be about: an element, or a data view's entry. */
+type Noted = Element | DataEntry;
+
 class Source {
   readonly lines: Line[] = [];
+  /** The notes in views' margins: where each `|` is and where its line ends, by the `|`'s offset. */
+  readonly notes = new Map<number, number>();
+  /** Everything a note can be beside, by where it starts, with where the tag or brackets it opens with end. */
+  /** A view's element and the one below it, which has to be its `else`. */
+  readonly pairs: { element: Element; other: Element; at: Span }[] = [];
+  readonly openings = new Map<number, { end: number; of: Noted }>();
   readonly lineStarts: number[] = [];
   readonly comments: { text: string; offset: number }[] = [];
 
@@ -88,7 +97,8 @@ class Source {
 class Cursor {
   pos: number;
 
-  constructor(readonly src: Source, start: number, readonly end: number) {
+  /** `margin`: whether a `|` starts a note, as it does in a view. */
+  constructor(readonly src: Source, start: number, readonly end: number, readonly margin = false) {
     this.pos = start;
   }
 
@@ -113,6 +123,7 @@ class Cursor {
       const c = this.text[this.pos]!;
       if (c === " " || c === "\t" || c === "\r" || c === "\n") this.pos += 1;
       else if (this.startsWith("//")) this.comment();
+      else if (c === "|" && this.margin) this.note();
       else break;
     }
   }
@@ -120,6 +131,15 @@ class Cursor {
   /** Skips spaces on this line only. */
   inlineWs(): void {
     while (this.pos < this.end && (this.text[this.pos] === " " || this.text[this.pos] === "\t")) this.pos += 1;
+  }
+
+  /** Steps over a note, to the end of its line. It is read once the view's elements are known. */
+  note(): void {
+    const start = this.pos;
+    let end = this.text.indexOf("\n", start);
+    if (end < 0 || end > this.end) end = this.end;
+    this.src.notes.set(start, end);
+    this.pos = end;
   }
 
   comment(): string {
@@ -136,7 +156,7 @@ class Cursor {
   atLineEnd(): boolean {
     const m = this.mark();
     this.inlineWs();
-    const result = this.atEnd() || this.peek() === "\n" || this.peek() === "\r" || this.startsWith("//");
+    const result = this.atEnd() || this.peek() === "\n" || this.peek() === "\r" || this.startsWith("//") || (this.margin && this.peek() === "|");
     this.reset(m);
     return result;
   }
@@ -670,7 +690,8 @@ function entryGap(c: Cursor): { newline: boolean; blank: boolean; comma: boolean
       c.pos += 1;
       gap.comma = true;
       lineHasContent = true;
-    } else if (c.startsWith("//")) {
+    } else if (ch === "|" && c.margin) c.note();
+    else if (c.startsWith("//")) {
       gap.comments.push({ text: c.comment(), ownLine: gap.newline });
       lineHasContent = true;
       newlines = gap.newline ? 1 : newlines;
@@ -736,6 +757,34 @@ function dataList(c: Cursor): { attributes: Attribute[]; record: DataRecord; lis
 
 function dataEntry(c: Cursor): DataEntry {
   const start = c.pos;
+  const entry = dataEntryAt(c);
+  if (entry.kind === "record" || (entry.kind === "field" && entry.record)) {
+    c.src.openings.set(start, { end: c.src.lines[entry.record!.span.line - 1]!.end, of: entry });
+  }
+  return entry;
+}
+
+/** True when a note is on the line of the `{` that comes next. */
+function noteBeside(c: Cursor): boolean {
+  const m = c.mark();
+  c.ws();
+  let quoted = false;
+  let result = false;
+  for (; !c.atEnd() && c.peek() !== "\n"; c.pos += 1) {
+    if (quoted && c.peek() === "\\") c.pos += 1;
+    else if (c.peek() === '"') quoted = !quoted;
+    else if (!quoted && c.startsWith("//")) break;
+    else if (!quoted && c.peek() === "|") {
+      result = true;
+      break;
+    }
+  }
+  c.reset(m);
+  return result;
+}
+
+function dataEntryAt(c: Cursor): DataEntry {
+  const start = c.pos;
   const key = c.ident("an entry: a field name, or key: value");
   const keySpan = c.span(start);
   const base = { newline: false, blankBefore: false, comments: [] as string[] };
@@ -743,7 +792,7 @@ function dataEntry(c: Cursor): DataEntry {
   if (c.peek() === ":") {
     c.pos += 1;
     const word = c.nextIdent();
-    if (word === "for" || (word === "if" && !atAttribute(c))) c.fail("A list of records is written key: [for={…} { … }], and a conditional record key: if={…} { … }", c.pos + 1);
+    if (word === "for" || (word === "if" && !atAttribute(c))) c.fail("A list of records is written key: [{ … }]  | each …, and a conditional record key: { … }  | if …", c.pos + 1);
     if (word === "if") {
       c.ws();
       const attributes = [attribute(c)];
@@ -752,6 +801,8 @@ function dataEntry(c: Cursor): DataEntry {
     const list = c.mark();
     if (c.accept("[")) {
       if (atAttribute(c)) return { kind: "record", key, keySpan, ...dataList(c), span: c.span(start), ...base };
+      // `[{ … }]` with a note beside it is a list of records. Without one it is a list of values.
+      if (c.margin && c.lookingAt("{") && noteBeside(c)) return { kind: "record", key, keySpan, ...dataList(c), span: c.span(start), ...base };
       c.reset(list);
     }
     if (c.lookingAt("{")) {
@@ -790,15 +841,18 @@ function parseElement(c: Cursor): Element {
   const commentsBefore = c.src.comments.length;
   let children: Child[] | null = null;
   let comments: string[] = [];
+  let opened = c.pos;
   for (;;) {
     c.ws();
     if (c.startsWith("/>")) {
       c.pos += 2;
+      opened = c.pos;
       comments = c.src.comments.slice(commentsBefore).map((x) => x.text);
       break;
     }
     if (c.startsWith(">")) {
       c.pos += 1;
+      opened = c.pos;
       comments = c.src.comments.slice(commentsBefore).map((x) => x.text);
       children = parseChildren(c, type);
       break;
@@ -806,7 +860,9 @@ function parseElement(c: Cursor): Element {
     if (c.atEnd()) c.fail(`Unclosed <${type}>`, start, start + 1 + type.length);
     attributes.push(attribute(c));
   }
-  return { type, typeSpan, attributes: attributesNow(type, attributes), children, span: c.span(start), comments };
+  const element: Element = { type, typeSpan, attributes: attributesNow(type, attributes), children, span: c.span(start), comments };
+  c.src.openings.set(start, { end: opened, of: element });
+  return element;
 }
 
 function elementType(c: Cursor): string {
@@ -901,6 +957,10 @@ function parseChildren(c: Cursor, type: string): Child[] {
       gap = "";
       continue;
     }
+    if (ch === "|" && c.margin) {
+      c.note();
+      continue;
+    }
     if (runStart < 0) runStart = c.pos;
     if (ch === "{") {
       if (text) run.push(text);
@@ -967,8 +1027,8 @@ function arrow(c: Cursor): void {
 }
 
 /** Lines first..last (indexes) taken as one stretch of source. */
-function stretch(src: Source, first: number, last: number, from?: number): Cursor {
-  return new Cursor(src, from ?? src.lines[first]!.start, src.lines[last]!.end);
+function stretch(src: Source, first: number, last: number, from?: number, margin = false): Cursor {
+  return new Cursor(src, from ?? src.lines[first]!.start, src.lines[last]!.end, margin);
 }
 
 /** The last line of the item starting at `first`: lines after it that are blank or indented past `indent`. */
@@ -985,6 +1045,7 @@ function itemEnd(src: Source, first: number, last: number, indent: number): numb
 
 function finish(c: Cursor, what: string): void {
   c.ws();
+  if (c.peek() === "|") c.fail("Only a view has notes beside it; elsewhere, if and each go on a line above what they cover, which is indented", c.pos, c.end);
   if (!c.atEnd()) c.fail(`Unexpected text after ${what}`, c.pos, c.end);
 }
 
@@ -1035,16 +1096,88 @@ function viewLine(c: Cursor): ViewLine {
     finish(c, "the action");
     return { kind: "every", text: duration.text, milliseconds: duration.milliseconds, action, span, comments: comments() };
   }
-  c.fail(`Expected state, keep, on, every or an element, found '${kind}'`, start, c.pos);
+  if (kind === "let") {
+    const { name, nameSpan } = named(c);
+    c.expect("=");
+    const body = letBody(c);
+    return { kind: "let", name, nameSpan, ...body, span: c.span(start), comments: comments() };
+  }
+  c.fail(`Expected state, keep, let, on, every or an element, found '${kind}'`, start, c.pos);
 }
 
-const VIEW_LINE_WORDS = new Set(["state", "keep", "on", "every"]);
+function named(c: Cursor): { name: string; nameSpan: Span } {
+  c.ws();
+  const start = c.pos;
+  return { name: c.ident("a name"), nameSpan: c.span(start) };
+}
+
+/** What follows a `let`'s `=`, to the end of its lines: `all …`, or a value with further conditions on lines of their own. */
+function letBody(c: Cursor): { rows?: RowsOf; values: Expr[] } {
+  c.ws();
+  const start = c.pos;
+  if (c.identAt() === "all") {
+    c.pos += 3;
+    if (c.nextIdent() || c.lookingAt("(")) {
+      const found = bindings(c);
+      if (found.length > 1) c.fail("A let names the rows of one table or connection: all g in Guide", start, c.pos);
+      const { where, orderBy, limit } = clauses(c);
+      const rows = { binding: found[0]!, where, orderBy, ...(limit ? { limit } : {}), span: c.span(start) };
+      finish(c, "the rows");
+      return { rows, values: [] };
+    }
+    c.pos = start;
+  }
+  const values: Expr[] = [];
+  do {
+    values.push(expression(c));
+    if (!c.atLineEnd()) finish(c, "the value");
+    c.ws();
+  } while (!c.atEnd());
+  return { values };
+}
+
+/** `where … sort by … limit n`, each optional, after the names of an `each` or an `all`. */
+function clauses(c: Cursor): { where: Expr[]; whereAt?: Span; orderBy: OrderTerm[]; orderAt?: Span; limit?: Expr; limitAt?: Span } {
+  const at = (word: string): Span | undefined => {
+    c.ws();
+    const start = c.pos;
+    return c.keyword(word) ? c.span(start) : undefined;
+  };
+  const whereAt = at("where");
+  const where = whereAt ? conditions(c) : [];
+  const orderAt = at("sort");
+  if (orderAt && !c.keyword("by")) c.fail("Expected 'sort by'");
+  const orderBy = orderAt ? orderTerms(c) : [];
+  const limitAt = at("limit");
+  const limit = limitAt ? expression(c) : undefined;
+  const late = c.nextIdent();
+  if (late === "where" || late === "sort" || late === "limit") c.fail("These go in the order where, sort by, limit", (c.ws(), c.pos), c.pos + late.length);
+  return { where, whereAt, orderBy, orderAt, limit, limitAt };
+}
+
+const VIEW_LINE_WORDS = new Set(["state", "keep", "let", "on", "every"]);
 
 function firstWord(src: Source, line: Line): string {
   return /^[A-Za-z_][A-Za-z0-9_]*/.exec(src.text.slice(line.start + line.indent, line.end))?.[0] ?? "";
 }
 
-function viewBody(src: Source, c: Cursor, headerLine: number, last: number, diagnostics: Diagnostic[], part?: "panel" | "footer"): { lines: ViewLine[]; body: Element | null } {
+/** The line a data view's braces start on, when `let` lines come before them; else -1. */
+function dataStart(src: Source, header: number, last: number): number {
+  let lets = false;
+  let base = -1;
+  for (let i = header + 1; i <= last; i += 1) {
+    const line = src.lines[i]!;
+    if (line.blank || line.comment) continue;
+    if (base < 0) base = line.indent;
+    if (line.indent > base) continue;
+    if (src.text[line.start + line.indent] === "{") return lets ? i : -1;
+    if (!VIEW_LINE_WORDS.has(firstWord(src, line))) return -1;
+    lets = true;
+  }
+  return -1;
+}
+
+function viewBody(src: Source, c: Cursor, headerLine: number, last: number, diagnostics: Diagnostic[], part?: "panel" | "footer", linesOnly = false): { lines: ViewLine[]; body: Element | null } {
   const lines: ViewLine[] = [];
   const elements: Child[] = [];
   let pending: string[] = [];
@@ -1052,6 +1185,10 @@ function viewBody(src: Source, c: Cursor, headerLine: number, last: number, diag
   for (let i = headerLine + 1; i <= last; i += 1) {
     const line = src.lines[i]!;
     if (line.blank) continue;
+    if (src.text[line.start + line.indent] === "|") {
+      new Cursor(src, line.start + line.indent, line.end, true).note();
+      continue;
+    }
     if (base < 0) base = line.indent;
     if (line.indent !== base) throw new ViewSyntaxError("indent", "This line's indentation doesn't match the lines above it", line.start, line.end);
     if (line.comment) {
@@ -1073,10 +1210,12 @@ function viewBody(src: Source, c: Cursor, headerLine: number, last: number, diag
       i = end;
       continue;
     }
-    const cursor = stretch(src, i, last);
+    const cursor = stretch(src, i, last, undefined, true);
     const body = parseElement(cursor);
     body.comments.unshift(...pending);
     if (part) {
+      cursor.inlineWs();
+      if (cursor.peek() === "|") cursor.note();
       const at = cursor.pos;
       const trailing = headerEnd(cursor);
       if (trailing !== undefined) body.comments.push(trailing);
@@ -1085,8 +1224,11 @@ function viewBody(src: Source, c: Cursor, headerLine: number, last: number, diag
       while (i < last && src.lines[i + 1]!.start <= at) i += 1;
       continue;
     }
-    finish(cursor, "the view's element (a view has one)");
-    return { lines, body };
+    return { lines, body: orElse(cursor, body, "the view's element (a view has one)") };
+  }
+  if (linesOnly) {
+    if (pending.length) lines.at(-1)?.comments.push(...pending);
+    return { lines, body: null };
   }
   if (base < 0) throw new ViewSyntaxError("syntax", "Expected the view's element", c.pos, c.pos + 1);
   const top = elements[0];
@@ -1097,8 +1239,20 @@ function viewBody(src: Source, c: Cursor, headerLine: number, last: number, diag
   return { lines, body: null };
 }
 
+/** The element an `else` beside it may follow: a view's own. Leaves the second in `elses`, to be put in the first. */
+function orElse(c: Cursor, element: Element, what: string): Element {
+  c.ws();
+  if (c.peek() === "<") {
+    const start = c.pos;
+    const other = parseElement(c);
+    c.src.pairs.push({ element, other, at: c.src.span(start, c.pos) });
+  }
+  finish(c, what);
+  return element;
+}
+
 function diagnosticOf(src: Source, error: ViewSyntaxError): Diagnostic {
-  const span = src.span(error.offset, error.endOffset);
+  const span = error instanceof NoteError ? error.at : src.span(error.offset, error.endOffset);
   return { code: error.code, message: error.message, ...span };
 }
 
@@ -1193,8 +1347,8 @@ function mutationLine(src: Source, item: Item, diagnostics: Diagnostic[]): Mutat
     const { own, body } = block(() => mutationLines(src, item.first + 1, item.last, diagnostics));
     return { kind: "if", condition, body, span: src.span(start, line.end), comments: own, ...base };
   }
-  if (word === "for") {
-    c.pos += 3;
+  if (word === "each" || word === "for") {
+    c.pos += word.length;
     const bs = bindings(c);
     const where = c.keyword("where") ? conditions(c) : [];
     c.expect(":");
@@ -1265,7 +1419,7 @@ function mutationLine(src: Source, item: Item, diagnostics: Diagnostic[]): Mutat
     const member = read.kind === "binary" && (read.operator === "in" || read.operator === "∈");
     c.fail(member ? "A membership line names one row's field, such as `p in g.practices`"
       : when ? "The left of `=` is a fact about a row, such as l.name"
-        : "Expected a fact (row.field = value, x in row.field, Table(…), new Table(…), or not before one), a mutation call, if, for or an error", start, c.pos);
+        : "Expected a fact (row.field = value, x in row.field, Table(…), new Table(…), or not before one), a mutation call, if, each or an error", start, c.pos);
   }
   return end(fact!.kind === "set" ? { ...fact!, value: readBefore(fact!.target, fact!.value) } : fact!, "the fact");
 }
@@ -1661,7 +1815,7 @@ function ruleBody(src: Source, first: number, last: number, diagnostics: Diagnos
 
 function declaration(src: Source, first: number, last: number, diagnostics: Diagnostic[]): { decl: Declaration; trailing?: string } {
   const line = src.lines[first]!;
-  const c = stretch(src, first, last);
+  const c = stretch(src, first, last, undefined, /^(?:<|view\b|panel\b|footer\b)/.test(src.text.slice(line.start, line.end)));
   const start = c.pos;
   const commentsAt = src.comments.length;
   const trailingOn = (offsetLimit: number) => src.comments.slice(commentsAt).find((x) => x.offset < offsetLimit)?.text;
@@ -1669,12 +1823,11 @@ function declaration(src: Source, first: number, last: number, diagnostics: Diag
     if (last === first) c.fail("Expected the body on the lines below, indented", start, line.end);
   };
   if (c.peek() === "<") {
-    const element = parseElement(c);
-    finish(c, "the element (a view block has at most one)");
+    const element = orElse(c, parseElement(c), "the element (a view block has at most one)");
     return { decl: { kind: "element", element, span: element.span } };
   }
   if (atEnd(c)) c.fail("A connection is a field of one of its tables: `owner: Person <-> ownedLists[]`");
-  const word = c.ident("a declaration (import, from, view, rule, mutation, table or enum)");
+  const word = c.ident("a declaration (import, from, view, let, mutation, table or enum)");
   if (word === "from" || word === "import") {
     // `from path import A, B as C` or `import path`.
     const path = importPath(c);
@@ -1737,10 +1890,11 @@ function declaration(src: Source, first: number, last: number, diagnostics: Diag
       return { decl };
     }
     c.expect(":");
+    const lets: ViewLine[] = [];
     const record = (trailing?: string, leading?: string[]) => {
       const data = dataRecord(c);
       finish(c, "the data view");
-      const decl: ViewDecl = { kind: "view", name, nameSpan, params: ps, lines: [], body: null, data, ...(leading?.length ? { leading } : {}), span: c.span(start) };
+      const decl: ViewDecl = { kind: "view", name, nameSpan, params: ps, lines: lets, body: null, data, ...(leading?.length ? { leading } : {}), span: c.span(start) };
       return { decl, trailing };
     };
     c.inlineWs();
@@ -1752,9 +1906,42 @@ function declaration(src: Source, first: number, last: number, diagnostics: Diag
       c.ws();
       return record(trailing, src.comments.slice(from).map((x) => x.text));
     }
+    // A data view's `let` lines come before its braces.
+    const braces = dataStart(src, first, last);
+    if (braces >= 0) {
+      lets.push(...viewBody(src, stretch(src, first, braces - 1), first, braces - 1, diagnostics, undefined, true).lines);
+      const other = lets.find((line) => line.kind !== "let");
+      if (other) diagnostics.push({ code: "syntax", message: "A data view has let lines, and no state or actions", ...other.span });
+      c.pos = src.lines[braces]!.start;
+      return record(trailing);
+    }
     const { lines, body } = viewBody(src, c, first, last, diagnostics);
     const decl: ViewDecl = { kind: "view", name, nameSpan, params: ps, lines, body, span: src.span(start, src.lines[last]!.end) };
     return { decl, trailing };
+  }
+  if (word === "let") {
+    const { name, nameSpan } = named(c);
+    const ps = c.peek() === "(" ? params(c) : [];
+    if (c.lookingAt(":")) c.fail(`Write what ${name} stands for after =`, (c.ws(), c.pos));
+    c.expect("=");
+    const from = src.comments.length;
+    const { rows, values } = letBody(c);
+    const comments = src.comments.slice(from);
+    const body: RuleLine[] = values.map((condition) => ({ kind: "condition", condition, comments: [], blankBefore: false }));
+    const trailing = comments.find((x) => x.offset < line.end);
+    for (const x of comments) {
+      if (x === trailing) continue;
+      // A comment stays with the line it is on, or above the next one.
+      const at = src.position(x.offset).line;
+      const same = body.find((b) => b.kind === "condition" && b.condition.span.endLine === at);
+      if (same?.kind === "condition") same.comments.push(x.text);
+      else {
+        const next = body.findIndex((b) => b.kind === "condition" && b.condition.span.line > at);
+        body.splice(next < 0 ? body.length : next, 0, { kind: "comment", text: x.text, blankBefore: false });
+      }
+    }
+    const decl: RuleDecl = { kind: "rule", let: true, name, nameSpan, params: ps, ...(rows ? { rows } : {}), body, span: src.span(start, src.lines[last]!.end) };
+    return { decl, trailing: trailing?.text };
   }
   if (word === "rule") {
     c.ws();
@@ -1775,7 +1962,7 @@ function declaration(src: Source, first: number, last: number, diagnostics: Diag
     const nameSpan = c.span(nameStart);
     const ps = params(c);
     let rowAction: MutationDecl["rowAction"];
-    if (c.keyword("for")) {
+    if (c.keyword("as") || c.keyword("for")) {
       c.ws();
       const actionStart = c.pos;
       const table = c.ident("a table name");
@@ -1830,8 +2017,144 @@ function declaration(src: Source, first: number, last: number, diagnostics: Diag
     return { decl, trailing };
   }
   if (word === "model") c.fail("Write `table`, not `model`", start, c.pos);
-  if (c.peek() === "(") c.fail(`A rule is written \`rule ${word}(…):\`, with its conditions on the lines below`, start, c.pos);
-  return c.fail(`Expected use, view, rule, mutation, table, enum, re or a connection, found '${word}'`, start, c.pos);
+  if (c.peek() === "(") c.fail(`Name a condition with \`let ${word}(…) = …\``, start, c.pos);
+  return c.fail(`Expected import, view, let, mutation, table, enum, re or a connection, found '${word}'`, start, c.pos);
+}
+
+// ---------------------------------------------------------------- notes
+
+/** Elements with `else` beside them, to be put in the one before. */
+const elses = new WeakMap<object, Span>();
+
+/**
+ * Reads the notes of every view, and gives each to what starts on its line as the attributes
+ * it stands for: `| each g in games` is `for={g in games}`.
+ */
+function placeNotes(src: Source, diagnostics: Diagnostic[]): void {
+  if (!src.notes.size) return;
+  const report = (error: unknown) => {
+    if (!(error instanceof ViewSyntaxError)) throw error;
+    diagnostics.push(diagnosticOf(src, error));
+  };
+  const openings = [...src.openings].map(([start, x]) => ({ start, ...x })).sort((a, b) => a.start - b.start);
+  const noted = new Set<Noted>();
+  // The source with everything but the notes blanked out, so that one note can go on over lines.
+  const at = [...src.notes].sort(([a], [b]) => a - b);
+  const text: string[] = [];
+  let from = 0;
+  for (const [start, end] of at) {
+    text.push(src.text.slice(from, start + 1).replace(/[^\n]/g, " "), src.text.slice(start + 1, end));
+    from = end;
+  }
+  text.push(src.text.slice(from).replace(/[^\n]/g, " "));
+  const notes = new Source(text.join(""));
+  const groups: { start: number; end: number; first: number }[] = [];
+  for (const [start, end] of at) {
+    const goesOn = /^(?: {2,}|\t)\S/.test(src.text.slice(start + 1, end));
+    const last = groups.at(-1);
+    if (goesOn && last) last.end = end;
+    else groups.push({ start: start + 1, end, first: start });
+  }
+  for (const group of groups) {
+    try {
+      const line = src.lines[src.lineOf(group.first)]!;
+      // The first thing that starts on the line, or whose opening tag goes on there.
+      const target = openings.find((x) => x.start < group.first && x.start >= line.start) ?? openings.findLast((x) => x.start < line.start && x.end > line.start);
+      const c = new Cursor(notes, group.start, group.end);
+      c.ws();
+      const start = c.pos;
+      const word = c.identAt();
+      if (c.atEnd()) c.fail("A note says each, if or else", group.first, group.end);
+      if (!word || word !== "each" && word !== "if" && word !== "else") {
+        c.fail(word === "for" ? "Write `each` in a note: | each g in Guide" : "A note says each, if or else. One that goes on from the line above has two or more spaces after its |", group.first, group.end);
+      }
+      if (!target) throw new ViewSyntaxError("note-alone", "Nothing starts on this line for the note to cover", group.first, group.end);
+      if (noted.has(target.of)) throw new ViewSyntaxError("two-notes", "This already has a note", group.first, group.end);
+      noted.add(target.of);
+      c.pos += word!.length;
+      const wordAt = c.span(start);
+      const attributes: Attribute[] = [];
+      const give = (name: string, nameSpan: Span, value: AttributeValue) => attributes.push({ name, nameSpan, value, span: joinSpan(nameSpan, c.span(c.pos)) });
+      if (word === "each") {
+        const bs = bindings(c);
+        give("for", wordAt, { kind: "for", bindings: bs });
+        const { where, whereAt, orderBy, orderAt, limit, limitAt } = clauses(c);
+        if (whereAt) give("where", whereAt, { kind: "where", conditions: where });
+        if (orderAt) give("orderBy", orderAt, { kind: "orderBy", terms: orderBy });
+        if (limitAt) give("limit", limitAt, { kind: "expr", expr: limit! });
+      } else if (word === "if") give("if", wordAt, { kind: "if", conditions: conditions(c) });
+      c.ws();
+      if (!c.atEnd()) c.fail("Unexpected text in the note", c.pos, group.end);
+      place(target.of, attributes, wordAt, word === "else");
+    } catch (error) {
+      report(error);
+    }
+  }
+  src.comments.push(...notes.comments);
+  src.comments.sort((a, b) => a.offset - b.offset);
+  for (const { text: said, offset } of notes.comments) {
+    const line = src.lines[src.lineOf(offset)]!;
+    const target = openings.find((x) => x.start >= line.start && x.start < offset) ?? openings.findLast((x) => x.start < offset);
+    target?.of.comments.push(said);
+  }
+}
+
+function place(of: Noted, attributes: Attribute[], at: Span, isElse: boolean): void {
+  const wrong = (message: string): never => { throw new NoteError(message, at); };
+  if ("type" in of) {
+    const own = of.attributes.find((a) => ["for", "where", "if", "orderBy", "limit"].includes(a.name));
+    if (own) wrong(`This has both a note and ${own.name}={…}; say it in the note`);
+    if (isElse) elses.set(of, at);
+    else of.attributes.push(...attributes);
+    return;
+  }
+  if (isElse) wrong("else goes beside an element");
+  if (of.kind === "record") {
+    if (of.attributes.length) wrong("This has both a note and attributes; say it in the note");
+    of.attributes.push(...attributes);
+  } else if (of.kind === "field") {
+    if (attributes[0]?.name !== "if") wrong("each goes beside a list, such as guides: [{ … }]");
+    const { name, nameSpan, record } = of;
+    Object.assign(of, { kind: "record", key: name, keySpan: nameSpan, record, attributes });
+    delete (of as Partial<typeof of>).name;
+    delete (of as Partial<typeof of>).nameSpan;
+  }
+}
+
+class NoteError extends ViewSyntaxError {
+  constructor(message: string, readonly at: Span) { super("syntax", message, 0); }
+}
+
+/** Puts each element with `else` beside it in the one before it, as that one's `else`. */
+function elsesIn(el: Element, src: Source, diagnostics: Diagnostic[]): void {
+  const into = (before: Element | undefined, other: Element): void => {
+    const at = elses.get(other)!;
+    elses.delete(other);
+    const wants = before?.attributes.some((a) => a.name === "for" || a.name === "if") && !before.attributes.some((a) => a.name === "else");
+    if (!before || !wants) diagnostics.push({ code: "else-alone", message: "else follows an element with each or if beside it", ...at });
+    else before.attributes.push({ name: "else", nameSpan: at, span: at, value: { kind: "expr", expr: { kind: "element", element: other, span: other.span } } });
+  };
+  const pair = src.pairs.find((x) => x.element === el);
+  if (pair) {
+    if (elses.has(pair.other)) into(el, pair.other);
+    else diagnostics.push({ code: "syntax", message: "A view has one element, and below it at most another with else beside it", ...pair.at });
+  } else if (elses.has(el)) diagnostics.push({ code: "else-alone", message: "else follows an element with each or if beside it", ...elses.get(el)! });
+  for (const a of el.attributes) if (a.value.kind === "expr" && a.value.expr.kind === "element") elsesIn(a.value.expr.element, src, diagnostics);
+  if (!el.children) return;
+  let before: Element | undefined;
+  const kept: Child[] = [];
+  for (const child of el.children) {
+    if (child.kind !== "element" || !elses.has(child.element)) {
+      if (child.kind !== "comment") before = child.kind === "element" ? child.element : undefined;
+      kept.push(child);
+      continue;
+    }
+    // Comments between the two go with the second.
+    while (before && kept.at(-1)?.kind === "comment") child.element.comments.unshift((kept.pop() as Extract<Child, { kind: "comment" }>).text);
+    into(before, child.element);
+  }
+  el.children = kept;
+  for (const child of el.children) if (child.kind === "element") elsesIn(child.element, src, diagnostics);
 }
 
 /** Bounds on what a file may ask of a parser (spec 2.2 §5), so an untrusted one can't exhaust a host. */
@@ -1881,7 +2204,7 @@ export function parseView(text: string): ParseResult {
       if (next.blank) continue;
       // A data view's closing brace, or a block element's closing tag, sits in the first
       // column and still belongs to it.
-      if (next.indent === 0 && !/^(?:\}|<\/|\/?>)/.test(src.text.slice(next.start, next.start + 2))) break;
+      if (next.indent === 0 && !/^(?:\}|<\/|\/?>|\|)/.test(src.text.slice(next.start, next.start + 2))) break;
       end = j;
     }
     if (line.indent > 0) {
@@ -1892,11 +2215,25 @@ export function parseView(text: string): ParseResult {
         declarations.push({ decl, blankBefore, trailing });
       } catch (error) {
         if (!(error instanceof ViewSyntaxError)) throw error;
+        // Nothing is said of the notes beside what couldn't be read.
+        for (const at of src.notes.keys()) if (at >= line.start) src.notes.delete(at);
         diagnostics.push(diagnosticOf(src, error));
       }
     }
     blankBefore = false;
     i = end;
+  }
+  placeNotes(src, diagnostics);
+  // An element on its own in a page's block may have one drawn otherwise below it.
+  for (let i = declarations.length - 1; i > 0; i -= 1) {
+    const { decl } = declarations[i]!, before = declarations[i - 1]!.decl;
+    if (decl.kind !== "element" || !elses.has(decl.element) || before.kind !== "element") continue;
+    src.pairs.push({ element: before.element, other: decl.element, at: decl.span });
+    declarations.splice(i, 1);
+  }
+  for (const { decl } of declarations) {
+    if (decl.kind === "element") elsesIn(decl.element, src, diagnostics);
+    else if (decl.kind === "view" && decl.body) elsesIn(decl.body, src, diagnostics);
   }
   return { file: { declarations }, diagnostics, comments: src.comments.map((x) => x.text) };
 }
