@@ -38,10 +38,10 @@ panel for g in Game:
       label={count(g.lists) > 0 ? count(g.lists) : "Add to list"}
       icon="bookmark"
       on={count(g.lists) > 0}>
-      <Toggle do={g in l.games = _}>{l.name}</Toggle>  | each l in List sort by l.name
+      <Toggle do={g in l.games = _}>{l.name}</Toggle>  | each l in List, sort by l.name
       <NewList g={g} />
     </Menu>
-    <Link style="tag" to={l}>{l.name}</Link>           | each l in g.lists sort by l.name
+    <Link style="tag" to={l}>{l.name}</Link>           | each l in g.lists, sort by l.name
   </Row>
 
 // A list's page: its name and description, then its games in the list's own order.
@@ -72,7 +72,7 @@ view for p in Person:
       <Link to={p.profile}>Profile</Link>           | if p.profile != null
     </Column>
     <Row>
-      <GameCard g={g} />                            | each g in p.games sort by g.name
+      <GameCard g={g} />                            | each g in p.games, sort by g.name
       <Text style="secondary">No games yet.</Text>  | else
     </Row>
     <Column>                                        | if count(l in List where p in l.games.authors) > 0
@@ -122,7 +122,7 @@ view NewList(g: Game?):
 view Authors(g: Game):
   <Row>                    | if count(g.authors) > 0
     <Text style="secondary">by</Text>
-    <Avatar person={a} />  | each a in g.authors sort by a.name
+    <Avatar person={a} />  | each a in g.authors, sort by a.name
   </Row>
 
 view Avatar(person: Person):

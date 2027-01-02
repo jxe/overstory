@@ -174,7 +174,7 @@ table List:
     const formatted = `view A(o: Person):
   {
     // most
-    x: [{ name, size: count(l.items) }]  | each l in List sort by l.name limit 2
+    x: [{ name, size: count(l.items) }]  | each l in List, sort by l.name, limit 2
     // note
 
     y: 1
@@ -189,7 +189,15 @@ table List:
     expect(formatView(formatted)).toBe(formatted);
     // The forms stored views may still use, attributes after the record and no colon, are read and rewritten.
     expect(formatView("view A(o: Person) {\n  x: { name } orderBy={l.name} for={l in List}\n  z: { a: 2 } if={o != null}\n}\n"))
-      .toBe("view A(o: Person):\n  {\n    x: [{ name }]  | each l in List sort by l.name\n    z: { a: 2 }    | if o != null\n  }\n");
+      .toBe("view A(o: Person):\n  {\n    x: [{ name }]  | each l in List, sort by l.name\n    z: { a: 2 }    | if o != null\n  }\n");
+  });
+
+  test("a comma sets a clause off on one line, and may be left out", () => {
+    const written = (rows: string, note: string) => `let top = all l in ${rows}\n\nview:\n  <Column>\n    <Card l={l} />  | each l in ${note}\n    <Text>x</Text>  | each a in l.as, b in a.bs, sort by b.name, limit 3\n  </Column>\n`;
+    const formatted = written("List where l.n > 1, l.limit = 2, sort by l.n desc, l.name, limit 3", "top");
+    expect(formatView(written("List where l.n > 1, l.limit = 2 sort by l.n desc, l.name limit 3", "top"))).toBe(formatted);
+    expect(formatView(formatted)).toBe(formatted);
+    expect(formatView(written("List,\n  sort by l.n,\n  limit 3", "top,\n                    |   sort by l.n"))).toBe(written("List, sort by l.n, limit 3", "top, sort by l.n"));
   });
 
   test("the forms a view had before notes are read, and written as notes", () => {
@@ -224,7 +232,7 @@ view(q: Text):
                                                        |   sort by l.modified desc, l.name
                                                        |   limit 20
     <Text>None</Text>                                  | else
-    <Rows group={l.owner}>                             | each l in List sort by l.name
+    <Rows group={l.owner}>                             | each l in List, sort by l.name
       <Text>{l.name} \\| {l.about}</Text>
     </Rows>
     <Text else={<Text if={q = "a"}>a</Text>}>b</Text>  | if q = ""

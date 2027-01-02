@@ -4,11 +4,12 @@ import data/schema.beetle
 
 view ListsByOwner(owner: Person):
   {
-    lists: [{                | each l in List where l.owner = owner sort by l.modified desc limit 20
-      name
-      size: count(l.items)
+    lists: [{                | each l in List
+      name                   |   where l.owner = owner
+      size: count(l.items)   |   sort by l.modified desc
+                             |   limit 20
       owner: { name, handle }
-      practices: [{ name }]  | each p in l.items sort by p.name
+      practices: [{ name }]  | each p in l.items, sort by p.name
     }]
   }
 
@@ -17,7 +18,7 @@ view OnePractice(id):
     practice: [{                 | each p in Practice where p.id = id
       name
       about
-      authors: [{ name }]        | each a in p.authors sort by a.name
+      authors: [{ name }]        | each a in p.authors, sort by a.name
       lists: count(l in List where p in l.items)
       tagged: {                  | if count(p.tags) > 0
         tags: [{ name, color }]  | each t in p.tags

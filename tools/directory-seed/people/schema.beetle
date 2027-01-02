@@ -38,7 +38,7 @@ view:
         lower(search) in lower(named(p))
       sort by named(p)
   let others =
-    all c in Contact where c.profile = null, lower(search) in lower(c.name) sort by c.name
+    all c in Contact where c.profile = null, lower(search) in lower(c.name), sort by c.name
 
   <Column>
     <Text style="heading">People</Text>

@@ -175,6 +175,20 @@ private struct Cursor {
         return true
     }
 
+    /// Takes a comma; true when it comes before another of the same, and not before a clause such as `sort by`.
+    mutating func another() -> Bool {
+        guard accept(",") else { return false }
+        skipSpace()
+        var c = self
+        if c.keyword("sort") { return !c.keyword("by") }
+        guard c.keyword("where") || c.keyword("limit") else { return true }
+        // A name of something, unless what it cuts or asks comes next.
+        if let next = c.nextName { return ["in", "and", "or"].contains(next) }
+        c.skipSpace()
+        guard !c.atEnd else { return true }
+        return !["\"", "(", "-"].contains { c.starts(with: $0) } && !(0...9).contains { c.starts(with: String($0)) }
+    }
+
     func looking(at token: String) -> Bool {
         var c = self
         return c.accept(token)
@@ -503,7 +517,7 @@ extension Cursor {
 
     mutating func conditions() throws -> [BeetleExpr] {
         var result = [try expression()]
-        while accept(",") { result.append(try expression()) }
+        while another() { result.append(try expression()) }
         return result
     }
 
@@ -532,11 +546,12 @@ extension Cursor {
             } else { first = try name("a name to bind") }
             guard keyword("in") else { throw failure("Expected 'in'") }
             result.append(BeetleBinding(name: first, pair: pair, source: try postfix()))
-        } while accept(",")
+        } while another()
         return result
     }
 
-    /// The attributes an `each` stands for, or the rows of an `all`: `where … sort by … limit n`, each optional.
+    /// The attributes an `each` stands for, or the rows of an `all`: `where …, sort by …, limit n`, each
+    /// optional and its comma too.
     mutating func clauses() throws -> (conditions: [BeetleExpr], order: [BeetleOrder], limit: BeetleExpr?) {
         let conditions = keyword("where") ? try conditions() : []
         var order: [BeetleOrder] = []
@@ -580,7 +595,7 @@ extension Cursor {
             let descending = keyword("desc")
             if !descending { _ = keyword("asc") }
             result.append(BeetleOrder(value: value, descending: descending))
-        } while accept(",")
+        } while another()
         return result
     }
 }

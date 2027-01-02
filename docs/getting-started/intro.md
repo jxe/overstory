@@ -215,7 +215,7 @@ mutation recommend(e: Essay):
 
 view(status):
   <Column>
-    <Row>  | each e in Essay where e.status = (status ?? Published) sort by e.date desc
+    <Row>  | each e in Essay where e.status = (status ?? Published), sort by e.date desc
       <Link to="../essays/{e.id}">{e.title}</Link>
       <Text style="secondary">{e.date}</Text>
       <Button do={recommend(e: e)}>Recommend</Button>

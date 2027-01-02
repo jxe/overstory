@@ -215,6 +215,13 @@ class Cursor {
   }
 
   /** The next name after whitespace, without consuming it. */
+  /** Takes a comma; true when it comes before another of the same, and not before a clause such as `sort by`. */
+  another(): boolean {
+    if (!this.accept(",")) return false;
+    this.ws();
+    return !CLAUSE.test(this.src.text.slice(this.pos, Math.min(this.end, this.pos + 64)));
+  }
+
   nextIdent(): string | null {
     const m = this.mark();
     this.ws();
@@ -225,6 +232,9 @@ class Cursor {
 }
 
 // ---------------------------------------------------------------- expressions
+
+/** What a comma may stand before other than one more of a list. None of these starts a condition. */
+const CLAUSE = /^(?:sort\s+by\b|(?:where|limit)\s+(?!(?:in|and|or|not\s+in)\b)[\w"(-])/;
 
 const KEYWORDS = new Set(["in", "excludes", "not", "and", "or", "true", "false", "null", "where", "for", "orderBy", "desc", "asc"]);
 
@@ -617,7 +627,7 @@ function template(c: Cursor): Extract<Expr, { kind: "template" }> {
 
 function conditions(c: Cursor): Expr[] {
   const result = [expression(c)];
-  while (c.accept(",")) result.push(expression(c));
+  while (c.another()) result.push(expression(c));
   return result;
 }
 
@@ -654,7 +664,7 @@ function binding(c: Cursor): Binding {
 
 function bindings(c: Cursor): Binding[] {
   const result = [binding(c)];
-  while (c.accept(",")) result.push(binding(c));
+  while (c.another()) result.push(binding(c));
   return result;
 }
 
@@ -665,11 +675,18 @@ function orderTerms(c: Cursor): OrderTerm[] {
     const desc = c.keyword("desc");
     if (!desc) c.keyword("asc");
     result.push({ value, desc });
-  } while (c.accept(","));
+  } while (c.another());
   return result;
 }
 
 // ---------------------------------------------------------------- data views
+
+/** Steps over a note, and over the end of a line that has nothing else, which isn't a blank one. */
+function stepOverNote(c: Cursor): void {
+  const alone = /^[ \t]*$/.test(c.text.slice(c.text.lastIndexOf("\n", c.pos - 1) + 1, c.pos));
+  c.note();
+  if (alone && c.peek() === "\n") c.pos += 1;
+}
 
 /** Skips spaces, line breaks, commas and comments between data entries; reports what it crossed. */
 function entryGap(c: Cursor): { newline: boolean; blank: boolean; comma: boolean; comments: { text: string; ownLine: boolean }[] } {
@@ -690,7 +707,7 @@ function entryGap(c: Cursor): { newline: boolean; blank: boolean; comma: boolean
       c.pos += 1;
       gap.comma = true;
       lineHasContent = true;
-    } else if (ch === "|" && c.margin) c.note();
+    } else if (ch === "|" && c.margin) stepOverNote(c);
     else if (c.startsWith("//")) {
       gap.comments.push({ text: c.comment(), ownLine: gap.newline });
       lineHasContent = true;
@@ -958,7 +975,7 @@ function parseChildren(c: Cursor, type: string): Child[] {
       continue;
     }
     if (ch === "|" && c.margin) {
-      c.note();
+      stepOverNote(c);
       continue;
     }
     if (runStart < 0) runStart = c.pos;
@@ -1136,7 +1153,7 @@ function letBody(c: Cursor): { rows?: RowsOf; values: Expr[] } {
   return { values };
 }
 
-/** `where … sort by … limit n`, each optional, after the names of an `each` or an `all`. */
+/** `where …, sort by …, limit n`, each optional and its comma too, after the names of an `each` or an `all`. */
 function clauses(c: Cursor): { where: Expr[]; whereAt?: Span; orderBy: OrderTerm[]; orderAt?: Span; limit?: Expr; limitAt?: Span } {
   const at = (word: string): Span | undefined => {
     c.ws();
