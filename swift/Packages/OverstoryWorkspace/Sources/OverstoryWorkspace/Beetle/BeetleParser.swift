@@ -972,6 +972,13 @@ extension Cursor {
         case "mutation":
             skipSpace()
             var mutation = BeetleMutation(name: try name("a mutation name"), parameters: try parameters())
+            skipSpace()
+            if keyword("as") || keyword("for") {
+                skipSpace()
+                let table = try name("a table name")
+                try expect(".")
+                mutation.rowAction = (table, try name("create, edit, delete or move"))
+            }
             // The host says what is wrong with a mutation's body; a line that doesn't read says nothing here.
             mutation.lines = (try? items(first + 1, last))?.compactMap { item in
                 var line = item

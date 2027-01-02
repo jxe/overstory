@@ -1,3 +1,4 @@
+import Overstory
 import OverstoryWorkspace
 import StoryEditor
 import StoryKit
@@ -122,5 +123,108 @@ struct StoryRowPage<Panel: View, Footer: View>: View {
             try? await opened?.session.flush()
             do { try await action(provider); failure = nil } catch { failure = error.localizedDescription }
         }
+    }
+}
+
+extension WorkspaceRow {
+    /// Whether its page offers to delete it. A person's is theirs, whatever this tree says of them.
+    var isDeletable: Bool { isWritable && person == nil }
+}
+
+/// A row about to be deleted, once its reader agrees.
+struct StoryRowDeletion {
+    enum Way {
+        case edits(RowDeletion)
+        /// The mutation its schema declares for it.
+        case action(ViewAction)
+    }
+
+    let title: String
+    let table: String
+    let collection: WorkspaceReference
+    let location: WorkspaceLocation
+    let way: Way
+
+    var explanation: String {
+        guard case let .edits(deletion) = way else { return "You can’t undo this." }
+        func list(_ others: [RowDeletion.Others]) -> String {
+            others.map { "\($0.count) \($0.count == 1 ? "row" : "rows") of \($0.table)" }.formatted(.list(type: .and))
+        }
+        var lines: [String] = []
+        if !deletion.releases.isEmpty { lines.append("It will also be taken out of \(list(deletion.releases)).") }
+        if !deletion.deletes.isEmpty { lines.append("\(list(deletion.deletes)) will be deleted with it.") }
+        return (lines + ["You can’t undo this."]).joined(separator: " ")
+    }
+}
+
+extension StoryAppModel {
+    /// The row whose page is open, when it can be deleted.
+    var deletableRow: WorkspaceRow? {
+        if case let .row(row)? = node?.surface, row.isDeletable { row } else { nil }
+    }
+
+    /// Works out what deleting `row` takes, and asks.
+    func askToDelete(_ row: WorkspaceRow) {
+        let location = currentLocation, provider = workspace.provider
+        let collection = WorkspaceReference(tree: currentReference.tree, path: row.collection)
+        Task {
+            do {
+                let action = try await LocalViewSource.deletion(of: row.key, in: row.table, schema: collection.schema.path) { path in
+                    (try? await provider.readFile(WorkspaceReference(tree: collection.tree, path: path))).map { String(decoding: $0, as: UTF8.self) }
+                }
+                let way: StoryRowDeletion.Way = if let action { .action(action) } else {
+                    .edits(try await RowDeletion(of: row.key, in: row.table, from: provider.collectionRows(collection), at: ProtocolSourceOperation.rowTime(.now)))
+                }
+                guard currentLocation == location else { return }
+                rowDeletion = StoryRowDeletion(title: row.title, table: row.table, collection: collection, location: location, way: way)
+                isAskingToDeleteRow = true
+            } catch { rowDeletionFailure = Self.reason(error) }
+        }
+    }
+
+    func delete(_ deletion: StoryRowDeletion) async {
+        do {
+            switch deletion.way {
+            case let .action(action):
+                try await workspace.runViewAction(action, in: deletion.collection)
+                await leave(deletion)
+            case let .edits(rows):
+                // What was typed on its page is sent as the page closes.
+                await leave(deletion)
+                try await workspace.appendRows(rows.edits, to: deletion.collection)
+            }
+        } catch { rowDeletionFailure = Self.reason(error) }
+    }
+
+    /// Goes to the folder the row was in, from its page.
+    private func leave(_ deletion: StoryRowDeletion) async {
+        guard currentLocation == deletion.location else { return }
+        let folder = WorkspaceLocation.reference(deletion.collection)
+        if tabs.selectedTab.back.last == folder { await goBack() } else { await showRequestedLocation(folder) }
+    }
+
+    private static func reason(_ error: any Error) -> String { (error as? RowEditError)?.message ?? error.localizedDescription }
+}
+
+/// Asks whether to delete a row, and says why it couldn't be.
+struct StoryRowDeletionDialogs: ViewModifier {
+    @Bindable var model: StoryAppModel
+
+    func body(content: Content) -> some View {
+        content
+            .confirmationDialog(
+                model.rowDeletion.map { "Delete “\($0.title)”?" } ?? "", isPresented: $model.isAskingToDeleteRow,
+                titleVisibility: .visible, presenting: model.rowDeletion
+            ) { deletion in
+                Button("Delete \(deletion.table)", role: .destructive) { Task { await model.delete(deletion) } }
+                Button("Cancel", role: .cancel) {}
+            } message: { deletion in
+                Text(deletion.explanation)
+            }
+            .alert("Can’t delete this", isPresented: Binding(get: { model.rowDeletionFailure != nil }, set: { if !$0 { model.rowDeletionFailure = nil } })) {
+                Button("OK") {}
+            } message: {
+                Text(model.rowDeletionFailure ?? "")
+            }
     }
 }

@@ -1619,6 +1619,7 @@ struct StoryRootView: View {
             }
             Button("Cancel", role: .cancel) {}
         }
+        .modifier(StoryRowDeletionDialogs(model: model))
         .confirmationDialog(
             "Move linked page to Trash?",
             isPresented: linkedPageTrashPromptPresented,
@@ -2734,7 +2735,10 @@ struct StoryRootView: View {
             movePage: { Task { _ = await model.editorHost?.moveCurrentDocument() } },
             renamePage: beginPageRename,
             renamePageToMatchTitle: { Task { await model.renameCurrentPageToMatchTitle() } },
-            movePageToTrash: { trashConfirmationPresented = true },
+            movePageToTrash: {
+                if let row = model.deletableRow { model.askToDelete(row) } else { trashConfirmationPresented = true }
+            },
+            movePageToTrashLabel: model.deletableRow.map { "Delete \($0.table)…" } ?? "Trash Page…",
             restorePage: {
                 Task { await model.perform(.restore(reference: model.currentReference)) }
             },
@@ -2752,7 +2756,7 @@ struct StoryRootView: View {
             canMovePage: currentPageIsMovable && model.binding != nil,
             canRenamePage: canRenameCurrentPage,
             canRenamePageToMatchTitle: canRenameCurrentPage && model.pageNameDiffersFromTitle,
-            canMovePageToTrash: currentPageIsMovable,
+            canMovePageToTrash: currentPageIsMovable || model.deletableRow != nil,
             canRestorePage: model.node?.isWritable == true && currentPageIsInTrash
         )
     }
@@ -3424,7 +3428,7 @@ struct StoryRootView: View {
                     if let title { model.viewTitle = (node.location, title) }
                 }, open: { destination in Task { await model.navigate(to: destination) } }, replace: { destination in
                     Task { await model.showRequestedLocation(.reference(destination)) }
-                })
+                }, delete: model.askToDelete)
                     .id(node.location)
             } else if case let .file(name, _, _) = node.surface, name.hasSuffix(".beetle") {
                 StoryViewScreen(node: node, place: model.viewPlace(at: location), workspace: workspace, titled: { title in

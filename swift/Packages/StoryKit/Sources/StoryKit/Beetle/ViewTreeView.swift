@@ -476,6 +476,8 @@ private struct ViewElementView: View {
                     context.host.portrait(person).accessibilityLabel(context.host.personName(person) ?? "Person")
                 }
             }
+            // Level with the middle of the words beside it. A photo has no baseline, and initials have their own.
+            .alignmentGuide(.firstTextBaseline) { $0[VerticalAlignment.center] + em * 0.35 }
         case "Count":
             Text(ViewValue.count(element.props["of"]).formatted()).foregroundStyle(.secondary).monospacedDigit()
         case "Date":
@@ -1105,7 +1107,7 @@ private struct ViewRowsView: View {
                     ViewGradually(items: group.lines.enumerated().map { Line(id: $1.key ?? "# \($0)", element: $1) }, state: context.host.state) { line in
                         if rows.isNative {
                             VStack(alignment: .leading, spacing: 0) {
-                                HStack(alignment: .firstTextBaseline, spacing: 8) {
+                                HStack(alignment: .firstTextBaseline, spacing: ViewListDot.gap) {
                                     ForEach(Array(line.element.children.enumerated()), id: \.offset) { _, cell in
                                         switch cell {
                                         case let .element(text) where text.type == "Markdown":
@@ -1120,10 +1122,14 @@ private struct ViewRowsView: View {
                                     }
                                     Spacer(minLength: 0)
                                 }
-                                .padding(.vertical, 5)
+                                // No taller than the words, so that every line's are as far below its divider.
+                                .environment(\.viewPortraitSize, 18)
                                 ViewListText(line: line.element, context: context)
                                 Divider()
+                                    .padding(.leading, ViewListDot.inset(line.element))
+                                    .padding(.top, 8)
                             }
+                            .padding(.top, 8)
                         } else {
                             ViewRowLayout(spacing: spacing, fills: true) {
                                 ViewItems(items: line.element.children, context: context, container: .row)
@@ -1137,13 +1143,19 @@ private struct ViewRowsView: View {
     }
 }
 
+extension EnvironmentValues {
+    /// How large a host draws the portraits of a `People`.
+    @Entry public var viewPortraitSize: CGFloat = 24
+}
+
 /// The start of a list line's Markdown, below its other cells and in line with the words after its dot.
 private struct ViewListText: View {
+    /// As wide as a page's text.
+    static let widest: CGFloat = 708
     let line: ViewElement
     let context: ViewContext
 
     var body: some View {
-        let isDotted = line.elements.first?.type == "Bullet"
         ForEach(Array(line.elements.filter { $0.type == "Markdown" }.enumerated()), id: \.offset) { _, cell in
             let lines = cell.lineCount
             // Each written line takes a line or more, so no more of them than that are read.
@@ -1153,8 +1165,9 @@ private struct ViewListText: View {
                 context.host.markdown(written.joined(separator: "\n"), lines)
                     .font(.callout)
                     .foregroundStyle(.secondary)
-                    .padding(.leading, isDotted ? ViewListDot.width + 8 : 0)
-                    .padding(.bottom, 6)
+                    .frame(maxWidth: Self.widest, alignment: .leading)
+                    .padding(.leading, ViewListDot.inset(line))
+                    .padding(.top, 2)
             }
         }
     }
@@ -1162,13 +1175,18 @@ private struct ViewListText: View {
 
 /// A list line's bullet, level with the middle of its words and large enough to click.
 private struct ViewListDot: View {
-    static let width: CGFloat = 16
+    static let width: CGFloat = 12
+    static let gap: CGFloat = 8
     let color: Color?
 
+    /// How far in a line's words start.
+    static func inset(_ line: ViewElement) -> CGFloat { line.elements.first?.type == "Bullet" ? width + gap : 0 }
+
     var body: some View {
+        // Its left edge is the list's.
         Text(verbatim: "\u{2007}").frame(width: Self.width)
-            .overlay { ViewDot(color: color ?? .secondary) }
-            .contentShape(.rect)
+            .overlay(alignment: .leading) { ViewDot(color: color ?? .secondary) }
+            .contentShape(.rect.inset(by: -6))
     }
 }
 

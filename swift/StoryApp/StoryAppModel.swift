@@ -2661,6 +2661,18 @@ final class StoryWorkspaceState {
         startPresence(client: client, tree: tree.id)
     }
 
+    /// Sends `edits` to a collection's rows, and throws the host's reason when it soon refuses them.
+    /// A host that can't be reached has them later.
+    func appendRows(_ edits: [RowEdit], to collection: WorkspaceReference) async throws {
+        try await provider.appendRowEdits(edits, to: collection)
+        guard let coordinator = syncCoordinator else { return }
+        for _ in 0..<50 {
+            if await coordinator.pendingRowEdits(collection: collection.path).isEmpty { break }
+            try? await Task.sleep(for: .milliseconds(100))
+        }
+        if let refusal = await coordinator.refusedRowEdits() { throw WorkspaceProviderError.invalidAction(refusal) }
+    }
+
     // MARK: Presence
 
     private func startPresence(client: ProtocolClient, tree: String) {
@@ -3121,6 +3133,10 @@ final class StoryAppModel {
     private(set) var isLoading = false
     private(set) var titleRenameProposal: TitleRenameProposal?
     private(set) var linkedPageTrashPrompt: LinkedPageTrashPrompt?
+    /// The row last asked about, which stays while its dialog closes.
+    var rowDeletion: StoryRowDeletion?
+    var isAskingToDeleteRow = false
+    var rowDeletionFailure: String?
     /// New pages open in this window that wait for a title, by identity.
     private var drafts: [WorkspaceIdentity: DraftDocumentSession] = [:]
     @ObservationIgnored private var draftCreation: Task<Void, Never>?

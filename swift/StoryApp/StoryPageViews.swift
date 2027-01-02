@@ -481,14 +481,24 @@ extension ViewTreeHost {
             },
             image: { AnyView(StoryViewImage(source: $0, description: $1, file: file)) },
             portrait: { person in
-                AnyView(StoryToolbarAvatar(person: workspace.directory.first { $0.id == person }, workspace: workspace,
-                                           fallbackName: workspace.rememberedPeople.first { $0.id == person }?.name,
-                                           tint: StoryAvatarView.tint(for: person), outlined: false))
+                AnyView(StoryViewPortrait(person: person, workspace: workspace))
             },
             personName: { person in
                 workspace.personName(person)
             },
             state: state)
+    }
+}
+
+private struct StoryViewPortrait: View {
+    let person: String
+    let workspace: StoryWorkspaceState
+    @Environment(\.viewPortraitSize) private var size
+
+    var body: some View {
+        StoryToolbarAvatar(person: workspace.directory.first { $0.id == person }, workspace: workspace,
+                           fallbackName: workspace.rememberedPeople.first { $0.id == person }?.name,
+                           tint: StoryAvatarView.tint(for: person), size: size, outlined: false)
     }
 }
 

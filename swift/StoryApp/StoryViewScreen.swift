@@ -16,6 +16,8 @@ struct StoryViewScreen: View {
     let open: @MainActor (WorkspaceReference) -> Void
     /// Shows a page here instead of this one, which Back then doesn't return to.
     var replace: (@MainActor (WorkspaceReference) -> Void)?
+    /// Asks whether to delete the row whose page this is.
+    var delete: (@MainActor (WorkspaceRow) -> Void)?
     @State private var views = StoryPageViews()
     @State private var showsSource = false
     @Environment(\.scenePhase) private var scenePhase
@@ -55,7 +57,7 @@ struct StoryViewScreen: View {
                 } footer: {
                     part(page.footer)
                 }
-                .overlay(alignment: .topTrailing) { sourceButton.padding() }
+                .overlay(alignment: .topTrailing) { sourceButton().padding() }
                 .id(row.path)
             } else {
                 page(answer, canDraw: canDraw)
@@ -80,15 +82,32 @@ struct StoryViewScreen: View {
             .accessibilityElement(children: .contain)
     }
 
-    private var sourceButton: some View {
+    /// Without a view there is nothing to switch to, and only what else the corner offers.
+    private func sourceButton(switches: Bool = true) -> some View {
         let name = showsSource ? "Show View" : row != nil ? "Show Fields" : "Show Source"
-        return Button(name, systemImage: showsSource ? "eye" : row != nil ? "list.bullet.rectangle" : "chevron.left.forwardslash.chevron.right") {
+        let toggle = Button(name, systemImage: showsSource ? "eye" : row != nil ? "list.bullet.rectangle" : "chevron.left.forwardslash.chevron.right") {
             showsSource.toggle()
+        }
+        return Group {
+            if let row, row.isDeletable, let delete {
+                Menu("More", systemImage: "ellipsis.circle") {
+                    if switches {
+                        toggle
+                        Divider()
+                    }
+                    Button("Delete \(row.table)…", systemImage: "trash", role: .destructive) { delete(row) }
+                }
+                .menuStyle(.button)
+                .menuIndicator(.hidden)
+                .fixedSize()
+                .help("More")
+            } else {
+                toggle.help(name)
+            }
         }
         .labelStyle(.iconOnly)
         .buttonStyle(.plain)
         .foregroundStyle(.secondary)
-        .help(name)
     }
 
     private func page(_ answer: StoryPageViews.Answer?, canDraw: Bool) -> some View {
@@ -114,7 +133,7 @@ struct StoryViewScreen: View {
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
                 // Most people have been given no fields to show.
-                if canDraw, row?.person == nil || row?.fields.isEmpty == false { sourceButton }
+                if canDraw || row?.isDeletable == true, row?.person == nil || row?.fields.isEmpty == false { sourceButton(switches: canDraw) }
             }
             .font(StoryStyle.editorTheme.body())
             .foregroundStyle(StoryStyle.editorTheme.foreground)
@@ -207,6 +226,7 @@ struct StoryRowScreen: View {
     let titled: @MainActor (String?) -> Void
     let open: @MainActor (WorkspaceReference) -> Void
     let replace: @MainActor (WorkspaceReference) -> Void
+    let delete: @MainActor (WorkspaceRow) -> Void
     @State private var current: WorkspaceNode?
     @State private var isGone = false
 
@@ -220,7 +240,7 @@ struct StoryRowScreen: View {
             if isGone {
                 ContentUnavailableView("“\((current ?? node).title)” was deleted", systemImage: "trash")
             } else {
-                StoryViewScreen(node: current ?? node, place: place, workspace: workspace, titled: titled, open: open, replace: replace)
+                StoryViewScreen(node: current ?? node, place: place, workspace: workspace, titled: titled, open: open, replace: replace, delete: delete)
             }
         }
         .task(id: LoadKey(generation: workspace.generation, providerRevision: workspace.providerRevision)) {
