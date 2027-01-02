@@ -104,7 +104,7 @@ export async function nodeMarkdown(tree: string, root: string, load: (hash: stri
   const children = table ? rows.get(table) ?? [] : [];
   if (!parts.length) {
     if (resolve) return resolve(logical(), null);
-    const links = children.map(row => ({ name: row.name, title: protocolCollectionRowTitle({ model: row.model, path: row.name, stableKey: row.stableKey, properties: collectionRowProperties(row.row) }), href: url() + "/@(" + encodeStableKey(row.stableKey) + ")" }));
+    const links: Link[] = children.map(row => ({ name: row.name, title: protocolCollectionRowTitle({ model: row.model, path: row.name, stableKey: row.stableKey, properties: collectionRowProperties(row.row) }), href: url() + "/@(" + encodeStableKey(row.stableKey) + ")" }));
     if (table === main) for (const name of rows.keys()) {
       if (name !== main) links.push({ name, href: url() + "/" + encodeURIComponent(name) });
     }
