@@ -25,7 +25,7 @@ struct ViewStreamTests {
 
         """)
         var events: [ProtocolViewEvent<[String]>] = []
-        let mounts = [ProtocolViewMount(id: "a", path: "/Home", name: "#1"), ProtocolViewMount(id: "b", path: "/Home", name: "Late", input: ["id": ["x"], "tag": ["y", "z"]])]
+        let mounts = [ProtocolViewMount(id: "a", path: "/Home", name: "#1"), ProtocolViewMount(id: "b", path: "/Home", name: "Late", input: ["id": ["x"], "tag": ["y", "z"]], isDrawnHere: true)]
         for try await event in try await client.views(tree: "tr_one", views: mounts, as: [String].self) { events.append(event) }
         #expect(events == [.answer(id: "a", value: ["Hi"]), .failed(id: "b", .init(code: "not-found", message: "No view", retryable: false)), .ready, .reload])
         let sent = try #require(AnsweringURLProtocol.sent.withLock { $0 })
@@ -35,6 +35,7 @@ struct ViewStreamTests {
             "id": .string("a"), "form": .string("tree"), "input": .object([:]),
             "handle": .object(["tree": .string("tr_one"), "path": .string("/Home"), "name": .string("#1")]),
         ]))
+        #expect(body.fields?["views"]?.items?.last?.fields?["form"] == .string("none"))
         // As a query string's values: one as its text, several as a list.
         #expect(body.fields?["views"]?.items?.last?.fields?["input"] == .object(["id": .string("x"), "tag": .array([.string("y"), .string("z")])]))
     }

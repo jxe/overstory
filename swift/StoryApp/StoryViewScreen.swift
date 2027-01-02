@@ -38,7 +38,8 @@ struct StoryViewScreen: View {
 
     private var request: StoryPageViews.Request? {
         guard scenePhase != .background, views.opened != nil, let client = workspace.viewsClient(for: node.reference) else { return nil }
-        return .init(client: client, tree: node.reference.tree.rawValue, path: row?.collection ?? node.reference.path, names: [address.name], input: address.input)
+        return .init(client: client, tree: node.reference.tree.rawValue, path: row?.collection ?? node.reference.path, names: [address.name], input: address.input,
+                     undrawn: views.local.undrawn.intersection([address.name]))
     }
 
     var body: some View {

@@ -7,7 +7,7 @@ import StoryKit
 import SwiftUI
 
 /// What one page's view blocks, or one `.beetle` file, draw, kept current while it is open
-/// (Apps 011). The host answers each view, and this device draws the ones it can itself.
+/// (Apps 011). The host checks each view and draws those this device can't draw itself.
 /// Without a host, which alone checks a view and runs its mutations, a page shows its blocks' source.
 @MainActor
 @Observable
@@ -37,10 +37,12 @@ final class StoryPageViews {
         var path: String
         var names: [String]
         var input: [String: [String]] = [:]
+        /// Those this device can't draw. The host is asked only whether it would draw the others.
+        var undrawn: Set<String> = []
 
         static func == (one: Self, other: Self) -> Bool {
             one.client === other.client && one.tree == other.tree && one.path == other.path
-                && one.names == other.names && one.input == other.input
+                && one.names == other.names && one.input == other.input && one.undrawn == other.undrawn
         }
     }
 
@@ -114,12 +116,12 @@ final class StoryPageViews {
     nonisolated func follow(_ request: Request) async {
         // A file's unnamed view has an empty name, and a mount's ID can't be empty.
         await asked()
-        let mounts = request.names.map { ProtocolViewMount(id: "view \($0)", path: request.path, name: $0, input: request.input) }
+        let mounts = request.names.map { ProtocolViewMount(id: "view \($0)", path: request.path, name: $0, input: request.input, isDrawnHere: !request.undrawn.contains($0)) }
         await runObservationLoop(maximumDelay: .seconds(30)) { connected in
             do {
                 for try await event in try await request.client.views(tree: request.tree, views: mounts, as: Drawn.self) {
                     connected()
-                    await take(event)
+                    await take(event, undrawn: request.undrawn)
                     if case .reload = event { return .reconnect }
                 }
                 return .reconnect
@@ -189,7 +191,7 @@ final class StoryPageViews {
 
     private func asked() { asking = .init() }
 
-    private func take(_ event: ProtocolViewEvent<Drawn>) {
+    private func take(_ event: ProtocolViewEvent<Drawn>, undrawn: Set<String>) {
         isDisconnected = false
         if asking != nil, case .ready = event {
             asking?.record("view-answers")
@@ -197,6 +199,8 @@ final class StoryPageViews {
         }
         func name(_ id: String) -> String { String(id.dropFirst("view ".count)) }
         switch event {
+        // The host would draw it, so what this device draws stands.
+        case let .answer(id, .data(.null)) where !undrawn.contains(name(id)): answers[name(id)] = nil
         case let .answer(id, .tree(tree)): answers[name(id)] = .tree(tree)
         case let .answer(id, .data(data)): answers[name(id)] = .data(data)
         case let .failed(id, failure): answers[name(id)] = failure.code == "not-found" ? .waiting : failure.code == "no-view" ? .noView : .failed(failure.message)
@@ -252,7 +256,7 @@ private struct StoryPageViewsFollower: View {
         let names = Set(views.names.values.joined()).sorted()
         guard !names.isEmpty else { return nil }
         return .init(client: client, tree: reference.tree.rawValue, path: StoryWorkspaceState.presencePage(reference).path, names: names,
-                     input: ViewAddress(query: opened.query).input)
+                     input: ViewAddress(query: opened.query).input, undrawn: views.local.undrawn.intersection(names))
     }
 
     private var localRequest: StoryPageViews.LocalRequest? {

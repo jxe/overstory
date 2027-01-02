@@ -493,6 +493,16 @@ export class BeetleHost implements AsyncDisposable {
         if (problem) throw new BeetleRefusal("invalid-request", problem, 400);
         if (mount.handle.version !== undefined && checked.version !== mount.handle.version) throw new BeetleRefusal("not-found", "The view handle or version is not active", 404);
         const people = new Set<string>();
+        const refuseMissing = (decl: unknown) => {
+          if (decl) return;
+          if (mount.handle.name.startsWith("for:")) throw new BeetleRefusal("no-view", `No view for ${mount.handle.name.slice(4)} draws this row`, 404);
+          throw new BeetleRefusal("not-found", `${mount.handle.path} has no view ${mount.handle.name || "(unnamed)"}`, 404);
+        };
+        if (mount.form === "none") {
+          // The client draws it from the rows it holds, and asks only whether its code is good.
+          refuseMissing(new Evaluator(checked.program, new Map(), { me: null, now: new Date() }).declaredView(mount.handle.name));
+          return { value: null, people };
+        }
         let ev: Evaluator | null = null;
         for (let attempt = 0; !ev; attempt++) {
           if (attempt === 5) throw new BeetleRefusal("unavailable", "The tree kept changing while the view ran", 503, true);
@@ -503,9 +513,8 @@ export class BeetleHost implements AsyncDisposable {
           ev = (await this.sqliteEvaluator(tree, at.root as ObjectHash, checked, context.caller, context.user?.profile ?? null, new Date(), people))?.ev ?? null;
         }
         const decl = ev.declaredView(mount.handle.name);
-        if (!decl && mount.handle.name.startsWith("for:")) throw new BeetleRefusal("no-view", `No view for ${mount.handle.name.slice(4)} draws this row`, 404);
-        if (!decl) throw new BeetleRefusal("not-found", `${mount.handle.path} has no view ${mount.handle.name || "(unnamed)"}`, 404);
-        if (decl.data) return { value: ev.data(mount.handle.name, mount.input), people };
+        refuseMissing(decl);
+        if (decl!.data) return { value: ev.data(mount.handle.name, mount.input), people };
         if (mount.form === "rows") throw new BeetleRefusal("unsupported-operation", "A rows answer for a Beetle view comes with Story's evaluator; ask for its tree", 422);
         return { value: await this.withVersions(head.root as ObjectHash, ev.view(mount.handle.name, mount.input)), people };
       },

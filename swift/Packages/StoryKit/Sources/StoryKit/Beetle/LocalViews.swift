@@ -137,6 +137,8 @@ public final class LocalViews {
     public private(set) var trees: [String: [ViewTreeItem]] = [:]
     /// Of the names that draw a row, those the schema has no view for.
     public private(set) var unmatched: Set<String> = []
+    /// The names this device has tried and can't draw, which the host has to.
+    public private(set) var undrawn: Set<String> = []
     @ObservationIgnored private var source: LocalViewSource?
     /// What the views are asked for now: how the page was opened, and what was changed since.
     @ObservationIgnored private var input: [String: [String]] = [:]
@@ -192,6 +194,9 @@ public final class LocalViews {
         let drawn = source.map { source in names.filter(source.draws) } ?? []
         for name in trees.keys where !drawn.contains(name) { trees[name] = nil }
         if !unmatched.isSubset(of: drawn) { unmatched.formIntersection(drawn) }
+        // One tried before stays as it was until it is drawn again.
+        let undrawn = Set(names.filter { !drawn.contains($0) || self.undrawn.contains($0) })
+        if undrawn != self.undrawn { self.undrawn = undrawn }
         for name in drawn { draw(name) }
     }
 
@@ -225,6 +230,8 @@ public final class LocalViews {
                 if let state = try? drawn.get().state, !outdated.contains(name) { address(state, of: name) }
                 let isUnmatched = if case let .failure(error as BeetleFailure) = drawn { error.code == .noView } else { false }
                 if unmatched.contains(name) != isUnmatched { if isUnmatched { unmatched.insert(name) } else { unmatched.remove(name) } }
+                let isUndrawn = tree == nil && !isUnmatched
+                if undrawn.contains(name) != isUndrawn { if isUndrawn { undrawn.insert(name) } else { undrawn.remove(name) } }
             } while outdated.contains(name)
             drawing.remove(name)
             drawings[name] = nil
