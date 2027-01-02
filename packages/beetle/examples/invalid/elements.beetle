@@ -149,7 +149,7 @@ view Controls(l: List):
   </Column>
 
 // expect: rows-view
-header for p in Practice:
+intro for p in Practice:
   <Text>{p.name}</Text>
 
 // expect: rows-view

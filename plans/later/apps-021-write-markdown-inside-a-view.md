@@ -2,7 +2,7 @@
 
 **Why and when:** Joe expects to need text that is written in place anywhere a view draws it, such as
 a note in a card or two texts on one page, "perhaps with some limits or caveats" (2027-01-02). It
-comes after `header for`, which covers the common case: a row that is a page, whose title and text
+comes after `intro for`, which covers the common case: a row that is a page, whose title and text
 are the page's own ([Views of rows](../../docs/overstory-spec/2.1-beetle.md#views-of-rows)).
 
 ```

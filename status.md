@@ -59,8 +59,8 @@ Story shows the message where the control is, and doesn't yet offer its sign-in 
 A menu with an icon has no border and can be lit (`on={condition}`), a number beside an icon is a small count, a picker with no words reads as its value, cards and tags use the grays of a page's code, and the first
 heading of a view that is a page is drawn as the page's title.
 
-`header for g in Game:` and `footer for g in Game:` go above and below the text of a row's own page, whose
-title and text are the row's `as title` and `as body` fields ([Headers and footers](docs/overstory-spec/2.1-beetle.md#headers-and-footers)).
+`intro for g in Game:` and `footer for g in Game:` go above and below the text of a row's own page, whose
+title and text are the row's `as title` and `as body` fields ([Intros and footers](docs/overstory-spec/2.1-beetle.md#intros-and-footers)).
 The evaluator answers one `#page` element, which the host's pages draw.
 
 `table Person:` with `...` gives people fields that belong to one tree ([Fields on Person](docs/overstory-spec/2.1-beetle.md#fields-on-person)).

@@ -3510,10 +3510,6 @@
     "named": false
   },
   {
-    "type": "header",
-    "named": false
-  },
-  {
     "type": "identifier",
     "named": true
   },
@@ -3531,6 +3527,10 @@
   },
   {
     "type": "index",
+    "named": false
+  },
+  {
+    "type": "intro",
     "named": false
   },
   {

@@ -189,7 +189,7 @@ acting on changes, computing derived fields. Code never runs in the host. After 
 **[Apps 021: write Markdown inside a view](later/apps-021-write-markdown-inside-a-view.md).**
 `<Markdown do={g.notes = _} />`, with Story's editor working anywhere in a view, several to a page.
 The language and host half was built and taken out again; what is left is mostly focus and
-scrolling in Quagmire. After `header for`.
+scrolling in Quagmire. After `intro for`.
 
 **[Apps 010: activation and lending](later/apps-010-activation-and-lending.md).**
 Beetle views and mutations run on the host as an activated app under an execution token with

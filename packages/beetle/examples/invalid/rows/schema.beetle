@@ -29,12 +29,12 @@ view for n in Note where n.name = "x":
   <Text>{n.name}</Text>
 
 // expect: rows-view
-// expect: header-page
+// expect: page-fields
 footer for n in Note:
   <Text>{n.name}</Text>
 
-// expect: header-page
-header for w in Word where w.text != "":
+// expect: page-fields
+intro for w in Word where w.text != "":
   <Text>{w.text}</Text>
 
 // expect: rows-view
@@ -45,11 +45,11 @@ table Entry:
   name:  Text as title and path
   about: Markdown? as body
 
-header for e in Entry:
+intro for e in Entry:
   // expect: unknown-element
   <Nothing />
 
-// A header and a footer share a page, so this one is drawn.
+// An intro and a footer share a page, so this one is drawn.
 footer for e in Entry:
   <Text>{e.about}</Text>
 

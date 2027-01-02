@@ -1044,7 +1044,7 @@ function firstWord(src: Source, line: Line): string {
   return /^[A-Za-z_][A-Za-z0-9_]*/.exec(src.text.slice(line.start + line.indent, line.end))?.[0] ?? "";
 }
 
-function viewBody(src: Source, c: Cursor, headerLine: number, last: number, diagnostics: Diagnostic[], part?: "header" | "footer"): { lines: ViewLine[]; body: Element | null } {
+function viewBody(src: Source, c: Cursor, headerLine: number, last: number, diagnostics: Diagnostic[], part?: "intro" | "footer"): { lines: ViewLine[]; body: Element | null } {
   const lines: ViewLine[] = [];
   const elements: Child[] = [];
   let pending: string[] = [];
@@ -1700,7 +1700,7 @@ function declaration(src: Source, first: number, last: number, diagnostics: Diag
     return { decl, trailing: trailingOn(line.end + 1) };
   }
   if (word === "use") c.fail("Import with `import path` or `from path import names`");
-  if (word === "view" || word === "header" || word === "footer") {
+  if (word === "view" || word === "intro" || word === "footer") {
     const part = word === "view" ? undefined : word;
     c.ws();
     const nameStart = c.pos;
@@ -1710,7 +1710,7 @@ function declaration(src: Source, first: number, last: number, diagnostics: Diag
     const nameSpan = name ? c.span(nameStart) : c.src.span(start, start + word.length);
     const ps = c.peek() === "(" ? params(c) : [];
     if (c.keyword("for")) {
-      if (name) c.fail(`A ${word} for a table's rows has no name: ${word} for ${name.toLowerCase()[0]} in …`, nameStart, nameStart + name.length);
+      if (name) c.fail(`${word === "intro" ? "An" : "A"} ${word} for a table's rows has no name: ${word} for ${name.toLowerCase()[0]} in …`, nameStart, nameStart + name.length);
       c.ws();
       const rowStart = c.pos;
       const row = c.ident("a name for the row");
@@ -1723,13 +1723,13 @@ function declaration(src: Source, first: number, last: number, diagnostics: Diag
       c.expect(":");
       const trailing = headerEnd(c);
       needBody();
-      if (c.lookingAt("{")) c.fail(`A ${word} for a table's rows draws an element, not data`);
+      if (c.lookingAt("{")) c.fail(`${word === "intro" ? "An" : "A"} ${word} for a table's rows draws an element, not data`);
       const { lines, body } = viewBody(src, c, first, last, diagnostics, part);
       const param: Param = { name: row, type: { name: table, arity: "one", span: rows.tableSpan }, span: rowSpan };
       const decl: ViewDecl = { kind: "view", name: `for:${table}`, nameSpan, params: [...ps, param], lines, body, rows, ...(part ? { part } : {}), span: src.span(start, src.lines[last]!.end) };
       return { decl, trailing };
     }
-    if (part) c.fail(`A ${part} is for a table's rows: ${part} for g in Game:`);
+    if (part) c.fail(`${part === "intro" ? "An" : "A"} ${part} is for a table's rows: ${part} for g in Game:`);
     if (c.lookingAt("{")) { // without the header's colon: the form before 2026-12-31, as above
       const data = dataRecord(c);
       finish(c, "the data view");

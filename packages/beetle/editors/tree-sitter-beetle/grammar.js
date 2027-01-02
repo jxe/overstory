@@ -62,7 +62,7 @@ module.exports = grammar({
     // What goes above and below the text of a row's own page.
     page_part: ($) =>
       prec.right(seq(
-        choice("header", "footer"),
+        choice("intro", "footer"),
         optional($.parameters),
         $.view_rows,
         ":",

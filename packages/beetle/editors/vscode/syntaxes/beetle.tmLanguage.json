@@ -84,7 +84,7 @@
           "name": "keyword.control.import.beetle"
         },
         {
-          "match": "^(header|footer)\\b(?=\\s*(\\(|for\\b))",
+          "match": "^(intro|footer)\\b(?=\\s*(\\(|for\\b))",
           "name": "storage.type.view.beetle"
         },
         {

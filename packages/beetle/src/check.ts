@@ -2190,13 +2190,13 @@ export class Checker {
             const word = decl.part ?? "view";
             if (!this.isSchema) this.error("rows-view", `${word} for goes in the schema.beetle that declares the table`, decl.nameSpan);
             else if (model && ((model.kind !== "data" && (model.kind !== "person" || decl.part)) || model.schema !== this.source.path)) this.error("rows-view", `${word} for draws the rows of a table this schema declares${decl.part ? "" : ", or Person"}, and ${table} isn't one`, tableSpan);
-            // A view draws the whole page; a header and a footer share one.
-            const earlier = (["view", "header", "footer"] as const).find((w) => (w === "view" || w === word || word === "view") && everyRow.has(`${w} ${table}`));
+            // A view draws the whole page; an intro and a footer share one.
+            const earlier = (["view", "intro", "footer"] as const).find((w) => (w === "view" || w === word || word === "view") && everyRow.has(`${w} ${table}`));
             if (earlier) this.error("rows-view", `This is never drawn: an earlier ${earlier} for ${table} has no where, and draws every row`, decl.nameSpan);
             if (!where.length && this.isSchema) everyRow.add(`${word} ${table}`);
             if (decl.part && decl.body && this.isSchema && model?.kind === "data" && model.schema === this.source.path) {
               const missing = [...(model.title ? [] : ["as title"]), ...(model.body ? [] : ["as body"])];
-              if (missing.length) this.error("header-page", `A ${decl.part} goes on a page with a title and a text, and ${table} has no field ${missing.join(" or ")}`, tableSpan);
+              if (missing.length) this.error("page-fields", `${decl.part === "intro" ? "An intro" : "A footer"} goes on a page with a title and a text, and ${table} has no field ${missing.join(" or ")}`, tableSpan);
               else decl.body.attributes = [model.title!, model.body!].map((field, i) => pageField(decl, field, i ? "body" : "title"));
             }
           }
@@ -2256,7 +2256,7 @@ function pathText(e: Expr): string {
   return e.kind === "field" ? (e.object.kind === "name" && e.object.name === "#row" ? e.name : `${pathText(e.object)}.${e.name}`) : e.kind === "name" ? e.name : "…";
 }
 
-/** `title={g.name}`: what the page a header or footer is on shows of the row itself. */
+/** `title={g.name}`: what the page an intro or footer is on shows of the row itself. */
 function pageField(decl: ViewDecl, field: string, as: "title" | "body"): Attribute {
   const { name, tableSpan: span } = decl.rows!;
   return { name: as, nameSpan: span, span, value: { kind: "expr", expr: { kind: "field", object: { kind: "name", name, span }, name: field, nameSpan: span, span } } } as Attribute;

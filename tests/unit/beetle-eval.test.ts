@@ -192,13 +192,13 @@ describe("beetle mutations", () => {
     expect(toggle.value).toBe(false);
     expect(on(game(ALICE, toggle.action.action, { l: "L1", g: "G3", [toggle.action.fills]: true }), "L1")).toEqual(["G2", "G1", "G3"]);
     expect(on(game(ALICE, toggle.action.action, { l: "L1", g: "G2", [toggle.action.fills]: false }), "L1")).toEqual(["G1"]);
-    // A game's page is its own name and text, with the schema's header between them; a list's also has its games below.
+    // A game's page is its own name and text, with the schema's intro between them; a list's also has its games below.
     const draw = (handle: string, key: string) => new Evaluator(program, { [path]: gameRows() }, { me: ALICE, now: new Date("2026-11-11T12:00:00Z") }).view(handle, { for: JSON.stringify([["id", key]]) });
     const g3 = gameRows().Game!.find((g) => g.id === "G3")!;
     const [shown, ...more] = draw("for:Game", "G3");
     expect(more).toEqual([]);
-    expect(shown).toMatchObject({ type: "#page", props: { title: g3.name, body: g3.description ?? "", fields: { title: "name", body: "description" } }, children: [{ type: "#header", props: {} }] });
-    expect((draw("for:List", "L1")[0]!.children as ViewNode[]).map((c) => c.type)).toEqual(["#header", "#footer"]);
+    expect(shown).toMatchObject({ type: "#page", props: { title: g3.name, body: g3.description ?? "", fields: { title: "name", body: "description" } }, children: [{ type: "#intro", props: {} }] });
+    expect((draw("for:List", "L1")[0]!.children as ViewNode[]).map((c) => c.type)).toEqual(["#intro", "#footer"]);
     expect(failure(() => game(null, "createList", { name: "New" }))?.[0]).toBe("unauthorized");
     expect(failure(() => game(ALICE, "createList", { name: "" }))?.[0]).toBe("invalid");
   });
