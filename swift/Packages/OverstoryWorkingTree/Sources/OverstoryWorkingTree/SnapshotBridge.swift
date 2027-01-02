@@ -27,6 +27,33 @@ public enum SnapshotBridge {
         }
     }
 
+    /// Pages of a node tree by their properties object and ID: the source each
+    /// is written as, and that source's hash.
+    static let decodedPages = DecodedPages()
+
+    final class DecodedPages: @unchecked Sendable {
+        struct Page { var source: String, content: String }
+        private struct Key: Hashable { var properties: String, id: String? }
+        private let lock = NSLock()
+        private var pages: [Key: Page] = [:]
+        private var size = 0
+        private let maxBytes = 64 * 1024 * 1024
+
+        func page(_ properties: String, id: String?, decode: () throws -> ProtocolPage) rethrows -> Page {
+            let key = Key(properties: properties, id: id)
+            if let known = lock.withLock({ pages[key] }) { return known }
+            let source = String(decoding: try decode().canonicalFile, as: UTF8.self)
+            let page = Page(source: source, content: WorkingTreeEntryTimes.content(of: source))
+            lock.withLock {
+                guard pages[key] == nil else { return }
+                if size + source.utf8.count > maxBytes { pages.removeAll(); size = 0 }
+                pages[key] = page
+                size += source.utf8.count
+            }
+            return page
+        }
+    }
+
     /// Directory references must be present except in `.lazyDirectories`, where
     /// a missing directory becomes an unloaded node; sparse file references may
     /// omit payloads, except Markdown source which must remain inline.

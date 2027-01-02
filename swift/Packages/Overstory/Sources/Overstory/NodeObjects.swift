@@ -172,15 +172,27 @@ public extension NodeObjectCodec {
     }
 
     /// For local directory projections only. Wire bundles always require their full proof.
-    static func verifyLazyDirectories(_ snapshot: ProtocolSnapshot, replacing basis: Set<String> = []) throws -> ProtocolSnapshot {
-        try verifiedGraph(snapshot, path: nil, includesChildAnswer: false, basis: basis, lazy: true)
+    /// Objects in `replacing` may be unreachable, and are left out. What `checked`, a graph that
+    /// has passed this, also holds is walked but not hashed again, nor its pages decoded.
+    static func verifyLazyDirectories(_ snapshot: ProtocolSnapshot, replacing basis: Set<String> = [],
+                                      checked: ProtocolSnapshot? = nil) throws -> ProtocolSnapshot {
+        if snapshot.isChecked { return snapshot }
+        let known = checked.flatMap { graph in
+            graph.isChecked ? Dictionary(graph.objects.map { ($0.hash, $0.bytes) }, uniquingKeysWith: { first, _ in first }) : nil
+        }
+        var result = try verifiedGraph(snapshot, path: nil, includesChildAnswer: false, basis: basis, lazy: true, known: known ?? [:])
+        result.isChecked = true
+        return result
     }
 
-    internal static func verifiedGraph(_ snapshot: ProtocolSnapshot, path: String?, includesChildAnswer: Bool, basis: Set<String>, lazy: Bool = false) throws -> ProtocolSnapshot {
+    internal static func verifiedGraph(_ snapshot: ProtocolSnapshot, path: String?, includesChildAnswer: Bool, basis: Set<String>, lazy: Bool = false,
+                                       known: [String: Data] = [:]) throws -> ProtocolSnapshot {
         let root = snapshot.root
         var objects: [String: Data] = [:]
+        objects.reserveCapacity(snapshot.objects.count)
         for object in snapshot.objects {
-            guard objects[object.hash] == nil, ProtocolObjectCodec.hash(object.bytes) == object.hash else {
+            guard objects[object.hash] == nil,
+                  known[object.hash] == object.bytes || ProtocolObjectCodec.hash(object.bytes) == object.hash else {
                 throw invalid("Duplicate or corrupt object")
             }
             objects[object.hash] = object.bytes
@@ -215,7 +227,10 @@ public extension NodeObjectCodec {
         var directories = Set<String>()
         var logs = Set<String>()
         while let node = pending.popLast() {
-            if let hash = node.properties { _ = try ProtocolPage.decodeNodeProperties(read(hash), id: node.id) }
+            if let hash = node.properties {
+                let bytes = try read(hash)
+                if known[hash] == nil { _ = try ProtocolPage.decodeNodeProperties(bytes, id: node.id) }
+            }
             if let schema = node.schema {
                 _ = try read(schema)
                 var current = node.children

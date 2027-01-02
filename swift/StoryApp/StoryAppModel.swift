@@ -339,6 +339,7 @@ final class StoryWorkspaceState {
     /// A refresh waiting out `overviewEventCoalescing`; events arriving
     /// meanwhile share it.
     private var overviewEventRefreshTask: Task<Void, Never>?
+    private var overviewEventNamesPeople = false
     private static let overviewEventCoalescing: Duration = .milliseconds(150)
     private(set) var localStorySyncOverview: LocalStorySyncOverview? {
         didSet {
@@ -2017,7 +2018,8 @@ final class StoryWorkspaceState {
         await supervisor?.logs() ?? "No Story Sync process is connected."
     }
 
-    func refreshLocalStorySyncOverview() async {
+    /// `people` also asks the hosts who is there, which a tree's own sync says nothing about.
+    func refreshLocalStorySyncOverview(people: Bool = true) async {
         if let overviewRefreshTask {
             await overviewRefreshTask.value
             return
@@ -2039,7 +2041,7 @@ final class StoryWorkspaceState {
                 self.localStorySyncOverview = overview
                 self.localStorySyncOverviewError = nil
                 self.startLocalOverviewWatch(after: overview.observedThrough)
-                await self.refreshDirectory()
+                if people { await self.refreshDirectory() }
             } catch is CancellationError {
                 return
             } catch {
@@ -2103,7 +2105,8 @@ final class StoryWorkspaceState {
                         origin: event.change.origin,
                         configurationTree: self?.localStorySyncOverview?.configurationTree
                     ) else { continue }
-                    self?.scheduleLocalOverviewRefresh()
+                    self?.scheduleLocalOverviewRefresh(people: event.change.origin != "sync"
+                        || event.tree == "system" || event.tree == self?.localStorySyncOverview?.configurationTree)
                 }
             } catch is CancellationError {
                 return
@@ -2121,7 +2124,8 @@ final class StoryWorkspaceState {
         }
     }
 
-    private func scheduleLocalOverviewRefresh() {
+    private func scheduleLocalOverviewRefresh(people: Bool) {
+        if people { overviewEventNamesPeople = true }
         guard overviewEventRefreshTask == nil else { return }
         overviewEventRefreshTask = Task { @MainActor [weak self] in
             do { try await Task.sleep(for: Self.overviewEventCoalescing) } catch { return }
@@ -2134,7 +2138,9 @@ final class StoryWorkspaceState {
                 guard !Task.isCancelled else { return }
             }
             self.overviewEventRefreshTask = nil
-            await self.refreshLocalStorySyncOverview()
+            let people = self.overviewEventNamesPeople
+            self.overviewEventNamesPeople = false
+            await self.refreshLocalStorySyncOverview(people: people)
         }
     }
 #endif
@@ -2505,7 +2511,7 @@ final class StoryWorkspaceState {
         if let review = conflictReview,
            syncPresentation.acceptedConflicted == true || review.hasEntries,
            acceptedChanged || review.pending {
-            review.scheduleRefresh()
+            review.scheduleRefresh(soon: review.pending || previous.acceptedConflicted != syncPresentation.acceptedConflicted)
         }
     }
 
@@ -4343,11 +4349,13 @@ extension StoryWorkspaceState {
             Self.recordDiagnostic("directory-tree", error)
             return
         }
+        var described: [String: ProtocolAccountDescriptor] = [:]
         for other in accounts where other.credentialAvailable {
             guard let host = other.origin?.host(), communities[host] == nil,
                   let client = try? await accountService.client(for: other),
-                  let community = try? await client.account().account.community.id else { continue }
-            communities[host] = community
+                  let descriptor = try? await client.account().account else { continue }
+            described[other.configurationTree] = descriptor
+            communities[host] = descriptor.community.id
         }
         await keeper.record(Self.ties(in: directory, own: account.profileTree, communities: communities))
 #if os(macOS)
@@ -4362,7 +4370,7 @@ extension StoryWorkspaceState {
             UserDefaults.standard.set(true, forKey: imported)
         }
 #endif
-        await refreshSpecialTrees(accounts: accounts)
+        await refreshSpecialTrees(accounts: accounts, described: described)
         let early = earlyVisits
         earlyVisits = []
         await record(early)
@@ -4484,12 +4492,14 @@ extension StoryWorkspaceState {
     /// (a writable profile other than your own), for every connected account;
     /// each is also kept as a tree in the directory, as are the trees placed
     /// on this device.
-    func refreshSpecialTrees(accounts: [HostAccount]) async {
+    /// `described` has the accounts just read from their hosts.
+    func refreshSpecialTrees(accounts: [HostAccount], described: [String: ProtocolAccountDescriptor] = [:]) async {
         var special: [PickerTree] = []
         var trees: [DirectoryTree] = []
         for account in accounts where account.credentialAvailable {
-            guard let client = try? await accountService.client(for: account),
-                  let descriptor = try? await client.account().account else { continue }
+            var descriptor = described[account.configurationTree]
+            if descriptor == nil, let client = try? await accountService.client(for: account) { descriptor = try? await client.account().account }
+            guard let descriptor else { continue }
             let host = account.origin?.host()
             let you = account.handle.map { "~\($0)" }
             let community = descriptor.community.id

@@ -46,14 +46,16 @@ public enum PersonalDirectory {
     /// may not administer the profile fails and leaves it to one that can.
     public static func locate(client: ProtocolClient, handle: String, create: Bool) async throws -> ProtocolTreeDescriptor? {
         let profilePath = "/~\(handle)"
+        // Both are asked at once, and the mount's answer carries the directory's descriptor.
+        async let mounted = client.resolve(path: "\(profilePath)/\(mountName)")
         let resolution = try await client.resolve(path: profilePath)
         let profile = resolution.ref.tree
         let nodes = resolution.enclosingTree.usesNodeRoots
         do {
-            let resolved = try await client.resolve(path: "\(profilePath)/\(mountName)")
+            let resolved = try await mounted
             // A page named `directory` in the profile is not the directory.
             if resolved.ref.path == "/", resolved.ref.tree != profile {
-                return try await client.descriptor(tree: resolved.ref.tree).tree
+                return resolved.enclosingTree
             }
             // Resolving answers for a path that names nothing too, inside the
             // tree that would hold it; only an entry there is in the way.
@@ -240,6 +242,7 @@ public actor PersonalDirectoryKeeper {
     private let device: String?
     private let mayCreate: Bool
     private var opened: (tree: ProtocolTreeDescriptor, coordinator: UpdateCoordinator, provider: WorkingTreeProvider)?
+    private var watch: Task<Void, Never>?
     private var waiting: [(collection: String, edit: RowEdit)] = []
     /// When this device last recorded each page, so a page read all morning is one visit an hour.
     private var lastVisit: [String: Date] = [:]
@@ -289,6 +292,9 @@ public actor PersonalDirectoryKeeper {
         let provider = session.provider
         opened = (tree, coordinator, provider)
         _ = try? await coordinator.syncOnce()
+        // The host says when another device adds rows; the poll above only
+        // covers a broken stream, rather than asking every minute all day.
+        watch = HostWatchRunner(client: client, tree: tree.id, coordinator: coordinator, maximumReconnectDelay: .seconds(60)).start()
         await flush()
         return tree
     }
@@ -420,6 +426,8 @@ public actor PersonalDirectoryKeeper {
     }
 
     public func close() async {
+        watch?.cancel()
+        watch = nil
         await opened?.coordinator.close()
         opened = nil
     }

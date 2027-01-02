@@ -82,14 +82,34 @@ struct ViewTreeTests {
         let pending = ViewPendingValue()
         await give(pending, new) {
             #expect(pending.value == new)
-            // An older drawing, and another choice, change nothing while it runs.
+            // An older drawing changes nothing while it runs.
             pending.drawn(old)
-            await give(pending, other)
             #expect(pending.value == new)
         }
         #expect(pending.value == new && !pending.run.isRunning)
         pending.drawn(new)
         #expect(pending.value == nil)
+
+        // The last of what is chosen meanwhile shows at once, and goes next.
+        @MainActor final class Ran { var values: [JSONValue] = [] }
+        let ran = Ran()
+        await give(pending, new) {
+            ran.values.append(new)
+            await give(pending, old) { ran.values.append(old) }
+            await give(pending, other) { ran.values.append(other) }
+            #expect(pending.value == other)
+            pending.drawn(new)
+            #expect(pending.value == other)
+        }
+        #expect(ran.values == [new, other] && pending.value == other)
+        pending.drawn(other)
+        #expect(pending.value == nil)
+        // None of it goes after a refusal.
+        await give(pending, new) {
+            await give(pending, other) { ran.values.append(other) }
+            throw ViewActionError(code: "conflict", message: "No")
+        }
+        #expect(ran.values.count == 2 && pending.value == nil)
 
         // The view is first.
         await give(pending, new) { pending.drawn(new) }
@@ -410,6 +430,32 @@ struct ViewActionTests {
     }
 
     #if os(macOS)
+    @Test("A view drawn with a host made anew draws only what changed, and calls the newest host")
+    func heldHost() throws {
+        @MainActor final class Counted { var drawn: [String] = []; var opened: [String] = [] }
+        let counted = Counted()
+        func host(_ name: String) -> ViewTreeHost {
+            ViewTreeHost(run: { _ in }, open: { counted.opened.append("\(name) \($0)") },
+                         markdown: { source, _ in counted.drawn.append(source); return AnyView(Text(source)) },
+                         image: { _, _ in AnyView(EmptyView()) }, portrait: { _ in AnyView(EmptyView()) }, personName: { _ in nil })
+        }
+        func tree(_ last: String) -> [ViewTreeItem] {
+            ["A", "B", last].enumerated().map { .element(ViewElement(type: "Markdown", props: ["source": .string($1)], key: "\($0)")) }
+        }
+        let view = NSHostingView(rootView: ViewTreeView(tree: tree("C"), host: host("first")))
+        view.frame = CGRect(x: 0, y: 0, width: 300, height: 300)
+        view.layoutSubtreeIfNeeded()
+        #expect(Set(counted.drawn) == ["A", "B", "C"])
+        counted.drawn = []
+        view.rootView = ViewTreeView(tree: tree("D"), host: host("second"))
+        view.layoutSubtreeIfNeeded()
+        #expect(Set(counted.drawn) == ["D"])
+        let held = ViewHeldHost(), kept = held.host(as: host("first"))
+        _ = held.host(as: host("second"))
+        kept.open("link")
+        #expect(counted.opened == ["second link"])
+    }
+
     @Test("A minimum width holds where there is room, and shrinks to what is offered where there isn't")
     func minimumWidthShrinks() {
         func width(_ view: some View, in offered: CGFloat) -> CGFloat {
@@ -543,6 +589,67 @@ struct LocalViewsTests {
                 ["id": .string($0), "name": .string($0), "created": at, "modified": at]
             }])
         })
+    }
+
+    @Test("Reading again keeps what hasn't changed")
+    func reread() async throws {
+        var files = Self.files
+        func load(after previous: LocalViewSource?, revision: String?, name: String = "Go") async throws -> LocalViewSource {
+            let files = files
+            return try #require(try await LocalViewSource.load(path: "/app/Search.beetle", names: [""], context: BeetleContext(me: nil), previous: previous, read: { files[$0] }, rows: { _ in
+                let at = JSONValue.string("2026-11-01T00:00:00.000Z")
+                var rows = WorkspaceCollectionRows(schema: compileCollectionSchema(files["/app/schema.beetle"]!),
+                                                   rows: ["Game": [["id": .string("g"), "name": .string(name), "created": at, "modified": at]]])
+                rows.revision = revision
+                return rows
+            }))
+        }
+        let first = try await load(after: nil, revision: "1")
+        #expect(first.isChanged)
+        let same = try await load(after: first, revision: "1")
+        #expect(!same.isChanged)
+        // Rows that don't say what they are may have changed.
+        #expect(try await load(after: same, revision: nil).isChanged)
+        let renamed = try await load(after: same, revision: "2", name: "Chess")
+        #expect(renamed.isChanged)
+        #expect(try await renamed.draw("", input: [:], state: [:]).tree != same.draw("", input: [:], state: [:]).tree)
+        files["/app/Search.beetle"]! += "\nview More():\n  <Text>more</Text>\n"
+        let edited = try await load(after: renamed, revision: "2", name: "Chess")
+        #expect(edited.isChanged && edited.draws("More"))
+        // A nearer schema that wasn't there before counts as well.
+        files["/schema.beetle"] = files["/app/schema.beetle"]
+        files["/app/schema.beetle"] = nil
+        files["/app/Search.beetle"] = "view:\n  <Text>{count(Game)}</Text>\n"
+        let moved = try await LocalViewSource.load(path: "/app/Search.beetle", names: [""], context: BeetleContext(me: nil), previous: edited, read: { [files] in files[$0] }, rows: { [files] _ in
+            WorkspaceCollectionRows(schema: compileCollectionSchema(files["/schema.beetle"]!), rows: ["Game": []])
+        })
+        #expect(moved?.isChanged == true)
+    }
+
+    @Test("A long list is drawn a batch at a time, and what is drawn stays")
+    func batches() {
+        let ids = (0..<50).map(String.init)
+        var batches = ViewBatches(), counts: [Int] = []
+        while counts.last != 50, counts.count < 10 {
+            counts.append(batches.count(of: ids))
+            batches.advance(past: ids)
+        }
+        #expect(counts == [16, 28, 40, 50])
+        var settled = batches
+        settled.advance(past: ids)
+        #expect(settled == batches)
+        // Another order, and one more, draw at once; a short list forgets.
+        #expect(batches.count(of: ids.reversed() + ["new"]) == 51)
+        batches.advance(past: Array(ids.prefix(3)))
+        #expect(batches.count(of: ids) == 16)
+        #expect(ViewBatches().count(of: Array(ids.prefix(16))) == 16)
+        // A list let go of and made again starts as far as it had come.
+        #expect(ViewBatches(of: ids, after: Set(ids.prefix(40))).count(of: ids) == 50)
+        #expect(ViewBatches(of: ids, after: []).count(of: ids) == 16)
+        // There is room for the rest meanwhile.
+        #expect(ViewFlowItem.room(for: 10, after: [500, 40, 60] + Array(repeating: 50, count: 10), spacing: 8) == 580)
+        #expect(ViewFlowItem.room(for: 10, after: [50, 50], spacing: 8, perLine: 4) == 174)
+        #expect(ViewFlowItem.room(for: 0, after: [50], spacing: 8) == 0)
     }
 
     private func defaults(_ name: String) throws -> UserDefaults {
@@ -738,6 +845,51 @@ struct LocalViewsTests {
         try await settled { !elements(views).isEmpty }
         let call = try #require(elements(views).compactMap { ViewAction($0.props["action"]) }.first)
         #expect(call == ViewAction(name: "like", from: "/app/calls.beetle", version: "sha256:61b8fc2b9bbc2afd96b98a73975255f52beef85fa9fc4a5ee74806c721075ef0", input: ["g": .string("Chess")]))
+    }
+
+    @Test("A one-line change shows at once, and is undone if the host refuses it")
+    func shownFirst() async throws {
+        func load(_ name: String) async throws -> LocalViewSource? {
+            try await LocalViewSource.load(path: "/a.beetle", names: [""], context: BeetleContext(me: nil), read: {
+                ["/a.beetle": "import schema.beetle\n\nview():\n  <Column>\n    <Text for={g in Game}>{g.name}</Text>\n    <TextField for={g in Game} do={g.name = _} />\n  </Column>\n",
+                 "/schema.beetle": "main table Game:\n  name: Text\n"][$0]
+            }, rows: { _ in
+                let at = JSONValue.string("2026-11-01T00:00:00.000Z")
+                return WorkspaceCollectionRows(schema: compileCollectionSchema("main table Game:\n  name: Text\n"), rows: ["Game": [["id": .string("g"), "name": .string(name), "created": at, "modified": at]]])
+            })
+        }
+        let views = LocalViews(defaults: try defaults("LocalViewsTests.shownFirst"), patience: .milliseconds(300))
+        func show(_ name: String) async throws { views.show(try await load(name), names: [""], spot: "here") }
+        try await show("Go")
+        try await settled { texts(views) == ["Go"] }
+        let rename = try #require(elements(views).compactMap { ViewAction($0.props["action"]) }.first)
+        func give(_ name: String) -> ViewAction { rename.giving(["_": .string(name)]) }
+
+        await #expect(throws: ViewActionError.self) {
+            try await views.run(give("Chess")) {
+                try await settled { texts(views) == ["Chess"] }
+                throw ViewActionError(code: "forbidden", message: "No")
+            }
+        }
+        try await settled { texts(views) == ["Go"] }
+
+        // It stays until the rows have it, and what they say after that stands.
+        try await views.run(give("Chess")) {}
+        try await views.run(give("Shogi")) {}
+        try await settled { texts(views) == ["Shogi"] }
+        try await show("Chess")
+        await views.drawn()
+        #expect(texts(views) == ["Shogi"])
+        try await show("Shogi")
+        await views.drawn()
+        try await Task.sleep(for: .milliseconds(50))
+        try await show("Hex")
+        try await settled { texts(views) == ["Hex"] }
+
+        // Rows that never come don't hold it for good.
+        try await views.run(give("Chess")) {}
+        try await settled { texts(views) == ["Chess"] }
+        try await settled { texts(views) == ["Hex"] }
     }
 
     @Test("A view this device can't draw is left to the host")

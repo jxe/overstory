@@ -407,12 +407,29 @@ public struct ProtocolObjectEnvelope: Codable, Sendable, Equatable {
 }
 
 public struct ProtocolSnapshot: Codable, Sendable, Equatable {
-    public var root: String
-    public var objects: [ProtocolObjectEnvelope]
+    public var root: String { didSet { isChecked = false } }
+    public var objects: [ProtocolObjectEnvelope] { didSet { isChecked = false } }
+    /// Whether `NodeObjectCodec.verifyLazyDirectories` has passed exactly this
+    /// graph, so the steps of one save hand the proof on rather than hash and
+    /// decode every page again. Never stored or sent, and no part of equality.
+    public internal(set) var isChecked = false
 
     public init(root: String, objects: [ProtocolObjectEnvelope]) {
         self.root = root
         self.objects = objects
+    }
+
+    private enum CodingKeys: String, CodingKey { case root, objects }
+
+    public static func == (left: Self, right: Self) -> Bool {
+        left.root == right.root && left.objects == right.objects
+    }
+
+    /// The same graph with its objects in hash order.
+    public var inHashOrder: ProtocolSnapshot {
+        var sorted = ProtocolSnapshot(root: root, objects: objects.sorted { $0.hash < $1.hash })
+        sorted.isChecked = isChecked
+        return sorted
     }
 }
 

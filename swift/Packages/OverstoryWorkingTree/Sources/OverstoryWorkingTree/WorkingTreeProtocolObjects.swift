@@ -22,7 +22,7 @@ enum WorkingTreeProtocolCodec {
             if let parent = WorkingTreeSemantics.parent(of: node.path) { childrenByParent[parent, default: []].append(node) }
         }
         if let root = byPath["/"], root.nodeTemplate != nil {
-            return try nodeSnapshot(root, children: childrenByParent, count: active.count)
+            return try nodeSnapshot(root, children: childrenByParent, count: active.count, memo: memo)
         }
         var objects: [String: Data?] = [:]
 
@@ -158,7 +158,7 @@ enum WorkingTreeProtocolCodec {
 }
 
 /// What `WorkingTreeProtocolCodec.snapshot(for:memo:)` built last time, by
-/// path. One per working tree.
+/// path. One per working tree; a fork starts with its parent's.
 final class WorkingTreeSnapshotMemo: @unchecked Sendable {
     struct Markdown {
         var source: String
@@ -172,12 +172,27 @@ final class WorkingTreeSnapshotMemo: @unchecked Sendable {
         var hash: String
         var bytes: Data
     }
+    /// A node's page: its source, and the ID and properties object it reads as.
+    struct NodePage {
+        var source: String
+        var id: String?
+        var properties: (hash: String, bytes: Data)?
+    }
+    struct NodeDirectory {
+        var entries: [String: ProtocolEntry]
+        var hash: String
+        var bytes: Data
+    }
     struct Contents {
         var markdown: [String: Markdown] = [:]
         var directories: [String: Directory] = [:]
+        var nodePages: [String: NodePage] = [:]
+        var nodeDirectories: [String: NodeDirectory] = [:]
     }
     private let lock = NSLock()
-    private var contents = Contents()
+    private var contents: Contents
+
+    init(_ contents: Contents = Contents()) { self.contents = contents }
 
     func load() -> Contents { lock.withLock { contents } }
     func store(_ next: Contents) { lock.withLock { contents = next } }

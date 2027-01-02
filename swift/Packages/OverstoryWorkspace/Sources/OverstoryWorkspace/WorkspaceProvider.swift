@@ -514,7 +514,10 @@ public protocol WorkspaceProvider: Sendable {
 /// What a collection folder holds, ready to present.
 public struct WorkspaceCollectionRows: Sendable {
     public var schema: SchemaCheckResult
-    public var rows: SchemaRowsByTable
+    public var rows: SchemaRowsByTable { didSet { revision = nil } }
+    /// Two reads with the same one hold the same schema and rows. Nil where that isn't known, as with
+    /// edits the host hasn't taken yet.
+    public var revision: String?
 
     public init(schema: SchemaCheckResult, rows: SchemaRowsByTable) {
         self.schema = schema

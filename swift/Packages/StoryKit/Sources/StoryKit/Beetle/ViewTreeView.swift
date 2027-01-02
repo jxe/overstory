@@ -100,16 +100,23 @@ final class ViewPendingValue {
     /// How long to wait for the view after a success. A mutation need not store what it was given.
     @ObservationIgnored private let patience: Duration
     @ObservationIgnored private var choices = 0
+    /// What the reader chose while the last choice was on its way, which goes after it.
+    @ObservationIgnored private var next: (@MainActor (ViewActionRun) async -> Bool)?
 
     init(patience: Duration = .seconds(5)) { self.patience = patience }
 
-    /// Shows `value` and runs `commit`, which says whether it succeeded. While one runs, another is ignored.
-    func give(_ value: JSONValue, commit: (ViewActionRun) async -> Bool) async {
-        guard !run.isRunning else { return }
+    /// Shows `value` and runs `commit`, which says whether it succeeded. What is given while one
+    /// runs shows at once too, and the last of it runs next.
+    func give(_ value: JSONValue, commit: @escaping @MainActor (ViewActionRun) async -> Bool) async {
         choices += 1
-        let choice = choices
         self.value = value
-        guard await commit(run) else { self.value = nil; return }
+        guard !run.isRunning else { next = commit; return }
+        next = commit
+        while let commit = next {
+            next = nil
+            guard await commit(run) else { next = nil; self.value = nil; return }
+        }
+        let choice = choices
         guard self.value != nil else { return }
         let patience = patience
         Task { [weak self] in
@@ -208,6 +215,7 @@ public struct ViewTreeView: View {
     let tree: [ViewTreeItem]
     let host: ViewTreeHost
     let titleFont: Font?
+    @State private var held = ViewHeldHost()
 
     /// With a `titleFont` the view is a page of its own, and its first heading the page's title.
     public init(tree: [ViewTreeItem], host: ViewTreeHost, titleFont: Font? = nil) {
@@ -218,15 +226,50 @@ public struct ViewTreeView: View {
 
     public var body: some View {
         ViewColumnLayout(spacing: ViewLayoutFacts.Step.medium.points, fills: true) {
-            ViewItems(items: tree, context: ViewContext(host: host), container: .root)
+            ViewItems(items: tree, context: ViewContext(host: held.host(as: host)), container: .root)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .environment(\.viewTitleFont, titleFont)
     }
 }
 
-private extension EnvironmentValues {
-    @Entry var viewTitleFont: Font?
+extension EnvironmentValues {
+    @Entry fileprivate var viewTitleFont: Font?
+    /// Whether a long list is drawn at once, as where its height decides its container's.
+    @Entry var viewDrawsWhole = false
+}
+
+/// One host for as long as a view is shown, whose functions are always the app's latest. The app
+/// makes its host anew each time it draws, and to SwiftUI new functions are a change to every
+/// element: one like would draw every card again.
+@MainActor
+final class ViewHeldHost {
+    /// Apart from the host, whose functions keep it: an action can outlive the view.
+    @MainActor private final class Latest {
+        var host: ViewTreeHost
+        init(_ host: ViewTreeHost) { self.host = host }
+    }
+    private var latest: Latest?
+    private var held: ViewTreeHost?
+
+    func host(as host: ViewTreeHost) -> ViewTreeHost {
+        if let latest, let held, held.state === host.state {
+            latest.host = host
+            return held
+        }
+        let latest = Latest(host)
+        let next = ViewTreeHost(
+            run: { try await latest.host.run($0) },
+            open: { latest.host.open($0) },
+            markdown: { latest.host.markdown($0, $1) },
+            image: { latest.host.image($0, $1) },
+            portrait: { latest.host.portrait($0) },
+            personName: { latest.host.personName($0) },
+            state: host.state)
+        self.latest = latest
+        held = next
+        return next
+    }
 }
 
 @MainActor
@@ -263,13 +306,91 @@ struct ViewItems: View {
     }
 
     var body: some View {
-        ForEach(identified) { child in
+        ViewGradually(items: identified, state: context.host.state) { child in
             switch child.item {
             case let .text(text):
                 Text(text).layoutValue(key: ViewFlowItem.self, value: ViewFlowItem(placement: container == .row ? .center : .start))
             case let .element(element):
                 ViewElementView(element: element, context: context, container: container)
             }
+        }
+    }
+}
+
+/// How many of a long list's items a frame draws: what is already drawn, and a batch more.
+struct ViewBatches: Hashable {
+    /// More than a window shows of cards, which are what takes longest to draw.
+    static let first = 16
+    static let next = 12
+
+    /// What the last frame drew, by identity.
+    private(set) var drawn: Set<String> = []
+
+    init() {}
+
+    /// Goes on from what was drawn of `ids` before the list was last let go of.
+    init(of ids: [String], after drawn: Set<String>) {
+        if ids.count > Self.first, !drawn.isEmpty { self.drawn = drawn.intersection(ids) }
+    }
+
+    /// How many of `ids`, from the top, to draw now.
+    func count(of ids: [String]) -> Int {
+        guard ids.count > Self.first else { return ids.count }
+        var new = drawn.isEmpty ? Self.first : Self.next
+        return ids.firstIndex { id in
+            if drawn.contains(id) { return false }
+            new -= 1
+            return new < 0
+        } ?? ids.count
+    }
+
+    /// The next frame keeps what this one drew. What has gone is forgotten, as it is drawn anew
+    /// if it comes back.
+    mutating func advance(past ids: [String]) { drawn = ids.count > Self.first ? Set(ids.prefix(count(of: ids))) : [] }
+}
+
+/// What a long list's next batch waits for.
+private struct Waiting: Hashable {
+    var next: ViewBatches
+    var isNear: Bool
+}
+
+/// A list's items. A long one's are drawn a batch a frame, and only as far as a window past what
+/// the reader has scrolled to, so the first of them show at once and the rest cost nothing.
+private struct ViewGradually<Item: Identifiable, Content: View>: View where Item.ID == String {
+    let items: [Item]
+    /// Remembers what was drawn when the view is let go of and made again.
+    let state: ViewState?
+    @ViewBuilder let content: (Item) -> Content
+    @State private var latest: ViewBatches?
+    /// Whether what is drawn ends within a window of what the reader sees.
+    @State private var isNear = false
+    @Environment(\.viewDrawsWhole) private var drawsWhole
+
+    var body: some View {
+        let ids = drawsWhole ? [] : items.map(\.id)
+        let batches = latest ?? ViewBatches(of: ids, after: state?.drawnItems ?? [])
+        let count = drawsWhole ? items.count : batches.count(of: ids)
+        ForEach(items.prefix(count)) { content($0) }
+        // Only a list with something left to draw, or to remember, has this last item.
+        let next = { var next = batches; next.advance(past: ids); return next }()
+        if next != batches {
+            Color.clear.frame(width: 0, height: 0).accessibilityHidden(true)
+                .onGeometryChange(for: Bool.self) { end in
+                    guard let window = end.bounds(of: .scrollView(axis: .vertical)) else { return true }
+                    return window.maxY + window.height > 0
+                } action: { isNear = $0 }
+                .task(id: Waiting(next: next, isNear: isNear)) {
+                    // A frame for what is drawn to show, and for the reader's scrolling.
+                    try? await Task.sleep(for: .milliseconds(16))
+                    // What has gone is forgotten wherever the reader is.
+                    if !Task.isCancelled, isNear || next.drawn.isSubset(of: batches.drawn) {
+                        latest = next
+                        state?.remember(next.drawn)
+                    }
+                }
+                // Outermost, where the container reads it.
+                .layoutValue(key: ViewFlowItem.self, value: ViewFlowItem(rest: items.count - count))
         }
     }
 }
@@ -289,10 +410,10 @@ private struct ViewElementView: View {
         let fillsWidth = container == .root || isFixed || (container == .row ? facts.grow > 0 : facts.placement == .stretch)
         let fillsHeight = container == .row ? facts.placement == .stretch : facts.grow > 0
         content(facts, fillsWidth: fillsWidth)
-            .frame(maxWidth: fillsWidth ? .infinity : nil, maxHeight: fillsHeight ? .infinity : nil, alignment: .topLeading)
-            .padding(facts.padding.points)
-            .modifier(ViewRoleModifier(role: facts.role == .tag && element.drawsOwnTag ? nil : facts.role, isPageTitle: element.isPageTitle))
-            .modifier(ViewWidthModifier(minimum: facts.minWidth.map { $0 * em }, maximum: facts.maxWidth.map { $0 * em }))
+            .viewFilling(width: fillsWidth, height: fillsHeight)
+            .viewPadding(facts.padding.points)
+            .viewRole(facts.role == .tag && element.drawsOwnTag ? nil : facts.role, isPageTitle: element.isPageTitle)
+            .viewWidth(minimum: facts.minWidth.map { $0 * em }, maximum: facts.maxWidth.map { $0 * em })
             .layoutValue(key: ViewFlowItem.self, value: ViewFlowItem(grow: facts.grow, placement: container == .root ? .start : facts.placement))
     }
 
@@ -378,29 +499,42 @@ private struct ViewElementView: View {
     }
 }
 
-private struct ViewWidthModifier: ViewModifier {
-    var minimum: CGFloat?
-    var maximum: CGFloat?
-
-    func body(content: Content) -> some View {
-        if minimum == nil, maximum == nil {
-            content
+/// What most elements don't have, added only to those that do: each costs every card of a long
+/// list, whether or not it changes anything.
+private extension View {
+    @ViewBuilder func viewFilling(width: Bool, height: Bool) -> some View {
+        if width || height {
+            frame(maxWidth: width ? .infinity : nil, maxHeight: height ? .infinity : nil, alignment: .topLeading)
         } else {
-            ViewWidthBounds(minimum: minimum, maximum: maximum) { content }
+            self
+        }
+    }
+
+    @ViewBuilder func viewPadding(_ points: CGFloat) -> some View {
+        if points > 0 { padding(points) } else { self }
+    }
+
+    @ViewBuilder func viewRole(_ role: ViewLayoutFacts.Role?, isPageTitle: Bool) -> some View {
+        if let role { modifier(ViewRoleModifier(role: role, isPageTitle: isPageTitle)) } else { self }
+    }
+
+    @ViewBuilder func viewWidth(minimum: CGFloat?, maximum: CGFloat?) -> some View {
+        if minimum == nil, maximum == nil {
+            self
+        } else {
+            ViewWidthBounds(minimum: minimum, maximum: maximum) { self }
         }
     }
 }
 
 /// How this client draws the roles a `style` names.
 private struct ViewRoleModifier: ViewModifier {
-    var role: ViewLayoutFacts.Role?
+    var role: ViewLayoutFacts.Role
     var isPageTitle = false
     @Environment(\.viewTitleFont) private var titleFont
 
     func body(content: Content) -> some View {
         switch role {
-        case nil:
-            content
         case .heading:
             content.font((isPageTitle ? titleFont : nil) ?? .title3.weight(.semibold)).accessibilityAddTraits(.isHeader)
         case .secondary:
@@ -945,23 +1079,32 @@ private struct ViewRowsView: View {
     let context: ViewContext
     let spacing: CGFloat
 
+    private struct Line: Identifiable {
+        var id: String
+        var element: ViewElement
+    }
+
     var body: some View {
         VStack(alignment: .leading, spacing: rows.isNative ? 0 : spacing) {
             ForEach(Array(rows.groups.enumerated()), id: \.offset) { index, group in
                 if let value = group.value {
                     ViewGroupHeading(value: value, context: context).padding(.top, index == 0 ? 0 : 12)
                 }
-                ForEach(Array(group.lines.enumerated()), id: \.offset) { _, line in
-                    if rows.isNative {
-                        HStack(alignment: .firstTextBaseline, spacing: 8) {
-                            ViewItems(items: line.children, context: context, container: .row)
-                            Spacer(minLength: 0)
-                        }
-                        .padding(.vertical, 5)
-                        Divider()
-                    } else {
-                        ViewRowLayout(spacing: spacing, fills: true) {
-                            ViewItems(items: line.children, context: context, container: .row)
+                ViewColumnLayout(spacing: rows.isNative ? 0 : spacing, fills: true) {
+                    ViewGradually(items: group.lines.enumerated().map { Line(id: String($0), element: $1) }, state: context.host.state) { line in
+                        if rows.isNative {
+                            VStack(spacing: 0) {
+                                HStack(alignment: .firstTextBaseline, spacing: 8) {
+                                    ViewItems(items: line.element.children, context: context, container: .row)
+                                    Spacer(minLength: 0)
+                                }
+                                .padding(.vertical, 5)
+                                Divider()
+                            }
+                        } else {
+                            ViewRowLayout(spacing: spacing, fills: true) {
+                                ViewItems(items: line.element.children, context: context, container: .row)
+                            }
                         }
                     }
                 }

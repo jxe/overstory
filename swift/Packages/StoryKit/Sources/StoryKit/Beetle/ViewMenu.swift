@@ -291,6 +291,7 @@ struct ViewMenuPanel: View {
             .frame(maxHeight: close == nil ? 420 : .infinity)
             .fixedSize(horizontal: false, vertical: close == nil)
         }
+        .environment(\.viewDrawsWhole, true)
         .presentationDetents([.medium, .large])
     }
 }

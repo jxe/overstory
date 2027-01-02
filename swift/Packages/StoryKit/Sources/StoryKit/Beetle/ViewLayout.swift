@@ -130,6 +130,17 @@ struct ViewFlowItem: LayoutValueKey, Equatable {
     static let defaultValue = ViewFlowItem()
     var grow: Double = 0
     var placement = ViewLayoutFacts.Placement.start
+    /// On the last child of a list drawn gradually: how many more are to come after it. Its
+    /// container leaves room for them, or the page would change height under the reader.
+    var rest = 0
+
+    /// The room for `rest` more, each about as tall as the last of `drawn`, or `perLine` of them as tall as one.
+    static func room(for rest: Int, after drawn: some Sequence<CGFloat>, spacing: CGFloat, perLine: Double = 1) -> CGFloat {
+        let last = Array(drawn.suffix(12))
+        guard rest > 0, !last.isEmpty else { return 0 }
+        let each = last.reduce(0, +) / CGFloat(last.count) + spacing
+        return (CGFloat(rest) / CGFloat(max(1, perLine))).rounded(.up) * each
+    }
 }
 
 /// A `Row`: children side by side, wrapping, each placed across its line.
@@ -148,20 +159,27 @@ struct ViewRowLayout: Layout {
         zip(line.items, line.widths).map { subviews[$0].sizeThatFits(ProposedViewSize(width: $1, height: nil)).height }.max() ?? 0
     }
 
+    private func room(_ subviews: Subviews, _ lines: [FlowLines.Line], _ heights: [CGFloat]) -> CGFloat {
+        let rest = subviews.last?[ViewFlowItem.self].rest ?? 0
+        guard rest > 0 else { return 0 }
+        return ViewFlowItem.room(for: rest, after: heights, spacing: spacing, perLine: Double(subviews.count - 1) / Double(max(1, lines.count)))
+    }
+
     func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache _: inout ()) -> CGSize {
         let flow = lines(subviews, width: proposal.width)
         let content = flow.lines.map { $0.widths.reduce(0, +) + spacing * CGFloat($0.items.count - 1) }.max() ?? 0
         let width = if fills, let offered = proposal.width, offered.isFinite { max(offered, content) } else { content }
         let heights = flow.lines.map { height($0, subviews) }
-        return CGSize(width: width, height: heights.reduce(0, +) + spacing * CGFloat(max(0, heights.count - 1)))
+        return CGSize(width: width, height: heights.reduce(0, +) + spacing * CGFloat(max(0, heights.count - 1)) + room(subviews, flow.lines, heights))
     }
 
     func placeSubviews(in bounds: CGRect, proposal _: ProposedViewSize, subviews: Subviews, cache _: inout ()) {
         let flow = lines(subviews, width: bounds.width)
+        let isWhole = (subviews.last?[ViewFlowItem.self].rest ?? 0) == 0
         var y = bounds.minY
         for line in flow.lines {
             // A row given more height than it needs, as a stretched one is, gives it to its only line.
-            let height = flow.lines.count == 1 ? max(height(line, subviews), bounds.height) : height(line, subviews)
+            let height = flow.lines.count == 1 && isWhole ? max(height(line, subviews), bounds.height) : height(line, subviews)
             var x = bounds.minX
             for (index, width) in zip(line.items, line.widths) {
                 let (anchor, offset): (UnitPoint, CGFloat) = switch subviews[index][ViewFlowItem.self].placement {
@@ -189,6 +207,10 @@ struct ViewColumnLayout: Layout {
         subviews.map { $0.sizeThatFits(ProposedViewSize(width: width, height: nil)) }
     }
 
+    private func room(_ subviews: Subviews, _ heights: [CGFloat]) -> CGFloat {
+        ViewFlowItem.room(for: subviews.last?[ViewFlowItem.self].rest ?? 0, after: heights.dropLast(), spacing: spacing)
+    }
+
     /// The column's width: what it is offered when it fills, and else its widest child's. A
     /// stretched child doesn't widen the column past its own content.
     private func width(_ subviews: Subviews, offered: CGFloat?) -> CGFloat {
@@ -202,7 +224,8 @@ struct ViewColumnLayout: Layout {
 
     func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache _: inout ()) -> CGSize {
         let width = width(subviews, offered: proposal.width)
-        let content = sizes(subviews, width: proposal.width == nil ? nil : width).map(\.height).reduce(0, +) + spacing * CGFloat(max(0, subviews.count - 1))
+        let heights = sizes(subviews, width: proposal.width == nil ? nil : width).map(\.height)
+        let content = heights.reduce(0, +) + spacing * CGFloat(max(0, subviews.count - 1)) + room(subviews, heights)
         let grows = subviews.contains { $0[ViewFlowItem.self].grow > 0 }
         let height = if grows, let offered = proposal.height, offered.isFinite { max(offered, content) } else { content }
         return CGSize(width: width, height: height)
@@ -212,7 +235,7 @@ struct ViewColumnLayout: Layout {
         let heights = sizes(subviews, width: bounds.width).map(\.height)
         let shares = subviews.map { $0[ViewFlowItem.self].grow }
         let total = shares.reduce(0, +)
-        let left = max(0, bounds.height - heights.reduce(0, +) - spacing * CGFloat(max(0, subviews.count - 1)))
+        let left = max(0, bounds.height - room(subviews, heights) - heights.reduce(0, +) - spacing * CGFloat(max(0, subviews.count - 1)))
         var y = bounds.minY
         for (index, subview) in subviews.enumerated() {
             let (anchor, x): (UnitPoint, CGFloat) = switch subview[ViewFlowItem.self].placement {

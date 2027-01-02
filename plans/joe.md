@@ -30,6 +30,10 @@ copy on the Mac; no live tree has a view block yet.
 - [ ] Open a `.beetle` screen on the iPhone: links go to the next screen and back, and a search box
   filters as you type.
 
+- [ ] On the iPhone, like a game and scroll All games fast to its end and back
+  ([status](../status.md#views-in-story-likes-at-once-long-lists-and-saving--2027-01-02)): the
+  count changes at once, and the page doesn't jump.
+
 - [ ] After the live games page is switched to its "Add to list" menu: open the menu on the iPhone
   (it is a sheet there), tick a list, and make a new one.
 

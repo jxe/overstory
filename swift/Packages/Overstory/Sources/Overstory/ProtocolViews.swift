@@ -8,16 +8,19 @@ public struct ProtocolViewMount: Sendable, Hashable {
     public var name: String
     /// Each parameter's values, as a query string gives them: one is its text, several a list.
     public var input: [String: [String]]
+    /// Whether this device draws the view from rows it has, and asks the host only if it may.
+    public var isDrawnHere: Bool
 
-    public init(id: String, path: String, name: String, input: [String: [String]] = [:]) {
+    public init(id: String, path: String, name: String, input: [String: [String]] = [:], isDrawnHere: Bool = false) {
         self.id = id
         self.path = path
         self.name = name
         self.input = input
+        self.isDrawnHere = isDrawnHere
     }
 }
 
-/// The body of a views request, asking for evaluated trees.
+/// The body of a views request, asking for evaluated trees of what this device doesn't draw.
 struct ProtocolViewsRequest: Encodable {
     var tree: String
     var views: [ProtocolViewMount]
@@ -27,7 +30,7 @@ struct ProtocolViewsRequest: Encodable {
         var id: String
         var handle: Handle
         var input: [String: Value]
-        var form = "tree"
+        var form: String
         enum Value: Encodable {
             case one(String), many([String])
             func encode(to encoder: Encoder) throws {
@@ -45,7 +48,8 @@ struct ProtocolViewsRequest: Encodable {
         var container = encoder.container(keyedBy: CodingKeys.self)
         try container.encode(views.map {
             Mount(id: $0.id, handle: .init(tree: tree, path: $0.path, name: $0.name),
-                  input: $0.input.mapValues { $0.count == 1 ? .one($0[0]) : .many($0) })
+                  input: $0.input.mapValues { $0.count == 1 ? .one($0[0]) : .many($0) },
+                  form: $0.isDrawnHere ? "none" : "tree")
         }, forKey: .views)
     }
 }

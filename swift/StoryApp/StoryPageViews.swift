@@ -7,7 +7,7 @@ import StoryKit
 import SwiftUI
 
 /// What one page's view blocks, or one `.beetle` file, draw, kept current while it is open
-/// (Apps 011). The host answers each view, and this device draws the ones it can itself.
+/// (Apps 011). The host checks each view and draws those this device can't draw itself.
 /// Without a host, which alone checks a view and runs its mutations, a page shows its blocks' source.
 @MainActor
 @Observable
@@ -37,10 +37,12 @@ final class StoryPageViews {
         var path: String
         var names: [String]
         var input: [String: [String]] = [:]
+        /// Those this device can't draw. The host is asked only whether it would draw the others.
+        var undrawn: Set<String> = []
 
         static func == (one: Self, other: Self) -> Bool {
             one.client === other.client && one.tree == other.tree && one.path == other.path
-                && one.names == other.names && one.input == other.input
+                && one.names == other.names && one.input == other.input && one.undrawn == other.undrawn
         }
     }
 
@@ -57,10 +59,16 @@ final class StoryPageViews {
         var query: String?
     }
 
+    /// From opening the page to its views being drawn here, until both are noted in the network log.
+    @ObservationIgnored private var timing: StoryLaunchTiming.Stopwatch?
+    /// From asking the host for the views to its first answer.
+    @ObservationIgnored private var asking: StoryLaunchTiming.Stopwatch?
+
     /// The page is shown, at a place in its tab's history when it is the one in front.
     func open(_ reference: WorkspaceReference, at place: StoryViewPlace?) {
         guard opened == nil || (place != nil && opened?.place != place?.id) else { return }
         let query = place?.changedQuery() ?? reference.query ?? ""
+        timing = .init()
         opened = Opened(place: place?.id, query: query.isEmpty ? nil : query)
         local.queryChanged = place?.setQuery
     }
@@ -107,12 +115,13 @@ final class StoryPageViews {
 
     nonisolated func follow(_ request: Request) async {
         // A file's unnamed view has an empty name, and a mount's ID can't be empty.
-        let mounts = request.names.map { ProtocolViewMount(id: "view \($0)", path: request.path, name: $0, input: request.input) }
+        await asked()
+        let mounts = request.names.map { ProtocolViewMount(id: "view \($0)", path: request.path, name: $0, input: request.input, isDrawnHere: !request.undrawn.contains($0)) }
         await runObservationLoop(maximumDelay: .seconds(30)) { connected in
             do {
                 for try await event in try await request.client.views(tree: request.tree, views: mounts, as: Drawn.self) {
                     connected()
-                    await take(event)
+                    await take(event, undrawn: request.undrawn)
                     if case .reload = event { return .reconnect }
                 }
                 return .reconnect
@@ -147,12 +156,24 @@ final class StoryPageViews {
     func evaluate(_ request: LocalRequest, provider: any WorkspaceProvider) async {
         let context = BeetleContext(me: request.me, people: request.people)
         @Sendable func reference(_ path: String) -> WorkspaceReference { WorkspaceReference(tree: request.tree, path: path) }
+        var last: LocalViewSource?
         for await _ in await provider.changes() {
-            let source = try? await LocalViewSource.load(path: request.file, source: request.source, names: request.names, context: context, read: { path in
+            let read = try? await LocalViewSource.load(path: request.file, source: request.source, names: request.names, context: context, previous: last, read: { path in
                 (try? await provider.readFile(reference(path))).map { String(decoding: $0, as: UTF8.self) }
             }, rows: { try await provider.collectionRows(reference($0)) })
             guard !Task.isCancelled else { return }
-            local.show(source, names: request.names, input: request.input, query: request.opened?.query, spot: request.spot, place: request.opened?.place)
+            timing?.mark("read")
+            last = read
+            if read?.isChanged != false {
+                local.show(read, names: request.names, input: request.input, query: request.opened?.query, spot: request.spot, place: request.opened?.place)
+            }
+            if timing != nil, read != nil {
+                await local.drawn()
+                guard !Task.isCancelled else { return }
+                timing?.mark("evaluate")
+                timing?.record("view-open", detail: request.spot)
+                timing = nil
+            }
             // What arrives together is read once.
             try? await Task.sleep(for: .milliseconds(200))
         }
@@ -168,10 +189,18 @@ final class StoryPageViews {
         }
     }
 
-    private func take(_ event: ProtocolViewEvent<Drawn>) {
+    private func asked() { asking = .init() }
+
+    private func take(_ event: ProtocolViewEvent<Drawn>, undrawn: Set<String>) {
         isDisconnected = false
+        if asking != nil, case .ready = event {
+            asking?.record("view-answers")
+            asking = nil
+        }
         func name(_ id: String) -> String { String(id.dropFirst("view ".count)) }
         switch event {
+        // The host would draw it, so what this device draws stands.
+        case let .answer(id, .data(.null)) where !undrawn.contains(name(id)): answers[name(id)] = nil
         case let .answer(id, .tree(tree)): answers[name(id)] = .tree(tree)
         case let .answer(id, .data(data)): answers[name(id)] = .data(data)
         case let .failed(id, failure): answers[name(id)] = failure.code == "not-found" ? .waiting : failure.code == "no-view" ? .noView : .failed(failure.message)
@@ -227,7 +256,7 @@ private struct StoryPageViewsFollower: View {
         let names = Set(views.names.values.joined()).sorted()
         guard !names.isEmpty else { return nil }
         return .init(client: client, tree: reference.tree.rawValue, path: StoryWorkspaceState.presencePage(reference).path, names: names,
-                     input: ViewAddress(query: opened.query).input)
+                     input: ViewAddress(query: opened.query).input, undrawn: views.local.undrawn.intersection(names))
     }
 
     private var localRequest: StoryPageViews.LocalRequest? {
@@ -270,6 +299,9 @@ struct StoryViewBlock: View {
                     editor(draft)
                 } else if canDraw, !views.showsSource.contains(id) {
                     drawing(names)
+                } else if !names.isEmpty, !views.showsSource.contains(id), case .confirming = workspace.launchPhase {
+                    // The host is on its way, and the source would only flash.
+                    StoryDelayedProgressView().frame(height: 24)
                 } else {
                     sourceText
                 }
@@ -381,7 +413,7 @@ struct StoryViewBlock: View {
             if let target = host.resolveReference(from: url, in: document) { host.openDocument(target) }
             else if url.scheme != nil { openURL(url) }
         }
-        return .story(workspace: workspace, reference: reference, state: views.local.trees[name] == nil ? nil : views.local.state(of: name), open: open) { source in
+        return .story(workspace: workspace, reference: reference, local: views.local, state: views.local.trees[name] == nil ? nil : views.local.state(of: name), open: open) { source in
             switch await host.imageResource(for: source, in: document) {
             case let .data(bytes)?: bytes
             case let .file(url)?: try? Data(contentsOf: url)
@@ -433,11 +465,15 @@ extension ViewTreeHost {
     /// and `file` reads a file it names.
     @MainActor
     static func story(
-        workspace: StoryWorkspaceState, reference: WorkspaceReference, state: ViewState?,
+        workspace: StoryWorkspaceState, reference: WorkspaceReference, local: LocalViews, state: ViewState?,
         open: @escaping @MainActor @Sendable (String) -> Void, file: @escaping @MainActor @Sendable (String) async -> Data?
     ) -> ViewTreeHost {
         ViewTreeHost(
-            run: { try await workspace.runViewAction($0, in: reference) },
+            run: { action in
+                // A view the host drew changes when its next answer comes.
+                guard state != nil else { return try await workspace.runViewAction(action, in: reference) }
+                try await local.run(action) { try await workspace.runViewAction(action, in: reference) }
+            },
             open: open,
             markdown: { source, lines in
                 AnyView(Text(ViewMarkdown.text(source)).lineLimit(lines)
