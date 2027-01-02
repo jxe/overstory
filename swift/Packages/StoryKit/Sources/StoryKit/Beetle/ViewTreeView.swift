@@ -396,7 +396,6 @@ private struct ViewRoleModifier: ViewModifier {
     var role: ViewLayoutFacts.Role?
     var isPageTitle = false
     @Environment(\.viewTitleFont) private var titleFont
-    @Environment(\.colorScheme) private var colorScheme
 
     func body(content: Content) -> some View {
         switch role {
@@ -407,18 +406,30 @@ private struct ViewRoleModifier: ViewModifier {
         case .secondary:
             content.foregroundStyle(.secondary)
         case .card:
-            // Its fill alone sets it off from the page, so it takes more of it on a dark one.
             content
                 .padding(16)
-                .background(Color.primary.opacity(colorScheme == .dark ? 0.08 : 0.04), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                .background(ViewGray.card, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
         case .tag:
-            content
-                .font(.caption)
-                .padding(.horizontal, 7)
-                .padding(.vertical, 2)
-                .background(.quaternary.opacity(0.6), in: Capsule())
+            content.modifier(ViewTagShape())
         }
     }
+}
+
+/// The grays of a page's code, so what a view draws on a page matches it: Quagmire's
+/// `EditorTheme.codeBackground`, whole behind inline code and halved behind a code block.
+private enum ViewGray {
+    static let tag = Color(ViewGray.codeBackground)
+    static let card = tag.opacity(0.5)
+
+    #if os(macOS)
+    private static let codeBackground = NSColor(name: nil) {
+        $0.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua ? NSColor(white: 1, alpha: 0.08) : NSColor(srgbRed: 135 / 255, green: 131 / 255, blue: 120 / 255, alpha: 0.15)
+    }
+    #else
+    private static let codeBackground = UIColor {
+        $0.userInterfaceStyle == .dark ? UIColor(white: 1, alpha: 0.08) : UIColor(red: 135 / 255, green: 131 / 255, blue: 120 / 255, alpha: 0.15)
+    }
+    #endif
 }
 
 /// A little smaller than the text around it: 13 points on the Mac and on iPhone.
@@ -430,7 +441,7 @@ private enum ViewSmallText {
     #endif
 }
 
-/// The look of a tag the reader can use.
+/// The look of a tag.
 private struct ViewTagShape: ViewModifier {
     var isLit = false
 
@@ -439,7 +450,8 @@ private struct ViewTagShape: ViewModifier {
             .font(ViewSmallText.font)
             .padding(.horizontal, 8)
             .padding(.vertical, 2)
-            .background(.quaternary.opacity(isLit ? 1 : 0.6), in: Capsule())
+            .background(ViewGray.tag, in: Capsule())
+            .background(ViewGray.tag.opacity(isLit ? 1 : 0), in: Capsule())
     }
 }
 
