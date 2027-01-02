@@ -396,6 +396,7 @@ private struct ViewRoleModifier: ViewModifier {
     var role: ViewLayoutFacts.Role?
     var isPageTitle = false
     @Environment(\.viewTitleFont) private var titleFont
+    @Environment(\.colorScheme) private var colorScheme
 
     func body(content: Content) -> some View {
         switch role {
@@ -406,10 +407,10 @@ private struct ViewRoleModifier: ViewModifier {
         case .secondary:
             content.foregroundStyle(.secondary)
         case .card:
+            // Its fill alone sets it off from the page, so it takes more of it on a dark one.
             content
-                .padding(12)
-                .background(.quaternary.opacity(0.35), in: RoundedRectangle(cornerRadius: 10))
-                .overlay { RoundedRectangle(cornerRadius: 10).strokeBorder(.quaternary) }
+                .padding(16)
+                .background(Color.primary.opacity(colorScheme == .dark ? 0.08 : 0.04), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
         case .tag:
             content
                 .font(.caption)
@@ -420,18 +421,22 @@ private struct ViewRoleModifier: ViewModifier {
     }
 }
 
-/// The look of a tag the reader can use, a little smaller than the text around it: 13 points on either.
+/// A little smaller than the text around it: 13 points on the Mac and on iPhone.
+private enum ViewSmallText {
+    #if os(macOS)
+    static let font = Font.body
+    #else
+    static let font = Font.footnote
+    #endif
+}
+
+/// The look of a tag the reader can use.
 private struct ViewTagShape: ViewModifier {
     var isLit = false
-    #if os(macOS)
-    private let font = Font.body
-    #else
-    private let font = Font.footnote
-    #endif
 
     func body(content: Content) -> some View {
         content
-            .font(font)
+            .font(ViewSmallText.font)
             .padding(.horizontal, 8)
             .padding(.vertical, 2)
             .background(.quaternary.opacity(isLit ? 1 : 0.6), in: Capsule())
@@ -724,7 +729,7 @@ private struct ViewToggle: View {
             })) {
                 let words = ViewItems(items: element.children, context: context, container: .row)
                 if let symbol = element.symbol {
-                    ViewLitLabel(symbol: symbol, isOn: isOn, isCount: element.saysOnlyACount) { HStack(spacing: 6) { words } }
+                    ViewLitLabel(symbol: symbol, isOn: isOn, count: element.count) { HStack(spacing: 6) { words } }
                         .accessibilityLabel(element.spokenWithSymbol)
                 } else {
                     words
@@ -745,8 +750,7 @@ private struct ViewToggleShape: ViewModifier {
 
     func body(content: Content) -> some View {
         if isButton {
-            // With no border, its count needs more room from what follows than a row leaves.
-            content.toggleStyle(.button).viewQuietButton().padding(.trailing, 6)
+            content.toggleStyle(.button).viewQuietButton().padding(.trailing, ViewQuietButtonStyle.roomAfterCount)
         } else {
             content
         }
@@ -756,6 +760,9 @@ private struct ViewToggleShape: ViewModifier {
 /// A button with no border: a `Toggle` or a `Menu` with an icon, and a `Picker` that reads as its value.
 struct ViewQuietButtonStyle: ButtonStyle {
     @Environment(\.isEnabled) private var isEnabled
+
+    /// With no border, a count needs more room from what follows than a row leaves.
+    static let roomAfterCount: CGFloat = 6
 
     /// What a finger needs beyond a line of text, above and below it. A system menu opens only from
     /// inside its label's own size, so the label takes this and `viewQuietButton` gives it back.
@@ -787,7 +794,8 @@ extension View {
 struct ViewLitLabel<Title: View>: View {
     let symbol: String
     let isOn: Bool
-    let isCount: Bool
+    /// The number its words are, when they are only that.
+    let count: Int?
     @ViewBuilder let title: Title
     @Environment(\.isEnabled) private var isEnabled
     @State private var isHovered = false
@@ -796,7 +804,14 @@ struct ViewLitLabel<Title: View>: View {
 
     var body: some View {
         let quiet = ViewQuiet.style(isHovered: isHovered && isEnabled)
-        Label { title.monospacedDigit().foregroundStyle(quiet) } icon: {
+        Label {
+            if let count {
+                // A zero says nothing, but keeps its room for the one that follows it.
+                title.font(ViewSmallText.font).monospacedDigit().foregroundStyle(isOn ? AnyShapeStyle(.tint) : quiet).opacity(count == 0 ? 0 : 1)
+            } else {
+                title.foregroundStyle(quiet)
+            }
+        } icon: {
             // Both are measured, so nothing beside it moves when one takes the other's place.
             ZStack {
                 Image(systemName: symbol).symbolVariant(.fill).opacity(isOn ? 1 : 0).foregroundStyle(.tint)
@@ -805,7 +820,7 @@ struct ViewLitLabel<Title: View>: View {
             .frame(minWidth: iconWidth)
             .accessibilityHidden(true)
         }
-        .labelStyle(ViewIconLabelStyle(isCount: isCount))
+        .labelStyle(ViewIconLabelStyle(isCount: count != nil))
         .onHover { isHovered = $0 }
     }
 }

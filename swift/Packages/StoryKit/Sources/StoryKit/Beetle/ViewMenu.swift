@@ -55,10 +55,10 @@ extension ViewElement {
     /// Whether a `Menu` has no border and is quieter than the text around it, as one with an icon is.
     var isQuietMenu: Bool { !isMoreMenu && !(string("icon") ?? "").isEmpty }
 
-    /// Whether a `Toggle`'s or `Menu`'s words are only a number.
-    var saysOnlyACount: Bool {
+    /// The number a `Toggle`'s or `Menu`'s words are, when they are nothing else.
+    var count: Int? {
         let words = type == "Menu" ? menuName : text.trimmingCharacters(in: .whitespacesAndNewlines)
-        return !words.isEmpty && words.allSatisfy(\.isNumber)
+        return words.allSatisfy(\.isNumber) ? Int(words) : nil
     }
 
     /// What a `Menu`'s panel is titled where it has a bar of its own. A count says nothing there.
@@ -100,7 +100,7 @@ struct ViewMenu: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
             button
-                .modifier(ViewMenuButtonStyle(isMore: element.isMoreMenu, isQuiet: element.isQuietMenu))
+                .modifier(ViewMenuButtonStyle(isMore: element.isMoreMenu, isQuiet: element.isQuietMenu, isCount: element.count != nil))
                 .accessibilityLabel(element.isQuietMenu ? element.spokenWithSymbol : element.menuName)
                 .accessibilityAddTraits(element.isQuietMenu && element.flag("on") ? .isSelected : [])
                 .opacity(run.isRunning ? 0.4 : 1)
@@ -123,7 +123,7 @@ struct ViewMenu: View {
             }
         } else if element.isQuietMenu {
             if let symbol = element.symbol {
-                opener { ViewLitLabel(symbol: symbol, isOn: element.flag("on"), isCount: element.saysOnlyACount) { Text(title) } }
+                opener { ViewLitLabel(symbol: symbol, isOn: element.flag("on"), count: element.count) { Text(title) } }
             } else {
                 opener { ViewQuietLabel { Text(title) } }
             }
@@ -192,6 +192,7 @@ struct ViewMenu: View {
 private struct ViewMenuButtonStyle: ViewModifier {
     let isMore: Bool
     let isQuiet: Bool
+    let isCount: Bool
 
     func body(content: Content) -> some View {
         if isMore {
@@ -202,7 +203,7 @@ private struct ViewMenuButtonStyle: ViewModifier {
             content.buttonStyle(.borderless).tint(.secondary)
             #endif
         } else if isQuiet {
-            content.viewQuietButton()
+            content.viewQuietButton().padding(.trailing, isCount ? ViewQuietButtonStyle.roomAfterCount : 0)
         } else {
             content.buttonStyle(.bordered)
         }
@@ -230,7 +231,7 @@ struct ViewIconLabelStyle: LabelStyle {
     var isCount = false
 
     func makeBody(configuration: Configuration) -> some View {
-        HStack(alignment: .firstTextBaseline, spacing: isCount ? 3 : 6) {
+        HStack(alignment: isCount ? .center : .firstTextBaseline, spacing: isCount ? 3 : 6) {
             configuration.icon.padding(.vertical, -3)
             configuration.title
         }
