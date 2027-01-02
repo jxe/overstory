@@ -117,6 +117,7 @@ public final class LocalViews {
     @ObservationIgnored public var queryChanged: (@MainActor (String?) -> Void)?
     @ObservationIgnored private var states: [String: ViewState] = [:]
     @ObservationIgnored private var drawing: Set<String> = []
+    @ObservationIgnored private var drawings: [String: Task<Void, Never>] = [:]
     @ObservationIgnored private var outdated: Set<String> = []
     /// Where the views are, which their `keep` values are stored under.
     @ObservationIgnored private var spot = ""
@@ -177,7 +178,7 @@ public final class LocalViews {
     /// One drawing of a view at a time; what changes meanwhile is drawn after it.
     private func draw(_ name: String) {
         guard drawing.insert(name).inserted else { outdated.insert(name); return }
-        Task {
+        drawings[name] = Task {
             repeat {
                 outdated.remove(name)
                 guard let source, source.draws(name) else { break }
@@ -192,8 +193,12 @@ public final class LocalViews {
                 if unmatched.contains(name) != isUnmatched { if isUnmatched { unmatched.insert(name) } else { unmatched.remove(name) } }
             } while outdated.contains(name)
             drawing.remove(name)
+            drawings[name] = nil
         }
     }
+
+    /// Waits until what is being drawn now is drawn.
+    public func drawn() async { for task in Array(drawings.values) { await task.value } }
 
     /// Puts what a reader changed in the view `name` in the page's address, and in the other views
     /// that have a state of the same name.

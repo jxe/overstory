@@ -57,10 +57,16 @@ final class StoryPageViews {
         var query: String?
     }
 
+    /// From opening the page to its views being drawn here, until both are noted in the network log.
+    @ObservationIgnored private var timing: StoryLaunchTiming.Stopwatch?
+    /// From asking the host for the views to its first answer.
+    @ObservationIgnored private var asking: StoryLaunchTiming.Stopwatch?
+
     /// The page is shown, at a place in its tab's history when it is the one in front.
     func open(_ reference: WorkspaceReference, at place: StoryViewPlace?) {
         guard opened == nil || (place != nil && opened?.place != place?.id) else { return }
         let query = place?.changedQuery() ?? reference.query ?? ""
+        timing = .init()
         opened = Opened(place: place?.id, query: query.isEmpty ? nil : query)
         local.queryChanged = place?.setQuery
     }
@@ -107,6 +113,7 @@ final class StoryPageViews {
 
     nonisolated func follow(_ request: Request) async {
         // A file's unnamed view has an empty name, and a mount's ID can't be empty.
+        await asked()
         let mounts = request.names.map { ProtocolViewMount(id: "view \($0)", path: request.path, name: $0, input: request.input) }
         await runObservationLoop(maximumDelay: .seconds(30)) { connected in
             do {
@@ -152,7 +159,15 @@ final class StoryPageViews {
                 (try? await provider.readFile(reference(path))).map { String(decoding: $0, as: UTF8.self) }
             }, rows: { try await provider.collectionRows(reference($0)) })
             guard !Task.isCancelled else { return }
+            timing?.mark("read")
             local.show(source, names: request.names, input: request.input, query: request.opened?.query, spot: request.spot, place: request.opened?.place)
+            if timing != nil, source != nil {
+                await local.drawn()
+                guard !Task.isCancelled else { return }
+                timing?.mark("evaluate")
+                timing?.record("view-open", detail: request.spot)
+                timing = nil
+            }
             // What arrives together is read once.
             try? await Task.sleep(for: .milliseconds(200))
         }
@@ -168,8 +183,14 @@ final class StoryPageViews {
         }
     }
 
+    private func asked() { asking = .init() }
+
     private func take(_ event: ProtocolViewEvent<Drawn>) {
         isDisconnected = false
+        if asking != nil, case .ready = event {
+            asking?.record("view-answers")
+            asking = nil
+        }
         func name(_ id: String) -> String { String(id.dropFirst("view ".count)) }
         switch event {
         case let .answer(id, .tree(tree)): answers[name(id)] = .tree(tree)
