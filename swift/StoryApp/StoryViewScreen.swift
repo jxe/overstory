@@ -49,7 +49,7 @@ struct StoryViewScreen: View {
             HStack(alignment: .top, spacing: 8) {
                 VStack(alignment: .leading, spacing: 16) {
                     if canDraw, !showsSource {
-                        StoryViewAnswer(answer: answer, isDisconnected: views.isDisconnected, host: treeHost)
+                        StoryViewAnswer(answer: answer, isDisconnected: views.isDisconnected, host: treeHost, titleFont: StoryStyle.pageTitleFont)
                             .accessibilityElement(children: .contain)
                     }
                     if !canDraw || showsSource {

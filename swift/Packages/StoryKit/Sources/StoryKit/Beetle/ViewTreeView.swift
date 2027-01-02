@@ -89,6 +89,53 @@ final class ViewActionRun {
     }
 }
 
+/// A value the reader gave a control whose mutation stores it. It shows at once, and until the view
+/// is drawn with it: a mutation answers before the change it made arrives.
+@MainActor
+@Observable
+final class ViewPendingValue {
+    /// What to show in place of the view's own value.
+    private(set) var value: JSONValue?
+    let run = ViewActionRun()
+    /// How long to wait for the view after a success. A mutation need not store what it was given.
+    @ObservationIgnored private let patience: Duration
+    @ObservationIgnored private var choices = 0
+
+    init(patience: Duration = .seconds(5)) { self.patience = patience }
+
+    /// Shows `value` and runs `commit`, which says whether it succeeded. While one runs, another is ignored.
+    func give(_ value: JSONValue, commit: (ViewActionRun) async -> Bool) async {
+        guard !run.isRunning else { return }
+        choices += 1
+        let choice = choices
+        self.value = value
+        guard await commit(run) else { self.value = nil; return }
+        guard self.value != nil else { return }
+        let patience = patience
+        Task { [weak self] in
+            try? await Task.sleep(for: patience)
+            if let self, self.choices == choice { self.value = nil }
+        }
+    }
+
+    /// The view was drawn with another value. One that isn't the reader's may be older while the
+    /// mutation runs, and is newer after it.
+    func drawn(_ value: JSONValue?) {
+        if value == self.value || !run.isRunning { self.value = nil }
+    }
+
+    /// The control now stands for something else.
+    func forget() { value = nil }
+}
+
+private extension View {
+    /// Lets go of what the reader chose once the view has it, or is about another row.
+    func showing(_ pending: ViewPendingValue, until value: JSONValue?, of binding: ViewControlBinding) -> some View {
+        onChange(of: value) { _, value in pending.drawn(value) }
+            .onChange(of: binding.target) { pending.forget() }
+    }
+}
+
 /// A form's controls' values, which are its action's input.
 @MainActor
 @Observable
@@ -160,10 +207,13 @@ public struct ViewTreeView: View {
 
     let tree: [ViewTreeItem]
     let host: ViewTreeHost
+    let titleFont: Font?
 
-    public init(tree: [ViewTreeItem], host: ViewTreeHost) {
-        self.tree = tree
+    /// With a `titleFont` the view is a page of its own, and its first heading the page's title.
+    public init(tree: [ViewTreeItem], host: ViewTreeHost, titleFont: Font? = nil) {
+        self.tree = titleFont == nil ? tree : tree.titled
         self.host = host
+        self.titleFont = titleFont
     }
 
     public var body: some View {
@@ -171,7 +221,12 @@ public struct ViewTreeView: View {
             ViewItems(items: tree, context: ViewContext(host: host), container: .root)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
+        .environment(\.viewTitleFont, titleFont)
     }
+}
+
+private extension EnvironmentValues {
+    @Entry var viewTitleFont: Font?
 }
 
 @MainActor
@@ -236,7 +291,7 @@ private struct ViewElementView: View {
         content(facts, fillsWidth: fillsWidth)
             .frame(maxWidth: fillsWidth ? .infinity : nil, maxHeight: fillsHeight ? .infinity : nil, alignment: .topLeading)
             .padding(facts.padding.points)
-            .modifier(ViewRoleModifier(role: facts.role))
+            .modifier(ViewRoleModifier(role: facts.role, isPageTitle: element.isPageTitle))
             .modifier(ViewWidthModifier(minimum: facts.minWidth.map { $0 * em }, maximum: facts.maxWidth.map { $0 * em }))
             .layoutValue(key: ViewFlowItem.self, value: ViewFlowItem(grow: facts.grow, placement: container == .root ? .start : facts.placement))
     }
@@ -246,7 +301,7 @@ private struct ViewElementView: View {
         switch element.type {
         case "Text":
             if element.flag("editable") {
-                ViewTextControl(element: element, context: context, isPlain: true)
+                ViewTextControl(element: element, context: context, isPlain: true, wraps: element.isPageTitle)
             } else {
                 Text(element.text)
             }
@@ -335,13 +390,15 @@ private struct ViewWidthModifier: ViewModifier {
 /// How this client draws the roles a `style` names.
 private struct ViewRoleModifier: ViewModifier {
     var role: ViewLayoutFacts.Role?
+    var isPageTitle = false
+    @Environment(\.viewTitleFont) private var titleFont
 
     func body(content: Content) -> some View {
         switch role {
         case nil:
             content
         case .heading:
-            content.font(.title3.weight(.semibold)).accessibilityAddTraits(.isHeader)
+            content.font((isPageTitle ? titleFont : nil) ?? .title3.weight(.semibold)).accessibilityAddTraits(.isHeader)
         case .secondary:
             content.foregroundStyle(.secondary)
         case .card:
@@ -480,6 +537,13 @@ private struct ViewControlBinding {
         return (call, parameter)
     }
 
+    /// What the control changes, whichever version of its code the view was drawn from.
+    var target: ViewAction? {
+        var call = action?.call
+        call?.version = nil
+        return call
+    }
+
     /// The state the control is bound to, which changes at once.
     var state: (values: ViewState, key: BeetleStateKey)? {
         guard formName == nil, element.props["action"] == nil, let values = context.host.state, let key = BeetleStateKey(element.props["state"]) else { return nil }
@@ -507,10 +571,10 @@ private struct ViewControlBinding {
         return run.error?.message
     }
 
-    /// Run the control's mutation with the new value.
-    func commit(_ value: JSONValue, run: ViewActionRun) async {
-        guard let action else { return }
-        await run.start(action.call.giving([action.parameter: value]), then: element.props["then"], host: context.host)
+    /// Run the control's mutation with the new value. True when it succeeded.
+    func commit(_ value: JSONValue, run: ViewActionRun) async -> Bool {
+        guard let action else { return false }
+        return await run.start(action.call.giving([action.parameter: value]), then: element.props["then"], host: context.host)
     }
 }
 
@@ -519,7 +583,9 @@ private struct ViewTextControl: View {
     let context: ViewContext
     /// An editable `Text` reads as text until it is edited.
     let isPlain: Bool
-    @State private var run = ViewActionRun()
+    /// The page's title is as long as it needs to be.
+    var wraps = false
+    @State private var pending = ViewPendingValue()
     @State private var draft: String?
     /// What state held when the reader started typing, which Escape puts back.
     @State private var before: String?
@@ -534,12 +600,12 @@ private struct ViewTextControl: View {
             if binding.isEditable {
                 field(shown: shown)
                     .focused($isFocused)
-                    .disabled(run.isRunning)
                     .onSubmit { submit(shown) }
                     .onChange(of: isFocused) { _, focused in
                         if binding.state != nil { before = focused ? shown : nil }
                         if !focused { commit(shown) }
                     }
+                    .showing(pending, until: .string(shown), of: binding)
                     #if os(macOS)
                     .onExitCommand {
                         if let before { _ = binding.setAtOnce(.string(before)) }
@@ -552,23 +618,30 @@ private struct ViewTextControl: View {
             } else {
                 field(shown: shown).disabled(true)
             }
-            if let error = binding.error(run) { ViewErrorText(message: error) }
+            if let error = binding.error(pending.run) { ViewErrorText(message: error) }
         }
     }
 
     @ViewBuilder
     private func field(shown: String) -> some View {
         let text = Binding(
-            get: { draft ?? shown },
-            set: { typed in if !binding.setAtOnce(.string(typed)) { draft = typed } })
+            get: { draft ?? pendingText ?? shown },
+            set: { typed in
+                // A field of several lines takes Return as text.
+                let line = wraps ? typed.filter { !$0.isNewline } : typed
+                if !binding.setAtOnce(.string(line)) { draft = line }
+                if line != typed { submit(shown) }
+            })
         if isPlain {
-            TextField(element.string("placeholder") ?? "", text: text).textFieldStyle(.plain)
+            TextField(element.string("placeholder") ?? "", text: text, axis: wraps ? .vertical : .horizontal).textFieldStyle(.plain)
         } else {
             TextField(element.string("placeholder") ?? "", text: text).textFieldStyle(.roundedBorder)
                 // Beside other things in a row it has a width of its own, whatever is typed.
                 .frame(minWidth: 100, idealWidth: 220, maxWidth: .infinity)
         }
     }
+
+    private var pendingText: String? { if case let .string(text)? = pending.value { text } else { nil } }
 
     private func submit(_ shown: String) {
         if binding.formName != nil {
@@ -578,13 +651,16 @@ private struct ViewTextControl: View {
         }
     }
 
-    /// The new text stays shown while its mutation runs, and goes back to the field's on an error.
+    /// The new text goes back to the field's on an error. What is typed while it is stored stays,
+    /// and is stored after it unless the reader is still typing.
     private func commit(_ shown: String) {
-        guard let typed = draft, !run.isRunning else { return }
-        guard typed != shown else { draft = nil; return }
+        guard let typed = draft, !pending.run.isRunning else { return }
+        draft = nil
+        guard typed != pendingText ?? shown else { return }
+        let binding = binding
         Task {
-            await binding.commit(.string(typed), run: run)
-            draft = nil
+            await pending.give(.string(typed)) { await binding.commit(.string(typed), run: $0) }
+            if !isFocused { commit(typed) }
         }
     }
 }
@@ -592,32 +668,29 @@ private struct ViewTextControl: View {
 private struct ViewToggle: View {
     let element: ViewElement
     let context: ViewContext
-    @State private var run = ViewActionRun()
-    @State private var pending: Bool?
+    @State private var pending = ViewPendingValue()
 
     var body: some View {
         let binding = ViewControlBinding(element: element, context: context)
-        let shown = binding.value == .bool(true)
+        let stored = JSONValue.bool(binding.value == .bool(true))
+        let isOn = pending.value ?? stored == .bool(true)
         VStack(alignment: .leading, spacing: 4) {
-            Toggle(isOn: Binding(get: { pending ?? shown }, set: { value in
+            Toggle(isOn: Binding(get: { isOn }, set: { value in
                 if binding.setAtOnce(.bool(value)) { return }
-                pending = value
-                Task {
-                    await binding.commit(.bool(value), run: run)
-                    pending = nil
-                }
+                Task { await pending.give(.bool(value)) { await binding.commit(.bool(value), run: $0) } }
             })) {
                 let words = ViewItems(items: element.children, context: context, container: .row)
                 if let symbol = element.symbol {
-                    ViewToggleLabel(symbol: symbol, isOn: pending ?? shown) { HStack(spacing: 6) { words } }
+                    ViewLitLabel(symbol: symbol, isOn: isOn) { HStack(spacing: 6) { words } }
                         .accessibilityLabel(element.spokenWithSymbol)
                 } else {
                     words
                 }
             }
                 .modifier(ViewToggleShape(isButton: element.string("icon") != nil))
-                .disabled(!binding.isEditable || run.isRunning)
-            if let error = binding.error(run) { ViewErrorText(message: error) }
+                .disabled(!binding.isEditable)
+                .showing(pending, until: stored, of: binding)
+            if let error = binding.error(pending.run) { ViewErrorText(message: error) }
         }
     }
 }
@@ -667,7 +740,8 @@ extension View {
     }
 }
 
-private struct ViewToggleLabel<Title: View>: View {
+/// The label of a quiet button with an icon, which is filled in the accent color while it is on.
+struct ViewLitLabel<Title: View>: View {
     let symbol: String
     let isOn: Bool
     @ViewBuilder let title: Title
@@ -676,7 +750,7 @@ private struct ViewToggleLabel<Title: View>: View {
 
     var body: some View {
         let quiet = ViewQuiet.style(isHovered: isHovered && isEnabled)
-        Label { title.foregroundStyle(quiet) } icon: {
+        Label { title.monospacedDigit().foregroundStyle(quiet) } icon: {
             // Both are measured, so nothing beside it moves when one takes the other's place.
             ZStack {
                 Image(systemName: symbol).symbolVariant(.fill).opacity(isOn ? 1 : 0).foregroundStyle(.tint)
@@ -708,8 +782,7 @@ struct ViewQuietLabel<Content: View>: View {
 private struct ViewPicker: View {
     let element: ViewElement
     let context: ViewContext
-    @State private var run = ViewActionRun()
-    @State private var pending: JSONValue?
+    @State private var pending = ViewPendingValue()
 
     private struct Option: Identifiable {
         var id: Int
@@ -725,7 +798,7 @@ private struct ViewPicker: View {
             Option(id: index, value: ViewValue.input(option), label: ViewValue.text(option, people: context.host.personName),
                    color: Color(viewHex: ViewValue.color(option)))
         }
-        let shown = pending ?? binding.value
+        let shown = pending.value ?? binding.value
         let choice = options.first { $0.value == shown }
         // A value that isn't an option still shows, and nothing chosen says so.
         let other = ViewValue.text(element.props["value"] ?? shown, people: context.host.personName)
@@ -735,11 +808,7 @@ private struct ViewPicker: View {
                 guard let option = options.first(where: { $0.id == id }) else { return }
                 // State keeps the option as it is, a row or an enum's value among them.
                 if binding.setAtOnce(given[id]) { return }
-                pending = option.value
-                Task {
-                    await binding.commit(option.value, run: run)
-                    pending = nil
-                }
+                Task { await pending.give(option.value) { await binding.commit(option.value, run: $0) } }
             })) {
                 if choice == nil { Text(name).tag(-1) }
                 ForEach(options) { option in
@@ -763,21 +832,22 @@ private struct ViewPicker: View {
                             Image(systemName: "chevron.down").imageScale(.small).font(.caption2.weight(.semibold))
                                 .foregroundStyle(.secondary).accessibilityHidden(true)
                         }
+                        .transaction(value: name) { $0.animation = nil }
                     }
                     .menuStyle(.button)
                     .menuIndicator(.hidden)
                     .fixedSize()
                     .viewQuietButton()
                     .accessibilityLabel(name)
-                    .disabled(run.isRunning)
                 } else {
                     value
                 }
             } else {
-                picker.fixedSize().disabled(!binding.isEditable || run.isRunning)
+                picker.fixedSize().disabled(!binding.isEditable)
             }
-            if let error = binding.error(run) { ViewErrorText(message: error) }
+            if let error = binding.error(pending.run) { ViewErrorText(message: error) }
         }
+        .showing(pending, until: binding.value, of: binding)
     }
 }
 

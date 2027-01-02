@@ -29,10 +29,10 @@ extension ViewElement {
         #endif
     }
 
-    /// What VoiceOver calls a `Toggle` with an icon: the symbol's own name and then its words,
-    /// which are often only a count.
+    /// What VoiceOver calls a `Toggle` or `Menu` with an icon: the symbol's own name and then its
+    /// words, which are often only a count.
     var spokenWithSymbol: String {
-        let words = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        let words = type == "Menu" ? menuName : text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard let symbol else { return words }
         #if os(macOS)
         let name = NSImage(systemSymbolName: symbol, accessibilityDescription: nil)?.accessibilityDescription
@@ -54,6 +54,9 @@ extension ViewElement {
 
     /// Whether a `Menu` has no border and is quieter than the text around it, as one with an icon is.
     var isQuietMenu: Bool { !isMoreMenu && !(string("icon") ?? "").isEmpty }
+
+    /// What a `Menu`'s panel is titled where it has a bar of its own. A count says nothing there.
+    var panelTitle: String? { menuName.contains(where: \.isLetter) ? menuName : nil }
 
     /// Whether a `Picker` has nothing between its tags, and so reads as its value.
     var readsAsValue: Bool {
@@ -89,7 +92,8 @@ struct ViewMenu: View {
         VStack(alignment: .leading, spacing: 4) {
             button
                 .modifier(ViewMenuButtonStyle(isMore: element.isMoreMenu, isQuiet: element.isQuietMenu))
-                .accessibilityLabel(element.menuName)
+                .accessibilityLabel(element.isQuietMenu ? element.spokenWithSymbol : element.menuName)
+                .accessibilityAddTraits(element.isQuietMenu && element.flag("on") ? .isSelected : [])
                 .opacity(run.isRunning ? 0.4 : 1)
                 .overlay { if run.isRunning { ProgressView().controlSize(.small) } }
             if let error = run.error { ViewErrorText(message: error.message) }
@@ -109,7 +113,11 @@ struct ViewMenu: View {
                     #endif
             }
         } else if element.isQuietMenu {
-            opener { ViewQuietLabel { ViewIconLabel(symbol: element.symbol) { Text(title) } } }
+            if let symbol = element.symbol {
+                opener { ViewLitLabel(symbol: symbol, isOn: element.flag("on")) { Text(title) } }
+            } else {
+                opener { ViewQuietLabel { Text(title) } }
+            }
         } else {
             opener { Text(title) }
         }
@@ -255,7 +263,7 @@ struct ViewMenuPanel: View {
         VStack(alignment: .leading, spacing: 0) {
             if let close {
                 HStack {
-                    Text(element.menuName).font(.headline).accessibilityAddTraits(.isHeader)
+                    if let title = element.panelTitle { Text(title).font(.headline).accessibilityAddTraits(.isHeader) }
                     Spacer()
                     Button("Done", action: close)
                 }
