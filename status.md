@@ -40,7 +40,10 @@ person's profile for a `Person`). The view is asked for as `for:Game` with the r
 `for`; `no-view` answers a row that none matches, which then shows its plain page. In a browser the
 host draws them too, and a page that is one view no longer repeats its address as a heading.
 `packages/beetle/examples/games` is an app made this way: `_index.md`, `all-games.md` and
-`all-lists.md` and `authors.md` with view blocks, and the rows in `games/`.
+`all-lists.md` and `authors.md` with view blocks, and the rows in `games/`. A row
+whose name can't be an address, or is taken, goes by its key. In Story a page link followed by more
+lines is a link and then the rest (`MarkdownCodec.swift`), where it used to show only the first and
+lose the others on an edit, and a link's query reaches a page's views. Not tried on an iPhone.
 
 ## Views as screens, and Story's own evaluator — 2027-01-01
 
