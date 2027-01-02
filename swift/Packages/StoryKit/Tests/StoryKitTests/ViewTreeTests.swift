@@ -40,6 +40,15 @@ struct ViewTreeTests {
         #expect(try !ViewRows(element(inside("Rows", inside("#row", inside("Menu", button))))).isNative)
     }
 
+    @Test("An icon is the SF Symbol it names, and nothing when there is none")
+    func icons() throws {
+        func symbol(_ props: String) throws -> String? { try element(#"{"type":"Button","props":{\#(props)},"children":["Delete"],"key":null}"#).symbol }
+        #expect(try symbol(#""icon":"trash""#) == "trash")
+        #expect(try symbol(#""icon":"no.such.icon""#) == nil)
+        #expect(try symbol(#""icon":"""#) == nil)
+        #expect(try symbol("") == nil)
+    }
+
     @Test("A host's tree answer decodes, text and elements alike")
     func decodes() throws {
         let tree = try decode(#"[{"type":"Column","props":{"spacing":"small"},"children":["a ",{"type":"Text","props":{},"children":["b"],"key":"[\"g1\"]"}],"key":null}]"#)

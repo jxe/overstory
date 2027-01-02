@@ -1,3 +1,4 @@
+import { iconSVG } from "./view-icons.ts";
 import { buildNetworkLocator, resolveLogicalURL } from "@ovst/protocol/logical-url";
 import type { OverstoryBlock, JSONValue } from "@ovst/protocol";
 import { encodeStableKey, PRESENTED_CHILDREN_HEADING, beginsWithTitle, isPageID, markdownDisplayTitle, markdownStableKey, parseMarkdown } from "@ovst/protocol";
@@ -116,11 +117,12 @@ function renderViewTree(tree: ViewTree, context: RenderContext, inRow = false): 
     const open = (tag: string, attributes = "") => `<${tag} class="v v-${node.type.replace("#", "")}${role}"${layoutCSS(props, inRow)}${attributes}>`;
     const box = (tag: string, content: string, attributes = "") => `${open(tag, attributes)}${content}</${tag}>`;
     const shown = props.value ?? props.initial;
+    const icon = iconSVG(props.icon);
     switch (node.type) {
       case "Text": return box(props.style === "heading" ? "h3" : "p", props.editable === true ? escapeHTML(shownText(shown)) : inner);
       case "Link": {
         const href = typeof props.to === "string" ? linkHref(props.to, context) : null;
-        return href ? box("a", inner, ` href="${escapeHTML(href)}"`) : box("span", inner);
+        return href ? box("a", icon + inner, ` href="${escapeHTML(href)}"`) : box("span", icon + inner);
       }
       case "Markdown": {
         const drawn = renderBlocks(parseMarkdown(typeof props.source === "string" ? props.source : "").blocks, context);
@@ -132,11 +134,11 @@ function renderViewTree(tree: ViewTree, context: RenderContext, inRow = false): 
         const href = typeof props.src === "string" && props.src ? linkHref(props.src, context) : null;
         return href ? open("img", ` src="${escapeHTML(href)}" alt="${escapeHTML(String(props.alt ?? ""))}"`) : "";
       }
-      case "Button": return box("button", inner, ` type="button" disabled`);
+      case "Button": return box("button", icon + inner, ` type="button" disabled`);
       case "TextField":
         return open("input", ` type="text" disabled value="${escapeHTML(shownText(shown))}" placeholder="${escapeHTML(shownText(props.placeholder))}"`);
       case "Toggle": return box("label", `<input type="checkbox" disabled${shown === true ? " checked" : ""}>${inner}`);
-      case "Menu": return box("details", `<summary class="v-Button">${escapeHTML(String(props.label ?? ""))}</summary><div class="v v-Column">${inner}</div>`);
+      case "Menu": return box("details", `<summary class="v-Button">${icon}${escapeHTML(String(props.label ?? ""))}</summary><div class="v v-Column">${inner}</div>`);
       case "Picker": {
         const chosen = JSON.stringify(shown ?? null);
         const options = Array.isArray(props.options) ? props.options : [];
@@ -470,7 +472,7 @@ const PUBLIC_STYLES = `
 .story-document :is(ul,ol,details,a.child-page,.callout)+:is(ul,ol,details,a.child-page){margin-top:1px}.story-document :is(ul,ol,details,a.child-page)+.callout{margin-top:1px}.story-document :is(h1,h2,h3,h4,h5,h6)+:is(ul,ol,details,a.child-page,.callout){margin-top:7px}
 .story-bar{display:flex;justify-content:flex-end;gap:16px;padding:12px 20px;font-size:14px}.story-bar a{color:var(--muted);text-decoration:none}.story-bar a:hover{color:var(--fg)}.story-bar a.open-in-story{color:var(--link);font-weight:500}.story-bar .on-phone{display:none}@media(pointer:coarse){.story-bar .on-desktop{display:none}.story-bar .on-phone{display:inline}}
 .data-properties{margin:28px 0 0}.data-properties>div{display:grid;grid-template-columns:minmax(120px,1fr) minmax(0,2fr);gap:24px;padding:10px 0;border-top:1px solid var(--border)}.data-properties dt{color:var(--muted);font-size:14px}.data-properties dd{min-width:0;margin:0;overflow-wrap:anywhere}.data-properties pre{margin:0;overflow:auto;white-space:pre-wrap}.data-properties code{padding:0;background:none;color:var(--fg)}
-.view-block{margin:8px 0}.view-block{--view-em:15px}.v{box-sizing:border-box}.v.v-Column,.v.v-Rows,.v.v-group,.v.v-Form{display:flex;flex-direction:column;align-items:flex-start;gap:8px}.v.v-Row,.v.v-row{display:flex;flex-wrap:wrap;align-items:center;gap:8px}.v.v-Rows,.v.v-group,.v.v-row,.v.v-Markdown{align-self:stretch}.v.v-Text,.v-group h4{margin:0;padding:0}.v-group h4{font-size:14px;font-weight:600}.v-heading{font-weight:600;font-size:18px;line-height:1.35}.v-secondary{color:var(--muted)}.v.v-card{padding:12px 16px;border:1px solid var(--border);border-radius:8px}.v.v-tag{display:inline-block;padding:2px 7px;border-radius:99px;background:var(--code-panel);font-size:12px}.v-Button,.v-TextField,.v-Picker select{font:inherit;padding:2px 10px;border:1px solid var(--border);border-radius:6px;background:none;color:var(--fg)}.view-page>.view-block>.v>.v-heading:first-child{font-size:40px;line-height:calc(1.19em + 1px)}
+.view-block{margin:8px 0}.v-icon{width:1.2em;height:1.2em;margin-right:.35em;vertical-align:-.22em;fill:currentColor}.view-block{--view-em:15px}.v{box-sizing:border-box}.v.v-Column,.v.v-Rows,.v.v-group,.v.v-Form{display:flex;flex-direction:column;align-items:flex-start;gap:8px}.v.v-Row,.v.v-row{display:flex;flex-wrap:wrap;align-items:center;gap:8px}.v.v-Rows,.v.v-group,.v.v-row,.v.v-Markdown{align-self:stretch}.v.v-Text,.v-group h4{margin:0;padding:0}.v-group h4{font-size:14px;font-weight:600}.v-heading{font-weight:600;font-size:18px;line-height:1.35}.v-secondary{color:var(--muted)}.v.v-card{padding:12px 16px;border:1px solid var(--border);border-radius:8px}.v.v-tag{display:inline-block;padding:2px 7px;border-radius:99px;background:var(--code-panel);font-size:12px}.v-Button,.v-TextField,.v-Picker select{font:inherit;padding:2px 10px;border:1px solid var(--border);border-radius:6px;background:none;color:var(--fg)}.view-page>.view-block>.v>.v-heading:first-child{font-size:40px;line-height:calc(1.19em + 1px)}
 .story-document .v-Menu{margin:0}.story-document .v-Menu summary{display:inline-block;padding:2px 10px;cursor:pointer}.v-Menu .v-Column{margin:6px 0 0 10px}.v-Toggle,.v-Picker,.v-Bullet,.v-People{display:inline-flex;align-items:center;gap:6px}.v-dot{width:8px;height:8px;border-radius:50%;background:var(--muted)}.v-portrait{display:inline-flex;align-items:center;justify-content:center;width:24px;height:24px;border-radius:50%;object-fit:cover;background:var(--code-panel);font-size:12px}img.v-Image{max-width:100%}.v-lines{display:-webkit-box;overflow:hidden;-webkit-box-orient:vertical}
 @media(max-width:760px){.public-page{width:auto;max-width:none;margin:42px 20px 72px}.data-properties>div{grid-template-columns:1fr;gap:3px}}
 `;

@@ -141,8 +141,10 @@ view Controls(l: List):
     <Toggle do={me in l.contributors = _}>Contributor</Toggle>
     <Button do={me in l.contributors = (not me in ^l.contributors)}>Join or leave</Button>
     <Picker do={setListSharing(l, visibility: _, openToEdits: l.openToEdits)} />
-    <Menu label="…">
-      <Button do={not l}>Delete</Button>
+    <Menu label="…" icon="ellipsis">
+      <Button icon="trash" do={not l}>Delete</Button>
+      // expect: missing-attribute
+      <Button icon="trash" do={not l} />
     </Menu>
   </Column>
 

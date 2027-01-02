@@ -19,6 +19,16 @@ extension ViewElement {
         return items
     }
 
+    /// The SF Symbol its `icon` names (Beetle, "Icons"), or nil when this system has none by that name.
+    var symbol: String? {
+        guard let name = string("icon"), !name.isEmpty else { return nil }
+        #if os(macOS)
+        return NSImage(systemSymbolName: name, accessibilityDescription: nil) == nil ? nil : name
+        #else
+        return UIImage(systemName: name) == nil ? nil : name
+        #endif
+    }
+
     /// What VoiceOver calls a `Menu`: its label, or "More" when that is only dots.
     var menuName: String {
         let label = ViewValue.text(props["label"]).trimmingCharacters(in: .whitespacesAndNewlines)
@@ -75,7 +85,7 @@ struct ViewMenu: View {
     }
 
     private var label: some View {
-        Text(ViewValue.text(element.props["label"]))
+        ViewIconLabel(title: ViewValue.text(element.props["label"]), symbol: element.symbol)
             .opacity(run.isRunning ? 0.4 : 1)
             .overlay { if run.isRunning { ProgressView().controlSize(.small) } }
     }
@@ -93,19 +103,33 @@ struct ViewMenu: View {
     }
 }
 
+/// Words with their icon before them, when there is one to draw.
+private struct ViewIconLabel: View {
+    let title: String
+    let symbol: String?
+
+    var body: some View {
+        if let symbol {
+            Label(title, systemImage: symbol).labelStyle(.titleAndIcon)
+        } else {
+            Text(title)
+        }
+    }
+}
+
 private struct ViewMenuItem: View {
     let element: ViewElement
     let context: ViewContext
     let run: ViewActionRun
 
     var body: some View {
-        let title = element.text.trimmingCharacters(in: .whitespacesAndNewlines)
+        let label = ViewIconLabel(title: element.text.trimmingCharacters(in: .whitespacesAndNewlines), symbol: element.symbol)
         if element.type == "Link" {
             let to = element.string("to")
-            Button(title) { if let to { context.host.open(to) } }.disabled(to == nil)
+            Button { if let to { context.host.open(to) } } label: { label }.disabled(to == nil)
         } else {
             let press = ViewPress(element, context)
-            Button(title) { Task { await press.run(run) } }.disabled(!press.isEnabled)
+            Button { Task { await press.run(run) } } label: { label }.disabled(!press.isEnabled)
         }
     }
 }

@@ -45,6 +45,13 @@ whose name can't be an address, or is taken, goes by its key. In Story a page li
 lines is a link and then the rest (`MarkdownCodec.swift`), where it used to show only the first and
 lose the others on an edit, and a link's query reaches a page's views. Not tried on an iPhone.
 
+## Icons in views — 2027-01-02
+
+A `Button`, `Link` or `Menu` takes an `icon`, named as SF Symbols names it
+([Icons](docs/overstory-spec/2.1-beetle.md#icons)). Story draws the symbol. The host's pages draw the
+nearest Material Symbol for 179 of the names (`packages/overstoryd/src/view-icons.ts`) and only the
+words for the rest.
+
 ## Views as screens, and Story's own evaluator — 2027-01-01
 
 A `.beetle` file opens in Story as the screen its view draws for the link's query, and links go

@@ -19,6 +19,16 @@ describe("public Markdown pages", () => {
     expect(html).toContain('checked>Best</label></div></details>');
   });
 
+  test("an icon is drawn before the words, and one without a drawing leaves them alone", () => {
+    const draw = (icon: string) => renderPublicMarkdownPage({
+      source: "```view\n```\n", fallbackTitle: "Page", origin: "https://garden.example.org", treeCanonicalPath: "/", sourceDirectory: "/",
+      views: [[{ type: "Button", props: { icon }, children: ["Delete"] }]],
+    });
+    expect(draw("trash")).toMatch(/<svg class="v-icon"[^>]*aria-hidden="true"><path d="[^"]+"\/><\/svg>Delete<\/button>/);
+    expect(draw("trash.fill")).toContain('class="v-icon" ');
+    for (const unknown of ["no.such.icon", "constructor", "<b>"]) expect(draw(unknown)).toContain("disabled>Delete</button>");
+  });
+
   test("resolve relative links from the directory holding the source file", () => {
     // `Picture-of-Life.md` sits beside `Picture-of-Life/`; `Amends/_index.md` sits inside `Amends/`.
     expect(page("/", "[C](Calendar.md#overstory-key=id:h31mlm)\n[F](Picture-of-Life/Foo.md)\n"))

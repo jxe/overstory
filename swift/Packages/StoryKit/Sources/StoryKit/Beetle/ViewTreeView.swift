@@ -257,7 +257,14 @@ private struct ViewElementView: View {
             Button {
                 if let to = element.string("to") { context.host.open(to) }
             } label: {
-                children(facts, fills: fillsWidth)
+                if let symbol = element.symbol {
+                    HStack(spacing: 6) {
+                        Image(systemName: symbol).accessibilityHidden(true)
+                        children(facts, fills: fillsWidth)
+                    }
+                } else {
+                    children(facts, fills: fillsWidth)
+                }
             }
             .buttonStyle(.plain)
             .foregroundStyle(.tint)
@@ -432,7 +439,10 @@ private struct ViewButton: View {
             Button {
                 Task { await press.run(run) }
             } label: {
-                HStack(spacing: 6) { ViewItems(items: element.children, context: context, container: .row) }
+                HStack(spacing: 6) {
+                    if let symbol = element.symbol { Image(systemName: symbol).accessibilityHidden(true) }
+                    ViewItems(items: element.children, context: context, container: .row)
+                }
                     .opacity(isRunning ? 0.4 : 1)
                     .overlay { if isRunning { ProgressView().controlSize(.small) } }
             }

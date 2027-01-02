@@ -36,7 +36,7 @@ view for g in Game:
     <Row>
       <GameLike g={g} />
       <Bullet value={g.status} />
-      <Menu label="Add to list">
+      <Menu label="Add to list" icon="text.badge.plus">
         <Toggle do={g in l.games = _}
           for={l in List}
           orderBy={l.name}
@@ -73,7 +73,7 @@ view for l in List:
       >
         <GameCard g={g} />
         <Menu label="…">
-          <Button do={not g in l.games}>Remove from list</Button>
+          <Button icon="minus.circle" do={not g in l.games}>Remove from list</Button>
         </Menu>
       </Column>
     </Row>

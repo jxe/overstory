@@ -1263,6 +1263,9 @@ export class Checker {
     if (el.type === "Button" && !place.form && !place.drawnElsewhere && !own.some((a) => a.name === "do")) {
       this.error("missing-attribute", "A Button outside a Form needs a do", el.typeSpan);
     }
+    if (type.attributes.icon && type.requires?.[0]?.[0] !== "label" && own.some((a) => a.name === "icon") && !el.children?.length) {
+      this.error("missing-attribute", `An icon needs words beside it, so ${el.type} needs its label between its tags`, el.typeSpan);
+    }
     const stray = el.children?.find((c) => c.kind === "element" ? type.holds !== "elements" : c.kind === "text" && (type.holds === "nothing" || (el.type === "Text" && isControl)));
     if (stray) {
       this.error("unexpected-children", type.holds === "text" && !isControl ? "Text holds only text; put elements beside it in a Row" : `${el.type}${isControl && el.type === "Text" ? " with a do or name shows its value, and" : ""} holds nothing between its tags`,
