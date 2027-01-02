@@ -3175,6 +3175,20 @@ final class StoryAppModel {
         }
     }
 
+    /// The open page with the query its views have now, which a link to it carries.
+    var addressedReference: WorkspaceReference? {
+        guard let node else { return nil }
+        guard node.location == currentLocation, let query = tabs.changedQuery(of: tabs.selectedTab.place.id) else { return node.reference }
+        return node.reference.asked(query.isEmpty ? nil : query)
+    }
+
+    /// Where the views of the page at `location` keep their state, for the page in front.
+    func viewPlace(at location: WorkspaceLocation) -> StoryViewPlace? {
+        guard location == currentLocation else { return nil }
+        let tabs = tabs, id = tabs.selectedTab.place.id
+        return StoryViewPlace(id: id, changedQuery: { tabs.changedQuery(of: id) }, setQuery: { tabs.setQuery($0, of: id) })
+    }
+
     private func manualPageNameKey(_ reference: WorkspaceReference) -> String {
         "\(reference.tree.rawValue)|\(reference.stableKey ?? reference.path)"
     }
@@ -3687,7 +3701,7 @@ final class StoryAppModel {
     /// started on, without a Back step.
     func showRequestedLocation(_ location: WorkspaceLocation) async {
         guard currentLocation != location else { return }
-        await transition(preparing: location) { tabs.replaceCurrent(with: location) }
+        await transition(preparing: location) { tabs.replaceCurrent(with: location, opening: true) }
     }
 
     /// Where a link to `reference` opens, for the editor's ⌘-click and link menus.

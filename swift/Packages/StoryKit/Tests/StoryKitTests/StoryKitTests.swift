@@ -1,6 +1,7 @@
 import Foundation
 import Observation
 import Testing
+import os
 @testable import StoryKit
 @testable import OverstoryWorkspace
 
@@ -355,6 +356,56 @@ struct BrowserTabControllerTests {
             #expect(controller.selectedTab.current == asked("/people", "person=b"))
             #expect(Array(controller.selectedTab.back.dropFirst()) == [asked("/people", nil), asked("/people", "person=a")])
         }
+    }
+
+    @Test("A change to a page's views gives its step another address, not another step")
+    func viewsChangeTheAddress() {
+        func games(_ query: String?) -> WorkspaceLocation { .reference(.init(tree: "tr_sample", path: "/games", query: query)) }
+        let game = WorkspaceLocation.reference(.init(tree: "tr_sample", path: "/chess"))
+        let controller = BrowserTabController(home: WorkspaceReference(tree: "tr_sample", path: "/"))
+        controller.navigate(to: games(nil))
+        let searched = controller.selectedTab.place.id
+        // What is drawn for the place isn't drawn again for it, which would take the focus from a field.
+        let drawn = OSAllocatedUnfairLock(initialState: 0)
+        withObservationTracking { _ = (controller.selectedTab, controller.navigationPath, controller.canGoBack) } onChange: { drawn.withLock { $0 += 1 } }
+        controller.setQuery("q=ch%20s", of: searched)
+        #expect(drawn.withLock { $0 } == 0)
+        #expect(controller.selectedTab.current == games(nil))
+        #expect(controller.navigationPath == [games(nil)])
+
+        // A link to what is shown already goes nowhere, and one to the page as it was opened is a step.
+        controller.navigate(to: games("q=ch+s"))
+        #expect(controller.navigationPath.count == 1)
+        controller.navigate(to: games(nil))
+        #expect(controller.navigationPath == [games(nil), games(nil)])
+        #expect(controller.selectedTab.place.id != searched)
+        #expect(controller.changedQuery(of: controller.selectedTab.place.id) == nil)
+        controller.navigate(to: game)
+        // A view can finish drawing what was typed after the page is left.
+        controller.setQuery("q=che", of: searched)
+        controller.goBack()
+        controller.goBack()
+        #expect(controller.selectedTab.place.id == searched)
+        #expect(controller.changedQuery(of: searched) == "q=che")
+
+        // Back as the system's stack gives it, and then a push from there.
+        controller.goForward()
+        controller.setNavigationPath([games(nil)])
+        #expect(controller.selectedTab.place.id == searched)
+        #expect(controller.selectedTab.forward == [game, games(nil)])
+        controller.setNavigationPath([games(nil), game])
+        #expect(controller.changedQuery(of: searched) == "q=che")
+        #expect(!controller.canGoForward)
+
+        // Emptied again, it is the page as it was opened.
+        controller.goBack()
+        controller.setQuery(nil, of: searched)
+        controller.navigate(to: games(nil))
+        #expect(controller.selectedTab.place.id == searched)
+        controller.replaceCurrent(with: game, opening: true)
+        #expect(controller.changedQuery(of: searched) == nil)
+        controller.setQuery("q=x", of: searched)
+        #expect(controller.changedQuery(of: searched) == nil)
     }
 
     @Test("Local locations climb through tree boundaries to filesystem root")

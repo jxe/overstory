@@ -16,6 +16,21 @@ public struct ViewAddress: Equatable, Sendable {
             if parts[0] == "view" { name = value } else { input[parts[0], default: []].append(value) }
         }
     }
+
+    /// `query` with `state` in place of whatever it says of `names`; nil when nothing is left.
+    static func query(_ query: String?, replacing names: Set<String>, with state: [(name: String, value: String)] = []) -> String? {
+        let rest = (query ?? "").split(separator: "&").map(String.init).filter { pair in
+            ViewAddress(query: pair).input.keys.allSatisfy { !names.contains($0) }
+        }
+        let pairs = rest + state.map { "\(encoded($0.name))=\(encoded($0.value))" }
+        return pairs.isEmpty ? nil : pairs.joined(separator: "&")
+    }
+
+    private static func encoded(_ text: String) -> String {
+        text.addingPercentEncoding(withAllowedCharacters: unreserved) ?? text
+    }
+
+    private static let unreserved = CharacterSet(charactersIn: "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-._~")
 }
 
 /// Which views each of a page's view blocks draws (Beetle, "View blocks in pages"), as the host

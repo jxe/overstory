@@ -124,6 +124,37 @@ struct BeetleTests {
         #expect(try draw([toggles[1]: .bool(false)]).filter { $0.type == "Toggle" }.map { $0.props["value"] } == [.bool(true), .bool(false), .bool(false)])
     }
 
+    @Test("The state of the view a page shows is written in its address as it is read from there")
+    func addressedState() throws {
+        let vectors = try Vectors.all.get()
+        let views = try BeetleViews(path: "/supplies/state.beetle", files: vectors.files)
+        let names = ["q", "open", "size", "visibility", "shown", "l", "person", "day"]
+        #expect(views.addressedState("") == names)
+        func drawing(_ input: [String: String], _ state: [String: JSONValue] = [:]) throws -> BeetleDrawing {
+            try views.drawing("", input: input.mapValues(JSONValue.string), rows: vectors.rows, context: BeetleContext(me: nil, people: vectors.people),
+                              state: Dictionary(uniqueKeysWithValues: state.map { (BeetleStateKey(instance: "", name: $0.key, isKept: false), $0.value) }), bindsState: true)
+        }
+        func written(_ drawing: BeetleDrawing) -> [String: String] {
+            Dictionary(drawing.state.compactMap { state in state.written.map { (state.name, $0) } }) { $1 }
+        }
+        let address = ["q": "slow", "open": "true", "size": "4", "visibility": "Private", "shown": "Private", "l": "L1", "person": "tr_bob", "day": "2026-01-02"]
+        let opened = try drawing(address)
+        #expect(opened.state.map(\.name) == names)
+        #expect(written(opened) == address)
+        #expect(written(try drawing([:])).isEmpty)
+        // At their first values, or unreadable, they are left out.
+        #expect(written(try drawing(["q": "", "open": "false", "size": "2", "visibility": "", "shown": "Public", "l": "gone", "day": "someday"])).isEmpty)
+
+        // As controls set them.
+        let changed = try drawing([:], [
+            "q": .string("slow"), "open": .bool(true), "size": .number(4), "visibility": .object(["enum": .string("Visibility"), "name": .string("Private")]),
+            "shown": .null, "l": .object(["row": .string("List"), "key": .string("L1")]), "person": .object(["row": .string("Person"), "key": .string("tr_bob")]),
+        ])
+        #expect(written(changed) == ["q": "slow", "open": "true", "size": "4", "visibility": "Private", "shown": "", "l": "L1", "person": "tr_bob"])
+        // What a reader changed comes before what the address said.
+        #expect(written(try drawing(["q": "slow"], ["q": .string("")])).isEmpty)
+    }
+
     // MARK: Facts
 
     private static let guides = """

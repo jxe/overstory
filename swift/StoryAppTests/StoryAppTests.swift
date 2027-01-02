@@ -1072,6 +1072,40 @@ struct StoryAppTests {
     }
 #endif
 
+    @Test("What a reader changes in a page's views is in its address, on the same document and step")
+    func viewStateChangesTheAddress() async throws {
+        let model = StoryAppModel()
+        await model.load()
+        let welcome = WorkspaceReference(tree: "tr_sample", path: "/welcome", stableKey: markdownStableKey("pg_welcome"))
+        await model.navigate(to: welcome)
+        let page = model.currentLocation, binding = try #require(model.binding)
+        let steps = model.tabs.selectedTab.back
+        let place = try #require(model.viewPlace(at: page))
+        #expect(place.changedQuery() == nil)
+        place.setQuery("q=slow")
+        #expect(model.addressedReference?.query == "q=slow")
+        #expect(model.currentLocation == page && model.tabs.selectedTab.back == steps)
+        #expect(model.binding === binding && !model.isLoading)
+
+        // The page as it was opened is another step, and Back returns to what was typed.
+        await model.navigate(to: welcome)
+        #expect(model.addressedReference?.query == nil)
+        #expect(model.viewPlace(at: page)?.id != place.id)
+        #expect(model.binding === binding)
+        await model.goBack()
+        #expect(model.viewPlace(at: page)?.id == place.id)
+        #expect(model.addressedReference?.query == "q=slow")
+        // Reading the page again keeps them too.
+        await model.load()
+        #expect(model.addressedReference?.query == "q=slow")
+
+        // The address opens as any other does.
+        let address = try #require(model.addressedReference)
+        await model.navigate(to: WorkspaceReference(tree: "tr_sample", path: "/"))
+        await model.navigate(to: address)
+        #expect(model.currentReference.query == "q=slow")
+    }
+
     @Test("A page opened with a query is a step of its own on the same document")
     func queriesPushHistory() async throws {
         let model = StoryAppModel()

@@ -47,6 +47,23 @@ final class StoryPageViews {
     private(set) var names: [BlockID: [String]] = [:]
     private(set) var answers: [String: Answer] = [:]
     let local = LocalViews()
+    /// The opening of the page whose views these are. Its query stays as it was opened, so a
+    /// reader's change to the views' state asks no host and reads nothing again.
+    private(set) var opened: Opened?
+
+    struct Opened: Equatable {
+        var place: UUID?
+        var query: String?
+    }
+
+    /// The page is shown, at a place in its tab's history when it is the one in front.
+    func open(_ reference: WorkspaceReference, at place: StoryViewPlace?) {
+        guard opened == nil || (place != nil && opened?.place != place?.id) else { return }
+        let query = place?.changedQuery() ?? reference.query ?? ""
+        opened = Opened(place: place?.id, query: query.isEmpty ? nil : query)
+        local.queryChanged = place?.setQuery
+    }
+
     /// The page's view blocks as Markdown, for drawing them here.
     private(set) var source = ""
     /// The last stream failed and another hasn't answered since.
@@ -117,6 +134,8 @@ final class StoryPageViews {
         var source: String?
         var names: [String]
         var input: [String: [String]] = [:]
+        var opened: Opened?
+        /// Where the page is, without its query.
         var spot: String
         var me: String?
         var people: [String: [String: JSONValue]]
@@ -132,7 +151,7 @@ final class StoryPageViews {
                 (try? await provider.readFile(reference(path))).map { String(decoding: $0, as: UTF8.self) }
             }, rows: { try await provider.collectionRows(reference($0)) })
             guard !Task.isCancelled else { return }
-            local.show(source, names: request.names, input: request.input, spot: request.spot)
+            local.show(source, names: request.names, input: request.input, query: request.opened?.query, spot: request.spot, place: request.opened?.place)
             // What arrives together is read once.
             try? await Task.sleep(for: .milliseconds(200))
         }
@@ -166,12 +185,21 @@ final class StoryPageViews {
     private func disconnected() { isDisconnected = true }
 }
 
+/// A place in a tab's history, as its page's views use it: what their state has made of the
+/// page's query, or nil while it is as it was opened, and how a change to it is recorded.
+struct StoryViewPlace {
+    var id: UUID
+    var changedQuery: @MainActor () -> String?
+    var setQuery: @MainActor (String?) -> Void
+}
+
 /// Runs `content` with the views of the page in `binding`, and follows them while it is on screen.
 struct StoryPageViewsScope<Content: View>: View {
     let binding: StoryDocumentBinding
     /// The folder the page's links and imports are written from.
     let sourceDirectory: String
     let reference: WorkspaceReference
+    let place: StoryViewPlace?
     let workspace: StoryWorkspaceState
     @ViewBuilder let content: (StoryPageViews) -> Content
     @State private var views = StoryPageViews()
@@ -179,7 +207,7 @@ struct StoryPageViewsScope<Content: View>: View {
     var body: some View {
         content(views)
             // Apart from the editor, so that typing doesn't draw the editor again.
-            .background { StoryPageViewsFollower(views: views, document: binding.document, sourceDirectory: sourceDirectory, reference: reference, workspace: workspace) }
+            .background { StoryPageViewsFollower(views: views, document: binding.document, sourceDirectory: sourceDirectory, reference: reference, place: place, workspace: workspace) }
     }
 }
 
@@ -188,16 +216,17 @@ private struct StoryPageViewsFollower: View {
     let document: Quagmire.Document
     let sourceDirectory: String
     let reference: WorkspaceReference
+    let place: StoryViewPlace?
     let workspace: StoryWorkspaceState
     @Environment(\.scenePhase) private var scenePhase
 
     private var request: StoryPageViews.Request? {
-        guard scenePhase != .background, let client = workspace.viewsClient(for: reference) else { return nil }
+        guard scenePhase != .background, let opened = views.opened, let client = workspace.viewsClient(for: reference) else { return nil }
         // Once for each view, whichever blocks draw it.
         let names = Set(views.names.values.joined()).sorted()
         guard !names.isEmpty else { return nil }
         return .init(client: client, tree: reference.tree.rawValue, path: StoryWorkspaceState.presencePage(reference).path, names: names,
-                     input: ViewAddress(query: reference.query).input)
+                     input: ViewAddress(query: opened.query).input)
     }
 
     private var localRequest: StoryPageViews.LocalRequest? {
@@ -205,13 +234,13 @@ private struct StoryPageViewsFollower: View {
         let folder = request.path == "/" ? "" : request.path
         // The body's own file, which imports are resolved from.
         let file = sourceDirectory == request.path ? folder + "/_index.md" : folder + ".md"
-        let query = reference.query.map { "?\($0)" } ?? ""
-        return workspace.localViewRequest(request, tree: reference.tree, file: file, source: views.source, spot: "\(request.tree)\(reference.stableKey ?? request.path)\(query)")
+        return workspace.localViewRequest(request, tree: reference.tree, file: file, source: views.source, opened: views.opened, spot: "\(request.tree)\(reference.stableKey ?? request.path)")
     }
 
     var body: some View {
         let local = localRequest
         Color.clear
+            .onChange(of: place?.id, initial: true) { views.open(reference, at: place) }
             .onChange(of: StoryPageViews.viewBlocks(in: document.children), initial: true) { _, blocks in views.update(blocks) }
             .task(id: request) { if let request { await views.follow(request) } }
             .task(id: local) { if let local { await views.evaluate(local, provider: workspace.provider) } }
@@ -469,7 +498,7 @@ private struct StoryViewImage: View {
 
 extension StoryWorkspaceState {
     /// What this device draws of `request`'s views, as their reader at the host sees them.
-    func localViewRequest(_ request: StoryPageViews.Request, tree: TreeID, file: String, source: String? = nil, spot: String) -> StoryPageViews.LocalRequest {
+    func localViewRequest(_ request: StoryPageViews.Request, tree: TreeID, file: String, source: String? = nil, opened: StoryPageViews.Opened?, spot: String) -> StoryPageViews.LocalRequest {
         // A person's fields are those a host gives, and a name only this device knows.
         var people = Dictionary(rememberedPeople.map { ($0.id, ["name": JSONValue.string($0.name)]) }) { first, _ in first }
         for person in directory {
@@ -479,7 +508,7 @@ extension StoryWorkspaceState {
             fields["bio"] = person.entry.summary.map(JSONValue.string)
             people[person.id] = fields
         }
-        return .init(tree: tree, file: file, source: source, names: request.names, input: request.input, spot: spot,
+        return .init(tree: tree, file: file, source: source, names: request.names, input: request.input, opened: opened, spot: spot,
                      me: knownAccounts.first { $0.origin.map { Self.sameOrigin($0, request.client.origin) } == true }?.profileTree, people: people,
                      generation: generation, providerRevision: providerRevision)
     }

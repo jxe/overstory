@@ -495,6 +495,101 @@ struct LocalViewsTests {
         try await settled { texts() == ["Ann"] }
     }
 
+    private static let searches = """
+    ```view
+    view(person: Text?):
+      state q = ""
+      state done = true
+      keep big = false
+
+      <Column>
+        <TextField do={q = _} />
+        <Toggle do={done = _}>Done</Toggle>
+        <Toggle do={big = _}>Big</Toggle>
+        <Text>{q} {done} {big} {person}</Text>
+      </Column>
+    ```
+
+    ```view
+    view():
+      state q = "all"
+      state n = 1
+
+      <Column>
+        <TextField do={q = _} />
+        <Text>{q} {n}</Text>
+      </Column>
+    ```
+
+    """
+
+    @Test("What a reader changes is in the page's address, and opening the address shows it")
+    func addressedState() async throws {
+        let source = try await LocalViewSource.load(path: "/a.md", source: Self.searches, names: ["#1", "#2"], context: BeetleContext(me: nil),
+                                                    read: { _ in nil }, rows: { _ in throw CancellationError() })
+        let defaults = try defaults("LocalViewsTests.addressedState")
+        func opened(_ query: String?, place: UUID = UUID()) -> LocalViews {
+            let views = LocalViews(defaults: defaults)
+            views.show(source, names: ["#1", "#2"], input: ViewAddress(query: query).input, query: query, spot: "page", place: place)
+            return views
+        }
+        func text(_ views: LocalViews, _ name: String) -> String? {
+            guard case let .element(column)? = views.trees[name]?.first else { return nil }
+            return column.elements.first { $0.type == "Text" }?.text
+        }
+        func key(_ name: String, isKept: Bool = false) -> BeetleStateKey { BeetleStateKey(instance: "", name: name, isKept: isKept) }
+
+        let views = opened("person=ann&n=x")
+        var query: String? = "unset"
+        views.queryChanged = { query = $0 }
+        try await settled { text(views, "#1") == " true false ann" && text(views, "#2") == "all 1" }
+        #expect(query == "unset")
+        views.state(of: "#1").set(key("big", isKept: true), to: .bool(true))
+        try await settled { text(views, "#1") == " true true ann" }
+        #expect(query == "unset")
+
+        // Both views have a `q`, so they share it. What isn't at its first value is written, in order.
+        for typed in ["a", "a&", "a&b +é"] { views.state(of: "#1").set(key("q"), to: .string(typed)) }
+        try await settled { text(views, "#2") == "a&b +é 1" }
+        #expect(text(views, "#1") == "a&b +é true true ann")
+        #expect(query == "person=ann&q=a%26b%20%2B%C3%A9")
+        views.state(of: "#1").set(key("done"), to: .bool(false))
+        try await settled { query == "person=ann&q=a%26b%20%2B%C3%A9&done=false" }
+
+        // The data changing, or the same place shown again, keeps what was typed.
+        views.show(source, names: ["#1", "#2"], input: ViewAddress(query: "person=ann&n=x").input, query: "person=ann&n=x", spot: "page", place: nil)
+        try await settled { text(views, "#2") == "all 1" }
+        let again = opened(query)
+        // Kept values belong to the address without its state.
+        try await settled { text(again, "#1") == "a&b +é false true ann" && text(again, "#2") == "a&b +é 1" }
+
+        // Changed in the other view, and back to that one's first value.
+        again.queryChanged = { query = $0 }
+        again.state(of: "#2").set(key("q"), to: .string("z"))
+        try await settled { text(again, "#1") == "z false true ann" }
+        #expect(query == "person=ann&q=z&done=false")
+        again.state(of: "#2").set(key("q"), to: .string("all"))
+        try await settled { text(again, "#1") == " false true ann" }
+        #expect(query == "person=ann&done=false")
+    }
+
+    @Test("State that keeps its place is the same when the page's data changes")
+    func samePlace() async throws {
+        let source = try await LocalViewSource.load(path: "/a.md", source: Self.searches, names: ["#1", "#2"], context: BeetleContext(me: nil),
+                                                    read: { _ in nil }, rows: { _ in throw CancellationError() })
+        let views = LocalViews(defaults: try defaults("LocalViewsTests.samePlace")), place = UUID()
+        func show(_ place: UUID) { views.show(source, names: ["#1", "#2"], spot: "page", place: place) }
+        var query: String?
+        views.queryChanged = { query = $0 }
+        show(place)
+        views.state(of: "#1").set(BeetleStateKey(instance: "", name: "q", isKept: false), to: .string("x"))
+        try await settled { query == "q=x" }
+        show(place)
+        #expect(!views.state(of: "#1").values.isEmpty)
+        show(UUID())
+        #expect(views.state(of: "#1").values.isEmpty)
+    }
+
     @Test("A row is drawn by the schema's view for it, until none matches")
     func rowPage() async throws {
         func load(_ schema: String, _ status: String) async throws -> LocalViewSource? {

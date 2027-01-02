@@ -1559,7 +1559,7 @@ struct StoryRootView: View {
             }, onDisconnect: onDisconnect)
         }
         .sheet(isPresented: $sharePresented) {
-            StorySharePanel(workspace: workspace, currentNode: model.node, showPage: { await model.navigate(to: $0) })
+            StorySharePanel(workspace: workspace, currentNode: model.node, query: model.addressedReference?.query, showPage: { await model.navigate(to: $0) })
         }
         .sheet(isPresented: $placementPresented) {
             IOSPlaceTreePanel(workspace: workspace)
@@ -1574,7 +1574,7 @@ struct StoryRootView: View {
                 .padding(.trailing, 56)
                 .allowsHitTesting(false)
                 .popover(isPresented: $sharePresented, arrowEdge: .top) {
-                    StorySharePanel(workspace: workspace, currentNode: model.node, showPage: { await model.navigate(to: $0) })
+                    StorySharePanel(workspace: workspace, currentNode: model.node, query: model.addressedReference?.query, showPage: { await model.navigate(to: $0) })
                         .onExitCommand { sharePresented = false }
                         .background(MacPopoverKeyWindow())
                 }
@@ -2690,7 +2690,7 @@ struct StoryRootView: View {
             },
             copyPageLink: {
 #if os(macOS)
-                guard let link = pageLink, let node = model.node else { return }
+                guard let node = model.node, let link = pageLink(for: model.addressedReference ?? node.reference) else { return }
                 storyCopyLink(link, title: node.title)
 #endif
             },
@@ -3333,7 +3333,7 @@ struct StoryRootView: View {
                             )
                             Divider()
                         }
-                        StoryPageViewsScope(binding: lease.binding, sourceDirectory: node.sourceDirectory, reference: node.reference, workspace: workspace) { views in
+                        StoryPageViewsScope(binding: lease.binding, sourceDirectory: node.sourceDirectory, reference: node.reference, place: model.viewPlace(at: location), workspace: workspace) { views in
                             StoryEditorSurface(
                                 binding: lease.binding,
                                 host: host,
@@ -3385,19 +3385,19 @@ struct StoryRootView: View {
                     StoryDelayedProgressView()
                 }
             } else if case .collection = node.surface {
-                StoryCollectionScreen(node: node, workspace: workspace, titled: { title in
+                StoryCollectionScreen(node: node, place: model.viewPlace(at: location), workspace: workspace, titled: { title in
                     if let title { model.viewTitle = (node.location, title) }
                 }, open: { destination in Task { await model.navigate(to: destination) } }) {
                     WorkspaceSurfaceView(node: node, workspace: workspace)
                 }
                 .id(node.location)
             } else if case let .row(row) = node.surface {
-                StoryRowScreen(node: node, row: row, workspace: workspace, titled: { title in
+                StoryRowScreen(node: node, row: row, place: model.viewPlace(at: location), workspace: workspace, titled: { title in
                     if let title { model.viewTitle = (node.location, title) }
                 }, open: { destination in Task { await model.navigate(to: destination) } })
                     .id(node.location)
             } else if case let .file(name, _, _) = node.surface, name.hasSuffix(".beetle") {
-                StoryViewScreen(node: node, workspace: workspace, titled: { title in
+                StoryViewScreen(node: node, place: model.viewPlace(at: location), workspace: workspace, titled: { title in
                     if let title { model.viewTitle = (node.location, title) }
                 }) { destination in Task { await model.navigate(to: destination) } }
                     .id(node.location)
@@ -3674,6 +3674,8 @@ private struct StorySharePanel: View {
     @Environment(\.dismiss) private var dismiss
     let workspace: StoryWorkspaceState
     let currentNode: WorkspaceNode?
+    /// What the page's address asks its views, as they are now.
+    let query: String?
     let showPage: @MainActor (WorkspaceReference) async -> Void
     @State private var presentation: StorySharePresentation?
     @State private var loading = true
@@ -3869,12 +3871,15 @@ private struct StorySharePanel: View {
     }
 
     private func shareURL(_ access: NativeTreeAccessPresentation) -> String {
-        guard let currentNode, currentNode.reference.isRow || workspace.canMoveToAnotherTree(currentNode) else { return access.canonical }
+        guard let currentNode, currentNode.reference.isRow || workspace.canMoveToAnotherTree(currentNode) else {
+            guard currentNode?.reference.path == "/", let query else { return access.canonical }
+            return "\(access.canonical)?\(query)"
+        }
         let path = currentNode.reference.isRow ? String(currentNode.reference.encodedPath.dropFirst()) : currentNode.reference.path.split(separator: "/").map {
             String($0).addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? String($0)
         }.joined(separator: "/")
         let base = access.canonical.hasSuffix("/") ? String(access.canonical.dropLast()) : access.canonical
-        return buildNetworkLocator(rawPath: "\(base)/\(path)", stableKey: currentNode.reference.stableKey)
+        return buildNetworkLocator(rawPath: "\(base)/\(path)", stableKey: currentNode.reference.stableKey, applicationQuery: query)
             ?? access.canonical
     }
 

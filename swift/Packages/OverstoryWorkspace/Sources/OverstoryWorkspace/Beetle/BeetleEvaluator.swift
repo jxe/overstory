@@ -45,6 +45,24 @@ public struct BeetleStateKey: Hashable, Sendable {
     }
 }
 
+/// A `state` of the view a page shows, as the page's address has it.
+public struct BeetleAddressState: Sendable, Equatable {
+    public var name: String
+    /// Nil at its first value, which an address leaves out, and for a value no address can hold.
+    public var written: String?
+
+    public init(name: String, written: String?) {
+        self.name = name
+        self.written = written
+    }
+}
+
+/// A drawn view, and what its state puts in the address of the page that shows it.
+public struct BeetleDrawing: Sendable {
+    public var nodes: [BeetleNode]
+    public var state: [BeetleAddressState]
+}
+
 /// A drawn element, or text among an element's children.
 public indirect enum BeetleNode: Sendable, Equatable {
     case text(String)
@@ -393,11 +411,29 @@ public struct BeetleViews: Sendable {
     /// Whether the address names a data view; nil when it names no view.
     public func isData(_ name: String) -> Bool? { programs[path]?.view(name).map { $0.data != nil } }
 
-    /// Draws a view. `state` gives what a reader has changed, and the rest start at their first values.
+    /// The names a view keeps in the address of the page that shows it. For a table's rows, those
+    /// of every view that may draw one.
+    public func addressedState(_ name: String) -> [String] {
+        guard let program = programs[path] else { return [] }
+        let drawn = BeetlePath.table(drawnBy: name).map { table in program.rowViews.filter { $0.rows?.table == table } } ?? program.view(name).map { [$0] } ?? []
+        var seen = Set<String>()
+        return drawn.flatMap(\.state).filter { !$0.isKept && seen.insert($0.name).inserted }.map(\.name)
+    }
+
+    /// Draws a view. `state` gives what a reader has changed, `input` what the page's address says of
+    /// the view's own state, and the rest start at their first values.
     /// With `bindsState`, a control bound to state says which value it is in its `state` prop.
     public func draw(_ name: String, input: [String: JSONValue], rows: [String: SchemaRowsByTable], context: BeetleContext,
                      state: [BeetleStateKey: JSONValue] = [:], bindsState: Bool = false) throws -> [BeetleNode] {
-        try BeetleRun(self, rows, context, state, bindsState).view(name, input)
+        try drawing(name, input: input, rows: rows, context: context, state: state, bindsState: bindsState).nodes
+    }
+
+    /// `draw`, with what the view's state puts in the page's address.
+    public func drawing(_ name: String, input: [String: JSONValue], rows: [String: SchemaRowsByTable], context: BeetleContext,
+                        state: [BeetleStateKey: JSONValue] = [:], bindsState: Bool = false) throws -> BeetleDrawing {
+        let run = BeetleRun(self, rows, context, state, bindsState)
+        let nodes = try run.view(name, input)
+        return BeetleDrawing(nodes: nodes, state: run.addressed)
     }
 
     /// A data view's JSON.
@@ -434,6 +470,8 @@ private struct Place {
     var instance = ""
     /// The state the view declares, and whether each is kept.
     var state: [String: Bool] = [:]
+    /// The types it declares for them.
+    var stateTypes: [String: BeetleType] = [:]
     /// The mutation the form around it calls.
     var form: BeetleMutation?
 }
@@ -447,6 +485,8 @@ private final class BeetleRun {
     /// In schema path order.
     private let stores: [(path: String, store: BeetleStore)]
     private var depth = 0
+    /// The state of the view the page shows, once it is drawn.
+    private(set) var addressed: [BeetleAddressState] = []
 
     init(_ views: BeetleViews, _ rows: [String: SchemaRowsByTable], _ context: BeetleContext, _ state: [BeetleStateKey: JSONValue], _ bindsState: Bool) {
         self.views = views
@@ -465,7 +505,7 @@ private final class BeetleRun {
         if let table = BeetlePath.table(drawnBy: name) { return try rowPage(table, input) }
         let (program, view) = try find(name)
         if view.data != nil { throw BeetleFailure(.invalid, "\(name) is a data view") }
-        return try draw(view, try bind(view.parameters, input, program), Place(program: program))
+        return try draw(view, try bind(view.parameters, input, program), Place(program: program), address: input)
     }
 
     func data(_ name: String, _ input: [String: JSONValue]) throws -> JSONValue {
@@ -485,7 +525,7 @@ private final class BeetleRun {
                 var names = try bind(view.parameters, input, program)
                 names[rows.name] = row
                 let place = Place(program: program)
-                if try holds(rows.conditions, names, place) { return try draw(view, names, place) }
+                if try holds(rows.conditions, names, place) { return try draw(view, names, place, address: input) }
             }
         }
         throw BeetleFailure(.noView, "No view for \(table) draws this row")
@@ -845,21 +885,72 @@ private final class BeetleRun {
 
     // MARK: Elements
 
-    private func draw(_ view: BeetleView, _ given: Names, _ outer: Place) throws -> [BeetleNode] {
+    /// `address` is what a page's address says, for the view the page shows.
+    private func draw(_ view: BeetleView, _ given: Names, _ outer: Place, address: [String: JSONValue]? = nil) throws -> [BeetleNode] {
         guard depth <= 64 else { throw BeetleFailure(.invalid, "Views draw each other too deeply") }
         depth += 1
         defer { depth -= 1 }
         var names = given, place = outer
         place.state = [:]
+        place.stateTypes = [:]
         place.form = nil
         for line in view.state {
             place.state[line.name] = line.isKept
+            place.stateTypes[line.name] = line.type
             let changed = state[BeetleStateKey(instance: place.instance, name: line.name, isKept: line.isKept)]
-            names[line.name] = try changed.map { revived($0, place.program) } ?? evaluate(line.value, names, place)
+            let first = try evaluate(line.value, names, place)
+            var value = first
+            if let changed { value = revived(changed, place.program) }
+            else if !line.isKept, let raw = address?[line.name] { value = read(raw, line, first, place.program) }
+            names[line.name] = value
+            if address != nil, !line.isKept {
+                let written = written(value), isFirst = value.isNull == first.isNull && written == self.written(first)
+                addressed.append(BeetleAddressState(name: line.name, written: isFirst ? nil : written))
+            }
         }
         var out: [BeetleNode] = []
         if let body = view.body { try element(body, names, place, &out) }
         return out
+    }
+
+    /// What an address says of a state, or its first value where it can't take that.
+    private func read(_ raw: JSONValue, _ line: BeetleView.State, _ first: BeetleValue, _ program: BeetleProgram) -> BeetleValue {
+        if case .optional? = line.type?.arity, raw == .string("") { return .null }
+        switch raw {
+        case .null, .array: return first
+        default: break
+        }
+        if let type = line.type {
+            if case .many = type.arity { return first }
+            return (try? input(line.name, type.name, raw, program)) ?? first
+        }
+        switch first {
+        // The first value's own table or enum, which its file need not import.
+        case .row(let row):
+            if row.model == "Person" { return raw.stringValue.map(person) ?? first }
+            return store(of: row.model)?.find(row.model, raw).map(BeetleValue.row) ?? first
+        case .enumeration(let value):
+            for (_, store) in stores { if let found = store.schema.enums[value.enumeration]?.first(where: { $0.name == raw.stringValue }) { return .enumeration(found) } }
+            return first
+        case .bool: return (try? input(line.name, "Bool", raw, program)) ?? first
+        case .number: return (try? input(line.name, "Number", raw, program)) ?? first
+        case .null, .string: return (try? input(line.name, "Text", raw, program)) ?? first
+        case .list, .record, .action: return first
+        }
+    }
+
+    /// A state as an address has it, which `read` takes back; nil when none can hold it.
+    private func written(_ value: BeetleValue) -> String? {
+        switch value {
+        case .null, .bool, .number, .string, .enumeration: return value.text
+        case .row(let row):
+            switch row.keyValue {
+            case .string(let key): return key
+            case .number: return BeetleValue(row.keyValue).text
+            default: return nil
+            }
+        case .list, .record, .action: return nil
+        }
     }
 
     /// A state value as it was set: a row or enum value comes back from the form its prop has.
@@ -1054,7 +1145,7 @@ private final class BeetleRun {
         return props
     }
 
-    /// The enum whose values a `Picker` without `options` offers: its field's, its parameter's or its value's.
+    /// The enum whose values a `Picker` without `options` offers: its field's, its parameter's, its state's or its value's.
     private func offeredEnum(_ element: BeetleElement, _ shown: BeetleExpr?, _ names: Names, _ place: Place) throws -> String? {
         if case .text(let parts)? = element["name"], let form = place.form {
             let name = try text(parts, names, place)
@@ -1065,6 +1156,7 @@ private final class BeetleRun {
         guard let value = shown ?? element.attributes.expr("value") else { return nil }
         if case .field(let object, let field) = value, case .row(let row) = try evaluate(object, names, place),
            case .reference(_, let target)? = store(of: row.model)?.schema.place(row.model, field) { return target }
+        if case .name(let name) = value, let type = place.stateTypes[name]?.name, case .enumeration(_, let model)? = place.program.models[type] { return model }
         if case .enumeration(let value) = try evaluate(value, names, place) { return value.enumeration }
         return nil
     }

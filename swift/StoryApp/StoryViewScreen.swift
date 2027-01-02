@@ -9,6 +9,7 @@ import SwiftUI
 /// `view for` its table that draws it, or as its fields.
 struct StoryViewScreen: View {
     let node: WorkspaceNode
+    let place: StoryViewPlace?
     let workspace: StoryWorkspaceState
     /// What the view calls itself, once it is drawn.
     let titled: @MainActor (String?) -> Void
@@ -25,7 +26,7 @@ struct StoryViewScreen: View {
     private var file: String { isCollection || row != nil ? (folder == "/" ? "" : folder) + "/schema.beetle" : node.reference.path }
 
     private var address: ViewAddress {
-        var address = ViewAddress(query: node.reference.query)
+        var address = ViewAddress(query: views.opened?.query ?? node.reference.query)
         if let row {
             address.name = "for:\(row.table)"
             address.input["for"] = [row.key]
@@ -34,7 +35,7 @@ struct StoryViewScreen: View {
     }
 
     private var request: StoryPageViews.Request? {
-        guard scenePhase != .background, let client = workspace.viewsClient(for: node.reference) else { return nil }
+        guard scenePhase != .background, views.opened != nil, let client = workspace.viewsClient(for: node.reference) else { return nil }
         return .init(client: client, tree: node.reference.tree.rawValue, path: row?.collection ?? node.reference.path, names: [address.name], input: address.input)
     }
 
@@ -80,14 +81,15 @@ struct StoryViewScreen: View {
         .background(StoryStyle.editorTheme.background)
         // A row has a title of its own.
         .onChange(of: row?.title ?? answer?.heading, initial: true) { _, title in titled(title) }
+        .onChange(of: place?.id, initial: true) { views.open(node.reference, at: place) }
         .task(id: request) { if let request { await views.follow(request) } }
         .task(id: localRequest) { if let localRequest { await views.evaluate(localRequest, provider: workspace.provider) } }
     }
 
     private var localRequest: StoryPageViews.LocalRequest? {
         request.map {
-            workspace.localViewRequest($0, tree: node.reference.tree, file: file,
-                                       spot: "\($0.tree)\(node.reference.path)?\(node.reference.query ?? "")")
+            workspace.localViewRequest($0, tree: node.reference.tree, file: file, opened: views.opened,
+                                       spot: "\($0.tree)\(node.reference.path)")
         }
     }
 
@@ -113,6 +115,7 @@ struct StoryViewScreen: View {
 /// A collection folder: what its schema's unnamed view draws, or `table` when it declares none.
 struct StoryCollectionScreen<Table: View>: View {
     let node: WorkspaceNode
+    let place: StoryViewPlace?
     let workspace: StoryWorkspaceState
     let titled: @MainActor (String?) -> Void
     let open: @MainActor (WorkspaceReference) -> Void
@@ -127,7 +130,7 @@ struct StoryCollectionScreen<Table: View>: View {
     var body: some View {
         Group {
             switch hasView {
-            case true?: StoryViewScreen(node: node, workspace: workspace, titled: titled, open: open)
+            case true?: StoryViewScreen(node: node, place: place, workspace: workspace, titled: titled, open: open)
             case false?: table
             case nil: StoryDelayedProgressView()
             }
@@ -150,6 +153,7 @@ struct StoryCollectionScreen<Table: View>: View {
 struct StoryRowScreen: View {
     let node: WorkspaceNode
     let row: WorkspaceRow
+    let place: StoryViewPlace?
     let workspace: StoryWorkspaceState
     let titled: @MainActor (String?) -> Void
     let open: @MainActor (WorkspaceReference) -> Void
@@ -166,7 +170,7 @@ struct StoryRowScreen: View {
             if isGone {
                 ContentUnavailableView("“\((current ?? node).title)” was deleted", systemImage: "trash")
             } else {
-                StoryViewScreen(node: current ?? node, workspace: workspace, titled: titled, open: open)
+                StoryViewScreen(node: current ?? node, place: place, workspace: workspace, titled: titled, open: open)
             }
         }
         .task(id: LoadKey(generation: workspace.generation, providerRevision: workspace.providerRevision)) {

@@ -18,6 +18,9 @@ public final class ViewState {
         values[key] = value
         changed?(key)
     }
+
+    /// Goes back to what the page's address says of it.
+    func forget(_ key: BeetleStateKey) { values[key] = nil }
 }
 
 /// Everything a file's views need to be drawn on this device.
@@ -69,9 +72,10 @@ public struct LocalViewSource: Sendable {
     }
 
     @concurrent
-    func draw(_ name: String, input: [String: [String]], state: [BeetleStateKey: JSONValue]) async throws -> [ViewTreeItem] {
+    func draw(_ name: String, input: [String: [String]], state: [BeetleStateKey: JSONValue]) async throws -> (tree: [ViewTreeItem], state: [BeetleAddressState]) {
         let input = input.mapValues { $0.count == 1 ? JSONValue.string($0[0]) : .array($0.map(JSONValue.string)) }
-        return try views.draw(name, input: input, rows: rows, context: context, state: state, bindsState: true).map(item)
+        let drawing = try views.drawing(name, input: input, rows: rows, context: context, state: state, bindsState: true)
+        return (drawing.nodes.map(item), drawing.state)
     }
 
     private func item(_ node: BeetleNode) -> ViewTreeItem {
@@ -100,7 +104,17 @@ public final class LocalViews {
     /// Of the names that draw a row, those the schema has no view for.
     public private(set) var unmatched: Set<String> = []
     @ObservationIgnored private var source: LocalViewSource?
+    /// What the views are asked for now: how the page was opened, and what was changed since.
     @ObservationIgnored private var input: [String: [String]] = [:]
+    @ObservationIgnored private var opening: Opening?
+    /// The names `names` keep in the page's address, in the order it has them.
+    @ObservationIgnored private var addressedNames: [String] = []
+    /// What each view's state puts in the address.
+    @ObservationIgnored private var addressed: [String: [BeetleAddressState]] = [:]
+    /// State a reader changed that isn't in the address yet, and the view it was changed in.
+    @ObservationIgnored private var unwritten: [String: String] = [:]
+    /// Takes the page's new query when a reader changes its views' state.
+    @ObservationIgnored public var queryChanged: (@MainActor (String?) -> Void)?
     @ObservationIgnored private var states: [String: ViewState] = [:]
     @ObservationIgnored private var drawing: Set<String> = []
     @ObservationIgnored private var outdated: Set<String> = []
@@ -110,14 +124,36 @@ public final class LocalViews {
 
     public init(defaults: UserDefaults = .standard) { self.defaults = defaults }
 
-    /// Draws `names` from `source`, or none of them without one.
-    public func show(_ source: LocalViewSource?, names: [String], input: [String: [String]] = [:], spot: String) {
-        if spot != self.spot {
-            self.spot = spot
+    private struct Opening: Equatable {
+        var input: [String: [String]]
+        var query: String?
+        var spot: String
+        var place: UUID?
+    }
+
+    /// Draws `names` from `source`, or none of them without one. They start at what the page's
+    /// `query` says, which `input` has too, each time the page is opened: another `place` in a
+    /// tab's history is another opening. `spot` is where the page is, without its query.
+    public func show(_ source: LocalViewSource?, names: [String], input: [String: [String]] = [:], query: String? = nil, spot: String, place: UUID? = nil) {
+        let opening = Opening(input: input, query: query, spot: spot, place: place)
+        if opening != self.opening {
+            self.opening = opening
+            self.input = input
             states = [:]
+            addressed = [:]
+            unwritten = [:]
         }
         self.source = source
-        self.input = input
+        var seen = Set<String>()
+        // `view` in an address names the view itself.
+        addressedNames = names.flatMap { source?.views.addressedState($0) ?? [] }.filter { $0 != "view" && seen.insert($0).inserted }
+        addressed = addressed.filter { names.contains($0.key) }
+        // What is kept belongs to the address without its state, which changes.
+        let kept = spot + (ViewAddress.query(query, replacing: seen).map { "?\($0)" } ?? "")
+        if kept != self.spot {
+            self.spot = kept
+            states = [:]
+        }
         let drawn = source.map { source in names.filter(source.draws) } ?? []
         for name in trees.keys where !drawn.contains(name) { trees[name] = nil }
         if !unmatched.isSubset(of: drawn) { unmatched.formIntersection(drawn) }
@@ -131,6 +167,7 @@ public final class LocalViews {
         state.changed = { [weak self, weak state] key in
             guard let self, let state else { return }
             if key.isKept { self.keep(state.values, name) }
+            else if key.instance.isEmpty, self.addressedNames.contains(key.name) { self.unwritten[key.name] = name }
             self.draw(name)
         }
         states[name] = state
@@ -147,12 +184,39 @@ public final class LocalViews {
                 // A view that can't be drawn here shows what the host answers, which says why.
                 let drawn = await Result { try await source.draw(name, input: input, state: state(of: name).values) }
                 guard self.source?.draws(name) == true else { continue }
-                if trees[name] != (try? drawn.get()) { trees[name] = try? drawn.get() }
+                let tree = try? drawn.get().tree
+                if trees[name] != tree { trees[name] = tree }
+                // Only what the reader has settled on.
+                if let state = try? drawn.get().state, !outdated.contains(name) { address(state, of: name) }
                 let isUnmatched = if case let .failure(error as BeetleFailure) = drawn { error.code == .noView } else { false }
                 if unmatched.contains(name) != isUnmatched { if isUnmatched { unmatched.insert(name) } else { unmatched.remove(name) } }
             } while outdated.contains(name)
             drawing.remove(name)
         }
+    }
+
+    /// Puts what a reader changed in the view `name` in the page's address, and in the other views
+    /// that have a state of the same name.
+    private func address(_ state: [BeetleAddressState], of name: String) {
+        addressed[name] = state
+        let changed = state.filter { unwritten[$0.name] == name }
+        guard !changed.isEmpty, let opening, let source else { return }
+        for value in changed {
+            unwritten[value.name] = nil
+            input[value.name] = value.written.map { [$0] }
+            for (other, values) in addressed where other != name {
+                guard let index = values.firstIndex(where: { $0.name == value.name }) else { continue }
+                addressed[other]?[index].written = value.written
+            }
+            for other in trees.keys where other != name && source.views.addressedState(other).contains(value.name) {
+                states[other]?.forget(BeetleStateKey(instance: "", name: value.name, isKept: false))
+                draw(other)
+            }
+        }
+        let written = addressedNames.compactMap { name in
+            addressed.values.lazy.joined().first { $0.name == name && $0.written != nil }?.written.map { (name: name, value: $0) }
+        }
+        queryChanged?(ViewAddress.query(opening.query, replacing: Set(addressedNames), with: written))
     }
 
     // MARK: Kept values

@@ -748,25 +748,25 @@ extension Cursor {
         repeat {
             skipSpace()
             let name = try name("a parameter name")
-            var type: BeetleType?
-            if accept(":") {
-                skipSpace()
-                if next(is: "[") {
-                    position += 1
-                    skipSpace()
-                    type = BeetleType(name: try self.name("a type"), arity: .many)
-                    try expect("]")
-                } else {
-                    let of = try self.name("a type")
-                    if next(is: "?") { position += 1; type = BeetleType(name: of, arity: .optional) }
-                    else if starts(with: "[]") { position += 2; type = BeetleType(name: of, arity: .many) }
-                    else { type = BeetleType(name: of, arity: .one) }
-                }
-            }
-            result.append(BeetleParameter(name: name, type: type))
+            result.append(BeetleParameter(name: name, type: accept(":") ? try type() : nil))
         } while accept(",")
         try expect(")")
         return result
+    }
+
+    private mutating func type() throws -> BeetleType {
+        skipSpace()
+        if next(is: "[") {
+            position += 1
+            skipSpace()
+            let type = BeetleType(name: try name("a type"), arity: .many)
+            try expect("]")
+            return type
+        }
+        let of = try name("a type")
+        if next(is: "?") { position += 1; return BeetleType(name: of, arity: .optional) }
+        if starts(with: "[]") { position += 2; return BeetleType(name: of, arity: .many) }
+        return BeetleType(name: of, arity: .one)
     }
 
     /// After a header's `:`, only a comment may follow on its line.
@@ -907,8 +907,11 @@ extension Cursor {
             if word == "state" || word == "keep" {
                 c.skipSpace()
                 let name = try c.name()
-                try c.expect("=")
-                view.state.append(.init(name: name, value: try c.expression(), isKept: word == "keep"))
+                let type = c.accept(":") ? try c.type() : nil
+                // A type that may be empty needs no first value.
+                let isEmpty = if case .optional? = type?.arity { !c.looking(at: "=") } else { false }
+                if !isEmpty { try c.expect("=") }
+                view.state.append(.init(name: name, type: type, value: isEmpty ? .literal(.null) : try c.expression(), isKept: word == "keep"))
                 try c.finish("\(word) \(name)")
             } else { view.hasEvents = true }
             index = end + 1

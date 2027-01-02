@@ -121,6 +121,8 @@ struct BeetleView: Sendable {
     /// One value a viewer changes: `state x = …`, or `keep x = …`, which outlives the session.
     struct State: Sendable {
         var name: String
+        /// As declared, or nil where it is the first value's.
+        var type: BeetleType?
         var value: BeetleExpr
         var isKept: Bool
     }

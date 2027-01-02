@@ -13,19 +13,41 @@ public struct BrowserTabPresentation: Hashable, Codable, Sendable {
     }
 }
 
+/// One step of a tab's trail: an opening of a location, which can be on the trail more than once.
+public struct BrowserPlace: Hashable, Codable, Sendable, Identifiable {
+    public var id = UUID()
+    /// As it was opened. What its views' state has since made of its query is the controller's
+    /// (`BrowserTabController.changedQuery(of:)`), so that typing in a view doesn't open it again.
+    public fileprivate(set) var location: WorkspaceLocation
+}
+
 public struct BrowserTab: Hashable, Codable, Sendable, Identifiable {
     public var id: UUID
-    public var current: WorkspaceLocation
-    public var back: [WorkspaceLocation]
-    public var forward: [WorkspaceLocation]
+    public fileprivate(set) var place: BrowserPlace
+    fileprivate var backPlaces: [BrowserPlace] = []
+    fileprivate var forwardPlaces: [BrowserPlace] = []
     public var presentation: BrowserTabPresentation
+
+    public var current: WorkspaceLocation { place.location }
+    public var back: [WorkspaceLocation] { backPlaces.map(\.location) }
+    public var forward: [WorkspaceLocation] { forwardPlaces.map(\.location) }
 
     public init(id: UUID = UUID(), current: WorkspaceLocation) {
         self.id = id
-        self.current = current
-        self.back = []
-        self.forward = []
+        self.place = BrowserPlace(location: current)
         self.presentation = BrowserTabPresentation()
+    }
+
+    fileprivate mutating func push(_ location: WorkspaceLocation) {
+        backPlaces.append(place)
+        place = BrowserPlace(location: location)
+        forwardPlaces.removeAll()
+    }
+
+    fileprivate mutating func changeLocations(_ change: (WorkspaceLocation) -> WorkspaceLocation) {
+        place.location = change(place.location)
+        for index in backPlaces.indices { backPlaces[index].location = change(backPlaces[index].location) }
+        for index in forwardPlaces.indices { forwardPlaces[index].location = change(forwardPlaces[index].location) }
     }
 }
 
@@ -35,6 +57,8 @@ public final class BrowserTabController {
     public private(set) var tabs: [BrowserTab]
     public private(set) var selectedTabID: UUID
     public private(set) var launchLocation: WorkspaceLocation
+    /// The queries that readers' changes to views' state have given places, by place; empty for none.
+    private var changedQueries: [UUID: String] = [:]
     public var sidebarPresented = true
 
     public init(launchLocation: WorkspaceLocation) {
@@ -83,27 +107,43 @@ public final class BrowserTabController {
     }
 
     public func navigate(to location: WorkspaceLocation) {
-        mutateSelected { tab in
-            guard tab.current != location else { return }
-            tab.back.append(tab.current)
-            tab.current = location
-            tab.forward.removeAll()
-        }
+        guard !isShowing(location) else { return }
+        mutateSelected { $0.push(location) }
+    }
+
+    /// Whether the selected tab is at `location` as its views are now: a link to the page as it
+    /// was opened is a step once a reader has changed them.
+    private func isShowing(_ location: WorkspaceLocation) -> Bool {
+        let current = selectedTab.current
+        guard let changed = changedQueries[selectedTab.place.id] else { return current == location }
+        guard case let .reference(shown) = current, case let .reference(asked) = location else { return false }
+        return shown.asked(nil) == asked.asked(nil) && ViewAddress(query: changed) == ViewAddress(query: asked.query)
+    }
+
+    /// The query a place's views have now, empty for none, or nil while it is as it was opened.
+    public func changedQuery(of place: UUID) -> String? { changedQueries[place] }
+
+    /// A reader changed a place's views: its address is another, and its step the same one.
+    public func setQuery(_ query: String?, of place: UUID) {
+        guard changedQueries[place] != query ?? "", tabs.contains(where: { tab in
+            tab.place.id == place || tab.backPlaces.contains { $0.id == place } || tab.forwardPlaces.contains { $0.id == place }
+        }) else { return }
+        changedQueries[place] = query ?? ""
     }
 
     public func goBack() {
         mutateSelected { tab in
-            guard let previous = tab.back.popLast() else { return }
-            tab.forward.append(tab.current)
-            tab.current = previous
+            guard let previous = tab.backPlaces.popLast() else { return }
+            tab.forwardPlaces.append(tab.place)
+            tab.place = previous
         }
     }
 
     public func goForward() {
         mutateSelected { tab in
-            guard let next = tab.forward.popLast() else { return }
-            tab.back.append(tab.current)
-            tab.current = next
+            guard let next = tab.forwardPlaces.popLast() else { return }
+            tab.backPlaces.append(tab.place)
+            tab.place = next
         }
     }
 
@@ -118,20 +158,16 @@ public final class BrowserTabController {
     public func returnTo(_ location: WorkspaceLocation) {
         mutateSelected { tab in
             guard tab.current != location else { return }
-            guard let index = tab.back.lastIndex(of: location) else {
-                tab.back.append(tab.current)
-                tab.current = location
-                tab.forward.removeAll()
-                return
-            }
-            let popped = Array(tab.back[(index + 1)...]) + [tab.current]
-            tab.forward.append(contentsOf: popped.reversed())
-            tab.back.removeSubrange(index...)
-            tab.current = location
+            guard let index = tab.back.lastIndex(of: location) else { return tab.push(location) }
+            let popped = Array(tab.backPlaces[(index + 1)...]) + [tab.place]
+            tab.forwardPlaces.append(contentsOf: popped.reversed())
+            tab.place = tab.backPlaces[index]
+            tab.backPlaces.removeSubrange(index...)
         }
     }
-    public func replaceCurrent(with location: WorkspaceLocation) {
-        mutateSelected { $0.current = location }
+    /// Names the page the selected tab is at otherwise, or with `opening`, opens another in its place.
+    public func replaceCurrent(with location: WorkspaceLocation, opening: Bool = false) {
+        mutateSelected { if opening { $0.place = BrowserPlace(location: location) } else { $0.place.location = location } }
     }
 
     /// Replace stale path hints for one stable identity without adding a
@@ -144,9 +180,7 @@ public final class BrowserTabController {
         }
         launchLocation = reconcile(launchLocation)
         for index in tabs.indices {
-            tabs[index].current = reconcile(tabs[index].current)
-            tabs[index].back = tabs[index].back.map(reconcile)
-            tabs[index].forward = tabs[index].forward.map(reconcile)
+            tabs[index].changeLocations(reconcile)
         }
     }
 
@@ -177,36 +211,40 @@ public final class BrowserTabController {
         launchLocation = relocate(launchLocation)
         for index in tabs.indices {
             var tab = tabs[index]
-            tab.current = relocate(tab.current)
-            tab.back = Self.collapsingRepeats(tab.back.map(relocate))
-            while tab.back.last == tab.current { tab.back.removeLast() }
-            tab.forward = Self.collapsingRepeats(tab.forward.map(relocate))
-            while tab.forward.last == tab.current { tab.forward.removeLast() }
+            tab.changeLocations(relocate)
+            tab.backPlaces = collapsingRepeats(tab.backPlaces)
+            while let last = tab.backPlaces.last, address(of: last) == address(of: tab.place) { tab.backPlaces.removeLast() }
+            tab.forwardPlaces = collapsingRepeats(tab.forwardPlaces)
+            while let last = tab.forwardPlaces.last, address(of: last) == address(of: tab.place) { tab.forwardPlaces.removeLast() }
             tabs[index] = tab
         }
     }
 
-    private static func collapsingRepeats(_ trail: [WorkspaceLocation]) -> [WorkspaceLocation] {
-        trail.reduce(into: []) { result, location in
-            if result.last != location { result.append(location) }
+    private func collapsingRepeats(_ trail: [BrowserPlace]) -> [BrowserPlace] {
+        trail.reduce(into: []) { result, place in
+            if result.last.map(address) != address(of: place) { result.append(place) }
         }
+    }
+
+    /// Where a place is now, with the query its views have.
+    private func address(of place: BrowserPlace) -> WorkspaceLocation {
+        guard let changed = changedQueries[place.id], case let .reference(reference) = place.location else { return place.location }
+        return .reference(reference.asked(changed.isEmpty ? nil : changed))
     }
 
     /// Rename one location wherever a tab holds it, as when a new page gets its path.
     public func replaceLocation(_ location: WorkspaceLocation, with replacement: WorkspaceLocation) {
         let replace: (WorkspaceLocation) -> WorkspaceLocation = { $0 == location ? replacement : $0 }
         for index in tabs.indices {
-            tabs[index].current = replace(tabs[index].current)
-            tabs[index].back = tabs[index].back.map(replace)
-            tabs[index].forward = tabs[index].forward.map(replace)
+            tabs[index].changeLocations(replace)
         }
     }
 
     /// Drop a location that no longer exists from every tab's Back and Forward trail.
     public func removeFromHistory(_ location: WorkspaceLocation) {
         for index in tabs.indices {
-            tabs[index].back.removeAll { $0 == location }
-            tabs[index].forward.removeAll { $0 == location }
+            tabs[index].backPlaces.removeAll { $0.location == location }
+            tabs[index].forwardPlaces.removeAll { $0.location == location }
         }
     }
 
@@ -214,22 +252,20 @@ public final class BrowserTabController {
     /// Programmatic pushes continue to flow through `navigate(to:)`, while a
     /// native back gesture or toolbar action writes the shorter visible path.
     public func setNavigationPath(_ path: [WorkspaceLocation]) {
-        let root = navigationRoot
         let previous = navigationPath
         guard path != previous else { return }
         mutateSelected { tab in
-            if path.count < previous.count, Array(previous.prefix(path.count)) == path {
-                tab.forward.append(contentsOf: previous.dropFirst(path.count).reversed())
+            let trail = tab.backPlaces + [tab.place]
+            let shared = zip(path, previous).prefix { $0 == $1 }.count
+            if shared == path.count {
+                tab.forwardPlaces.append(contentsOf: trail.dropFirst(shared + 1).reversed())
             } else {
-                tab.forward.removeAll()
+                tab.forwardPlaces.removeAll()
             }
-            if let current = path.last {
-                tab.current = current
-                tab.back = [root] + path.dropLast()
-            } else {
-                tab.current = root
-                tab.back = []
-            }
+            // The stack's root is the trail's first place.
+            var places = Array(trail.prefix(shared + 1)) + path.dropFirst(shared).map { BrowserPlace(location: $0) }
+            tab.place = places.removeLast()
+            tab.backPlaces = places
         }
     }
 
@@ -243,12 +279,15 @@ public final class BrowserTabController {
 
     private func mutateSelected(_ body: (inout BrowserTab) -> Void) {
         body(&tabs[index(of: selectedTabID)])
+        guard !changedQueries.isEmpty else { return }
+        let places = Set(tabs.flatMap { $0.backPlaces + [$0.place] + $0.forwardPlaces }.map(\.id))
+        if changedQueries.keys.contains(where: { !places.contains($0) }) { changedQueries = changedQueries.filter { places.contains($0.key) } }
     }
 }
 
-private extension WorkspaceReference {
+extension WorkspaceReference {
     /// This node, asked for what a link to it asked: each query is a place of its own.
-    func asked(_ query: String?) -> WorkspaceReference {
+    public func asked(_ query: String?) -> WorkspaceReference {
         var reference = self
         reference.query = query
         return reference
