@@ -290,52 +290,82 @@ struct StoryViewBlock: View {
     let readOnly: Bool
     @Environment(\.openURL) private var openURL
 
+    /// How the block is shown. The button beside it has the symbol of the one it is in.
+    private enum Mode: CaseIterable {
+        case view, source, edit
+
+        var name: String {
+            switch self {
+            case .view: "View"
+            case .source: "Source"
+            case .edit: "Edit Source"
+            }
+        }
+
+        var symbol: String {
+            switch self {
+            case .view: "eye"
+            case .source: "chevron.left.forwardslash.chevron.right"
+            case .edit: "pencil"
+            }
+        }
+    }
+
     var body: some View {
         let names = views.names[id] ?? []
         let canDraw = !names.isEmpty && workspace.viewsClient(for: reference) != nil
+        // The host is on its way, and the source would only flash.
+        let isWaiting = if !canDraw, !names.isEmpty, case .confirming = workspace.launchPhase { true } else { false }
+        let mode: Mode = views.drafts[id] != nil ? .edit : (canDraw || isWaiting) && !views.showsSource.contains(id) ? .view : .source
         HStack(alignment: .top, spacing: 8) {
             Group {
-                if let draft = views.drafts[id] {
-                    editor(draft)
-                } else if canDraw, !views.showsSource.contains(id) {
-                    drawing(names)
-                } else if !names.isEmpty, !views.showsSource.contains(id), case .confirming = workspace.launchPhase {
-                    // The host is on its way, and the source would only flash.
-                    StoryDelayedProgressView().frame(height: 24)
-                } else {
-                    sourceText
+                switch mode {
+                case .view where isWaiting: StoryDelayedProgressView().frame(height: 24)
+                case .view: drawing(names)
+                case .source: sourceText
+                case .edit: editor(views.drafts[id] ?? source)
                 }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             .accessibilityElement(children: .contain)
-            if views.drafts[id] == nil { menu(canDraw: canDraw) }
+            menu(mode, canDraw: canDraw)
         }
         .font(StoryStyle.editorTheme.body())
         .foregroundStyle(StoryStyle.editorTheme.foreground)
         .padding(.vertical, 4)
     }
 
-    private func menu(canDraw: Bool) -> some View {
-        Menu {
-            if canDraw {
-                let showsSource = views.showsSource.contains(id)
-                Button(showsSource ? "Show View" : "Show Source", systemImage: showsSource ? "rectangle.on.rectangle" : "chevron.left.forwardslash.chevron.right") {
-                    if showsSource { views.showsSource.remove(id) } else { views.showsSource.insert(id) }
-                }
+    private func menu(_ mode: Mode, canDraw: Bool) -> some View {
+        let modes = Mode.allCases.filter { $0 == mode || ($0 == .view ? canDraw : $0 == .source || !readOnly) }
+        return Menu {
+            Picker("Show as", selection: Binding(get: { mode }, set: { change(from: mode, to: $0) })) {
+                ForEach(modes, id: \.self) { Label($0.name, systemImage: $0.symbol).tag($0) }
             }
-            if !readOnly {
-                Button("Edit Source", systemImage: "pencil") { views.drafts[id] = source }
-            }
+            .pickerStyle(.inline)
+            .labelsHidden()
         } label: {
-            Image(systemName: "ellipsis").frame(width: 24, height: 24).contentShape(Rectangle())
+            Image(systemName: mode.symbol).frame(width: 24, height: 24).contentShape(Rectangle())
         }
         .menuStyle(.button)
         .buttonStyle(.plain)
         .menuIndicator(.hidden)
         .fixedSize()
         .foregroundStyle(.secondary)
-        .accessibilityLabel("View options")
-        .disabled(!canDraw && readOnly)
+        .help(mode.name)
+        .accessibilityLabel("Show as")
+        .accessibilityValue(mode.name)
+        .disabled(modes.count < 2)
+    }
+
+    /// Leaving the editor this way keeps what was written, as Done does.
+    private func change(from old: Mode, to new: Mode) {
+        guard new != old else { return }
+        if let draft = views.drafts[id] { commit(draft) }
+        switch new {
+        case .view: views.showsSource.remove(id)
+        case .source: views.showsSource.insert(id)
+        case .edit: views.drafts[id] = source
+        }
     }
 
     @ViewBuilder
