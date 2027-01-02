@@ -7,10 +7,12 @@ import SwiftUI
 // Each step of drawing the games example (`packages/beetle/examples/games`): median and best of
 // several runs, in milliseconds. The rows are made up unless a folder of data files is given.
 
+/// `lasting`: repeat for this long instead of `runs` times.
 @MainActor
-func measure(_ name: String, runs: Int = 9, _ work: () throws -> Void) rethrows {
+func measure(_ name: String, runs: Int = 9, lasting: Duration? = nil, _ work: () throws -> Void) rethrows {
     var times: [Double] = []
-    for _ in 0..<runs {
+    let began = ContinuousClock.now
+    while lasting.map({ ContinuousClock.now - began < $0 }) ?? (times.count < runs) {
         let start = ContinuousClock.now
         try work()
         let spent = ContinuousClock.now - start
@@ -78,8 +80,16 @@ func text(_ path: String) throws -> String { try String(contentsOf: example.appe
 
 let schemaText = try text("games/schema.beetle")
 var rows = madeUpRows()
-if CommandLine.arguments.count > 1 {
-    let folder = URL(filePath: CommandLine.arguments[1])
+var arguments = Array(CommandLine.arguments.dropFirst())
+/// `--profile <label>`: only repeat that page's first display, for a profiler to watch.
+var profiled: String?
+if let option = arguments.firstIndex(of: "--profile") {
+    guard option + 1 < arguments.count else { fatalError("--profile needs a page's label, such as \"All games\"") }
+    profiled = arguments[option + 1]
+    arguments.removeSubrange(option...(option + 1))
+}
+if let path = arguments.first {
+    let folder = URL(filePath: path)
     for table in ["Game", "List"] {
         let lines = try String(contentsOf: folder.appending(path: "\(table).jsonl"), encoding: .utf8).split(whereSeparator: \.isNewline)
         rows[table] = try lines.map { try JSONDecoder().decode(SchemaRow.self, from: Data($0.utf8)) }
@@ -110,6 +120,7 @@ _ = NSApplication.shared
 
 @MainActor
 func bench(_ label: String, path: String, name: String, input: [String: JSONValue] = [:]) throws {
+    if let profiled, profiled != label { return }
     print("\n\(label)")
     var files: BeetleFiles = [schemaPath: schemaText]
     if path != schemaPath { files[path] = try text(String(path.dropFirst())) }
@@ -128,12 +139,19 @@ func bench(_ label: String, path: String, name: String, input: [String: JSONValu
         window.contentView = view
         return window
     }
-    measure("  first display", runs: 5) {
+    func displayFirst() {
         let view = NSHostingView(rootView: show(tree)), shown = window(view)
         view.layoutSubtreeIfNeeded()
         view.displayIfNeeded()
         shown.contentView = nil
     }
+    if profiled != nil {
+        print("  profiling for 10 s, pid \(getpid())")
+        fflush(stdout)
+        measure("  first display", lasting: .seconds(10)) { autoreleasepool { displayFirst() } }
+        return
+    }
+    measure("  first display", runs: 5) { displayFirst() }
     let view = NSHostingView(rootView: show(tree)), shown = window(view)
     view.layoutSubtreeIfNeeded()
     var isNext = false
@@ -151,8 +169,10 @@ try bench("Games home, popular games", path: pages[0], name: "#3")
 try bench("All games", path: pages[1], name: "#1")
 try bench("Authors", path: pages[3], name: "#1")
 
-print("\nSource")
-measure("  color schema.beetle") { _ = BeetleSource.highlighted(schemaText) }
+if profiled == nil {
+    print("\nSource")
+    measure("  color schema.beetle") { _ = BeetleSource.highlighted(schemaText) }
+}
 
 extension JSONValue {
     var quoted: String { String(decoding: try! JSONEncoder().encode(self), as: UTF8.self) }
