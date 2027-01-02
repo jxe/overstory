@@ -4683,42 +4683,9 @@ extension StoryWorkspaceState {
         }
     }
 
-    /// The directory's Trees collection, whose rows can be taken off the list.
-    var directoryTreesReference: WorkspaceReference? {
-        personalDirectoryTree.map { WorkspaceReference(tree: TreeID(rawValue: $0.tree.id), path: PersonalDirectory.trees) }
-    }
-
-    /// Those of `trees` Story wouldn't list again by itself: not the directory, your own or the
-    /// groups you run, nor any placed on a device of yours.
-    func removableDirectoryTrees(_ trees: [String]) async -> Set<String> {
-        // Until yours are known, any might be.
-        guard let keeper = personalDirectory, !specialTrees.isEmpty else { return [] }
-        var kept = await keeper.placedElsewhere().union(specialTrees.map(\.id))
-        if let directory = personalDirectoryTree { kept.insert(directory.tree.id) }
-#if os(macOS)
-        guard let overview = localStorySyncOverview else { return [] }
-        kept.formUnion(overview.trees.filter { $0.path != nil && !$0.missing }.map(\.id))
-#else
-        kept.formUnion(nativePlacements.filter(\.tree.grantsWrite).map(\.tree.id))
-#endif
-        return Set(trees).subtracting(kept)
-    }
-
-    /// Take a tree off the directory's list; the tree itself stays as it is. Returns what puts it back.
-    func removeFromDirectory(tree: String) async throws -> [RowEdit] {
-        guard let keeper = personalDirectory else { throw WorkspaceProviderError.invalidAction("Story isn’t connected to your directory.") }
-        let edits = try await keeper.remove(tree: tree)
-        await refreshRecentTrees()
-        return edits
-    }
-
-    func restoreToDirectory(_ edits: [RowEdit]) async {
-        await personalDirectory?.restore(edits)
-        await refreshRecentTrees()
-    }
-
     /// Names for the people the directory remembers: each profile by the
-    /// latest name a tie saw, and each contact as `contact:<key>`.
+    /// latest name a tie saw, each group and community by its tree's title, and
+    /// each contact as `contact:<key>`.
     func refreshRememberedPeople() async {
         guard let keeper = personalDirectory else { return }
         var seen: [String: (at: String, name: String)] = [:]
@@ -4727,6 +4694,11 @@ extension StoryWorkspaceState {
                   let name = row["name"]?.stringValue ?? row["handle"]?.stringValue.map({ "~" + $0 }) else { continue }
             let at = row["modified"]?.stringValue ?? ""
             if (seen[person]?.at ?? "") <= at { seen[person] = (at, name) }
+        }
+        for row in await keeper.rows(PersonalDirectory.trees, model: "Tree") {
+            guard let kind = row["kind"]?.stringValue, ["Group", "Community"].contains(kind),
+                  let id = row["id"]?.stringValue, seen[id] == nil, let title = row["title"]?.stringValue, !title.isEmpty else { continue }
+            seen[id] = ("", title)
         }
         let contacts = await keeper.rows(PersonalDirectory.people, model: "Contact").compactMap { row -> PresentedPerson? in
             guard let id = row["id"]?.stringValue, let name = row["name"]?.stringValue else { return nil }
@@ -4737,6 +4709,12 @@ extension StoryWorkspaceState {
         rememberedPeople = (seen.map { PresentedPerson(id: $0.key, name: $0.value.name) } + contacts)
             .sorted { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
     }
+}
+
+/// A person or group your directory names, by profile id.
+struct PresentedPerson: Sendable, Equatable {
+    var id: String
+    var name: String
 }
 
 /// A tree the tree picker lists by name.

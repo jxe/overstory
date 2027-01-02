@@ -476,8 +476,7 @@ private struct ViewElementView: View {
                     context.host.portrait(person).accessibilityLabel(context.host.personName(person) ?? "Person")
                 }
             }
-            // Level with the middle of the words beside it. A photo has no baseline, and initials have their own.
-            .alignmentGuide(.firstTextBaseline) { $0[VerticalAlignment.center] + em * 0.35 }
+            .viewLevelWithWords(em: em)
         case "Count":
             Text(ViewValue.count(element.props["of"]).formatted()).foregroundStyle(.secondary).monospacedDigit()
         case "Date":
@@ -1090,6 +1089,7 @@ private struct ViewRowsView: View {
     let rows: ViewRows
     let context: ViewContext
     let spacing: CGFloat
+    @ScaledMetric(relativeTo: .body) private var em: CGFloat = 16
 
     private struct Line: Identifiable {
         /// Its row's key, so that what a control shows, such as an error, stays with its row in a search.
@@ -1116,6 +1116,8 @@ private struct ViewRowsView: View {
                                             ViewPicker(element: bullet, context: context, isDot: true)
                                         case let .element(link) where link.type == "Link":
                                             ViewListLink(element: link, context: context)
+                                        case let .element(portrait) where portrait.type == "Image":
+                                            ViewItems(items: [cell], context: context, container: .row).viewLevelWithWords(em: em)
                                         default:
                                             ViewItems(items: [cell], context: context, container: .row)
                                         }
@@ -1123,7 +1125,7 @@ private struct ViewRowsView: View {
                                     Spacer(minLength: 0)
                                 }
                                 // No taller than the words, so that every line's are as far below its divider.
-                                .environment(\.viewPortraitSize, 18)
+                                .environment(\.viewPortraitSize, ViewListDot.portrait)
                                 ViewListText(line: line.element, context: context)
                                 Divider()
                                     .padding(.leading, ViewListDot.inset(line.element))
@@ -1143,12 +1145,19 @@ private struct ViewRowsView: View {
     }
 }
 
+private extension View {
+    /// Level with the middle of the words beside it. A photo has no baseline, and initials have their own.
+    func viewLevelWithWords(em: CGFloat) -> some View {
+        alignmentGuide(.firstTextBaseline) { $0[VerticalAlignment.center] + em * 0.35 }
+    }
+}
+
 extension EnvironmentValues {
     /// How large a host draws the portraits of a `People`.
     @Entry public var viewPortraitSize: CGFloat = 24
 }
 
-/// The start of a list line's Markdown, below its other cells and in line with the words after its dot.
+/// The start of a list line's Markdown, below its other cells and in line with the words after its dot or portrait.
 private struct ViewListText: View {
     /// As wide as a page's text.
     static let widest: CGFloat = 708
@@ -1177,10 +1186,17 @@ private struct ViewListText: View {
 private struct ViewListDot: View {
     static let width: CGFloat = 12
     static let gap: CGFloat = 8
+    static let portrait: CGFloat = 18
     let color: Color?
 
     /// How far in a line's words start.
-    static func inset(_ line: ViewElement) -> CGFloat { line.elements.first?.type == "Bullet" ? width + gap : 0 }
+    static func inset(_ line: ViewElement) -> CGFloat {
+        switch line.elements.first?.type {
+        case "Bullet": width + gap
+        case "Image": portrait + gap
+        default: 0
+        }
+    }
 
     var body: some View {
         // Its left edge is the list's.
