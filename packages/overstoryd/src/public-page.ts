@@ -8,6 +8,8 @@ export interface PublicPageChild {
   kind: "document" | "folder" | "file";
   /** The address a link written on the page has, when `href` is another. */
   linked?: string;
+  /** What a row is called, when its name in the address is another. */
+  title?: string;
 }
 
 export interface PublicMarkdownPageOptions {
@@ -491,7 +493,7 @@ export function renderPublicMarkdownPage(options: PublicMarkdownPageOptions): st
   const referenced = referencedChildren(document.blocks, context);
   const projectedChildren = (options.children ?? [])
     .filter((child) => !referenced.has(child.href) && !(child.linked && referenced.has(child.linked)))
-    .map((child) => childRow(child.name.replaceAll("-", " "), child.href, child.linked ? "" : child.href, child.kind === "folder", context, true))
+    .map((child) => childRow(child.title ?? child.name.replaceAll("-", " "), child.href, child.linked ? "" : child.href, child.kind === "folder", context, true))
     .join("");
   const childList = projectedChildren ? `<div class="child-list">${projectedChildren}</div>` : "";
   const body = `${renderBlocks(titledBlocks(document.blocks, context), context)}${childList ? `<h1>${escapeHTML(PRESENTED_CHILDREN_HEADING)}</h1>${childList}` : ""}`;

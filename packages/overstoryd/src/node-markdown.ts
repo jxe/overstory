@@ -5,7 +5,7 @@ import { storedFileHeaders } from "./response-policy.ts";
 import { protocolCollectionRowMarkdown, protocolCollectionRowTitle } from "./projection.ts";
 
 /** A child: `href` is its pinned address, and `linked` the live address by name that a link to it on the page has. */
-type Link = { name: string; href: string; linked?: string };
+type Link = { name: string; href: string; linked?: string; title?: string };
 /** A row whose page is asked for: its typed node, table, key and title. */
 export type DrawnRow = { node: string; table: string; stableKey: string; title: string };
 type List = (title: string, children: Link[]) => string;
@@ -104,7 +104,7 @@ export async function nodeMarkdown(tree: string, root: string, load: (hash: stri
   const children = table ? rows.get(table) ?? [] : [];
   if (!parts.length) {
     if (resolve) return resolve(logical(), null);
-    const links = children.map(row => ({ name: row.name, href: url() + "/@(" + encodeStableKey(row.stableKey) + ")" }));
+    const links = children.map(row => ({ name: row.name, title: protocolCollectionRowTitle({ model: row.model, path: row.name, stableKey: row.stableKey, properties: collectionRowProperties(row.row) }), href: url() + "/@(" + encodeStableKey(row.stableKey) + ")" }));
     if (table === main) for (const name of rows.keys()) {
       if (name !== main) links.push({ name, href: url() + "/" + encodeURIComponent(name) });
     }
