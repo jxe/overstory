@@ -25,3 +25,40 @@ enum TieKind:
   Invited
   InvitedYou
   Opened
+
+// What you call someone: your own name for them, the one their host gives, or the one they had when you met.
+let named(p: Person) = max(p.contacts.name) ?? p.name ?? max(p.ties.name) ?? "Someone"
+
+view:
+  state search = ""
+  let known =
+    all p in Person
+      where p.profile != null,
+        count(p.ties) + count(p.contacts) > 0,
+        lower(search) in lower(named(p))
+      sort by named(p)
+  let others =
+    all c in Contact where c.profile = null, lower(search) in lower(c.name) sort by c.name
+
+  <Column>
+    <Text style="heading">People</Text>
+    <TextField do={search = _} placeholder="Search" maxWidth="20em" />
+    <Rows>                                        | each p in known
+      <Image person={p} />
+      <Link to={p.profile}>{named(p)}</Link>
+      <Text style="secondary">{g.name}</Text>     | each g in p.ties.group
+                                                  |   where g.name != null
+                                                  |   sort by g.name
+
+      <Markdown source={c.notes} lines={2} />     | each c in p.contacts where c.notes != null
+    </Rows>
+    <Column>                                      | if count(others) > 0
+      <Text style="heading">No profile yet</Text>
+      <Rows>                                      | each c in others
+        <Text>{c.name}</Text>
+        <Text style="secondary">{c.reach}</Text>  | if c.reach != null
+        <Markdown source={c.notes} lines={2} />   | if c.notes != null
+      </Rows>
+    </Column>
+    <Text style="secondary">Nobody found</Text>   | if count(known) = 0, count(others) = 0
+  </Column>
