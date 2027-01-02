@@ -80,6 +80,8 @@ func item(_ node: BeetleNode) -> ViewTreeItem {
 enum Asked {
     static var drawn: Set<String> = []
     static var calls = 0
+    /// Whether the last drawing stopped short of the whole tree, as it does past a window or two.
+    static var isPartial = false
     static func add(_ name: String) { drawn.insert(name); calls += 1 }
 }
 
@@ -115,7 +117,7 @@ func milliseconds(_ duration: Duration) -> Double {
     Double(duration.components.seconds) * 1000 + Double(duration.components.attoseconds) / 1e15
 }
 
-/// From `change` until all of `tree` is drawn, letting the main thread's other work run in
+/// From `change` until `tree` is drawn as far as it is for a reader who doesn't scroll, letting the main thread's other work run in
 /// between as an app does: how long it took, and the longest the main thread was held.
 /// What `view` may show already, `before`, isn't waited for.
 @MainActor
@@ -128,7 +130,7 @@ func drawAll(_ view: NSView, _ tree: [ViewTreeItem], after before: [ViewTreeItem
     var finished = ContinuousClock.now
     var stall = milliseconds(finished - began), quiet = 0
     // A list's batches come a frame apart, so ten short turns with nothing drawn are the end.
-    while quiet < 10 || !wanted.isSubset(of: Asked.drawn) {
+    while quiet < 10 {
         let calls = Asked.calls, start = ContinuousClock.now
         RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.004))
         view.layoutSubtreeIfNeeded()
@@ -137,11 +139,9 @@ func drawAll(_ view: NSView, _ tree: [ViewTreeItem], after before: [ViewTreeItem
         quiet = Asked.calls == calls ? quiet + 1 : 0
         if quiet == 0 { finished = end }
         stall = max(stall, milliseconds(end - start))
-        if milliseconds(end - began) > 15_000 {
-            print("    not all drawn after 15 s: \(wanted.subtracting(Asked.drawn).count) of \(wanted.count) missing")
-            break
-        }
+        if milliseconds(end - began) > 15_000 { print("    still drawing after 15 s"); break }
     }
+    Asked.isPartial = !wanted.isSubset(of: Asked.drawn)
     return (milliseconds(finished - began), stall)
 }
 
@@ -235,7 +235,7 @@ func bench(_ label: String, path: String, name: String, input: [String: JSONValu
         all.append(drawAll(view, tree) { view.rootView = show(tree); shown = window(view) })
         shown?.contentView = nil
     }
-    report("  all of it drawn", all.map(\.total))
+    report(Asked.isPartial ? "  drawn to a window past what shows" : "  all of it drawn", all.map(\.total))
     report("    longest the main thread was held", all.map(\.stall))
     let view = NSHostingView(rootView: show(tree)), shown = window(view)
     view.layoutSubtreeIfNeeded()

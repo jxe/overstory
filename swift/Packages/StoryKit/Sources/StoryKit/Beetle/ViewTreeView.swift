@@ -335,11 +335,20 @@ struct ViewBatches: Hashable {
     mutating func advance(past ids: [String]) { drawn = ids.count > Self.first ? Set(ids.prefix(count(of: ids))) : [] }
 }
 
-/// A list's items, a long one's a batch a frame, so that the first of them show at once.
+/// What a long list's next batch waits for.
+private struct Waiting: Hashable {
+    var next: ViewBatches
+    var isNear: Bool
+}
+
+/// A list's items. A long one's are drawn a batch a frame, and only as far as a window past what
+/// the reader has scrolled to, so the first of them show at once and the rest cost nothing.
 private struct ViewGradually<Item: Identifiable, Content: View>: View where Item.ID == String {
     let items: [Item]
     @ViewBuilder let content: (Item) -> Content
     @State private var batches = ViewBatches()
+    /// Whether what is drawn ends within a window of what the reader sees.
+    @State private var isNear = false
     @Environment(\.viewDrawsWhole) private var drawsWhole
 
     var body: some View {
@@ -349,10 +358,15 @@ private struct ViewGradually<Item: Identifiable, Content: View>: View where Item
         let next = { var next = batches; next.advance(past: ids); return next }()
         if next != batches {
             Color.clear.frame(width: 0, height: 0).accessibilityHidden(true)
-                .task(id: next) {
+                .onGeometryChange(for: Bool.self) { end in
+                    guard let window = end.bounds(of: .scrollView(axis: .vertical)) else { return true }
+                    return window.maxY + window.height > 0
+                } action: { isNear = $0 }
+                .task(id: Waiting(next: next, isNear: isNear)) {
                     // A frame for what is drawn to show, and for the reader's scrolling.
                     try? await Task.sleep(for: .milliseconds(16))
-                    if !Task.isCancelled { batches = next }
+                    // What has gone is forgotten wherever the reader is.
+                    if !Task.isCancelled, isNear || next.drawn.isSubset(of: batches.drawn) { batches = next }
                 }
         }
     }
