@@ -410,10 +410,10 @@ private struct ViewElementView: View {
         let fillsWidth = container == .root || isFixed || (container == .row ? facts.grow > 0 : facts.placement == .stretch)
         let fillsHeight = container == .row ? facts.placement == .stretch : facts.grow > 0
         content(facts, fillsWidth: fillsWidth)
-            .frame(maxWidth: fillsWidth ? .infinity : nil, maxHeight: fillsHeight ? .infinity : nil, alignment: .topLeading)
-            .padding(facts.padding.points)
-            .modifier(ViewRoleModifier(role: facts.role == .tag && element.drawsOwnTag ? nil : facts.role, isPageTitle: element.isPageTitle))
-            .modifier(ViewWidthModifier(minimum: facts.minWidth.map { $0 * em }, maximum: facts.maxWidth.map { $0 * em }))
+            .viewFilling(width: fillsWidth, height: fillsHeight)
+            .viewPadding(facts.padding.points)
+            .viewRole(facts.role == .tag && element.drawsOwnTag ? nil : facts.role, isPageTitle: element.isPageTitle)
+            .viewWidth(minimum: facts.minWidth.map { $0 * em }, maximum: facts.maxWidth.map { $0 * em })
             .layoutValue(key: ViewFlowItem.self, value: ViewFlowItem(grow: facts.grow, placement: container == .root ? .start : facts.placement))
     }
 
@@ -499,29 +499,42 @@ private struct ViewElementView: View {
     }
 }
 
-private struct ViewWidthModifier: ViewModifier {
-    var minimum: CGFloat?
-    var maximum: CGFloat?
-
-    func body(content: Content) -> some View {
-        if minimum == nil, maximum == nil {
-            content
+/// What most elements don't have, added only to those that do: each costs every card of a long
+/// list, whether or not it changes anything.
+private extension View {
+    @ViewBuilder func viewFilling(width: Bool, height: Bool) -> some View {
+        if width || height {
+            frame(maxWidth: width ? .infinity : nil, maxHeight: height ? .infinity : nil, alignment: .topLeading)
         } else {
-            ViewWidthBounds(minimum: minimum, maximum: maximum) { content }
+            self
+        }
+    }
+
+    @ViewBuilder func viewPadding(_ points: CGFloat) -> some View {
+        if points > 0 { padding(points) } else { self }
+    }
+
+    @ViewBuilder func viewRole(_ role: ViewLayoutFacts.Role?, isPageTitle: Bool) -> some View {
+        if let role { modifier(ViewRoleModifier(role: role, isPageTitle: isPageTitle)) } else { self }
+    }
+
+    @ViewBuilder func viewWidth(minimum: CGFloat?, maximum: CGFloat?) -> some View {
+        if minimum == nil, maximum == nil {
+            self
+        } else {
+            ViewWidthBounds(minimum: minimum, maximum: maximum) { self }
         }
     }
 }
 
 /// How this client draws the roles a `style` names.
 private struct ViewRoleModifier: ViewModifier {
-    var role: ViewLayoutFacts.Role?
+    var role: ViewLayoutFacts.Role
     var isPageTitle = false
     @Environment(\.viewTitleFont) private var titleFont
 
     func body(content: Content) -> some View {
         switch role {
-        case nil:
-            content
         case .heading:
             content.font((isPageTitle ? titleFont : nil) ?? .title3.weight(.semibold)).accessibilityAddTraits(.isHeader)
         case .secondary:
