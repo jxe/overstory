@@ -679,7 +679,8 @@ private func exerciseMembership(session: TreeSession, rows: UpdateCoordinator, g
         .disconnect(table: "List", row: list, field: "games", member: .string("h"), at: nil)
     ])
     #expect(empty["games"] == nil)
-    #expect(empty["name"] == .string("Favorites"))
+    // Its name, which a mutation set before this began, is untouched.
+    #expect(empty["name"] == .string("Best"))
 }
 
 private func resolvePageAndFile(client: ProtocolClient, id: String, rows: UpdateCoordinator, tree: WorkingTree) async throws {
