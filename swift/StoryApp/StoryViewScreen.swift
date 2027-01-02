@@ -79,8 +79,8 @@ struct StoryViewScreen: View {
     }
 
     private var sourceButton: some View {
-        let name = showsSource ? "Show View" : row != nil ? "Show Fields" : isCollection ? "Show Table" : "Show Source"
-        return Button(name, systemImage: showsSource ? "eye" : row != nil ? "list.bullet.rectangle" : isCollection ? "tablecells" : "chevron.left.forwardslash.chevron.right") {
+        let name = showsSource ? "Show View" : row != nil ? "Show Fields" : "Show Source"
+        return Button(name, systemImage: showsSource ? "eye" : row != nil ? "list.bullet.rectangle" : "chevron.left.forwardslash.chevron.right") {
             showsSource.toggle()
         }
         .labelStyle(.iconOnly)
@@ -98,8 +98,9 @@ struct StoryViewScreen: View {
                             .accessibilityElement(children: .contain)
                     }
                     if !canDraw || showsSource {
-                        if case let .collection(kind, rowCount) = node.surface {
-                            StoryCollectionView(node: node, workspace: workspace, kind: kind, rowCount: rowCount, open: open)
+                        if isCollection, !showsSource {
+                            // The tree's host, or this folder's first answer from it, isn't there yet.
+                            StoryDelayedProgressView().frame(maxWidth: .infinity)
                         } else if let row, let person = row.person, !canDraw {
                             StoryPersonCard(person: person, name: title(of: row), workspace: workspace, open: open)
                         } else if let row {
@@ -150,16 +151,20 @@ struct StoryViewScreen: View {
     }
 }
 
+extension WorkspaceReference {
+    /// The schema of this folder of rows.
+    var schema: WorkspaceReference { WorkspaceReference(tree: tree, path: (path == "/" ? "" : path) + "/schema.beetle") }
+}
+
 /// A collection folder: what its schema's unnamed view draws, or the list written from its tables when
-/// it declares none. `table` stands in where neither can, and for your own lists of people and trees,
-/// whose rows open there and can be taken off.
-struct StoryCollectionScreen<Table: View>: View {
+/// it declares none. `undrawn` stands in where neither can, and for your own lists of people and trees.
+struct StoryCollectionScreen<Undrawn: View>: View {
     let node: WorkspaceNode
     let place: StoryViewPlace?
     let workspace: StoryWorkspaceState
     let titled: @MainActor (String?) -> Void
     let open: @MainActor (WorkspaceReference) -> Void
-    @ViewBuilder let table: Table
+    @ViewBuilder let undrawn: Undrawn
     @State private var hasView: Bool?
 
     private struct LoadKey: Hashable {
@@ -173,13 +178,12 @@ struct StoryCollectionScreen<Table: View>: View {
         Group {
             switch hasView {
             case true?: StoryViewScreen(node: node, place: place, workspace: workspace, titled: titled, open: open)
-            case false?: table
+            case false?: undrawn
             case nil: StoryDelayedProgressView()
             }
         }
         .task(id: LoadKey(generation: workspace.generation, providerRevision: workspace.providerRevision, directory: workspace.directoryTreesReference?.tree)) {
-            let folder = node.reference.path == "/" ? "" : node.reference.path
-            let schema = WorkspaceReference(tree: node.reference.tree, path: folder + "/schema.beetle")
+            let schema = node.reference.schema
             for await _ in await workspace.provider.changes() {
                 let source = (try? await workspace.provider.readFile(schema)).map { String(decoding: $0, as: UTF8.self) }
                 guard !Task.isCancelled else { return }

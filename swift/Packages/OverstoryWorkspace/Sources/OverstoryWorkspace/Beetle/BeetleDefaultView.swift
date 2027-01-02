@@ -1,5 +1,5 @@
 /// The view a schema without an unnamed one of its own is drawn with (Beetle, "Views of a typed
-/// node"): its main table as a list. The host writes the same one
+/// node"): its main table as a list to search. The host writes the same one
 /// (`packages/beetle/src/default-view.ts`), down to the line and column its `do` is called by.
 enum BeetleDefaultView {
     /// Nil when no table has a name to list its rows by.
@@ -11,11 +11,21 @@ enum BeetleDefaultView {
         let status = table.fields.first { field in field.arity != .many && models.contains { $0.name == field.type && $0.rows == .fixed } }
         let people = table.fields.first { $0.type == "Person" }
         let row = table.name.prefix(1).lowercased()
-        var lines = ["view:", "  <Rows for={\(row) in \(table.name)} orderBy={\(row).\(title.name)}>"]
-        if let status { lines.append("    <Bullet do={\(row).\(status.name) = _} />") }
-        lines.append("    <Link to={\(row)}>{\(row).\(title.name)}</Link>")
-        if let people { lines.append("    <People value={\(row).\(people.name)} />") }
-        return (lines + ["  </Rows>", ""]).joined(separator: "\n")
+        let single = table.fields.filter { $0.arity != .many && $0.type == "Markdown" }
+        let body = single.first { $0.name == table.body } ?? single.first
+        let found = [title, body].compactMap(\.self).map { "lower(search) in lower(\(row).\($0.name))" }.joined(separator: " or ")
+        var lines = [
+            "view:",
+            "  state search = \"\"",
+            "  <Column>",
+            "    <TextField do={search = _} placeholder=\"Search\" maxWidth=\"20em\" />",
+            "    <Rows for={\(row) in \(table.name)} where={\(found)} orderBy={\(row).\(title.name)} else={<Text style=\"secondary\">Nothing found</Text>}>",
+        ]
+        if let status { lines.append("      <Bullet do={\(row).\(status.name) = _} />") }
+        lines.append("      <Link to={\(row)}>{\(row).\(title.name)}</Link>")
+        if let people { lines.append("      <People value={\(row).\(people.name)} />") }
+        if let body { lines.append("      <Markdown source={\(row).\(body.name)} lines={2} />") }
+        return (lines + ["    </Rows>", "  </Column>", ""]).joined(separator: "\n")
     }
 
     /// A schema's source with that view added at its end when it has none of its own, so that

@@ -27,10 +27,9 @@ client's current document and working-tree coordinator. Story Sync tree-list
 status remains a daemon/CLI diagnostic and is not folded into Native's badge,
 tree conflict state, or publication eligibility.
 
-A folder holding a logical collection is shown as its rows, not as a document: for now a plain,
-read-only list of the main table's rows with a search field (`StoryCollectionView`), until
-Apps 011 draws them from the schema's Beetle views. A schema that does not check, or rows not
-on the device, show a diagnostic in place of the rows.
+A folder holding a logical collection is shown as its rows, not as a document: what its schema's
+unnamed view draws, or else the [list written from its tables](../overstory-spec/2.1-beetle.md#views-of-a-typed-node).
+A schema neither can draw is shown as its source.
 
 ## Editing
 

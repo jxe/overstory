@@ -126,6 +126,7 @@ const CASES: Case[] = [
   ...[ALICE, BOB, CARA].map((id): Case => ({ path: PEOPLE, view: "for:Person", me: ALICE, input: { for: JSON.stringify([["id", id]]) } })),
   // A schema with no view of its own is drawn with the one written from its tables.
   ...[GAMES, ROWS, SCHEMA].map((path): Case => ({ path, view: "", me: ALICE })),
+  ...["TWO", "nowhere"].map((search): Case => ({ path: GAMES, view: "", me: ALICE, input: { search } })),
   { path: ROWS, view: "for:Slot", input: { for: '[["day","Mon"],["hour",9]]' } },
 ];
 

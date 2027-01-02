@@ -2,21 +2,16 @@ import OverstoryClient
 import StoryKit
 import SwiftUI
 
-/// A logical collection folder, read-only: its main table's rows as a plain
-/// list with a search field. Story drew rows arranged by the schema's
-/// `~views` until USL went (2026-11-17); Apps 011 draws them from Beetle views.
-struct StoryCollectionView: View {
+/// Your directory's list of trees or people, whose rows open them, with a search field. A tree can
+/// be taken off. Any other folder of rows is drawn by its schema's view (`StoryCollectionScreen`).
+struct StoryDirectoryList: View {
     let node: WorkspaceNode
     let workspace: StoryWorkspaceState
-    /// Shown when the folder holds no logical collection (a `_store.*` from before 005).
-    let kind: String
-    let rowCount: Int?
     let open: @MainActor (WorkspaceReference) -> Void
 
     private enum Load {
         case loading
         case loaded(WorkspaceCollectionRows)
-        case notCollection
         case failed(String)
     }
 
@@ -48,11 +43,8 @@ struct StoryCollectionView: View {
         switch load {
         case .loading:
             ProgressView().frame(maxWidth: .infinity)
-        case .notCollection:
-            LabeledContent("Collection", value: kind)
-            if let rowCount { LabeledContent("Rows", value: rowCount.formatted()) }
         case let .failed(message):
-            ContentUnavailableView("Can't show this collection", systemImage: "tablecells.badge.ellipsis", description: Text(message))
+            ContentUnavailableView("Can't show this list", systemImage: "tablecells.badge.ellipsis", description: Text(message))
         case let .loaded(collection):
             presented(collection)
         }
@@ -64,8 +56,6 @@ struct StoryCollectionView: View {
             load = .loaded(collection)
             if !removed.isEmpty { removed.formIntersection(collection.rows["Tree"]?.compactMap { $0["id"]?.stringValue } ?? []) }
             await findRemovable()
-        } catch WorkspaceCollectionError.notCollection {
-            load = .notCollection
         } catch {
             load = .failed(error.localizedDescription)
         }
@@ -105,7 +95,7 @@ struct StoryCollectionView: View {
             uniquingKeysWith: { first, _ in first })
         switch Result(catching: { try CollectionList(collection, people: names) }) {
         case let .failure(error):
-            ContentUnavailableView("Can't show this collection", systemImage: "tablecells.badge.ellipsis",
+            ContentUnavailableView("Can't show this list", systemImage: "tablecells.badge.ellipsis",
                                    description: Text((error as? CollectionListError)?.message ?? error.localizedDescription))
         case let .success(list):
             let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)

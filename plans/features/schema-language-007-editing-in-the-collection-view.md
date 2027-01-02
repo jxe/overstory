@@ -64,8 +64,8 @@ Settled with Joe on 2026-10-15 (the editor):
   field, and derives a candidate whose roots are left out. Story Sync derives row operations
   from projection edits and sends stated frames.
 - **Swift:** Overstory has `RowOperation` and derived candidates; StoryKit has
-  `schemaRowsFromLogical` and `applyRowEdits`; Story lists the main table's rows read-only
-  (`StoryCollectionView`) from `WorkspaceProvider.collectionRows`. Presented views
+  `schemaRowsFromLogical` and `applyRowEdits`; Story draws the schema's view, or a list
+  written from its tables, over `WorkspaceProvider.collectionRows`. Presented views
   (`presentView`, `viewEdits`) went with USL on 2026-11-17; Apps 011 draws lists from Beetle
   views, and view intents become Beetle row-action mutations.
 - **Story:** row edits go through the row queue (`UpdateCoordinator+Rows.swift`,
@@ -164,7 +164,7 @@ text field.
 - **Per-row locks** are new: Quagmire's read-only is one page-level boolean,
   so tap, focus, Tab-skip and drag all need gating.
 
-**Story.** (Written before 006 drew collections; refresh against `StoryCollectionView.swift`.)
+**Story.** (Written before 006 drew collections; refresh against `StoryCollectionScreen`.)
 - `WorkspaceSurface.collection(kind:rowCount:)` (StoryKit
   `WorkspaceModels.swift`) gains the resolved schema and views.
 - `WorkspaceSurfaceView` in `StoryRootView.swift` renders it with the new
