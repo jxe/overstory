@@ -3,9 +3,9 @@ import StoryEditor
 import StoryKit
 import SwiftUI
 
-/// A row as an ordinary page (Beetle, "Intros and footers"): its title and text fields in the
+/// A row as an ordinary page (Beetle, "Panels and footers"): its title and text fields in the
 /// page's editor, with what its table's schema draws between them and below.
-struct StoryRowPage<Intro: View, Footer: View>: View {
+struct StoryRowPage<Panel: View, Footer: View>: View {
     let text: RowPageText
     let row: WorkspaceRow
     let node: WorkspaceNode
@@ -13,7 +13,7 @@ struct StoryRowPage<Intro: View, Footer: View>: View {
     let folder: String
     let workspace: StoryWorkspaceState
     let open: @MainActor (WorkspaceReference) -> Void
-    @ViewBuilder let intro: Intro
+    @ViewBuilder let panel: Panel
     @ViewBuilder let footer: Footer
     @State private var opened: (session: TextDocumentSession, binding: StoryDocumentBinding, host: StoryEditorHost)?
     @State private var failure: String?
@@ -44,7 +44,7 @@ struct StoryRowPage<Intro: View, Footer: View>: View {
                             .onTapGesture {}
                     }
                 }
-                .belowTitle { intro.padding(.vertical, 12) }
+                .belowTitle { panel.padding(.vertical, 12) }
                 .onChange(of: opened.binding.editorState.editingBlock) { _, block in
                     // A page keeps its name when someone empties its title.
                     guard block == nil || block != opened.binding.document.children.first?.id else { return }

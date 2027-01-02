@@ -6,7 +6,7 @@ import SwiftUI
 /// A `.beetle` file opened by itself (Beetle, "View addresses"): what its view draws for the
 /// link's query, or its source when it has no such view, or no host draws it. A collection folder
 /// whose schema has a view of its own opens as that, or as its plain table, and a row as the first
-/// `view for` its table that draws it, as an ordinary page with the intro and footer its table has, or as its fields. A person no view draws is shown by their profile.
+/// `view for` its table that draws it, as an ordinary page with the panel and footer its table has, or as its fields. A person no view draws is shown by their profile.
 struct StoryViewScreen: View {
     let node: WorkspaceNode
     let place: StoryViewPlace?
@@ -49,7 +49,7 @@ struct StoryViewScreen: View {
         Group {
             if let row, !showsSource, case let .tree(tree)? = answer, let page = tree.rowPage, let text = RowPageText(row) {
                 StoryRowPage(text: text, row: row, node: node, folder: folder, workspace: workspace, open: open) {
-                    part(page.intro)
+                    part(page.panel)
                 } footer: {
                     part(page.footer)
                 }

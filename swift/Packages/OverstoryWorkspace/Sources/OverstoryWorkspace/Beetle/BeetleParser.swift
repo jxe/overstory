@@ -781,7 +781,7 @@ extension Cursor {
             try finish("the element (a view block has at most one)")
             return .element(element)
         }
-        let word = try name("a declaration (import, from, view, intro, footer, rule, mutation, table or enum)")
+        let word = try name("a declaration (import, from, view, panel, footer, rule, mutation, table or enum)")
         switch word {
         case "import", "from":
             skipSpace()
@@ -810,7 +810,7 @@ extension Cursor {
             }
             try finish("the import")
             return .use(BeetleImport(path: path, picks: picks))
-        case "view", "intro", "footer":
+        case "view", "panel", "footer":
             let part = BeetleView.Part(rawValue: word)
             skipInlineSpace()
             let name = nameHere == "for" ? nil : nameHere
@@ -885,7 +885,7 @@ extension Cursor {
                 return c.atLineEnd || c.next(is: "{") || c.keyword("as") ? value : nil
             }
             return .table(BeetleTable(name: name, kind: .enumeration, values: values))
-        default: throw failure("Expected import, view, intro, footer, rule, mutation, table or enum, found '\(word)'")
+        default: throw failure("Expected import, view, panel, footer, rule, mutation, table or enum, found '\(word)'")
         }
     }
 
@@ -924,7 +924,7 @@ extension Cursor {
     private mutating func body(of view: inout BeetleView, _ first: Int, _ last: Int) throws {
         var base: Int?
         var index = first + 1
-        // An intro or footer has one or more elements.
+        // A panel or footer has one or more elements.
         var elements: [BeetleElement] = []
         while index <= last {
             let line = source.lines[index]

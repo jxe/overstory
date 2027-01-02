@@ -51,11 +51,11 @@ describe("public Markdown pages", () => {
     expect(draw(true)).toContain('<h3 class="v v-Text v-heading">Alice</h3>');
   });
 
-  test("a row's page is its title and text, with its intro between them and its footer below", () => {
+  test("a row's page is its title and text, with its panel between them and its footer below", () => {
     const part = (type: string, text: string) => ({ type, props: {}, children: [{ type: "Text", props: { style: "heading" }, children: [text] }] });
     const html = renderPublicMarkdownPage({
       source: "```view\n```\n", fallbackTitle: "Go", titled: false, origin: "https://garden.example.org", treeCanonicalPath: "/", sourceDirectory: "/",
-      views: [[{ type: "#page", props: { title: "Go <1>", body: "## Rules\n\nTake *turns*.\n" }, children: [part("#intro", "Above"), part("#footer", "Below")] } as never]],
+      views: [[{ type: "#page", props: { title: "Go <1>", body: "## Rules\n\nTake *turns*.\n" }, children: [part("#panel", "Above"), part("#footer", "Below")] } as never]],
     });
     const at = ['<h1 class="v v-heading v-title">Go &lt;1&gt;</h1>', ">Above</h3>", "Rules</h2>", "<em>turns</em>", ">Below</h3>"].map((text) => html.indexOf(text));
     expect(at.every((i, n) => i > (at[n - 1] ?? 0))).toBe(true);

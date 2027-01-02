@@ -34,7 +34,7 @@ footer for n in Note:
   <Text>{n.name}</Text>
 
 // expect: page-fields
-intro for w in Word where w.text != "":
+panel for w in Word where w.text != "":
   <Text>{w.text}</Text>
 
 // expect: rows-view
@@ -45,11 +45,11 @@ table Entry:
   name:  Text as title and path
   about: Markdown? as body
 
-intro for e in Entry:
+panel for e in Entry:
   // expect: unknown-element
   <Nothing />
 
-// An intro and a footer share a page, so this one is drawn.
+// A panel and a footer share a page, so this one is drawn.
 footer for e in Entry:
   <Text>{e.about}</Text>
 

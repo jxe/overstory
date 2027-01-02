@@ -258,7 +258,7 @@ private func isLetter(_ c: Unicode.Scalar) -> Bool {
 private func isDigit(_ c: Unicode.Scalar) -> Bool { c >= "0" && c <= "9" }
 
 /// Top-level declarations that hold no data tables.
-private let skippedDeclaration = try! NSRegularExpression(pattern: #"^(?:view|intro|footer|rule|mutation|import|from|my\s+table|session\s+table)\b"#)
+private let skippedDeclaration = try! NSRegularExpression(pattern: #"^(?:view|panel|footer|rule|mutation|import|from|my\s+table|session\s+table)\b"#)
 
 /// The source with every declaration that holds no data tables blanked, line for line,
 /// so views' elements and expressions never reach the lexer.

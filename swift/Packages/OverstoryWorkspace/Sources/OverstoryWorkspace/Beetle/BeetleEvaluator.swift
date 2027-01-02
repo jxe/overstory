@@ -29,7 +29,7 @@ public struct BeetleStateKey: Hashable, Sendable {
     public var instance: String
     public var name: String
     public var isKept: Bool
-    /// Whether it belongs to the page's own view, or to its intro or footer, and not to a view drawn in one.
+    /// Whether it belongs to the page's own view, or to its panel or footer, and not to a view drawn in one.
     public var isPageOwn: Bool { instance.isEmpty || BeetleView.Part.allCases.contains { $0.element == instance } }
 
     public init(instance: String, name: String, isKept: Bool) {
@@ -563,7 +563,7 @@ private final class BeetleRun {
     }
 
     /// The page of one of `table`'s rows, from the first declaration for it whose `where` holds: what
-    /// a `view for` draws, or a `#page` with the row's title and text and the first intro and footer
+    /// a `view for` draws, or a `#page` with the row's title and text and the first panel and footer
     /// for it. The input's `for` is the row's stable key, and the rest the view's own parameters.
     private func rowPage(_ table: String, _ input: [String: JSONValue]) throws -> [BeetleNode] {
         let drawing = (views.programs[views.path]?.rowViews ?? []).filter { $0.rows?.table == table }
@@ -589,7 +589,7 @@ private final class BeetleRun {
     /// The page that is a row's own title and text, with what its schema draws around the text.
     private func page(_ row: BeetleValue, _ parts: [BeetleNode]) throws -> BeetleNode {
         guard case .row(let row) = row, let store = store(of: row.model), let model = store.schema.result.models.first(where: { $0.name == row.model }),
-              let title = model.title, let body = model.body else { throw BeetleFailure(.invalid, "An intro or footer goes on a page with a title and a text") }
+              let title = model.title, let body = model.body else { throw BeetleFailure(.invalid, "A panel or footer goes on a page with a title and a text") }
         func text(_ field: String) -> JSONValue { .string(stored(row, field, store).text) }
         return .element(type: "#page", props: ["title": text(title), "body": text(body), "fields": .object(["title": .string(title), "body": .string(body)])],
                         children: parts, key: nil)

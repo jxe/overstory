@@ -322,7 +322,7 @@
             "members": [
               {
                 "type": "STRING",
-                "value": "intro"
+                "value": "panel"
               },
               {
                 "type": "STRING",

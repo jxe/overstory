@@ -73,13 +73,13 @@ public struct ViewElement: Sendable, Equatable {
 }
 
 extension [ViewTreeItem] {
-    /// What goes around a row's own text, where that is its page (Beetle, "Intros and footers").
-    public var rowPage: (intro: [ViewTreeItem], footer: [ViewTreeItem])? {
+    /// What goes around a row's own text, where that is its page (Beetle, "Panels and footers").
+    public var rowPage: (panel: [ViewTreeItem], footer: [ViewTreeItem])? {
         guard count == 1, case let .element(page)? = first, page.type == "#page" else { return nil }
         func part(_ type: String) -> [ViewTreeItem] {
             page.children.flatMap { item in if case let .element(part) = item, part.type == type { part.children } else { [ViewTreeItem]() } }
         }
-        return (part("#intro"), part("#footer"))
+        return (part("#panel"), part("#footer"))
     }
 
     /// What a view drawn as a page of its own is called: its first heading.

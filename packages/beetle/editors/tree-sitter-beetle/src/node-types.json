@@ -3530,10 +3530,6 @@
     "named": false
   },
   {
-    "type": "intro",
-    "named": false
-  },
-  {
     "type": "invalid",
     "named": false
   },
@@ -3595,6 +3591,10 @@
   },
   {
     "type": "ordered",
+    "named": false
+  },
+  {
+    "type": "panel",
     "named": false
   },
   {

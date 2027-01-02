@@ -135,9 +135,9 @@ struct BeetleView: Sendable {
         var conditions: [BeetleExpr]
     }
 
-    /// Where on a row's own page a `intro for` or `footer for` goes: above its text, or below it.
+    /// Where on a row's own page a `panel for` or `footer for` goes: above its text, or below it.
     enum Part: String, CaseIterable, Sendable {
-        case intro, footer
+        case panel, footer
         /// The element that holds what it draws, in the row's `#page`.
         var element: String { "#\(rawValue)" }
     }

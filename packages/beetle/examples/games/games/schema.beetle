@@ -27,7 +27,7 @@ enum Status:
   Polished   { color: "#27815a" }
 
 // A game's page: its name and description, which are written there, with these between them.
-intro for g in Game:
+panel for g in Game:
   <Authors g={g} />
   <Row>
     <GameLike g={g} />
@@ -55,7 +55,7 @@ intro for g in Game:
   </Row>
 
 // A list's page: its name and description, then its games in the list's own order.
-intro for l in List:
+panel for l in List:
   <ListLike l={l} />
 
 footer for l in List:

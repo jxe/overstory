@@ -49,8 +49,8 @@ export const ELEMENT_TYPES: Readonly<Record<string, ElementType>> = {
   People: { attributes: { value: "people" }, requires: [["value"]], holds: "nothing" },
   Count: { attributes: { of: "rows" }, requires: [["of"]], holds: "nothing" },
   Date: { attributes: { value: "value" }, requires: [["value"]], holds: "nothing" },
-  // What an `intro for` and a `footer for` draw, which no file can write.
-  "#intro": { attributes: { title: "value", body: "value" }, holds: "elements" },
+  // What a `panel for` and a `footer for` draw, which no file can write.
+  "#panel": { attributes: { title: "value", body: "value" }, holds: "elements" },
   "#footer": { attributes: { title: "value", body: "value" }, holds: "elements" },
 };
 
