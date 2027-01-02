@@ -54,6 +54,24 @@ struct ViewTreeTests {
         #expect(try spoken("no.such.icon") == "12")
     }
 
+    @Test("A menu with an icon is quiet, and a picker with no words reads as its value")
+    func quietControls() throws {
+        func menu(_ props: String) throws -> Bool { try element(#"{"type":"Menu","props":{\#(props)},"children":[],"key":null}"#).isQuietMenu }
+        #expect(try menu(#""label":"Add to list","icon":"text.badge.plus""#))
+        // The words stay quiet on a system without the symbol.
+        #expect(try menu(#""label":"Add to list","icon":"no.such.icon""#))
+        #expect(try !menu(#""label":"Add to list""#))
+        #expect(try !menu(#""label":"…","icon":"gear""#))
+        func picker(_ children: String) throws -> Bool { try element(#"{"type":"Picker","props":{},"children":[\#(children)],"key":null}"#).readsAsValue }
+        #expect(try picker(""))
+        #expect(try picker(#"" ""#))
+        #expect(try !picker(#""Status""#))
+        #expect(try !picker(#"{"type":"Bullet","props":{},"children":[],"key":null}"#))
+        #expect(ViewValue.color(.object(["enum": .string("Status"), "name": .string("Draft"), "color": .string("#9aa0aa")])) == "#9aa0aa")
+        #expect(ViewValue.color(.object(["enum": .string("Status"), "name": .string("Draft"), "color": .null])) == nil)
+        #expect(ViewValue.color(.string("#9aa0aa")) == nil)
+    }
+
     @Test("A host's tree answer decodes, text and elements alike")
     func decodes() throws {
         let tree = try decode(#"[{"type":"Column","props":{"spacing":"small"},"children":["a ",{"type":"Text","props":{},"children":["b"],"key":"[\"g1\"]"}],"key":null}]"#)

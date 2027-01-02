@@ -628,24 +628,42 @@ private struct ViewToggleShape: ViewModifier {
     let isButton: Bool
 
     func body(content: Content) -> some View {
-        if isButton { content.toggleStyle(.button).buttonStyle(ViewToggleButtonStyle()) } else { content }
+        if isButton {
+            // With no border, its count needs more room from what follows than a row leaves.
+            content.toggleStyle(.button).viewQuietButton().padding(.trailing, 6)
+        } else {
+            content
+        }
     }
 }
 
-private struct ViewToggleButtonStyle: ButtonStyle {
+/// A button with no border: a `Toggle` or a `Menu` with an icon, and a `Picker` that reads as its value.
+struct ViewQuietButtonStyle: ButtonStyle {
     @Environment(\.isEnabled) private var isEnabled
 
-    /// What a finger needs. It reaches past the button, which takes only its own room in a row.
+    /// What a finger needs beyond a line of text, above and below it. A system menu opens only from
+    /// inside its label's own size, so the label takes this and `viewQuietButton` gives it back.
     #if os(iOS)
+    static let reach: CGFloat = 12
     private static let target: CGFloat = 44
     #else
+    static let reach: CGFloat = 0
     private static let target: CGFloat = 24
     #endif
 
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
             .opacity(configuration.isPressed || !isEnabled ? 0.5 : 1)
+            .padding(.vertical, Self.reach)
             .background { Color.clear.frame(minWidth: Self.target, minHeight: Self.target).contentShape(Rectangle()) }
+            .contentShape(Rectangle())
+    }
+}
+
+extension View {
+    /// Draws a button, toggle or menu with no border, taking only its words' room in a row.
+    func viewQuietButton() -> some View {
+        buttonStyle(ViewQuietButtonStyle()).padding(.vertical, -ViewQuietButtonStyle.reach)
     }
 }
 
@@ -657,7 +675,7 @@ private struct ViewToggleLabel<Title: View>: View {
     @State private var isHovered = false
 
     var body: some View {
-        let quiet = AnyShapeStyle(isHovered && isEnabled ? .primary : .secondary)
+        let quiet = ViewQuiet.style(isHovered: isHovered && isEnabled)
         Label { title.foregroundStyle(quiet) } icon: {
             // Both are measured, so nothing beside it moves when one takes the other's place.
             ZStack {
@@ -671,6 +689,22 @@ private struct ViewToggleLabel<Title: View>: View {
     }
 }
 
+/// Quieter than the text around it, until the pointer is over it.
+enum ViewQuiet {
+    static func style(isHovered: Bool) -> AnyShapeStyle { AnyShapeStyle(isHovered ? .primary : .secondary) }
+}
+
+/// The label of a button that is quiet whatever its state.
+struct ViewQuietLabel<Content: View>: View {
+    @ViewBuilder let content: Content
+    @Environment(\.isEnabled) private var isEnabled
+    @State private var isHovered = false
+
+    var body: some View {
+        content.foregroundStyle(ViewQuiet.style(isHovered: isHovered && isEnabled)).onHover { isHovered = $0 }
+    }
+}
+
 private struct ViewPicker: View {
     let element: ViewElement
     let context: ViewContext
@@ -681,17 +715,23 @@ private struct ViewPicker: View {
         var id: Int
         var value: JSONValue
         var label: String
+        var color: Color?
     }
 
     var body: some View {
         let binding = ViewControlBinding(element: element, context: context)
         let given: [JSONValue] = if case let .array(options)? = element.props["options"] { options } else { [] }
         let options = given.enumerated().map { index, option in
-            Option(id: index, value: ViewValue.input(option), label: ViewValue.text(option, people: context.host.personName))
+            Option(id: index, value: ViewValue.input(option), label: ViewValue.text(option, people: context.host.personName),
+                   color: Color(viewHex: ViewValue.color(option)))
         }
         let shown = pending ?? binding.value
+        let choice = options.first { $0.value == shown }
+        // A value that isn't an option still shows, and nothing chosen says so.
+        let other = ViewValue.text(element.props["value"] ?? shown, people: context.host.personName)
+        let name = choice?.label ?? (other.isEmpty ? "Choose…" : other)
         VStack(alignment: .leading, spacing: 4) {
-            Picker(selection: Binding(get: { options.first { $0.value == shown }?.id ?? -1 }, set: { id in
+            let picker = Picker(selection: Binding(get: { options.first { $0.value == shown }?.id ?? -1 }, set: { id in
                 guard let option = options.first(where: { $0.id == id }) else { return }
                 // State keeps the option as it is, a row or an enum's value among them.
                 if binding.setAtOnce(given[id]) { return }
@@ -701,17 +741,41 @@ private struct ViewPicker: View {
                     pending = nil
                 }
             })) {
-                // A value that isn't an option still shows, and nothing chosen says so.
-                if !options.contains(where: { $0.value == shown }) {
-                    let text = ViewValue.text(element.props["value"] ?? shown, people: context.host.personName)
-                    Text(text.isEmpty ? "Choose…" : text).tag(-1)
+                if choice == nil { Text(name).tag(-1) }
+                ForEach(options) { option in
+                    if let color = option.color {
+                        Label { Text(option.label) } icon: { ViewDot.menuImage(color) }.tag(option.id)
+                    } else {
+                        Text(option.label).tag(option.id)
+                    }
                 }
-                ForEach(options) { Text($0.label).tag($0.id) }
             } label: {
                 ViewItems(items: element.children, context: context, container: .row)
             }
-            .fixedSize()
-            .disabled(!binding.isEditable || run.isRunning)
+            if element.readsAsValue {
+                let value = ViewDotted(color: choice == nil ? Color(viewHex: ViewValue.color(element.props["value"])) : choice?.color, text: name)
+                if binding.isEditable {
+                    Menu {
+                        picker.pickerStyle(.inline).labelsHidden()
+                    } label: {
+                        HStack(spacing: 5) {
+                            value
+                            Image(systemName: "chevron.down").imageScale(.small).font(.caption2.weight(.semibold))
+                                .foregroundStyle(.secondary).accessibilityHidden(true)
+                        }
+                    }
+                    .menuStyle(.button)
+                    .menuIndicator(.hidden)
+                    .fixedSize()
+                    .viewQuietButton()
+                    .accessibilityLabel(name)
+                    .disabled(run.isRunning)
+                } else {
+                    value
+                }
+            } else {
+                picker.fixedSize().disabled(!binding.isEditable || run.isRunning)
+            }
             if let error = binding.error(run) { ViewErrorText(message: error) }
         }
     }
@@ -766,11 +830,43 @@ private struct ViewBullet: View {
 
     var body: some View {
         let value = element.props["value"]
-        let own: String? = if case let .object(fields)? = value, case let .string(color)? = fields["color"] { color } else { nil }
+        ViewDotted(color: Color(viewHex: element.string("color") ?? ViewValue.color(value)) ?? .secondary,
+                   text: ViewValue.text(value, people: context.host.personName))
+    }
+}
+
+/// A value's name after its dot, when it has a color.
+private struct ViewDotted: View {
+    let color: Color?
+    let text: String
+
+    var body: some View {
         HStack(spacing: 5) {
-            Circle().fill(Color(viewHex: element.string("color") ?? own) ?? .secondary).frame(width: 8, height: 8)
-            Text(ViewValue.text(value, people: context.host.personName))
+            if let color { ViewDot(color: color).accessibilityHidden(true) }
+            Text(text)
         }
+    }
+}
+
+private struct ViewDot: View {
+    static let size: CGFloat = 8
+    let color: Color
+
+    var body: some View { Circle().fill(color).frame(width: Self.size, height: Self.size) }
+
+    /// The dot as a native menu takes it: a picture, which keeps its color, with the room before the
+    /// words that a pop-up button leaves out.
+    @MainActor
+    static func menuImage(_ color: Color) -> Image {
+        let size = CGSize(width: Self.size + 4, height: Self.size), dot = CGRect(x: 0, y: 0, width: Self.size, height: Self.size)
+        #if os(macOS)
+        let image = NSImage(size: size, flipped: false) { _ in NSColor(color).setFill(); NSBezierPath(ovalIn: dot).fill(); return true }
+        image.isTemplate = false
+        return Image(nsImage: image)
+        #else
+        let image = UIGraphicsImageRenderer(size: size).image { _ in UIColor(color).setFill(); UIBezierPath(ovalIn: dot).fill() }
+        return Image(uiImage: image.withRenderingMode(.alwaysOriginal))
+        #endif
     }
 }
 

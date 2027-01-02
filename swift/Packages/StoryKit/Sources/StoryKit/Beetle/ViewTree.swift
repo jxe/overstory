@@ -129,6 +129,12 @@ public struct ViewStateChange: Sendable, Equatable {
 /// How the values in an element's props read: a row is `{row, key}`, with its `name`, `color`
 /// and `portrait` when the element draws it, and an enum value `{enum, name, …fields}`.
 public enum ViewValue {
+    /// The color a row or an enum's value has of its own, as it is stored.
+    static func color(_ value: JSONValue?) -> String? {
+        guard case let .object(fields)? = value, case let .string(color)? = fields["color"] else { return nil }
+        return color
+    }
+
     /// The value as a mutation's input takes it.
     public static func input(_ value: JSONValue) -> JSONValue {
         switch value {

@@ -51,6 +51,17 @@ extension ViewElement {
     var isMoreMenu: Bool {
         ViewValue.text(props["label"]).allSatisfy { "….⋯".contains($0) || $0.isWhitespace }
     }
+
+    /// Whether a `Menu` has no border and is quieter than the text around it, as one with an icon is.
+    var isQuietMenu: Bool { !isMoreMenu && !(string("icon") ?? "").isEmpty }
+
+    /// Whether a `Picker` has nothing between its tags, and so reads as its value.
+    var readsAsValue: Bool {
+        children.allSatisfy { child in
+            guard case let .text(text) = child else { return false }
+            return text.allSatisfy(\.isWhitespace)
+        }
+    }
 }
 
 /// A `Menu` (Beetle, "Menus"): a native menu of actions, or a panel that stays open while its
@@ -77,7 +88,7 @@ struct ViewMenu: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
             button
-                .modifier(ViewMenuButtonStyle(isMore: element.isMoreMenu))
+                .modifier(ViewMenuButtonStyle(isMore: element.isMoreMenu, isQuiet: element.isQuietMenu))
                 .accessibilityLabel(element.menuName)
                 .opacity(run.isRunning ? 0.4 : 1)
                 .overlay { if run.isRunning { ProgressView().controlSize(.small) } }
@@ -97,8 +108,8 @@ struct ViewMenu: View {
                     .contentShape(.rect)
                     #endif
             }
-        } else if let symbol = element.symbol {
-            opener { Label(title, systemImage: symbol).labelStyle(ViewIconLabelStyle()) }
+        } else if element.isQuietMenu {
+            opener { ViewQuietLabel { ViewIconLabel(symbol: element.symbol) { Text(title) } } }
         } else {
             opener { Text(title) }
         }
@@ -137,10 +148,10 @@ struct ViewMenu: View {
         }
     }
 
-    /// Whether the button points down, as the Mac's pull-down buttons do. An ellipsis says it already.
+    /// Whether the button points down, as the Mac's pull-down buttons do. An ellipsis says it already, and a quiet one has no room for it.
     private var showsIndicator: Bool {
         #if os(macOS)
-        !element.isMoreMenu
+        !element.isMoreMenu && !element.isQuietMenu
         #else
         false
         #endif
@@ -159,9 +170,11 @@ struct ViewMenu: View {
     }
 }
 
-/// A "…" has no border, as in Apple's apps, and on the Mac shows one under the pointer.
+/// A "…" has no border, as in Apple's apps, and on the Mac shows one under the pointer. One with an
+/// icon never has.
 private struct ViewMenuButtonStyle: ViewModifier {
     let isMore: Bool
+    let isQuiet: Bool
 
     func body(content: Content) -> some View {
         if isMore {
@@ -171,6 +184,8 @@ private struct ViewMenuButtonStyle: ViewModifier {
             #else
             content.buttonStyle(.borderless).tint(.secondary)
             #endif
+        } else if isQuiet {
+            content.viewQuietButton()
         } else {
             content.buttonStyle(.bordered)
         }
