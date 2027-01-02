@@ -101,6 +101,8 @@ struct ViewTreeTests {
     @Test("A schema's own view is found beside its named ones")
     func unnamedView() {
         #expect(PageViewBlocks.hasUnnamedView("main table Game:\n  name: Text\n\nview():\n  <Text>a</Text>\n"))
+        #expect(PageViewBlocks.hasUnnamedView("main table Game:\n  name: Text\n\nview:\n  <Text>a</Text>\n"))
+        #expect(!PageViewBlocks.hasUnnamedView("main table Game:\n  name: Text\n\nview ByName:\n  <Text>view:</Text>\n"))
         #expect(!PageViewBlocks.hasUnnamedView("main table Game:\n  name: Text\n\nview ByName():\n  <Text>view(</Text>\n"))
         #expect(!PageViewBlocks.hasUnnamedView("main table Game:\n  name: Text\n\nview(tab) for g in Game:\n  <Text>a</Text>\n"))
     }
@@ -110,10 +112,10 @@ struct ViewTreeTests {
         #expect(PageViewBlocks.names(in: [
             "import lib.beetle\n\n<Column>\n  <Text>a</Text>\n</Column>",
             "view Late():\n  <Text>b</Text>\n\nview For(id: Text):\n  <Text/>\n\nview Data():\n  // rows\n  { a: 1 }\n\nview Inline(): { a: 1 }",
-            "view():\n  <Text>c</Text>\n\nmutation add():\n  let x = 1",
+            "view:\n  <Text>c</Text>\n\nview Short:\n  <Text/>\n\nmutation add():\n  let x = 1",
             "// nothing",
             "<Text>\n  d\n</Text>",
-        ]) == [["#1"], ["Late"], ["#2"], [], ["#3"]])
+        ]) == [["#1"], ["Late"], ["#2", "Short"], [], ["#3"]])
     }
 
     @Test("A view's Markdown reads as text with its marks")

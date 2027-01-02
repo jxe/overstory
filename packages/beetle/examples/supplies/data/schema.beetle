@@ -41,7 +41,7 @@ enum ListKind:
 // What `~views` used to say: ordinary views over the standard Rows element, which
 // Story draws natively and lets readers edit. Addressed as data/schema?view=ByOwner.
 
-view ByOwner():
+view ByOwner:
   <Rows
     for={l in List}
     group={l.owner}

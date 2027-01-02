@@ -40,7 +40,7 @@ public struct ViewAddress: Equatable, Sendable {
 public enum PageViewBlocks {
     /// Whether a `.beetle` file's text declares an unnamed view.
     public static func hasUnnamedView(_ source: String) -> Bool {
-        source.split(whereSeparator: \.isNewline).contains { $0.hasPrefix("view(") && !drawsRows($0) }
+        source.split(whereSeparator: \.isNewline).contains { $0.prefixMatch(of: /view\s*[(:{]/) != nil && !drawsRows($0) }
     }
 
     /// Whether a line starts a `view for` a table's rows, which has no name and is no page's own.
@@ -53,7 +53,7 @@ public enum PageViewBlocks {
             let lines = source.split(whereSeparator: \.isNewline)
             return lines.indices.compactMap { index -> String? in
                 let line = lines[index]
-                if (line.first == "<" && line.dropFirst().first?.isLetter == true) || (line.wholeMatch(of: /view\s*[(:].*/) != nil && !drawsRows(line)) {
+                if (line.first == "<" && line.dropFirst().first?.isLetter == true) || (line.wholeMatch(of: /view\s*[(:{].*/) != nil && !drawsRows(line)) {
                     unnamed += 1
                     return "#\(unnamed)"
                 }

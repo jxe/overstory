@@ -27,5 +27,5 @@ view(id):
   </Column>
 
 // expect: two-unnamed-views
-view():
+view:
   <Text>again</Text>

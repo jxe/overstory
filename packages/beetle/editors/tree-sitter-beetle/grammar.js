@@ -54,7 +54,7 @@ module.exports = grammar({
       prec.right(seq(
         "view",
         choice(
-          seq(optional(field("name", $.identifier)), $.parameters),
+          seq(optional(field("name", $.identifier)), optional($.parameters)),
           seq(optional($.parameters), $.view_rows),
         ),
         choice(seq(":", repeat(choice($._newline, seq(choice($.view_line, $.element, $.data_record), $._newline)))), $.data_record),

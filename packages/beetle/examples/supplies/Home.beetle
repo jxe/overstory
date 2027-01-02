@@ -2,7 +2,7 @@
 import data/schema.beetle
 import parts/cards.beetle
 
-view():
+view:
   <Column spacing="large">
     <Text style="heading">Meaning Supplies</Text>
     <Text style="secondary">a directory of social practices</Text>

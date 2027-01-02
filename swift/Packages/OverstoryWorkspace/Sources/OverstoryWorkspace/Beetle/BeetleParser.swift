@@ -814,7 +814,7 @@ extension Cursor {
             skipInlineSpace()
             let name = nameHere == "for" ? nil : nameHere
             position += name?.utf16.count ?? 0
-            var view = BeetleView(name: name, parameters: nameHere == "for" ? [] : try parameters())
+            var view = BeetleView(name: name, parameters: looking(at: "(") ? try parameters() : [])
             if keyword("for") {
                 if name != nil { throw failure("A view for a table's rows has no name") }
                 skipSpace()

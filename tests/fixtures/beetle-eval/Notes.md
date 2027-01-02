@@ -8,7 +8,7 @@ from drawing.beetle import Named
 Some words, and a block that isn't one:
 
 ```
-view Nope():
+view Nope:
 ```
 
   ~~~ view
@@ -17,6 +17,6 @@ view Nope():
   view(who: Person):
     <Text for={l in who.ownedLists}>{l.name}</Text>
 
-  view Shared():
+  view Shared:
     <Named l="L1" on={null} />
   ~~~

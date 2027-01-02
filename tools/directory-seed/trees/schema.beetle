@@ -34,6 +34,3 @@ enum Arrival:
   Placed
   SharedWithYou
   Followed
-
-re Tree:
-  ~views([{ label: "Recent", line: [title, owner, visits.at ~latest ~ago], sort: visits.at ~latest }, { label: "By kind", group: kind, line: [title, owner, parent] }, { label: "By owner", group: owner, line: [title, visits.at ~latest ~ago] }])

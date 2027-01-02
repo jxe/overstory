@@ -1,12 +1,12 @@
 // State in the address: each kind of value, and a view drawn inside, whose state isn't there.
 from data/schema.beetle import List, Visibility
 
-view Inner():
+view Inner:
   state q = "inner"
 
   <Text>{q}</Text>
 
-view():
+view:
   state q = ""
   state open = false
   state size = 2

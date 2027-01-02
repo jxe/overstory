@@ -2197,7 +2197,7 @@ export class Checker {
         }
         case "element": {
           if (!isPage) {
-            this.error("bare-element", "In a .beetle file an element belongs to a view: view(): and the element below", decl.element.typeSpan);
+            this.error("bare-element", "In a .beetle file an element belongs to a view: view: and the element below", decl.element.typeSpan);
             break;
           }
           unnamed += 1;

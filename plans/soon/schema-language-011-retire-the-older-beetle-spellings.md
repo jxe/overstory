@@ -35,8 +35,8 @@ What is left:
 - **Other people's directories.** They were made from the same seed, so they need the same
   conversion. The seed in `tools/directory-seed` now uses `(inverse …)`, with its version still 5,
   because a directory with a lower version than the seed is replaced (`PersonalDirectory.open`).
-- **`~views`.** The three converted schemas still have their `~views` lines. Nothing draws them.
-  Write the views that replace them, or drop the lines, before `~views` stops being read.
+- **`~views`.** Nothing draws it, and the seed and the games example no longer have it. Drop it from
+  other people's directories with the rest.
 
 The script that converted the first three is in git history as `tools/convert-live.ts` (commit
 `b8cf4730`). It replaces one typed node's schema text, guarded by the current head, and refuses

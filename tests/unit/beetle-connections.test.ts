@@ -52,7 +52,7 @@ view Mine(who: Person):
     ]
   }
 
-view All():
+view All:
   {
     guides: [
       for={g in Guide, (t, pair) in g.tags}

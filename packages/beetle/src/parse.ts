@@ -1692,7 +1692,7 @@ function declaration(src: Source, first: number, last: number, diagnostics: Diag
     const name = named === "for" ? null : named;
     if (name) c.pos += name.length;
     const nameSpan = name ? c.span(nameStart) : c.src.span(start, start + 4);
-    const ps = named === "for" ? [] : params(c);
+    const ps = c.peek() === "(" ? params(c) : [];
     if (c.keyword("for")) {
       if (name) c.fail(`A view for a table's rows has no name: view for ${name.toLowerCase()[0]} in …`, nameStart, nameStart + name.length);
       c.ws();

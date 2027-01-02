@@ -12,7 +12,7 @@ mutation existsAndNot(l: List, p: Practice):
   l.items(p)
   not l.items(p)
 
-view SameOwner():
+view SameOwner:
   {
     lists: [for={l in List} orderBy={l.name} {
       name
@@ -47,7 +47,7 @@ view Conditions(who: Person, since: Text, names: Text[], minimum: Int):
     firstOpen: [for={l in List} where={l.visibility == Public} orderBy={l.name} limit={1} { name }]
   }
 
-view Shapes():
+view Shapes:
   {
     lists: [for={l in List} orderBy={l.name} {
       title: name
@@ -58,7 +58,7 @@ view Shapes():
     }]
   }
 
-view Owners():
+view Owners:
   <Column for={l in List} orderBy={l.name}>
     <Text for={o in List} where={o.owner == l.owner, o != l}>{o.name} {count(o.items)}</Text>
   </Column>
@@ -70,7 +70,7 @@ mutation share(l: List, visibility: Visibility):
 mutation tagAll(l: List, tags: Tag[], since: Date?):
   l.openToEdits = true
 
-view NameField():
+view NameField:
   <TextField name="name" />
 
 view Controls(l: List):

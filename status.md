@@ -51,6 +51,8 @@ A `table` or `enum` block that starts with `...` adds to one declared elsewhere 
 ([Adding to a table](docs/overstory-spec/2.1-beetle.md#adding-to-a-table)). It replaces `re`, which is still read and which the
 formatter rewrites.
 
+A view without parameters is written without `()` (`view:`, `view Late:`). The formatter drops an empty `()`.
+
 `table Person:` with `...` gives people fields that belong to one tree ([Fields on Person](docs/overstory-spec/2.1-beetle.md#fields-on-person)).
 They are rows of a table named `People`, keyed by profile id and made when first written. Known gap: when someone with a
 `contact:` placeholder gets a profile, the rewrite of placeholders doesn't move their `People` row.

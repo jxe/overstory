@@ -7,5 +7,5 @@ import cycle.beetle
 import ../supplies/parts/cards.beetle
 import more-cards.beetle
 
-view():
+view:
   <Text>hi</Text>

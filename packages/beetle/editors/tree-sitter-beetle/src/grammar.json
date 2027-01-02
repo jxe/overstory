@@ -212,8 +212,16 @@
                     ]
                   },
                   {
-                    "type": "SYMBOL",
-                    "name": "parameters"
+                    "type": "CHOICE",
+                    "members": [
+                      {
+                        "type": "SYMBOL",
+                        "name": "parameters"
+                      },
+                      {
+                        "type": "BLANK"
+                      }
+                    ]
                   }
                 ]
               },

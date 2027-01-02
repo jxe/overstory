@@ -3,7 +3,7 @@
 import data/schema.beetle
 import parts/cards.beetle
 
-view():
+view:
   state q = ""
   keep sortBy = "name"
 

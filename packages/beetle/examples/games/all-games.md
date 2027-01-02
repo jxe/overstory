@@ -4,7 +4,7 @@
 from games/schema.beetle import GameCard, Game
 
 // Search by name, pick a status, and sort.
-view():
+view:
   state q = ""
   state status = "All"
   keep sortBy = "name"

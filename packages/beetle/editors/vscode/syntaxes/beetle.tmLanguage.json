@@ -84,6 +84,17 @@
           "name": "keyword.control.import.beetle"
         },
         {
+          "match": "^(view)\\b\\s*(?!for\\b)([A-Za-z_][A-Za-z0-9_]*)?\\s*(?=[:{])",
+          "captures": {
+            "1": {
+              "name": "storage.type.view.beetle"
+            },
+            "2": {
+              "name": "entity.name.function.view.beetle"
+            }
+          }
+        },
+        {
           "begin": "^(view)\\b\\s*([A-Za-z_][A-Za-z0-9_]*)?\\s*(?=\\()",
           "beginCaptures": {
             "1": {

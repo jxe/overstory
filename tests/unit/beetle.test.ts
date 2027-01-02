@@ -79,7 +79,7 @@ describe("beetle formatting", () => {
 
   test("a page's blocks are formatted and its prose kept", () => {
     const page = "# Title\n\nSome *prose*.\n\n```view\nview   Late( ) :\n  <Text   if={ not  page.done }>late</Text>\n```\n";
-    expect(formatPage(page, formatView)).toBe("# Title\n\nSome *prose*.\n\n```view\nview Late():\n  <Text if={not page.done}>late</Text>\n```\n");
+    expect(formatPage(page, formatView)).toBe("# Title\n\nSome *prose*.\n\n```view\nview Late:\n  <Text if={not page.done}>late</Text>\n```\n");
   });
 
   test("formatting keeps comments, lines up fields and connections, and wraps long facts", () => {
@@ -240,6 +240,16 @@ describe("beetle parsing", () => {
     expect(decl.body!.span).toMatchObject({ line: 2, column: 3, endLine: 5, endColumn: 10 });
   });
 
+  test("a view without parameters leaves out its ()", () => {
+    const short = "view:\n  <Text>a</Text>\n\nview Late:\n  <Text>b</Text>\n\nview Data:\n  {\n    a: 1\n  }\n";
+    const { file, diagnostics } = parseView(short);
+    expect(diagnostics).toEqual([]);
+    expect(file.declarations.map((d) => d.decl.kind === "view" && [d.decl.name, d.decl.params])).toEqual([[null, []], ["Late", []], ["Data", []]]);
+    expect(formatView(short)).toBe(short);
+    expect(formatView(short.replaceAll(/^(view.*):$/gm, "$1():"))).toBe(short);
+    expect(parseView("mutation go:\n  let x = 1\n").diagnostics[0]!.message).toBe("Expected '('");
+  });
+
   test("a broken declaration doesn't hide the next", () => {
     const { file, diagnostics } = parseView("view(:\n  <Text/>\n\nview Ok():\n  <Text/>\n");
     expect(diagnostics.map((d) => [d.line, d.code])).toEqual([[1, "syntax"]]);
@@ -254,7 +264,7 @@ describe("beetle parsing", () => {
   });
 
   test("an element of its own closes in the first column", () => {
-    const text = "<Column>\n  <Text>a</Text>\n</Column>\n\nview Late():\n  <Text>b</Text>\n";
+    const text = "<Column>\n  <Text>a</Text>\n</Column>\n\nview Late:\n  <Text>b</Text>\n";
     const { file, diagnostics } = parseView(text);
     expect(diagnostics).toEqual([]);
     expect(file.declarations.map((d) => d.decl.kind)).toEqual(["element", "view"]);

@@ -23,7 +23,7 @@ enum Mood:
   Calm
   Busy
 
-view():
+view:
   <Column>
     // expect: enum-value
     <Text

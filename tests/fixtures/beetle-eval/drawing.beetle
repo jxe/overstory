@@ -19,14 +19,14 @@ view Named(l: L, on: Bool?):
     <Button action={rename(l, name: l.name + "!")} then="../Home.beetle">Shout</Button>
   </Column>
 
-view():
+view:
   <Column>
     <Named l={l} on={null} for={l in L} where={mine(l)} orderBy={l.name desc} />
     <Named l="L2" on={false} />
     <Link to="https://example.com/a" /><Link to={"#top"} />
   </Column>
 
-view Grouped():
+view Grouped:
   <Column>
     <Row for={l in L, p in l.items} group={p.authors} orderBy={l.name, p.name desc}>
       <Text>{l.name}</Text>

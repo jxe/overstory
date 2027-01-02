@@ -44,7 +44,7 @@ view for p in Person where p.role = Editor:
 view for p in Person:
   <Text>{p.name} is a {p.role}, {count(p.languages)} languages, leads {count(p.leads)}</Text>
 
-view():
+view:
   <Column>
     <Row for={t in Team}>
       <Link to={t}>{t.name}</Link>

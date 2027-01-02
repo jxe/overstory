@@ -122,7 +122,7 @@ export function withoutBroken(markdown: string, diagnostics: readonly Diagnostic
     const starts = lines.flatMap((line, i) => (/^(?!\}|<\/|\/?>)\S/.test(line) ? [i] : []));
     for (const [k, start] of starts.entries()) {
       const first = lines[start]!, end = starts[k + 1] ?? lines.length;
-      const isUnnamed = /^(?:<[A-Za-z]|view\s*[(:])/.test(first);
+      const isUnnamed = /^(?:<[A-Za-z]|view\s*[(:{])/.test(first);
       const name = isUnnamed ? `#${++unnamed}` : /^view\s+([A-Za-z_][A-Za-z0-9_]*)/.exec(first)?.[1];
       const problem = diagnostics.find((d) => d.line >= block.line + start && d.line < block.line + end);
       if (!problem) continue;

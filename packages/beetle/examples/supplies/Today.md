@@ -10,7 +10,7 @@ from Timer.beetle import view as Timer
 ```
 
 ```view
-view Late():
+view Late:
   <Column>
     <Text
       for={c in page.children}
