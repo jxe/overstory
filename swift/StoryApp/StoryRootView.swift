@@ -3357,6 +3357,12 @@ struct StoryRootView: View {
                             Divider()
                         }
                         StoryPageViewsScope(binding: lease.binding, sourceDirectory: node.sourceDirectory, reference: node.reference, place: model.viewPlace(at: location), workspace: workspace) { views in
+                            let viewBlock: @MainActor (Block) -> StoryViewBlock? = { block in
+                                guard case let .code(source, "view") = block.kind else { return nil }
+                                return StoryViewBlock(
+                                    id: block.id, source: source, views: views, document: lease.binding.document, host: host,
+                                    reference: node.reference, workspace: workspace, readOnly: !node.isWritable)
+                            }
                             StoryEditorSurface(
                                 binding: lease.binding,
                                 host: host,
@@ -3378,10 +3384,9 @@ struct StoryRootView: View {
                             .codeBlocks(highlight: { source, language in
                                 language == "beetle" ? BeetleSource.highlighted(source) : nil
                             }, drawing: { block in
-                                guard case let .code(source, "view") = block.kind else { return nil }
-                                return AnyView(StoryViewBlock(
-                                    id: block.id, source: source, views: views, document: lease.binding.document, host: host,
-                                    reference: node.reference, workspace: workspace, readOnly: !node.isWritable))
+                                viewBlock(block).map { AnyView($0) }
+                            }, control: { block in
+                                viewBlock(block).map { AnyView(StoryViewBlockButton(block: $0)) }
                             })
                         }
                         .id(ObjectIdentifier(lease.binding))

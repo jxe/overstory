@@ -18,6 +18,7 @@ public struct StoryEditorSurface<Footer: View>: View {
     private var editorCallouts: [EditorCallout] = []
     private var codeHighlight: @MainActor (String, String?) -> AttributedString? = { _, _ in nil }
     private var codeDrawing: @MainActor (Block) -> AnyView? = { _ in nil }
+    private var codeControl: @MainActor (Block) -> AnyView? = { _ in nil }
 
     /// Others in this document, beside their blocks (presence).
     public func peers(_ values: [EditorPeer], tint: Bool = false) -> Self {
@@ -37,11 +38,13 @@ public struct StoryEditorSurface<Footer: View>: View {
     /// Code blocks with colored source, or drawn by the app, such as a page's views.
     public func codeBlocks(
         highlight: @escaping @MainActor (String, String?) -> AttributedString?,
-        drawing: @escaping @MainActor (Block) -> AnyView?
+        drawing: @escaping @MainActor (Block) -> AnyView?,
+        control: @escaping @MainActor (Block) -> AnyView? = { _ in nil }
     ) -> Self {
         var copy = self
         copy.codeHighlight = highlight
         copy.codeDrawing = drawing
+        copy.codeControl = control
         return copy
     }
 
@@ -98,7 +101,7 @@ public struct StoryEditorSurface<Footer: View>: View {
         .accessories(accessories, reveal: accessoryReveal)
         .peers(editorPeers, tint: tintsPeerRows)
         .callouts(editorCallouts)
-        .codeBlocks(highlight: codeHighlight, drawing: codeDrawing)
+        .codeBlocks(highlight: codeHighlight, drawing: codeDrawing, control: codeControl)
         .bulletMarkers([.timeRows])
         .hostContent(belowTitle: belowTitle)
         // EditorView keeps its key monitor, commands, undo history and document

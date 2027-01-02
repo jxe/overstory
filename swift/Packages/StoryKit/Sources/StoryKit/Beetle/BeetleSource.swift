@@ -91,7 +91,7 @@ public enum BeetleSource {
         return text + AttributedString(source[position...])
     }
 
-    private static func color(_ kind: Kind) -> Color {
+    static func color(_ kind: Kind) -> Color {
         switch kind {
         case .comment: .secondary
         case .string: .red

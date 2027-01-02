@@ -79,8 +79,35 @@ final class StoryPageViews {
     private(set) var isDisconnected = false
     /// Blocks shown as their source by choice.
     var showsSource: Set<BlockID> = []
-    /// Source being edited, kept here because a row off screen loses its own state.
-    var drafts: [BlockID: String] = [:]
+    /// Source as typed, kept here because a row off screen loses its own state. One that is written
+    /// stays until its row has the block's new text, so that the editor never shows the old.
+    private(set) var drafts: [BlockID: String] = [:]
+    private var unsaved: Set<BlockID> = []
+
+    func type(_ text: String, in id: BlockID) {
+        drafts[id] = text
+        unsaved.insert(id)
+        // What was just typed may be the block's first view. It is still being written.
+        showsSource.insert(id)
+    }
+
+    /// Writes what was typed in a block to the page, as one change, over any made elsewhere since.
+    func save(_ id: BlockID, in document: Quagmire.Document) {
+        guard unsaved.remove(id) != nil, let draft = drafts[id] else { return }
+        guard case let .code(source, language)? = document.find(id)?.kind, source != draft else { return drafts[id] = nil }
+        document.transaction(name: "Edit View") {
+            document.mutate(id) { $0.kind = .code(source: draft, language: language) }
+        }
+    }
+
+    func saveAll(in document: Quagmire.Document) {
+        for id in unsaved { save(id, in: document) }
+    }
+
+    /// A block's row has its text as it is now.
+    func sourceIsCurrent(_ id: BlockID) {
+        if !unsaved.contains(id) { drafts[id] = nil }
+    }
 
     func update(_ blocks: [ViewBlock]) {
         let next = Dictionary(zip(blocks.map(\.id), PageViewBlocks.names(in: blocks.map(\.source)))) { first, _ in first }
@@ -272,6 +299,15 @@ private struct StoryPageViewsFollower: View {
         Color.clear
             .onChange(of: place?.id, initial: true) { views.open(reference, at: place) }
             .onChange(of: StoryPageViews.viewBlocks(in: document.children), initial: true) { _, blocks in views.update(blocks) }
+            .onChange(of: scenePhase) { _, phase in
+#if os(macOS)
+                let isLeaving = phase == .background
+#else
+                // Before the page is saved on the way out.
+                let isLeaving = phase != .active
+#endif
+                if isLeaving { views.saveAll(in: document) }
+            }
             .task(id: request) { if let request { await views.follow(request) } }
             .task(id: local) { if let local { await views.evaluate(local, provider: workspace.provider) } }
             .accessibilityHidden(true)
@@ -290,84 +326,49 @@ struct StoryViewBlock: View {
     let readOnly: Bool
     @Environment(\.openURL) private var openURL
 
-    /// How the block is shown. The button beside it has the symbol of the one it is in.
-    private enum Mode: CaseIterable {
-        case view, source, edit
-
-        var name: String {
-            switch self {
-            case .view: "View"
-            case .source: "Source"
-            case .edit: "Edit Source"
-            }
-        }
-
-        var symbol: String {
-            switch self {
-            case .view: "eye"
-            case .source: "chevron.left.forwardslash.chevron.right"
-            case .edit: "pencil"
-            }
-        }
-    }
-
-    var body: some View {
-        let names = views.names[id] ?? []
-        let canDraw = !names.isEmpty && workspace.viewsClient(for: reference) != nil
-        let isWaiting = !canDraw && !names.isEmpty && isConfirming
-        let mode: Mode = views.drafts[id] != nil ? .edit : (canDraw || isWaiting) && !views.showsSource.contains(id) ? .view : .source
-        HStack(alignment: .top, spacing: 8) {
-            Group {
-                switch mode {
-                case .view where isWaiting: StoryDelayedProgressView().frame(height: 24)
-                case .view: drawing(names)
-                case .source: sourceText
-                case .edit: editor(views.drafts[id] ?? source)
-                }
-            }
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .accessibilityElement(children: .contain)
-            menu(mode, canDraw: canDraw)
-        }
-        .font(StoryStyle.editorTheme.body())
-        .foregroundStyle(StoryStyle.editorTheme.foreground)
-        .padding(.vertical, 4)
-    }
+    private var canDraw: Bool { views.names[id]?.isEmpty == false && workspace.viewsClient(for: reference) != nil }
 
     /// The host is on its way, and the source would only flash.
-    private var isConfirming: Bool { if case .confirming = workspace.launchPhase { true } else { false } }
-
-    private func menu(_ mode: Mode, canDraw: Bool) -> some View {
-        let modes = Mode.allCases.filter { $0 == mode || ($0 == .view ? canDraw : $0 == .source || !readOnly) }
-        return Menu {
-            Picker("Show as", selection: Binding(get: { mode }, set: { change(from: mode, to: $0) })) {
-                ForEach(modes, id: \.self) { Label($0.name, systemImage: $0.symbol).tag($0) }
-            }
-            .pickerStyle(.inline)
-            .labelsHidden()
-        } label: {
-            Image(systemName: mode.symbol).frame(width: 24, height: 24).contentShape(Rectangle())
-        }
-        .menuStyle(.button)
-        .buttonStyle(.plain)
-        .menuIndicator(.hidden)
-        .fixedSize()
-        .foregroundStyle(.secondary)
-        .help(mode.name)
-        .accessibilityLabel("Show as")
-        .accessibilityValue(mode.name)
-        .disabled(modes.count < 2)
+    private var isWaiting: Bool {
+        if !canDraw, views.names[id]?.isEmpty == false, case .confirming = workspace.launchPhase { true } else { false }
     }
 
-    /// Leaving the editor this way keeps what was written, as Done does.
-    private func change(from old: Mode, to new: Mode) {
-        guard new != old else { return }
-        if let draft = views.drafts[id] { commit(draft) }
-        switch new {
-        case .view: views.showsSource.remove(id)
-        case .source: views.showsSource.insert(id)
-        case .edit: views.drafts[id] = source
+    private var showsView: Bool { (canDraw || isWaiting) && !views.showsSource.contains(id) }
+
+    var body: some View {
+        Group {
+            if !showsView { sourceEditor }
+            else if isWaiting { StoryDelayedProgressView().frame(height: 24) }
+            else { drawing(views.names[id] ?? []) }
         }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .accessibilityElement(children: .contain)
+        .font(StoryStyle.editorTheme.body())
+        .foregroundStyle(StoryStyle.editorTheme.foreground)
+        .onChange(of: source, initial: true) { views.sourceIsCurrent(id) }
+        .onDisappear { views.save(id, in: document) }
+    }
+
+    /// Its symbol says how the block is shown, and a click shows it the other way.
+    fileprivate var modeButton: some View {
+        let showsView = showsView
+        return Button { if showsView { views.showsSource.insert(id) } else { showView() } } label: {
+            Image(systemName: showsView ? "eye" : "chevron.left.forwardslash.chevron.right")
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .font(StoryStyle.editorTheme.body())
+        .foregroundStyle(.secondary)
+        .help(showsView ? "Show Source" : "Show View")
+        .accessibilityLabel(showsView ? "Show Source" : "Show View")
+        // What is typed can become the view it lacks once it is written.
+        .disabled(!showsView && !canDraw && views.drafts[id] == nil)
+    }
+
+    private func showView() {
+        views.save(id, in: document)
+        views.showsSource.remove(id)
     }
 
     @ViewBuilder
@@ -379,43 +380,14 @@ struct StoryViewBlock: View {
         }
     }
 
-    private var sourceText: some View {
-        Text(BeetleSource.highlighted(source))
-            .font(StoryStyle.editorTheme.mono())
-            .textSelection(.enabled)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .modifier(StoryViewSourceBox())
-    }
-
-    private func editor(_ draft: String) -> some View {
-        VStack(alignment: .trailing, spacing: 8) {
-            // The text it lays over sets the height, since a text editor has none of its own.
-            Text(draft + "\n ")
-                .font(StoryStyle.editorTheme.mono())
-                .hidden()
-                .padding(.horizontal, 5)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .overlay {
-                    TextEditor(text: Binding(get: { views.drafts[id] ?? draft }, set: { views.drafts[id] = Self.straightened($0, like: source) }))
-                        .font(StoryStyle.editorTheme.mono())
-                        .scrollContentBackground(.hidden)
-                        .scrollDisabled(true)
-                        .autocorrectionDisabled()
-#if os(iOS)
-                        .textInputAutocapitalization(.never)
-                        .keyboardType(.asciiCapable)
-                        .contentMargins(.all, 0)
-#endif
-                        .accessibilityLabel("View source")
-                }
-            HStack {
-                Button("Cancel") { views.drafts[id] = nil }
-                Button("Done") { commit(views.drafts[id] ?? draft) }
-                    .buttonStyle(.borderedProminent)
-                    .keyboardShortcut(.return, modifiers: .command)
-            }
-            .controlSize(.small)
-        }
+    private var sourceEditor: some View {
+        BeetleSourceEditor(
+            text: views.drafts[id] ?? source, isEditable: !readOnly, foreground: StoryStyle.editorTheme.foreground,
+            onChange: { views.type(Self.straightened($0, like: source), in: id) },
+            onEnd: { views.save(id, in: document) },
+            onSubmit: showView
+        )
+        .frame(maxWidth: .infinity, alignment: .leading)
         .modifier(StoryViewSourceBox())
     }
 
@@ -423,17 +395,6 @@ struct StoryViewBlock: View {
     static func straightened(_ text: String, like source: String) -> String {
         guard !source.contains(where: { "“”‘’".contains($0) }) else { return text }
         return String(text.map { "“”".contains($0) ? "\"" : "‘’".contains($0) ? "'" : $0 })
-    }
-
-    private func commit(_ text: String) {
-        views.drafts[id] = nil
-        views.showsSource.remove(id)
-        guard text != source else { return }
-        document.transaction(name: "Edit View") {
-            document.mutate(id) { block in
-                if case let .code(_, language) = block.kind { block.kind = .code(source: text, language: language) }
-            }
-        }
     }
 
     // MARK: What the drawn view needs of the page
@@ -453,6 +414,13 @@ struct StoryViewBlock: View {
             }
         }
     }
+}
+
+/// The button beside a `view` block that switches between what it draws and its source.
+struct StoryViewBlockButton: View {
+    let block: StoryViewBlock
+
+    var body: some View { block.modeButton }
 }
 
 /// What the host answered for a view, or why there is nothing yet.

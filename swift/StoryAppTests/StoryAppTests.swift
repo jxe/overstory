@@ -2152,3 +2152,46 @@ private actor SidebarCountingProvider: WorkspaceProvider {
     func readFile(_ reference: WorkspaceReference) async throws -> Data { try await base.readFile(reference) }
     func openDocument(_ reference: WorkspaceReference) async throws -> any WorkspaceDocumentSession { try await base.openDocument(reference) }
 }
+
+@MainActor @Suite("Typing in a view's source")
+struct ViewSourceTypingTests {
+    private func page(_ source: String) -> (Quagmire.Document, BlockID) {
+        let block = Block.code(source: source, language: "view")
+        return (Quagmire.Document(id: DocumentID("view-source"), children: [block]), block.id)
+    }
+
+    private func source(_ document: Quagmire.Document, _ id: BlockID) -> String? {
+        guard case let .code(source, "view")? = document.find(id)?.kind else { return nil }
+        return source
+    }
+
+    @Test func isWrittenOnceWhenItEnds() {
+        let (document, id) = page("<Text>One</Text>")
+        let views = StoryPageViews()
+        views.type("<Text>Tw</Text>", in: id)
+        views.type("<Text>Two</Text>", in: id)
+        #expect(source(document, id) == "<Text>One</Text>")
+        #expect(views.showsSource.contains(id))
+        views.save(id, in: document)
+        #expect(source(document, id) == "<Text>Two</Text>")
+        // The editor keeps what was typed until its row has it, and then follows the page.
+        #expect(views.drafts[id] == "<Text>Two</Text>")
+        views.sourceIsCurrent(id)
+        #expect(views.drafts[id] == nil)
+    }
+
+    @Test func outlastsAChangeMadeElsewhere() {
+        let (document, id) = page("one")
+        let views = StoryPageViews()
+        views.type("typed", in: id)
+        document.mutate(id) { $0.kind = .code(source: "elsewhere", language: "view") }
+        views.sourceIsCurrent(id)
+        #expect(views.drafts[id] == "typed")
+        views.saveAll(in: document)
+        #expect(source(document, id) == "typed")
+        // Nothing is left to write over what comes later.
+        document.mutate(id) { $0.kind = .code(source: "later", language: "view") }
+        views.saveAll(in: document)
+        #expect(source(document, id) == "later")
+    }
+}
