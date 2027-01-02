@@ -11,6 +11,7 @@ struct StoryCollectionView: View {
     /// Shown when the folder holds no logical collection (a `_store.*` from before 005).
     let kind: String
     let rowCount: Int?
+    let open: @MainActor (WorkspaceReference) -> Void
 
     private enum Load {
         case loading
@@ -21,6 +22,12 @@ struct StoryCollectionView: View {
 
     @State private var load = Load.loading
     @State private var query = ""
+    /// Trees taken off the directory's list, until their rows are gone here too.
+    @State private var removed: Set<String> = []
+    /// What was last taken off, shown where its row was: below the line `after`, or first.
+    @State private var undo: (title: String, edits: [RowEdit], after: String?)?
+    /// The directory's trees that Story wouldn't list again by itself.
+    @State private var removable: Set<String> = []
 
     private struct LoadKey: Hashable {
         var node: WorkspaceNode
@@ -33,6 +40,7 @@ struct StoryCollectionView: View {
             .task(id: LoadKey(node: node, generation: workspace.generation, providerRevision: workspace.providerRevision)) {
                 await reload()
             }
+            .task(id: workspace.specialTrees) { await findRemovable() }
     }
 
     @ViewBuilder
@@ -52,11 +60,41 @@ struct StoryCollectionView: View {
 
     private func reload() async {
         do {
-            load = .loaded(try await workspace.provider.collectionRows(node.reference))
+            let collection = try await workspace.provider.collectionRows(node.reference)
+            load = .loaded(collection)
+            if !removed.isEmpty { removed.formIntersection(collection.rows["Tree"]?.compactMap { $0["id"]?.stringValue } ?? []) }
+            await findRemovable()
         } catch WorkspaceCollectionError.notCollection {
             load = .notCollection
         } catch {
             load = .failed(error.localizedDescription)
+        }
+    }
+
+    private func findRemovable() async {
+        guard node.reference == workspace.directoryTreesReference, case let .loaded(collection) = load else { return }
+        removable = await workspace.removableDirectoryTrees(collection.rows["Tree"]?.compactMap { $0["id"]?.stringValue } ?? [])
+    }
+
+    private func follow(_ target: CollectionRowTarget) {
+        switch target {
+        case let .tree(id):
+            Task {
+                do { try await workspace.openNestedTree(TreeID(rawValue: id)) }
+                catch { workspace.errorMessage = error.localizedDescription }
+            }
+        case let .profile(id): open(WorkspaceReference(tree: TreeID(rawValue: id), path: "/"))
+        }
+    }
+
+    private func remove(_ tree: String, title: String, after: String?) {
+        removed.insert(tree)
+        Task {
+            do { undo = (title, try await workspace.removeFromDirectory(tree: tree), after) }
+            catch {
+                removed.remove(tree)
+                workspace.errorMessage = error.localizedDescription
+            }
         }
     }
 
@@ -71,33 +109,87 @@ struct StoryCollectionView: View {
                                    description: Text((error as? CollectionListError)?.message ?? error.localizedDescription))
         case let .success(list):
             let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
-            let lines = trimmed.isEmpty ? list.lines : list.lines.filter { line in
+            let listed = list.lines.filter { line in
+                guard case let .tree(id)? = line.target else { return true }
+                return !removed.contains(id)
+            }
+            let lines = trimmed.isEmpty ? listed : listed.filter { line in
                 ([line.title] + line.details).contains { $0.localizedCaseInsensitiveContains(trimmed) }
             }
             VStack(alignment: .leading, spacing: 8) {
                 HStack {
                     Text(list.table).font(.headline)
-                    Text(list.lines.count.formatted()).foregroundStyle(.secondary)
+                    Text(listed.count.formatted()).foregroundStyle(.secondary)
                     Spacer()
                     TextField("Search", text: $query)
                         .textFieldStyle(.roundedBorder)
                         .frame(maxWidth: 220)
                 }
+                if let undo, !lines.contains(where: { $0.id == undo.after }) { removedNotice(undo.title, undo.edits) }
                 ForEach(lines) { line in
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(line.title)
-                        if !line.details.isEmpty {
-                            Text(line.details.joined(separator: " · "))
-                                .font(.caption)
-                                .foregroundStyle(.secondary)
-                                .lineLimit(2)
-                        }
+                    if let target = line.target {
+                        CollectionRowButton(line: line) { follow(target) }
+                            .contextMenu {
+                                if case let .tree(id) = target, removable.contains(id) {
+                                    Button("Remove from List", systemImage: "minus.circle") {
+                                        remove(id, title: line.title, after: lines.prefix { $0.id != line.id }.last?.id)
+                                    }
+                                }
+                            }
+                    } else {
+                        CollectionRowLabel(line: line)
                     }
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(.vertical, 2)
+                    if let undo, undo.after == line.id { removedNotice(undo.title, undo.edits) }
                 }
             }
         }
+    }
+
+    private func removedNotice(_ title: String, _ edits: [RowEdit]) -> some View {
+        HStack {
+            Text("Removed “\(title)”.").foregroundStyle(.secondary)
+            Button("Undo") {
+                undo = nil
+                removed = []
+                Task { await workspace.restoreToDirectory(edits) }
+            }
+        }
+        .font(.callout)
+    }
+}
+
+private struct CollectionRowLabel: View {
+    let line: CollectionList.Line
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Text(line.title)
+            if !line.details.isEmpty {
+                Text(line.details.joined(separator: " · "))
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(2)
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.vertical, 2)
+    }
+}
+
+/// A row that opens something.
+private struct CollectionRowButton: View {
+    let line: CollectionList.Line
+    let action: () -> Void
+    @State private var isHovering = false
+
+    var body: some View {
+        Button(action: action) { CollectionRowLabel(line: line).contentShape(.rect) }
+            .buttonStyle(.plain)
+            .background {
+                // Wider than the text, which stays in line with the rows that open nothing.
+                RoundedRectangle(cornerRadius: 6).fill(.quaternary).opacity(isHovering ? 1 : 0).padding(.horizontal, -6)
+            }
+            .onHover { isHovering = $0 }
     }
 }
 
@@ -114,11 +206,12 @@ private struct CollectionListError: Error {
 
 /// A collection's main table as plain lines: each row's title (its `name` or
 /// `title`, else its first text field, else its key) and its other single values.
-private struct CollectionList {
+fileprivate struct CollectionList {
     struct Line: Identifiable {
         var id: String
         var title: String
         var details: [String]
+        var target: CollectionRowTarget?
     }
 
     var table: String
@@ -151,6 +244,7 @@ private struct CollectionList {
             if type == "Markdown" { return plain.split(separator: "\n").first.map(String.init) }
             return plain.isEmpty ? nil : plain
         }
+        let people = Set(schema.models.filter(\.people).map(\.name) + ["Person"])
         table = model.name
         lines = (collection.rows[stored.name] ?? []).enumerated().map { index, row in
             let value = { (field: SchemaResolvedField) in text(row[columns[field.name] ?? field.name], type: field.type) }
@@ -158,7 +252,8 @@ private struct CollectionList {
             return Line(
                 id: key,
                 title: titleField.flatMap(value) ?? key,
-                details: shown.filter { $0.name != titleField?.name }.compactMap(value)
+                details: shown.filter { $0.name != titleField?.name }.compactMap(value),
+                target: CollectionRowTarget(row, in: stored, fields: model.fields, people: people)
             )
         }
     }

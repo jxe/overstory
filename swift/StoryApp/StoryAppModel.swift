@@ -389,6 +389,10 @@ final class StoryWorkspaceState {
     private(set) var specialTrees: [PickerTree] = []
     /// Other trees by latest visit, from the directory.
     private(set) var recentTrees: [PickerTree] = []
+    /// What the trees' hosts said about them, kept between launches.
+    private var treeChecks = UserDefaults.standard.data(forKey: StoryWorkspaceState.treeChecksKey)
+        .flatMap { try? JSONDecoder().decode(DirectoryTreeChecks.self, from: $0) } ?? DirectoryTreeChecks()
+    private var treeCheckTask: Task<Void, Never>?
     /// Each tree's title in the directory, by TreeID, for naming trees anywhere.
     private(set) var directoryTreeTitles: [String: String] = [:]
     /// Pages opened before the directory was ready, to record once it is.
@@ -4462,6 +4466,8 @@ extension StoryWorkspaceState {
     private func record(_ visits: [DirectoryVisit]) async {
         guard let keeper = personalDirectory else { return }
         let directory = await keeper.tree?.id
+        // What was opened is there, whatever its host last said.
+        for visit in visits where treeChecks.isMissing(visit.tree.id) { treeChecks.note(visit.tree.id, .here) }
         await keeper.record(visits.filter { $0.tree.id != directory })
         await refreshRecentTrees()
     }
@@ -4562,7 +4568,8 @@ extension StoryWorkspaceState {
                                         host: tree.canonicalEndpoint.flatMap { URL(string: $0)?.host() }, parent: nil))
         }
 #else
-        for record in nativePlacements {
+        // Opening a tree keeps a copy here, but one you may only read was visited, not placed.
+        for record in nativePlacements where record.tree.grantsWrite {
             placed.append(directoryTree(record.tree.id, title: record.tree.canonicalPath?.split(separator: "/").last.map(String.init),
                                         path: record.tree.canonicalPath, host: record.origin.host(), parent: record.tree.parentTree))
         }
@@ -4586,14 +4593,83 @@ extension StoryWorkspaceState {
         }
         directoryTreeTitles = rows.compactMapValues { $0["title"]?.stringValue.flatMap { $0.isEmpty ? nil : $0 } }
         let skip = Set(specialTrees.map(\.id) + [personalDirectoryTree?.tree.id].compactMap { $0 })
-        recentTrees = latest.filter { !skip.contains($0.key) }.sorted { $0.value > $1.value }.prefix(Self.recentTreeCount).map { tree, _ in
+        recentTrees = latest.filter { !skip.contains($0.key) && !treeChecks.isMissing($0.key) }.sorted { $0.value > $1.value }.prefix(Self.recentTreeCount).map { tree, _ in
             let host = rows[tree]?["host"]?.stringValue
             let title = rows[tree]?["title"]?.stringValue.flatMap { $0.isEmpty ? nil : $0 } ?? host ?? tree
             return PickerTree(id: tree, title: title, subtitle: host)
         }
+        // Those left out are asked about too, so that one that is back is listed again.
+        let asked = recentTrees.map(\.id) + latest.keys.filter(treeChecks.isMissing)
+        checkRecentTrees(asked.compactMap { tree in rows[tree]?["host"]?.stringValue.map { (tree, $0) } })
     }
 
+#if os(iOS)
+    /// Trees kept on this device that Recent leaves out unless the directory lists them.
+    var unlistedPlacements: [String] {
+        guard personalDirectoryTree != nil else { return [] }
+        return nativePlacements.filter { !$0.tree.grantsWrite || treeChecks.isMissing($0.tree.id) }.map(\.tree.id)
+    }
+#endif
+
     static let recentTreeCount = 8
+    private static let treeChecksKey = "directory.treeChecks"
+
+    /// Ask each tree's own host whether it still has it, and leave out of Recent what it says it
+    /// hasn't. Nothing waits for the answers, and no row goes: access given back lists it again.
+    private func checkRecentTrees(_ trees: [(tree: String, host: String)]) {
+        let due = trees.filter { treeChecks.isDue($0.tree) }
+        guard treeCheckTask == nil, !due.isEmpty else { return }
+        treeCheckTask = Task(priority: .utility) {
+            let accounts = (try? await accountService.accounts()) ?? []
+            let before = treeChecks
+            for (tree, host) in due {
+                guard let account = accounts.first(where: { $0.credentialAvailable && $0.origin?.host() == host }),
+                      let client = try? await accountService.client(for: account) else { continue }
+                do {
+                    _ = try await client.descriptor(tree: tree)
+                    treeChecks.note(tree, .here)
+                } catch { treeChecks.note(tree, .init(error)) }
+            }
+            treeCheckTask = nil
+            guard treeChecks != before else { return }
+            UserDefaults.standard.set(try? JSONEncoder().encode(treeChecks), forKey: Self.treeChecksKey)
+            if due.contains(where: { treeChecks.isMissing($0.tree) != before.isMissing($0.tree) }) { await refreshRecentTrees() }
+        }
+    }
+
+    /// The directory's Trees collection, whose rows can be taken off the list.
+    var directoryTreesReference: WorkspaceReference? {
+        personalDirectoryTree.map { WorkspaceReference(tree: TreeID(rawValue: $0.tree.id), path: PersonalDirectory.trees) }
+    }
+
+    /// Those of `trees` Story wouldn't list again by itself: not the directory, your own or the
+    /// groups you run, nor any placed on a device of yours.
+    func removableDirectoryTrees(_ trees: [String]) async -> Set<String> {
+        // Until yours are known, any might be.
+        guard let keeper = personalDirectory, !specialTrees.isEmpty else { return [] }
+        var kept = await keeper.placedElsewhere().union(specialTrees.map(\.id))
+        if let directory = personalDirectoryTree { kept.insert(directory.tree.id) }
+#if os(macOS)
+        guard let overview = localStorySyncOverview else { return [] }
+        kept.formUnion(overview.trees.filter { $0.path != nil && !$0.missing }.map(\.id))
+#else
+        kept.formUnion(nativePlacements.filter(\.tree.grantsWrite).map(\.tree.id))
+#endif
+        return Set(trees).subtracting(kept)
+    }
+
+    /// Take a tree off the directory's list; the tree itself stays as it is. Returns what puts it back.
+    func removeFromDirectory(tree: String) async throws -> [RowEdit] {
+        guard let keeper = personalDirectory else { throw WorkspaceProviderError.invalidAction("Story isn’t connected to your directory.") }
+        let edits = try await keeper.remove(tree: tree)
+        await refreshRecentTrees()
+        return edits
+    }
+
+    func restoreToDirectory(_ edits: [RowEdit]) async {
+        await personalDirectory?.restore(edits)
+        await refreshRecentTrees()
+    }
 
     /// Names for the people the directory remembers: each profile by the
     /// latest name a tie saw, and each contact as `contact:<key>`.

@@ -2040,6 +2040,11 @@ struct StoryRootView: View {
         let skip = Set(workspace.specialTrees.map(\.id) + [workspace.personalDirectoryTree?.tree.id].compactMap { $0 })
         var seen = skip
         var trees = workspace.recentTrees.filter { seen.insert($0.id).inserted }
+#if os(iOS)
+        // Every tree opened here is kept here. One only visited is listed by the directory alone,
+        // and one its host says is gone isn't listed.
+        seen.formUnion(workspace.unlistedPlacements)
+#endif
         for placed in sidebarTrees where seen.insert(placed.id).inserted {
             trees.append(PickerTree(id: placed.id, title: workspace.directoryTreeTitles[placed.id] ?? placed.title, subtitle: placed.account))
         }
@@ -3406,7 +3411,7 @@ struct StoryRootView: View {
                 StoryCollectionScreen(node: node, place: model.viewPlace(at: location), workspace: workspace, titled: { title in
                     if let title { model.viewTitle = (node.location, title) }
                 }, open: { destination in Task { await model.navigate(to: destination) } }) {
-                    WorkspaceSurfaceView(node: node, workspace: workspace)
+                    WorkspaceSurfaceView(node: node, workspace: workspace, open: { destination in Task { await model.navigate(to: destination) } })
                 }
                 .id(node.location)
             } else if case let .row(row) = node.surface {
@@ -3422,7 +3427,7 @@ struct StoryRootView: View {
                 }) { destination in Task { await model.navigate(to: destination) } }
                     .id(node.location)
             } else {
-                WorkspaceSurfaceView(node: node, workspace: workspace)
+                WorkspaceSurfaceView(node: node, workspace: workspace, open: { destination in Task { await model.navigate(to: destination) } })
             }
         } else if location == model.currentLocation, let message = model.errorMessage {
             ContentUnavailableView("Unable to open", systemImage: "exclamationmark.triangle", description: Text(message))
@@ -6276,6 +6281,7 @@ private struct PairingQRScanner: UIViewControllerRepresentable {
 private struct WorkspaceSurfaceView: View {
     let node: WorkspaceNode
     let workspace: StoryWorkspaceState
+    let open: @MainActor (WorkspaceReference) -> Void
 
     var body: some View {
         ScrollView {
@@ -6300,7 +6306,7 @@ private struct WorkspaceSurfaceView: View {
                     }
                     if let mediaType { LabeledContent("Type", value: mediaType) }
                 case let .collection(kind, rowCount):
-                    StoryCollectionView(node: node, workspace: workspace, kind: kind, rowCount: rowCount)
+                    StoryCollectionView(node: node, workspace: workspace, kind: kind, rowCount: rowCount, open: open)
                 case let .row(row):
                     StoryRowFields(row: row)
                 case let .placeholder(message):

@@ -231,6 +231,74 @@ extension RowEdit {
     }
 }
 
+extension PersonalDirectory {
+    /// What takes a tree off the list, and what puts it back: its `Tree` row with the `Visit` and
+    /// `Placement` rows that name it, in an order that never leaves a row naming a missing one.
+    /// Trees mounted in it stay, no longer saying so. `rows` has the Trees collection's, by model.
+    public static func removal(of tree: String, from rows: [String: [SchemaRow]], at: Date = .now) -> (remove: [RowEdit], restore: [RowEdit]) {
+        guard let row = rows["Tree"]?.first(where: { $0["id"] == .string(tree) }) else { return ([], []) }
+        let time = ProtocolSourceOperation.rowTime(at)
+        let children = (rows["Tree"] ?? []).compactMap { child -> String? in
+            guard child["parent"] == .string(tree), let id = child["id"]?.stringValue, id != tree else { return nil }
+            return id
+        }
+        func parent(_ child: String, _ before: JSONValue, _ value: JSONValue) -> RowEdit {
+            .set(table: "Tree", row: RowEdit.rowKey(child), field: "parent", before: before, value: value, at: time)
+        }
+        let named = ["Visit", "Placement"].flatMap { model in
+            (rows[model] ?? []).compactMap { row in
+                row["tree"] == .string(tree) ? row["id"]?.stringValue.map { (model: model, id: $0, row: row) } : nil
+            }
+        }
+        func create(_ model: String, _ id: String, _ row: SchemaRow) -> RowEdit {
+            .create(table: model, row: RowEdit.rowKey(id), values: row.filter { !["created", "modified"].contains($0.key) && $0.value != .null }, at: time)
+        }
+        return (children.map { parent($0, .string(tree), .null) }
+                    + named.map { .delete(table: $0.model, row: RowEdit.rowKey($0.id)) }
+                    + [.delete(table: "Tree", row: RowEdit.rowKey(tree))],
+                [create("Tree", tree, row)] + named.map { create($0.model, $0.id, $0.row) }
+                    + children.map { parent($0, .null, .string(tree)) })
+    }
+
+    /// The trees some other device has placed: it lists them again.
+    static func placedElsewhere(_ placements: [SchemaRow], than device: String?) -> Set<String> {
+        Set(placements.compactMap { $0["device"]?.stringValue == device ? nil : $0["tree"]?.stringValue })
+    }
+}
+
+/// Which trees their own host says it doesn't have, asked at most once a day.
+public struct DirectoryTreeChecks: Codable, Sendable, Equatable {
+    public enum Answer: Sendable, Equatable {
+        case here
+        /// The host has no such tree, or none you may read: it answers both alike.
+        case missing
+        /// Anything else: offline, signed out, refused, or a failing host.
+        case unknown
+
+        public init(_ error: any Error) {
+            // A 404 from something in front of the host has no code of the protocol's.
+            self = (error as? ProtocolHTTPError).map { $0.status == 404 && $0.code == "not-found" } == true ? .missing : .unknown
+        }
+    }
+
+    private struct Check: Codable, Sendable, Equatable {
+        var isMissing: Bool
+        var next: Date
+    }
+    private var checks: [String: Check] = [:]
+
+    public init() {}
+
+    public func isMissing(_ tree: String) -> Bool { checks[tree]?.isMissing == true }
+    public func isDue(_ tree: String, at: Date = .now) -> Bool { checks[tree].map { $0.next <= at } ?? true }
+
+    /// An answer that says nothing leaves what was known, and is asked for again in an hour.
+    public mutating func note(_ tree: String, _ answer: Answer, at: Date = .now) {
+        let isMissing = answer == .unknown ? isMissing(tree) : answer == .missing
+        checks[tree] = Check(isMissing: isMissing, next: at + (answer == .unknown ? 3600 : 86400))
+    }
+}
+
 /// Keeps the directory open in the background and adds rows to it, while
 /// the person works in other trees. It holds its own replica of the tree, so
 /// opening the directory in a window never shares a working tree with it.
@@ -380,6 +448,33 @@ public actor PersonalDirectoryKeeper {
             waiting.append((PersonalDirectory.trees, .directoryPlacement(tree: tree.id, device: device)))
         }
         await flush()
+    }
+
+    /// Take `tree` off the list, and return what `restore` puts it back with. Visiting it adds it again.
+    public func remove(tree: String) async throws -> [RowEdit] {
+        guard let opened else { throw WorkspaceProviderError.invalidAction("Story isn’t connected to your directory.") }
+        await flush()
+        let reference = WorkspaceReference(tree: TreeID(rawValue: opened.tree.id), path: PersonalDirectory.trees)
+        let edits = PersonalDirectory.removal(of: tree, from: try await opened.provider.collectionRows(reference).rows)
+        try await opened.provider.appendRowEdits(edits.remove, to: reference)
+        lastVisit = lastVisit.filter { !$0.key.hasPrefix(tree + "\0") }
+        // The host answers soon, or is offline and has the edits later.
+        for _ in 0..<30 {
+            if await opened.coordinator.pendingRowEdits(collection: PersonalDirectory.trees).isEmpty { break }
+            try? await Task.sleep(for: .milliseconds(100))
+        }
+        if let refusal = await opened.coordinator.refusedRowEdits() { throw WorkspaceProviderError.invalidAction(refusal) }
+        return edits.restore
+    }
+
+    public func restore(_ edits: [RowEdit]) async {
+        waiting += edits.map { (PersonalDirectory.trees, $0) }
+        await flush()
+    }
+
+    /// The trees other devices have placed.
+    public func placedElsewhere() async -> Set<String> {
+        PersonalDirectory.placedElsewhere(await rows(PersonalDirectory.trees, model: "Placement"), than: device)
     }
 
     /// Queue a `Tree` row for each tree not yet in the directory, and fill

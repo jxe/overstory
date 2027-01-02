@@ -99,7 +99,7 @@ struct StoryViewScreen: View {
                     }
                     if !canDraw || showsSource {
                         if case let .collection(kind, rowCount) = node.surface {
-                            StoryCollectionView(node: node, workspace: workspace, kind: kind, rowCount: rowCount)
+                            StoryCollectionView(node: node, workspace: workspace, kind: kind, rowCount: rowCount, open: open)
                         } else if let row, let person = row.person, !canDraw {
                             StoryPersonCard(person: person, name: title(of: row), workspace: workspace, open: open)
                         } else if let row {
