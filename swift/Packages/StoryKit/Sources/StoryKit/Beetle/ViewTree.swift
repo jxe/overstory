@@ -31,6 +31,11 @@ public struct ViewElement: Sendable, Equatable {
         if case .bool(true)? = props[name] { true } else { false }
     }
 
+    /// How many lines a `Markdown` keeps to (`lines`).
+    var lineCount: Int? {
+        if case let .number(count)? = props["lines"], count >= 1, count < 10_000 { Int(count) } else { nil }
+    }
+
     /// The text in this element, at any depth.
     public var text: String {
         children.map { child in

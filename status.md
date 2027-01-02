@@ -17,9 +17,12 @@ in Joe's Mac and iPhone builds), **deployed** (running on the public host),
 Implemented on the host, the Mac and the iPhone; not yet looked at on screen.
 
 - **A schema with no unnamed view of its own is drawn as a list:** a dot for the first enum field,
-  the row's name linking to its page, and its people. Clicking the dot changes the field. The
+  the row's name linking to its page, its people, and the first two lines of its text. Clicking the
+  dot changes the field, and a search field above looks in the names and the text. The
   host and Story each write that view from the tables, and shared cases check that both draw the same.
-- **Your own lists of people and trees** keep their tables, where a tree can be removed.
+- **Story's read-only table of rows is gone.** A folder of rows shows its schema's source instead
+  (Show Source, or when nothing can draw it). Your own lists of people and trees keep a list of
+  their own, where a tree can be removed.
 - **Known gaps:** a collection's web page still shows the plain list, and the generated view's
   source can't be edited in Story.
 

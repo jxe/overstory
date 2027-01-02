@@ -427,8 +427,7 @@ private struct ViewElementView: View {
                 Text(element.text)
             }
         case "Markdown":
-            let lines: Int? = if case let .number(count)? = element.props["lines"], count >= 1, count < 10_000 { Int(count) } else { nil }
-            context.host.markdown(element.string("source") ?? "", lines)
+            context.host.markdown(element.string("source") ?? "", element.lineCount)
         case "Link":
             let link = Button {
                 if let to = element.string("to") { context.host.open(to) }
@@ -1104,10 +1103,12 @@ private struct ViewRowsView: View {
                 ViewColumnLayout(spacing: rows.isNative ? 0 : spacing, fills: true) {
                     ViewGradually(items: group.lines.enumerated().map { Line(id: String($0), element: $1) }, state: context.host.state) { line in
                         if rows.isNative {
-                            VStack(spacing: 0) {
+                            VStack(alignment: .leading, spacing: 0) {
                                 HStack(alignment: .firstTextBaseline, spacing: 8) {
                                     ForEach(Array(line.element.children.enumerated()), id: \.offset) { _, cell in
                                         switch cell {
+                                        case let .element(text) where text.type == "Markdown":
+                                            EmptyView()
                                         case let .element(bullet) where bullet.type == "Bullet":
                                             ViewPicker(element: bullet, context: context, isDot: true)
                                         case let .element(link) where link.type == "Link":
@@ -1119,6 +1120,7 @@ private struct ViewRowsView: View {
                                     Spacer(minLength: 0)
                                 }
                                 .padding(.vertical, 5)
+                                ViewListText(line: line.element, context: context)
                                 Divider()
                             }
                         } else {
@@ -1134,12 +1136,36 @@ private struct ViewRowsView: View {
     }
 }
 
+/// The start of a list line's Markdown, below its other cells and in line with the words after its dot.
+private struct ViewListText: View {
+    let line: ViewElement
+    let context: ViewContext
+
+    var body: some View {
+        let isDotted = line.elements.first?.type == "Bullet"
+        ForEach(Array(line.elements.filter { $0.type == "Markdown" }.enumerated()), id: \.offset) { _, cell in
+            let lines = cell.lineCount
+            // Each written line takes a line or more, so no more of them than that are read.
+            let written = (cell.string("source") ?? "").split(whereSeparator: \.isNewline).lazy
+                .filter { $0.contains { !$0.isWhitespace } }.prefix(lines ?? .max)
+            if !written.isEmpty {
+                context.host.markdown(written.joined(separator: "\n"), lines)
+                    .font(.callout)
+                    .foregroundStyle(.secondary)
+                    .padding(.leading, isDotted ? ViewListDot.width + 8 : 0)
+                    .padding(.bottom, 6)
+            }
+        }
+    }
+}
+
 /// A list line's bullet, level with the middle of its words and large enough to click.
 private struct ViewListDot: View {
+    static let width: CGFloat = 16
     let color: Color?
 
     var body: some View {
-        Text(verbatim: "\u{2007}").frame(width: 16)
+        Text(verbatim: "\u{2007}").frame(width: Self.width)
             .overlay { ViewDot(color: color ?? .secondary) }
             .contentShape(.rect)
     }

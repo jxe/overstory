@@ -123,9 +123,7 @@ go on from there.
 
 - On a placed tree, Story Sync answers the same views request from its own SQLite stores, so
   Story asks for a collection's view the same way whether the tree is placed or not.
-- Story draws a collection's list from its `schema.beetle` views over a `Rows` element instead
-  of the plain list `StoryCollectionView` shows since USL went (2026-11-17; Story drew
-  `~views` before), and `~views` goes from Beetle (the TypeScript checker and StoryKit's
+- `~views` goes from Beetle (the TypeScript checker and StoryKit's
   `Schema/` both still accept it) and the spec.
 - Row actions come from the app's row-action mutations (`mutation … for Table.op`,
   [mutations §1](../../docs/overstory-spec/2.1-beetle.md#1-facts)) when it has them, and

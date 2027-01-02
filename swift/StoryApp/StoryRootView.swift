@@ -6310,8 +6310,12 @@ private struct WorkspaceSurfaceView: View {
                         LabeledContent("Size", value: "Not reported by provider")
                     }
                     if let mediaType { LabeledContent("Type", value: mediaType) }
-                case let .collection(kind, rowCount):
-                    StoryCollectionView(node: node, workspace: workspace, kind: kind, rowCount: rowCount, open: open)
+                case .collection:
+                    if node.reference.tree == workspace.directoryTreesReference?.tree {
+                        StoryDirectoryList(node: node, workspace: workspace, open: open)
+                    } else {
+                        StoryBeetleSourceView(node: node, workspace: workspace)
+                    }
                 case let .row(row):
                     StoryRowFields(row: row)
                 case let .placeholder(message):
@@ -6339,13 +6343,15 @@ private struct WorkspaceSurfaceView: View {
     }
 }
 
-/// A `.beetle` file's text, colored.
+/// A `.beetle` file's text, colored. For a folder of rows it is the folder's schema.
 struct StoryBeetleSourceView: View {
     let node: WorkspaceNode
     let workspace: StoryWorkspaceState
 
     @State private var source: AttributedString?
     @State private var failure: String?
+
+    private var file: WorkspaceReference { if case .collection = node.surface { node.reference.schema } else { node.reference } }
 
     private struct LoadKey: Hashable {
         var node: WorkspaceNode
@@ -6368,7 +6374,7 @@ struct StoryBeetleSourceView: View {
         }
         .task(id: LoadKey(node: node, generation: workspace.generation, providerRevision: workspace.providerRevision)) {
             do {
-                let data = try await workspace.provider.readFile(node.reference)
+                let data = try await workspace.provider.readFile(file)
                 source = BeetleSource.highlighted(String(decoding: data, as: UTF8.self))
                 failure = nil
             } catch is CancellationError {

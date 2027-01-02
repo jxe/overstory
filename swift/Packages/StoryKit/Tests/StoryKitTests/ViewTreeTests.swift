@@ -296,6 +296,7 @@ struct ViewTreeTests {
         }
         let native = try rows(#"{"type":"Count","props":{"of":[]},"children":[],"key":null}"#)
         #expect(try rows(#"{"type":"Link","props":{"to":"@(id:G1)"},"children":["Go"],"key":null}"#).isNative)
+        #expect(try rows(#"{"type":"Markdown","props":{"source":"A *b*","lines":2},"children":[],"key":null}"#).isNative)
         #expect(native.isNative && native.groups.count == 1 && native.groups[0].lines.count == 1)
         #expect(native.groups[0].value.map { ViewValue.text($0) } == "Public")
         #expect(try !rows(#"{"type":"Button","props":{},"children":["Go"],"key":null}"#).isNative)

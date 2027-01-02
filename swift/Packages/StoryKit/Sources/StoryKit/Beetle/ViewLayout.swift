@@ -69,7 +69,7 @@ public struct ViewRows: Equatable, Sendable {
         public var lines: [ViewElement]
     }
 
-    public static let nativeCells: Set<String> = ["Bullet", "Text", "Link", "People", "Count", "Date"]
+    public static let nativeCells: Set<String> = ["Bullet", "Text", "Link", "People", "Count", "Date", "Markdown"]
 
     public var groups: [Group]
     public var isNative: Bool

@@ -1,5 +1,5 @@
 // The view a schema without an unnamed one of its own is drawn with (spec 2.1, "Views of a
-// typed node"): its main table as a list, written as Beetle so that it can be edited and kept.
+// typed node"): its main table as a list to search, written as Beetle so that it can be edited and kept.
 // Story writes the same one (BeetleDefaultView.swift), so a change here is a change there.
 import { parseView } from "./parse.ts";
 import { compileSchema } from "./schema.ts";
@@ -15,14 +15,22 @@ export function defaultView(models: readonly ResolvedModel[]): string | null {
   if (!title) return null;
   const status = table.fields.find((f) => f.arity !== "many" && models.some((m) => m.name === f.type && m.rows === "fixed"));
   const people = table.fields.find((f) => f.type === "Person");
+  const single = table.fields.filter((f) => f.arity !== "many" && f.type === "Markdown");
+  const body = single.find((f) => f.name === table.body) ?? single[0];
   const row = table.name[0]!.toLowerCase();
+  const found = [title, ...(body ? [body] : [])].map((f) => `lower(search) in lower(${row}.${f.name})`).join(" or ");
   return [
     "view:",
-    `  <Rows for={${row} in ${table.name}} orderBy={${row}.${title.name}}>`,
-    ...(status ? [`    <Bullet do={${row}.${status.name} = _} />`] : []),
-    `    <Link to={${row}}>{${row}.${title.name}}</Link>`,
-    ...(people ? [`    <People value={${row}.${people.name}} />`] : []),
-    "  </Rows>",
+    '  state search = ""',
+    "  <Column>",
+    '    <TextField do={search = _} placeholder="Search" maxWidth="20em" />',
+    `    <Rows for={${row} in ${table.name}} where={${found}} orderBy={${row}.${title.name}} else={<Text style="secondary">Nothing found</Text>}>`,
+    ...(status ? [`      <Bullet do={${row}.${status.name} = _} />`] : []),
+    `      <Link to={${row}}>{${row}.${title.name}}</Link>`,
+    ...(people ? [`      <People value={${row}.${people.name}} />`] : []),
+    ...(body ? [`      <Markdown source={${row}.${body.name}} lines={2} />`] : []),
+    "    </Rows>",
+    "  </Column>",
     "",
   ].join("\n");
 }
