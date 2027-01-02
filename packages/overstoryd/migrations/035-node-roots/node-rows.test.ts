@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { decodeNodeDirectory, decodeChildLog, decodeNodeRoot, executeNodeUpdate, type NodeOperation, type NodeState } from "@ovst/protocol";
+import { decodeNodeDirectory, decodeChildLog, decodeNodeRoot, changedNodeObjects, executeNodeUpdate, type NodeOperation, type NodeState } from "@ovst/protocol";
 import { collectionTree, idRow } from "../../../../tests/support/collection-trees.ts";
 import { childEditor, validateChildren } from "../../src/updates/node-rows.ts";
 import { convertRoot } from "./convert-root.ts";
@@ -23,7 +23,8 @@ table List:
 }
 async function run(basis: NodeState, ...operations: NodeOperation[]) {
   const next = await executeNodeUpdate(basis, { authoredAt, operations }, childEditor());
-  await validateChildren(next);
+  const load = async (hash: string) => next.objects.get(hash)!;
+  await validateChildren((await changedNodeObjects(undefined, next.root, load)).typed, load);
   return next;
 }
 function log(state: NodeState) {

@@ -1,5 +1,5 @@
-import { applyRowChanges, canonicalMany, canonicalMember, checkLogicalTables, compileLogicalSchema, loadChildState, memberOf, plainTables, rowChangesTo, treeTables, type CollectionState } from "@ovst/collection-schema";
-import { canonicalCBORHash, decodeNodeDirectory, decodeNodeRoot, encodeCanonicalCBOR, logicalRowKey, parseCanonicalStableKey, type EditRow, type Hash, type JSONValue, type LogicalRow, type NodeState, type ProtocolNode } from "@ovst/protocol";
+import { applyRowChanges, canonicalMany, canonicalMember, checkLogicalTables, sharedCollectionSchemaCache, loadChildState, memberOf, plainTables, rowChangesTo, treeTables, type CollectionState } from "@ovst/collection-schema";
+import { canonicalCBORHash, encodeCanonicalCBOR, logicalRowKey, parseCanonicalStableKey, type EditRow, type Hash, type JSONValue, type LogicalRow, type ProtocolNode } from "@ovst/protocol";
 
 /** Each successive edit sees the staged child graph. Collapse intermediate
  * log entries so an accepted update appends at most one per collection. */
@@ -8,10 +8,10 @@ export function childEditor(): EditRow {
   const edit: EditRow = async (entry, op, modified, read, store) => {
     const address = op.at.row!;
     if (!entry.schema) throw new Error("Missing schema");
-    const schema = compileLogicalSchema(read(entry.schema));
+    const schema = sharedCollectionSchemaCache.compileLogical(await read(entry.schema));
     const model = schema.models.find(m => m.name === address.table);
     if (!model) throw new Error("Unknown table");
-    const state = await loadChildState(schema, entry.children as Hash | undefined, async h => read(h));
+    const state = await loadChildState(schema, entry.children as Hash | undefined, read);
     const base = entry.children ? bases.get(entry.children) ?? state : state;
     const tables = plainTables(schema, state);
     const rows = [...tables[model.name]!];
@@ -124,20 +124,12 @@ export function childEditor(): EditRow {
   return edit;
 }
 
-/** Check constraints after the whole change, including supplied subtrees. */
-export async function validateChildren(state: NodeState) {
-  const read = (hash: string) => state.objects.get(hash)!;
-  async function visit(node: ProtocolNode): Promise<void> {
-    if (node.schema) {
-      const schema = compileLogicalSchema(read(node.schema));
-      const children = await loadChildState(schema, node.children as Hash | undefined, async h => read(h));
-      const errors = checkLogicalTables(schema, plainTables(schema, children));
-      if (errors.length) throw new Error("Invalid typed children");
-    } else if (node.children) {
-      for (const entry of Object.values(decodeNodeDirectory(read(node.children)))) {
-        if ("meta" in entry && !("file" in entry)) await visit(entry);
-      }
-    }
+/** Check constraints after the whole change, for the typed nodes it touched. */
+export async function validateChildren(typed: readonly ProtocolNode[], read: (hash: string) => Promise<Uint8Array>) {
+  for (const node of typed) {
+    const schema = sharedCollectionSchemaCache.compileLogical(await read(node.schema!));
+    const children = await loadChildState(schema, node.children as Hash | undefined, read);
+    const errors = checkLogicalTables(schema, plainTables(schema, children));
+    if (errors.length) throw new Error("Invalid typed children");
   }
-  await visit(decodeNodeRoot(read(state.root)));
 }

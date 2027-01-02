@@ -2,7 +2,7 @@ import { mkdir, mkdtemp, rm, rmdir } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { walkNodeObjects, hashObject, sha256, type ObjectHash } from "@ovst/protocol";
+import { changedNodeObjects, walkNodeObjects, hashObject, sha256, type ObjectHash } from "@ovst/protocol";
 import { absentFrom, ObjectStore } from "@ovst/object-store";
 import { MergeRefusal, parseAnswer, rawAlternatives, type LogDecision, type MergeAnswer, type MergeQuestion } from "@ovst/merge-protocol";
 import { PersistentMergeWorker } from "./merge-worker.ts";
@@ -207,7 +207,10 @@ export class MergeTool {
       const available = new Map([...inputs, ...objects]);
       if (question.nodeRoots) {
         if (answer.decisions.length || answer.provenance) throw new Error("Unexpected node decision");
-        const graph = await walkNodeObjects(answer.root, async hash => available.get(hash) ?? this.shared.read(hash));
+        // The head stays retained while its tree is locked, so only what differs from it is checked.
+        const load = async (hash: string) => available.get(hash) ?? this.shared.read(hash);
+        let graph = (await changedNodeObjects(question.head, answer.root, load)).reached;
+        if ([...objects.keys()].some(hash => !graph.has(hash))) graph = await walkNodeObjects(answer.root, load);
         for (const hash of objects.keys()) if (!graph.has(hash)) throw new Error("Unreachable merge output");
         await this.shared.freshen([...graph.keys()].filter(hash => !available.has(hash)));
       } else await this.shared.verifyReachable(answerRoots(answer.root, answer.decisions), available, { freshen: true, retained });
