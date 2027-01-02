@@ -29,6 +29,9 @@ new way except `Table(…)` for a new row, which becomes `new Table(…)` by han
 The value of a mutation's `=` line may also still be a `not`, `and`, `or` or choice without
 parentheses.
 
+A mutation used to check for a signed-in caller itself (`if me = null: unauthorized "…"`). The host does that
+now. The parser still reads `unauthorized`, and the lines can be deleted wherever they are.
+
 What is left:
 
 - **Trees that exist only on the host.** They weren't looked at. List their schemas before step 3.

@@ -22,6 +22,7 @@ import {
   OverlayStore,
   viewBlocks,
   runMutation,
+  SIGN_IN,
   Store,
   StoreSchema,
   type Program,
@@ -618,7 +619,7 @@ export class BeetleHost implements AsyncDisposable {
    */
   async mutate(request: MutationCallRequest, context: { user: { profile: string } | null; caller?: UpdateCaller }): Promise<MutationResultReceipt> {
     const caller = context.caller;
-    if (!caller?.account) throw new BeetleRefusal("permission-denied", "A mutation needs a caller who can write the tree", 403);
+    if (!caller?.account) throw new BeetleRefusal("unauthorized", SIGN_IN, 401);
     const tree = request.handle.tree;
     if (typeof request.mutationID !== "string" || !request.mutationID) throw new BeetleRefusal("invalid-request", "A mutation identity is required", 400);
     const subject = context.user?.profile ?? caller.account.id;

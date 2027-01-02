@@ -249,6 +249,23 @@ describe.serial("Beetle on the host", () => {
     }
   }, 30_000);
 
+  test("a signed-out caller is asked to sign in, in a tree they can read", async () => {
+    const before = host.overstoryd.acceptedUpdates(tree).length;
+    const call = { handle: await handle("/supplies/mutations.beetle", "toggleListReaction"), mutationID: "beetle-signed-out", input: { l: LIST } };
+    const post = (url: string, body: unknown) => fetch(host.url + url, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) })
+      .then(async (response) => ({ status: response.status, error: ((await response.json()) as any).error }));
+    const route = `/.overstory/trees/${tree}/mutate`;
+    const page = `/@@${tree}/supplies/mutations.beetle?mutation=toggleListReaction`;
+    const body = { version: call.handle.version, mutationID: call.mutationID, input: call.input };
+    for (const answer of [await post(route, call), await post(page, body)]) expect(answer).toEqual({ status: 404, error: "not-found" });
+    const level = host.overstoryd.accessLevel;
+    host.overstoryd.accessLevel = function (account, ...rest) { return account ? level.call(this, account, ...rest) : "read"; };
+    try {
+      for (const answer of [await post(route, call), await post(page, body)]) expect(answer).toEqual({ status: 401, error: "unauthorized" });
+    } finally { host.overstoryd.accessLevel = level; }
+    expect(host.overstoryd.acceptedUpdates(tree).length).toBe(before);
+  });
+
   test("public errors reach the caller with their codes and write nothing", async () => {
     const before = host.overstoryd.acceptedUpdates(tree).length;
     const forbidden = await mutate("renameList", { l: LIST, name: "Mine now" }, "beetle-rename-theirs");

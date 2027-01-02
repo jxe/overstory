@@ -145,7 +145,7 @@ describe("beetle mutations", () => {
   });
 
   test("public errors come first and write nothing", () => {
-    expect(failure(() => mutate(null, "toggleListReaction", { l: "L1" }))).toEqual(["unauthorized", "This operation requires a Story user"]);
+    expect(failure(() => mutate(null, "toggleListReaction", { l: "L1" }))).toEqual(["unauthorized", "Sign in to do this"]);
     expect(failure(() => mutate(ALICE, "toggleListReaction", { l: "L2" }))).toEqual(["missing", "Only public lists can be liked"]);
     expect(failure(() => mutate(BOB, "renameList", { l: "L1", name: "Mine" }))).toEqual(["forbidden", "Only the owner can rename this list"]);
     expect(failure(() => mutate(BOB, "renameList", { l: "nope", name: "x" }))?.[0]).toBe("missing");

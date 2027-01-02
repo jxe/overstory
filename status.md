@@ -53,6 +53,8 @@ formatter rewrites.
 
 A view without parameters is written without `()` (`view:`, `view Late:`). The formatter drops an empty `()`.
 
+The host answers a signed-out caller of any mutation with `401 unauthorized`, so mutations no longer check `me = null`.
+
 `table Person:` with `...` gives people fields that belong to one tree ([Fields on Person](docs/overstory-spec/2.1-beetle.md#fields-on-person)).
 They are rows of a table named `People`, keyed by profile id and made when first written. Known gap: when someone with a
 `contact:` placeholder gets a profile, the rewrite of placeholders doesn't move their `People` row.

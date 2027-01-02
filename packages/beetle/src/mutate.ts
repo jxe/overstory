@@ -47,8 +47,11 @@ export interface MutationOutcome {
   deleted: Record<string, unknown[]>;
 }
 
+/** What a signed-out caller of any mutation is told: the host refuses them, so no mutation has to. */
+export const SIGN_IN = "Sign in to do this";
+
 const ERROR_TEXT: Record<string, string> = {
-  unauthorized: "Sign in to do this",
+  unauthorized: SIGN_IN,
   forbidden: "You may not do this",
   missing: "Not found",
   invalid: "The input is not valid",
@@ -59,6 +62,7 @@ const ERROR_TEXT: Record<string, string> = {
 export function runMutation(evaluator: Evaluator, name: string, input: unknown, options: MutationOptions): MutationOutcome {
   const entry = evaluator.checker.mutations.get(name);
   if (!entry) throw new BeetleError("missing", `There is no mutation ${name}`);
+  if (!evaluator.context.me) throw new BeetleError("unauthorized", SIGN_IN);
   const run = new MutationRun(evaluator, options);
   const given = (input && typeof input === "object" ? input : {}) as Record<string, unknown>;
   for (const p of entry.decl.params) if (given[p.name] == null) run.absent.add(p.name);

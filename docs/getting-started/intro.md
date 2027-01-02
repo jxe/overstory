@@ -211,8 +211,6 @@ language. A `.beetle` file holds a view, and the mutations it uses:
 import ../essays/schema.beetle
 
 mutation recommend(e: Essay):
-  if me = null:
-    unauthorized "Sign in to recommend an essay"
   Recommendation(essay: e, person: me)
 
 view(status):

@@ -445,8 +445,8 @@ view(id):
 
   test("let names and public errors are part of the result", () => {
     expect(mutations.createPractice!.lets).toEqual([{ name: "practice", table: "Practice" }]);
-    expect(mutations.createPractice!.errors).toEqual(["unauthorized", "forbidden"]);
-    expect(mutations.toggleListReaction!.errors).toEqual(["unauthorized", "missing"]);
+    expect(mutations.createPractice!.errors).toEqual(["forbidden"]);
+    expect(mutations.toggleListReaction!.errors).toEqual(["missing"]);
   });
 });
 

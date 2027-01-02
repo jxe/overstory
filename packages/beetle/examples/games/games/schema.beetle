@@ -157,15 +157,13 @@ view Avatar(person: Person):
   </Link>
 
 view GameLike(g: Game):
-  <Toggle icon="hand.thumbsup" do={likeGame(g, liked: _)}>{count(g.likes)}</Toggle>
+  <Toggle icon="hand.thumbsup" do={me in g.likes = _}>{count(g.likes)}</Toggle>
 
 view ListLike(l: List):
-  <Toggle icon="hand.thumbsup" do={likeList(l, liked: _)}>{count(l.likes)}</Toggle>
+  <Toggle icon="hand.thumbsup" do={me in l.likes = _}>{count(l.likes)}</Toggle>
 
 // Lists. Anyone who may write in this folder may change any of them.
 mutation createList(name: Text, game: Game?):
-  if me = null:
-    unauthorized "Sign in to make a list"
   if name = "":
     invalid "Give the list a name"
   let l = new List(name: name)
@@ -173,19 +171,6 @@ mutation createList(name: Text, game: Game?):
     game in l.games
 
 mutation renameList(l: List, name: Text):
-  if me = null:
-    unauthorized "Sign in to rename a list"
   if name = "":
     invalid "Give the list a name"
   l.name = name
-
-// Likes. Games themselves are edited in the folder's `Game.jsonl`.
-mutation likeGame(g: Game, liked: Bool):
-  if me = null:
-    unauthorized "Sign in to like a game"
-  me in g.likes = liked
-
-mutation likeList(l: List, liked: Bool):
-  if me = null:
-    unauthorized "Sign in to like a list"
-  me in l.likes = liked

@@ -38,6 +38,7 @@ view(l: List):
         Remove {p.name}
       </Button>
       <Button do={me in l.reactions with emoji: "👍" = (not me in ^l.reactions)}>Like</Button>
+      <Toggle icon="hand.thumbsup" do={me in l.reactions with emoji: "👍" = _}>{count(l.reactions)}</Toggle>
       <Button icon="trash" do={not l}>Delete</Button>
     </Menu>
     <Text if={l.items = [], l.tags != l.tags}>Empty</Text>

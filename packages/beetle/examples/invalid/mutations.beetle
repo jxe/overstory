@@ -23,12 +23,12 @@ mutation bad(l: List, p: Practice):
   forbidden "never"
 
 mutation guarded(l: List):
-  if me = null:
+  if l.name = "":
     // expect: error-not-alone
-    unauthorized "Sign in"
+    forbidden "Name it first"
     l.name = "x"
 
 // expect: row-action
 mutation edit(name: Text) for List.edit:
-  if me = null:
-    unauthorized
+  if name = "":
+    invalid

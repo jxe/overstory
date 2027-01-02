@@ -92,8 +92,9 @@ relationship holds it in (a join row's owner, an ordered connection's holder), e
 converted from just its neighborhood, before and after, and stamped with the mutation's
 time. No whole collection is read. It
 submits them as one update guarded on the head it read, as its caller; a head that moved
-runs it again. Public errors (`unauthorized`, `forbidden`, `missing`, `invalid`,
-`conflict`) answer 401, 403, 404, 422 and 409 and write nothing. Receipts are kept in
+runs it again. Public errors (`forbidden`, `missing`, `invalid`,
+`conflict`) answer 403, 404, 422 and 409 and write nothing. A caller who isn't signed in
+gets 401 `unauthorized` before the code runs. Receipts are kept in
 `<data>/beetle/receipts.sqlite3` by caller and mutation ID: an exact retry is answered
 from the receipt, and the same ID with other input is a conflict.
 
