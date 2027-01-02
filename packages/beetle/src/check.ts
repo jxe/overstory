@@ -2141,7 +2141,7 @@ export class Checker {
       else if (decl.kind === "rule") declare(decl.name, "rule", decl.nameSpan);
       else if (decl.kind === "mutation") declare(decl.name, "mutation", decl.nameSpan);
       else if (decl.kind === "table" || decl.kind === "enum") {
-        if (names.get(decl.name) === "table") continue; // reported by the table checker
+        if (names.get(decl.name) === "table" && this.isSchema) continue; // written again to add to it
         declare(decl.name, "table", decl.nameSpan);
       }
     }

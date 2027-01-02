@@ -20,5 +20,5 @@ enum Assessment:
   "Current focus" { color: "#4278c0" }
   "Not recorded"  { color: "#9aa0aa" }
 
-re Excellence:
+table Excellence:
   ~views([{ label: "By project", line: [name, leads ~label("lead"), assessment ~bullet, projects ~summary ~label("project")], group: projects }, { label: "By lead", group: leads }, { label: "By assessment", group: assessment }])

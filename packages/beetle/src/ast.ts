@@ -294,7 +294,7 @@ export type TableMember = MemberBase & (
   | { kind: "value"; name: string; quoted: boolean; values?: Extract<Expr, { kind: "record" }>; attrs: SchemaAttribute[] }
   | { kind: "seed"; rows: TableMember[] }
   /**
-   * In a `re` block: a field or value named again, with attributes. `own` is a connection's
+   * In a table written again, or a `re` block: a field or value named again, with attributes. `own` is a connection's
    * own field (`editors.since`), `join` its join table's names and `array` the column that
    * holds its member keys instead of one.
    */

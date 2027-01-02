@@ -1513,6 +1513,18 @@ function atValue(c: Cursor): boolean {
   return result;
 }
 
+/** Whether a table's line names a field it already has, `authors as array "author_ids"`, rather than declaring one. */
+function atMention(c: Cursor): boolean {
+  const mark = c.mark();
+  c.ws();
+  const name = c.identAt();
+  c.pos += name?.length ?? 0;
+  c.inlineWs();
+  const result = name !== null && (c.atLineEnd() || c.peek() === "." || c.peek() === "@" || c.peek() === "~" || c.startsWith("//") || c.keyword("as"));
+  c.reset(mark);
+  return result;
+}
+
 function tableMembers(src: Source, first: number, last: number, diagnostics: Diagnostic[], context: "table" | "enum" | "re" | "seed" | "connection"): TableMember[] {
   return each(src, items(src, first, last, diagnostics), diagnostics, (item): TableMember => {
     const line = src.lines[item.first]!;
@@ -1559,7 +1571,7 @@ function tableMembers(src: Source, first: number, last: number, diagnostics: Dia
       }
       c.reset(m);
     }
-    if (context === "re") {
+    if (context === "re" || (context === "table" && atMention(c))) {
       c.ws();
       const name = c.peek() === '"' ? plainString(c) : c.ident("a field or value name");
       let own: string | undefined;

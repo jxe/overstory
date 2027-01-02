@@ -5,7 +5,7 @@
 
 import { checkTables, type CheckResult } from "./tables/index.ts";
 import type * as Tables from "./tables/index.ts";
-import type { Diagnostic, EnumDecl, Expr, ReDecl, SchemaAttribute, Span, TableDecl, TableMember, ViewFile } from "./ast.ts";
+import type { Declaration, Diagnostic, EnumDecl, Expr, ReDecl, SchemaAttribute, Span, TableDecl, TableMember, ViewFile } from "./ast.ts";
 import { parseView } from "./parse.ts";
 
 export interface SchemaResult extends CheckResult {
@@ -170,19 +170,73 @@ function members(list: TableMember[], context: "table" | "enum" | "re", owner?: 
   return result;
 }
 
+/**
+ * A schema's declarations with each table and enum once. One written again is reopened: what it
+ * adds joins the first, and what it says of fields and values already there becomes a `re` block,
+ * as does all of a `table Person` that adds no fields.
+ */
+function reopenedTables(file: ViewFile): { decls: Declaration[]; diagnostics: Diagnostic[] } {
+  const decls: Declaration[] = [], again: ReDecl[] = [], diagnostics: Diagnostic[] = [];
+  const first = new Map<string, TableDecl | EnumDecl>();
+  const report = (span: Span, message: string) => diagnostics.push({ code: "reopened-table", message, ...span });
+  for (const { decl } of file.declarations) {
+    if ((decl.kind !== "table" && decl.kind !== "enum") || (decl.kind === "table" && (decl.tableKind === "my" || decl.tableKind === "session"))) {
+      decls.push(decl);
+      continue;
+    }
+    const open = first.get(decl.name);
+    const known = new Set(open?.kind === "enum" ? open.members.flatMap((m) => (m.kind === "value" ? [m.name] : [])) : []);
+    const added: TableMember[] = [], named: TableMember[] = [];
+    for (const m of decl.members) {
+      if (m.kind === "mention") named.push(m);
+      else if (m.kind === "value" && known.has(m.name)) {
+        if (m.values) report(m.span, `${decl.name} already has ${m.name}, with the fields it was declared with`);
+        named.push({ kind: "mention", name: m.name, attrs: m.attrs, span: m.span, blankBefore: false, comments: [] });
+      } else added.push(m);
+    }
+    let storage = decl.kind === "table" ? decl.storage : undefined;
+    if (!open && !(decl.name === "Person" && decl.kind === "table" && !decl.key && decl.tableKind === "data" && !added.some((m) => m.kind === "field" || m.kind === "seed"))) {
+      const copy = { ...decl, members: added } as TableDecl | EnumDecl;
+      first.set(decl.name, copy);
+      decls.push(copy);
+      storage = undefined;
+    } else if (open) {
+      if (open.kind !== decl.kind) {
+        report(decl.nameSpan, `${decl.name} is ${open.kind === "enum" ? "an enum" : "a table"}; write \`${open.kind} ${decl.name}:\` to add to it`);
+        continue;
+      }
+      if (decl.kind === "table" && open.kind === "table") {
+        if (decl.key) {
+          if (open.key) report(decl.key[0]!.span, `${decl.name}'s key is already given`);
+          else open.key = decl.key;
+        }
+        if (decl.tableKind !== "data" && decl.tableKind !== open.tableKind) {
+          if (open.tableKind === "data") open.tableKind = decl.tableKind;
+          else report(decl.nameSpan, `${decl.name} is already declared as another kind of table`);
+        }
+      }
+      open.members = [...open.members, ...added];
+    } else named.push(...added);
+    if (storage || named.length) again.push({ kind: "re", name: decl.name, nameSpan: decl.nameSpan, ...(storage ? { storage } : {}), members: named, span: decl.span });
+  }
+  return { decls: [...decls, ...again], diagnostics };
+}
+
 /** The data tables a file declares, as the table checker's syntax tree, and where they may not be. */
 export function tablesFileOf(file: ViewFile, isSchema: boolean): { tables: Tables.SchemaFile; diagnostics: Diagnostic[]; defaults: SchemaResult["defaults"] } {
   const declarations: Tables.Declaration[] = [];
   const diagnostics: Diagnostic[] = [];
   const defaults: SchemaResult["defaults"] = {};
-  for (const { decl } of file.declarations) {
+  const { decls, diagnostics: reopened } = isSchema ? reopenedTables(file) : { decls: file.declarations.map((entry) => entry.decl), diagnostics: [] };
+  diagnostics.push(...reopened);
+  for (const decl of decls) {
     if (decl.kind === "table" && (decl.tableKind === "my" || decl.tableKind === "session")) continue;
     const isData = decl.kind === "table" || decl.kind === "re";
     if (isData && !isSchema) {
       const span = decl.nameSpan;
       diagnostics.push({
         code: "data-table-outside-schema",
-        message: "A collection's data tables, connections and re blocks are declared only in its schema.beetle; declare state here as `my table` or `session table`",
+        message: "A collection's data tables and connections are declared only in its schema.beetle; declare state here as `my table` or `session table`",
         ...span,
       });
       continue;

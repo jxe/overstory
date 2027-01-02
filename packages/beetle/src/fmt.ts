@@ -428,7 +428,8 @@ function ruleLines(body: RuleLine[]): string[] {
 
 const TABLE_WORDS = { data: "table", main: "main table", connection: "connection table", my: "my table", session: "session table" } as const;
 
-function declarationLines(entry: DeclarationEntry): string[] {
+/** `enums` names the file's enums: an older `re` block is written as `enum` for one, and as `table` for anything else. */
+function declarationLines(entry: DeclarationEntry, enums: ReadonlySet<string>): string[] {
   const decl: Declaration = entry.decl;
   const trailing = entry.trailing !== undefined ? "  " + comment(entry.trailing) : "";
   switch (decl.kind) {
@@ -471,7 +472,7 @@ function declarationLines(entry: DeclarationEntry): string[] {
     }
     case "enum":
     case "re":
-      return [`${decl.kind} ${decl.name}${decl.kind === "re" && decl.storage ? " " + schemaAttribute(decl.storage) : ""}:${trailing}`, ...memberLines(decl.members, "  ")];
+      return [`${decl.kind === "re" && !enums.has(decl.name) ? "table" : "enum"} ${decl.name}${decl.kind === "re" && decl.storage ? " " + schemaAttribute(decl.storage) : ""}:${trailing}`, ...memberLines(decl.members, "  ")];
   }
 }
 
@@ -487,9 +488,10 @@ export function formatView(source: string): string {
     throw new FormatError(`${d.line}:${d.column}: ${d.message}`);
   }
   const lines: string[] = [];
+  const enums = new Set(parsed.file.declarations.flatMap(({ decl }) => (decl.kind === "enum" ? [decl.name] : [])));
   parsed.file.declarations.forEach((entry, i) => {
     if (entry.blankBefore && i > 0) lines.push("");
-    lines.push(...declarationLines(entry));
+    lines.push(...declarationLines(entry, enums));
   });
   const result = lines.map((line) => line.replace(/[ \t]+$/, "")).join("\n") + "\n";
   const again = parseView(result);

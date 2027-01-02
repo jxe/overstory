@@ -211,7 +211,7 @@ export function checkTables(parsed: SchemaFile): CheckResult {
     if ((VALUE_TYPES as readonly string[]).includes(decl.name) || (BUILTIN_MODELS as readonly string[]).includes(decl.name)) {
       report("reserved-model", decl.at, `\`${decl.name}\` is built in and can't be declared`);
     } else if (models.has(decl.name)) {
-      report("duplicate-model", decl.at, `Model \`${decl.name}\` is declared twice; add to it with \`re ${decl.name} { ... }\``);
+      report("duplicate-model", decl.at, `Model \`${decl.name}\` is declared twice`);
     } else {
       models.set(decl.name, decl);
     }
@@ -689,7 +689,7 @@ export function checkTables(parsed: SchemaFile): CheckResult {
       const column = end.attrs.find((x) => x.name === "column");
       if (!column || !on) continue;
       if (nm && end !== folded[0]) {
-        report("column-placement", column.at, "An n:m connection is stored in its own table; name its columns in a `re` block, or write `as array` with the column's name");
+        report("column-placement", column.at, "An n:m connection is stored in its own table; name its columns as well, or write `as array` with the column's name");
       } else if (!nm && end !== on) {
         report("column-placement", column.at, `This connection is stored as a column on \`${on.model}.${on.field}\`; write \`as\` there`);
       }
