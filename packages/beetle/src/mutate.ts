@@ -31,6 +31,13 @@ export interface MutationOptions {
    * own database (`SQLiteWriteStore`).
    */
   writeTo?: (store: Store) => WriteStore;
+  /**
+   * By parameter, the text its control showed when the reader began. A field a fact
+   * sets to that parameter keeps what others changed since, through `mergeText`.
+   */
+  was?: Readonly<Record<string, string>>;
+  /** Both sides' changes to a text, or null where they change the same lines. */
+  mergeText?: (base: string, candidate: string, current: string) => string | null;
 }
 
 /** A store a mutation writes to, which says which rows it changed. */
@@ -49,6 +56,9 @@ export interface MutationOutcome {
 
 /** What a signed-out caller of any mutation is told: the host refuses them, so no mutation has to. */
 export const SIGN_IN = "Sign in to do this";
+
+/** What a reader is told whose text changes lines someone else has changed since. */
+const CHANGED_SINCE = "Someone else changed the same lines while you were writing";
 
 const ERROR_TEXT: Record<string, string> = {
   unauthorized: SIGN_IN,
@@ -96,7 +106,9 @@ class MutationRun {
           const row = this.holder(this.ev.expr(line.target.object, env), line.target.name);
           if (row === null) break;
           if (!(row instanceof Row)) throw new BeetleError("invalid", `${line.target.name} is set on something that isn't a row`);
-          this.facts.push({ kind: "set", row, field: line.target.name, value: this.ev.expr(line.value, env) });
+          const value = this.ev.expr(line.value, env);
+          const given = depth === 0 && line.value.kind === "name" ? line.value.name : null;
+          this.facts.push({ kind: "set", row, field: line.target.name, value: given === null ? value : this.withOthersChanges(row, line.target.name, given, value) });
           break;
         }
         case "gone": {
@@ -215,6 +227,17 @@ class MutationRun {
     if (existing && fresh) throw new BeetleError("conflict", `There is already a ${model} with this key`);
     const row = existing ? new Row(existing.model, existing.table, existing.key, { ...existing.data, ...data }) : new Row(model, table, key, data);
     return { kind: "row", model, fields, row, inserts };
+  }
+
+  /** `value` for a text field, with what others changed there since the reader began. */
+  private withOthersChanges(row: Row, field: string, parameter: string, value: Value): Value {
+    const { was, mergeText } = this.options;
+    if (!was || !mergeText || !Object.hasOwn(was, parameter) || (value !== null && typeof value !== "string")) return value;
+    const before = was[parameter]!, now = this.ev.field(row, field) ?? "";
+    if (typeof now !== "string" || now === before) return value;
+    const merged = mergeText(before, value ?? "", now);
+    if (merged === null) throw new BeetleError("conflict", CHANGED_SINCE);
+    return merged || null;
   }
 
   /** The stored columns a field's value goes in, or undefined for a to-many connection, written after. */

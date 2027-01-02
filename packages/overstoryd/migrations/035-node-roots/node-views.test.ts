@@ -53,7 +53,7 @@ test("converted schema subscriptions follow accepted child changes", async () =>
       const head = (await client.descriptor(tree)).tree;
       const { objects } = await client.snapshot(tree, head.root);
       const top = decodeProtocolDirectory(objects.get(head.root)!);
-      const games = collectionDirectory("main table Game:\n  name: unique Text\n  lists: List[]\n\ntable List:\n  name: Text as title and path\n  games: ordered Game[] (inverse Game.lists[])\n\nview Games() {\n  games: { name } for={g in Game} orderBy={g.name}\n}\n\nmutation rename(g: Game, name: Text):\n  g.name = name\n\nview(tab) for g in Game where g.name != \"Hex\":\n  <Column>\n    <Text style=\"heading\">Page of {g.name}</Text>\n    <Link to={l} for={l in g.lists}>{l.name}</Link>\n    <Text>{tab ?? \"no tab\"}</Text>\n  </Column>\n\ntable Person:\n  ...\n  nickname: Text?\n  seen: Int = 0\n\nmutation nick(name: Text):\n  me.nickname = name\n\nview for p in Person where p = me:\n  <Column>\n    <Text>Me: {p.nickname ?? \"none\"}, seen {p.seen}</Text>\n    <Link to={p}>mine</Link>\n    <Link to={p.profile}>profile</Link>\n  </Column>\n", { Game: [idRow("g", { name: "Go" }), idRow("h", { name: "Hex" })], List: [idRow("f", { name: "Favorites" })] }, objects);
+      const games = collectionDirectory("main table Game:\n  name: unique Text\n  lists: List[]\n\ntable List:\n  name: Text as title and path\n  about: Markdown?\n  games: ordered Game[] (inverse Game.lists[])\n\nmutation describe(l: List, about: Markdown?):\n  l.about = about\n\nmutation renameList(l: List, name: Text):\n  l.name = name\n\nview Games() {\n  games: { name } for={g in Game} orderBy={g.name}\n}\n\nmutation rename(g: Game, name: Text):\n  g.name = name\n\nview(tab) for g in Game where g.name != \"Hex\":\n  <Column>\n    <Text style=\"heading\">Page of {g.name}</Text>\n    <Link to={l} for={l in g.lists}>{l.name}</Link>\n    <Text>{tab ?? \"no tab\"}</Text>\n  </Column>\n\ntable Person:\n  ...\n  nickname: Text?\n  seen: Int = 0\n\nmutation nick(name: Text):\n  me.nickname = name\n\nview for p in Person where p = me:\n  <Column>\n    <Text>Me: {p.nickname ?? \"none\"}, seen {p.seen}</Text>\n    <Link to={p}>mine</Link>\n    <Link to={p.profile}>profile</Link>\n  </Column>\n", { Game: [idRow("g", { name: "Go" }), idRow("h", { name: "Hex" })], List: [idRow("f", { name: "Favorites" })] }, objects);
       const feed = new TextEncoder().encode("import games/schema.beetle\n\nview():\n  <Row>\n    <Text>Standalone</Text>\n    <Link to={g} for={g in Game}>{g.name}</Link>\n  </Row>\n\nview List(wanted: Text) {\n  names: { name } for={g in Game} where={g.name == wanted}\n}\n");
       const today = encodeProtocolPage({ type: "page", id: "today", properties: [],
         body: new TextEncoder().encode("# Today\n\n```view\n<Text>Today: {count(page.children)}</Text>\n```\n") });
@@ -294,6 +294,24 @@ test("converted schema subscriptions follow accepted child changes", async () =>
           if (!wrote.ok) throw new Error(await wrote.text());
           expect(await (await page("/games/Person/owner")).text()).toContain(`Me: ${name}, seen 0`);
         }
+        // A text given with what it was keeps what others wrote in it since.
+        const call = (name: string, input: Record<string, unknown>, mutationID: string, more: Record<string, unknown> = {}) => fetch(converted.url + "/games?mutation=" + name, {
+          method: "POST", headers: { authorization: "Bearer " + token, "content-type": "application/json" },
+          body: JSON.stringify({ version, mutationID, input, ...more }),
+        });
+        const described = (about: string, mutationID: string, was?: unknown) => call("describe", { l: "f", about }, mutationID, was === undefined ? {} : { was });
+        const favorites = async (name = "Favorites") => (await fetch(converted.url + "/games/List/" + name, { headers: { accept: "text/markdown", authorization: "Bearer " + token } })).text();
+        expect((await described("one\n\ntwo\n", "about-1")).status).toBe(200);
+        expect((await described("one!\n\ntwo\n", "about-2", { about: "one\n\ntwo\n" })).status).toBe(200);
+        expect((await described("one\n\ntwo\n\nthree\n", "about-3", { about: "one\n\ntwo\n" })).status).toBe(200);
+        expect(await favorites()).toContain("one!\\n\\ntwo\\n\\nthree");
+        const clash = await described("one?\n\ntwo\n", "about-4", { about: "one\n\ntwo\n" });
+        expect([clash.status, (await clash.json()).error]).toEqual([409, "conflict"]);
+        expect((await described("x", "about-5", "one")).status).toBe(400);
+        // Its stable address outlives its name.
+        expect((await call("renameList", { l: "f", name: "Best" }, "rename-list")).status).toBe(200);
+        expect(new URL((await page("/games/List/@(id:f)")).url).pathname).toBe("/games/List/Best");
+        expect((await page("/games/List/Favorites")).status).toBe(404);
         expect(await (await get("/games?view=Games")).json()).toEqual({ games: [{ name: "Hex" }, { name: "Shogi" }] });
         if (process.env.STORY_REHEARSE_SWIFT === "1") {
           await runSwiftClient("convertedReplicaEdit", { STORY_REPLICA_URL: converted.url,

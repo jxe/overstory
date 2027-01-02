@@ -58,6 +58,7 @@ import {
 } from "@ovst/protocol";
 import { compileLogicalSchema, loadChildState, plainTables, rowOperationsBetween, type LogicalSchema } from "@ovst/collection-schema";
 import { SQLiteStore, SQLiteWriteStore } from "@ovst/beetle/sqlite";
+import { mergeText } from "@ovst/tree-merge";
 import { CollectionDatabases, type CollectionDatabase } from "./collection-databases.ts";
 import { rowsFromLogical, type LogicalTables } from "@ovst/beetle/tables";
 import type { HostDaemon, UpdateCaller } from "./overstoryd.ts";
@@ -621,6 +622,9 @@ export class BeetleHost implements AsyncDisposable {
     const caller = context.caller;
     if (!caller?.account) throw new BeetleRefusal("unauthorized", SIGN_IN, 401);
     const tree = request.handle.tree;
+    if (request.was !== undefined && (!request.was || typeof request.was !== "object" || Array.isArray(request.was) || !Object.values(request.was).every((text) => typeof text === "string"))) {
+      throw new BeetleRefusal("invalid-request", "was gives the text each parameter's control showed", 400);
+    }
     if (typeof request.mutationID !== "string" || !request.mutationID) throw new BeetleRefusal("invalid-request", "A mutation identity is required", 400);
     const subject = context.user?.profile ?? caller.account.id;
     if (!this.daemon.canWrite(caller.account, tree, caller.linkDigest)) throw new BeetleRefusal("permission-denied", "Write access required", 403);
@@ -646,7 +650,7 @@ export class BeetleHost implements AsyncDisposable {
   }
 
   private digest(tree: string, request: MutationCallRequest, sources: readonly string[]): MutationResultReceipt["requestDigest"] {
-    return semanticRequestDigest({ version: "mutate-v1", handle: request.handle, input: request.input ?? null, sources: sources.map((path) => ({ tree, path })) });
+    return semanticRequestDigest({ version: "mutate-v1", handle: request.handle, input: request.input ?? null, ...(request.was ? { was: request.was } : {}), sources: sources.map((path) => ({ tree, path })) });
   }
 
   /**
@@ -715,7 +719,7 @@ export class BeetleHost implements AsyncDisposable {
     try {
       let outcome;
       try {
-        outcome = runMutation(run.ev, request.handle.name, request.input ?? null, { mutationID: `${tree}\0${subject}\0${request.mutationID}`, writeTo });
+        outcome = runMutation(run.ev, request.handle.name, request.input ?? null, { mutationID: `${tree}\0${subject}\0${request.mutationID}`, writeTo, was: request.was, mergeText });
       } catch (error) {
         if (error instanceof BeetleError) throw refusalOf(error);
         throw error;

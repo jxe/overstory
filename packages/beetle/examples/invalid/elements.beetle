@@ -134,8 +134,18 @@ view Controls(l: List):
       <Form do={renameList(l: l, name: q)} />
     </Form>
 
+    // expect: control-binding
+    <Markdown lines={3} do={l.name = _} />
+    // expect: control-binding
+    <Markdown source={l.name} do={l.name = _} />
+    // expect: type-mismatch
+    <Markdown do={l.openToEdits = _} />
+    // expect: missing-attribute
+    <Markdown />
+
     // Nothing wrong here: each shows what makes its fact so, and an enum's values are a Picker's options.
     <Text do={renameList(l, name: _)} />
+    <Markdown do={renameList(l, name: _)} />
     <TextField do={renameList(l, name: trim(_))} />
     <TextField do={l.name = _} />
     <Toggle do={me in l.contributors = _}>Contributor</Toggle>

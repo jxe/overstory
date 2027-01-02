@@ -10,6 +10,7 @@
     "@ovst/merge-protocol": "workspace:*",
     "@ovst/object-store": "workspace:*",
     "@ovst/protocol": "workspace:*",
+    "@ovst/tree-merge": "workspace:*",
     "yaml": "2.9.1"
   }
 }

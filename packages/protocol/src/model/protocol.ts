@@ -86,6 +86,8 @@ export interface MutationCallRequest {
   handle: MutationHandleRef;
   mutationID: string;
   input: unknown;
+  /** By parameter, the text a control showed when its reader began changing it. */
+  was?: Record<string, string>;
 }
 
 export interface MutationResultReceipt<Result = unknown> {

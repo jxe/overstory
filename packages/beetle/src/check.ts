@@ -1523,7 +1523,11 @@ export class Checker {
   /** A control: what its value is, and where a change goes. */
   private control(el: Element, scope: Scope, ctx: Context, place: Place): void {
     const get = (name: string) => el.attributes.find((a) => a.name === name);
-    const value = get("value"), name = get("name"), action = get("do"), initial = get("initial");
+    // What a control shows, which for Markdown is its source.
+    const shows = el.type === "Markdown" ? "source" : "value";
+    const value = get(shows), name = get("name"), action = get("do"), initial = get("initial");
+    const lines = el.type === "Markdown" ? get("lines") : undefined;
+    if (lines) this.error("control-binding", "A Markdown the reader changes is shown whole; leave out lines", lines.span);
     if (value && name) this.error("control-binding", "A control shows a value, or has a name in its form, not both", name.span);
     if (!action && !name) this.error("missing-attribute", `${el.type} needs a do, or a name in its form`, el.typeSpan);
     if (initial && !name) this.error("control-binding", "initial starts a form's control, which has a name", initial.span);
@@ -1545,7 +1549,7 @@ export class Checker {
       const line = actionLine(does);
       let shown: Expr | null = value?.value.kind === "expr" ? value.value.expr : null;
       if (line) {
-        if (value) this.error("control-binding", "A control shows what makes its fact so; leave out its value", value.span);
+        if (value) this.error("control-binding", `A control shows what makes its fact so; leave out its ${shows}`, value.span);
         if (does.kind === "binary" && isBlank(does.right) && !holds(does.left, isBlank)) this.shown.set(el, shown = does.left);
         else {
           this.error("control-action", "A control's do is a fact with a blank after =, such as do={g.name = _}", action.span);
@@ -1562,7 +1566,7 @@ export class Checker {
         if (!shown && param) {
           shown = this.shownThrough(called.call, called.decl, param);
           if (shown) this.shown.set(el, shown);
-          else if (called.decl.params.some((p) => p.name === param)) this.error("missing-attribute", `${called.decl.name} doesn't say what ${param} is now in one line of its own, so ${el.type} needs a value`, el.typeSpan);
+          else if (called.decl.params.some((p) => p.name === param)) this.error("missing-attribute", `${called.decl.name} doesn't say what ${param} is now in one line of its own, so ${el.type} needs a ${shows}`, el.typeSpan);
         }
       }
       if (shown) {
@@ -1579,8 +1583,8 @@ export class Checker {
     }
     const fits = el.type === "Toggle" ? ty.k === "value" && ty.t === "Bool" && !ty.many
       : el.type === "Picker" ? !isMany(ty)
-        : ty.k === "null" || (ty.k === "value" && ty.t !== "Bool" && !ty.many);
-    if (!fits) this.error("type-mismatch", `A ${el.type === "Text" ? "Text" : el.type} can't change ${describe(ty)}`, (name ?? value ?? action)!.span);
+        : ty.k === "null" || (ty.k === "value" && !ty.many && (el.type === "Markdown" ? ty.t === "Markdown" || ty.t === "Text" : ty.t !== "Bool"));
+    if (!fits) this.error("type-mismatch", `A ${el.type} can't change ${describe(ty)}`, (name ?? value ?? action)!.span);
     if (el.type === "Picker" && !get("options")) {
       if (ty.k === "enum" && !ty.name.startsWith("#")) this.pickerEnums.set(el, ty.name);
       else this.error("missing-attribute", "Picker needs options, unless its value is of an enum type", el.typeSpan);
@@ -2252,9 +2256,10 @@ function holds(e: Expr, is: (e: Expr) => boolean): boolean {
   return found;
 }
 
-/** A control: an element a reader changes, `Text` being one when it has a `do` or a form's `name`. */
+/** A control: an element a reader changes, `Text` being one when it has a `do` or a form's `name`, and `Markdown` with a `do`. */
 export function isControlElement(el: Element): boolean {
-  return CONTROLS.has(el.type) || (el.type === "Text" && el.attributes.some((a) => a.name === "do" || a.name === "name"));
+  return CONTROLS.has(el.type) || (el.type === "Text" && el.attributes.some((a) => a.name === "do" || a.name === "name"))
+    || (el.type === "Markdown" && el.attributes.some((a) => a.name === "do"));
 }
 
 /** Visits `e` and every expression inside it, elements' attributes and text included. */

@@ -193,6 +193,12 @@ describe("beetle mutations", () => {
     expect(on(game(ALICE, toggle.action.action, { l: "L1", g: "G3", [toggle.action.fills]: true }), "L1")).toEqual(["G2", "G1", "G3"]);
     expect(on(game(ALICE, toggle.action.action, { l: "L1", g: "G2", [toggle.action.fills]: false }), "L1")).toEqual(["G1"]);
     expect(game(ALICE, "renameList", { l: "L1", name: "Best" }).List!.map((l) => l.name)).toEqual(["Best"]);
+    // Its title and description are written in place.
+    const title = page.find((n) => n.type === "Text" && n.props.editable)!.props, about = page.find((n) => n.type === "Markdown")!.props;
+    expect(title).toMatchObject({ value: gameRows().Game!.find((g) => g.id === "G3")!.name, action: { action: "renameGame", fills: "name" } });
+    expect(about).toMatchObject({ editable: true, source: gameRows().Game!.find((g) => g.id === "G3")!.description ?? null, action: { fills: "_" } });
+    expect(failure(() => game(ALICE, "renameGame", { g: "G3", name: "" }))?.[0]).toBe("invalid");
+    expect(game(ALICE, (about.action as { action: string }).action, { g: "G3", _: "New rules" }).Game!.find((g) => g.id === "G3")!.description).toBe("New rules");
     expect(failure(() => game(null, "createList", { name: "New" }))?.[0]).toBe("unauthorized");
     expect(failure(() => game(ALICE, "createList", { name: "" }))?.[0]).toBe("invalid");
   });

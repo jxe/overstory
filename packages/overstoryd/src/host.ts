@@ -712,11 +712,11 @@ export async function serveHost(options: {
                 const body = await request.json().catch(() => null);
                 if (!name || url.searchParams.size !== 1 || !body || typeof body.version !== "string" ||
                     typeof body.mutationID !== "string" || !Object.hasOwn(body, "input") ||
-                    Object.keys(body).length !== 3) return protocolError("invalid-request", "Invalid mutation", 400);
+                    Object.keys(body).length !== (Object.hasOwn(body, "was") ? 4 : 3)) return protocolError("invalid-request", "Invalid mutation", 400);
                 const source = await beetle.fileAt(root as ObjectHash, logical);
                 if (!source) return pageNotFound();
                 const receipt = await beetle.mutate({ handle: { tree: tree.id, path: source, name, version: body.version },
-                  mutationID: body.mutationID, input: body.input }, { user: { profile: account.id }, caller: { account, authentication } });
+                  mutationID: body.mutationID, input: body.input, ...(Object.hasOwn(body, "was") ? { was: body.was } : {}) }, { user: { profile: account.id }, caller: { account, authentication } });
                 if (!overstoryd.authenticationIsActive(authentication) || !overstoryd.canWrite(account, tree.id)) return pageNotFound();
                 const { affected, mutationID, requestDigest, rows } = receipt;
                 return Response.json({ mutationID, requestDigest, rows, ...(affected ? { affected: { tree: tree.id, commitId: affected.update } } : {}) });

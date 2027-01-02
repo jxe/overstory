@@ -1212,9 +1212,10 @@ export class Evaluator {
     const shown = this.checker.shown.get(el);
     if (shown) {
       const v = this.expr(shown, env);
-      props.value = SHOWN[el.type]?.includes("value") ? toShown(v) : toProp(v);
+      if (el.type === "Markdown") props.source = v;
+      else props.value = SHOWN[el.type]?.includes("value") ? toShown(v) : toProp(v);
     }
-    if (el.type === "Text" && isControlElement(el)) props.editable = true;
+    if ((el.type === "Text" || el.type === "Markdown") && isControlElement(el)) props.editable = true;
     const offered = this.checker.pickerEnums.get(el);
     if (offered) {
       for (const store of this.stores.values()) {
