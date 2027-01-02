@@ -9,6 +9,14 @@ struct PendingRowEdits: Codable, Equatable, Sendable {
     var collection: String
     /// Each edit as `RowEdit.json` spells it.
     var edits: [JSONValue]
+    /// Someone's writing, which is held rather than left out when it can't be stored.
+    var isWriting: Bool?
+}
+
+/// Writing that isn't stored, by its collection.
+struct HeldWriting: Codable, Equatable, Sendable {
+    var collection: String
+    var edit: HeldRowEdit
 }
 
 /// A single update carrying the queued batches in order.
@@ -47,6 +55,21 @@ struct RowQueueState: Codable, Equatable, Sendable {
     var submission: RowSubmission?
     /// Why the last batches were dropped, for presentation.
     var refused: String?
+    var held: [HeldWriting]?
+
+    /// Keeps `edit` for whoever wrote it, over anything held for the same field.
+    mutating func hold(_ edit: RowEdit, collection: String, refusal: String? = nil) {
+        guard let kept = HeldRowEdit(edit, refusal: refusal) else { return }
+        held = (held ?? []).filter { $0.collection != collection || !$0.edit.isOf(edit) } + [HeldWriting(collection: collection, edit: kept)]
+    }
+
+    /// `edit`, and what was held for its field no more. Writing that goes on from held text was
+    /// written from what that text was.
+    mutating func takeUp(_ edit: RowEdit, collection: String) -> RowEdit {
+        guard let index = held?.firstIndex(where: { $0.collection == collection && $0.edit.isOf(edit) }),
+              let old = held?.remove(at: index).edit, case let .set(table, row, field, before, value, at) = edit, before == old.value else { return edit }
+        return .set(table: table, row: row, field: field, before: old.before, value: value, at: at)
+    }
 }
 
 extension UpdateCoordinator {
@@ -69,11 +92,12 @@ extension UpdateCoordinator {
     /// Queue `edits` to the collection folder at `collection` and send them
     /// when the host can be reached. They show at once over the rows last
     /// received (`pendingRowEdits`).
-    public func appendRows(collection: String, _ edits: [RowEdit]) async throws {
+    public func appendRows(collection: String, _ edits: [RowEdit], isWriting: Bool = false) async throws {
         try requireOpen()
         guard !edits.isEmpty else { return }
         var state = try rowQueue()
-        state.pending.append(PendingRowEdits(id: "rows-\(UUID().uuidString)", collection: collection, edits: edits.map(\.json)))
+        let edits = isWriting ? edits.map { state.takeUp($0, collection: collection) } : edits
+        state.pending.append(PendingRowEdits(id: "rows-\(UUID().uuidString)", collection: collection, edits: edits.map(\.json), isWriting: isWriting ? true : nil))
         state.refused = nil
         try writeRowQueue(state)
         await workingTree.invalidateDocumentViews()
@@ -84,6 +108,45 @@ extension UpdateCoordinator {
     public func pendingRowEdits(collection: String) -> [RowEdit] {
         guard let state = try? rowQueue() else { return [] }
         return state.pending.filter { $0.collection == collection }.flatMap { $0.edits.compactMap { try? RowEdit(json: $0) } }
+    }
+
+    /// The pending edits as `collection`'s rows now take them, and the writing held. Pending
+    /// writing that they can't take is held from here on, unless the host has it already.
+    func settleRowWriting(collection path: String, in collection: WorkspaceCollectionRows) -> (edits: [RowEdit], held: [HeldRowEdit]) {
+        guard var state = try? rowQueue() else { return ([], []) }
+        var rows = collection.rows, edits: [RowEdit] = []
+        let sent = Set(state.submission?.batches ?? []), before = state
+        for index in state.pending.indices where state.pending[index].collection == path {
+            let batch = state.pending[index]
+            state.pending[index].edits = batch.edits.filter { json in
+                guard let edit = try? RowEdit(json: json) else { return true }
+                var next = edit
+                if batch.isWriting == true {
+                    switch rebaseRowEdit(edit, collection.schema, rows) {
+                    case let .edit(rebased): next = rebased
+                    case .done: return true
+                    case .conflict:
+                        if sent.contains(batch.id) { return true }
+                        state.hold(edit, collection: path)
+                        return false
+                    }
+                }
+                edits.append(next)
+                if let applied = try? applyRowEdits(collection.schema, rows, [next]) { rows = applied }
+                return true
+            }
+        }
+        state.pending.removeAll(where: \.edits.isEmpty)
+        if state != before { try? writeRowQueue(state) }
+        return (edits, (state.held ?? []).filter { $0.collection == path }.map(\.edit))
+    }
+
+    /// Lets go of writing that isn't stored.
+    func dropHeld(_ held: HeldRowEdit, collection: String) async throws {
+        var state = try rowQueue()
+        state.held?.removeAll { $0.collection == collection && $0.edit == held }
+        try writeRowQueue(state)
+        await workingTree.invalidateDocumentViews()
     }
 
     /// Why the host refused the last row edits, if it did.
@@ -154,6 +217,9 @@ extension UpdateCoordinator {
                     } catch let http as ProtocolHTTPError where (400..<500).contains(http.status) && ![401, 403, 408, 429].contains(http.status) && http.code != "http-error" && !http.retryable {
                         // The host refused these edits; repeating them can't change that.
                         state = try rowQueue()
+                        for batch in state.pending where batch.isWriting == true && submission.batches.contains(batch.id) {
+                            for edit in batch.edits { state.hold(try RowEdit(json: edit), collection: batch.collection, refusal: http.message ?? http.code) }
+                        }
                         state.pending.removeAll { submission.batches.contains($0.id) }
                         state.submission = nil
                         state.refused = http.message ?? http.code
@@ -173,6 +239,7 @@ extension UpdateCoordinator {
                 var operations: [ProtocolSourceOperation] = []
                 var objects: [String: String] = [:]
                 var current: [String: WorkspaceCollectionRows] = [:]
+                var conflicts: [(edit: RowEdit, collection: String, json: JSONValue, batch: String)] = []
                 let treeID = await workingTree.treeID()
                 for batch in state.pending {
                     if objects[batch.collection] == nil {
@@ -181,7 +248,14 @@ extension UpdateCoordinator {
                             for: try await workingTree.resolve(WorkspaceReference(tree: treeID, path: batch.collection)))
                     }
                     for edit in batch.edits {
-                        let rowEdit = try RowEdit(json: edit)
+                        var rowEdit = try RowEdit(json: edit)
+                        if batch.isWriting == true, let collection = current[batch.collection] {
+                            switch rebaseRowEdit(rowEdit, collection.schema, collection.rows) {
+                            case let .edit(rebased): rowEdit = rebased
+                            case .done: continue
+                            case .conflict: conflicts.append((rowEdit, batch.collection, edit, batch.id)); continue
+                            }
+                        }
                         // An edit the rows no longer allow, such as making a row
                         // another device made meanwhile, is left out, as the view
                         // leaves it out, rather than have the host refuse the rest.
@@ -198,6 +272,17 @@ extension UpdateCoordinator {
                         operations.append(try Self.rowOperation(rowEdit, key: "op-\(operations.count)",
                             collection: batch.collection, object: objects[batch.collection]!))
                     }
+                }
+                if !conflicts.isEmpty {
+                    state = try rowQueue()
+                    for conflict in conflicts {
+                        state.hold(conflict.edit, collection: conflict.collection)
+                        if let index = state.pending.firstIndex(where: { $0.id == conflict.batch }) { state.pending[index].edits.removeAll { $0 == conflict.json } }
+                    }
+                    state.pending.removeAll(where: \.edits.isEmpty)
+                    try writeRowQueue(state)
+                    await workingTree.invalidateDocumentViews()
+                    continue
                 }
                 guard !operations.isEmpty || !nodeOperations.isEmpty else {
                     // The rows allow none of these edits now; drop their batches, keeping any appended meanwhile.

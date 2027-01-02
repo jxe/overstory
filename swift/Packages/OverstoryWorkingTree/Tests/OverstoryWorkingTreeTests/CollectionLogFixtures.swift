@@ -10,6 +10,7 @@ enum GamesCollection {
           name:   Text
           status: Status (inverse Status.games[])
           tags:   Text[]
+          about:  Markdown?
 
         enum Status:
           Draft

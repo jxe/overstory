@@ -781,7 +781,7 @@ extension Cursor {
             try finish("the element (a view block has at most one)")
             return .element(element)
         }
-        let word = try name("a declaration (import, from, view, rule, mutation, table or enum)")
+        let word = try name("a declaration (import, from, view, intro, footer, rule, mutation, table or enum)")
         switch word {
         case "import", "from":
             skipSpace()
@@ -810,23 +810,26 @@ extension Cursor {
             }
             try finish("the import")
             return .use(BeetleImport(path: path, picks: picks))
-        case "view":
+        case "view", "intro", "footer":
+            let part = BeetleView.Part(rawValue: word)
             skipInlineSpace()
             let name = nameHere == "for" ? nil : nameHere
             position += name?.utf16.count ?? 0
             var view = BeetleView(name: name, parameters: looking(at: "(") ? try parameters() : [])
             if keyword("for") {
-                if name != nil { throw failure("A view for a table's rows has no name") }
+                if name != nil { throw failure("A \(word) for a table's rows has no name") }
                 skipSpace()
                 let row = try self.name("a name for the row")
                 guard keyword("in") else { throw failure("Expected 'in'") }
                 skipSpace()
                 view.rows = .init(name: row, table: try self.name("a table"), conditions: keyword("where") ? try conditions() : [])
                 try headerEnd()
-                if looking(at: "{") { throw failure("A view for a table's rows draws an element, not data") }
+                if looking(at: "{") { throw failure("A \(word) for a table's rows draws an element, not data") }
+                view.part = part
                 try body(of: &view, first, last)
                 return .view(view)
             }
+            if let part { throw failure("\(part.rawValue) is for a table's rows: \(part.rawValue) for g in Game:") }
             if !looking(at: "{") {
                 try expect(":")
                 skipInlineSpace()
@@ -882,7 +885,7 @@ extension Cursor {
                 return c.atLineEnd || c.next(is: "{") || c.keyword("as") ? value : nil
             }
             return .table(BeetleTable(name: name, kind: .enumeration, values: values))
-        default: throw failure("Expected import, view, rule, mutation, table or enum, found '\(word)'")
+        default: throw failure("Expected import, view, intro, footer, rule, mutation, table or enum, found '\(word)'")
         }
     }
 
@@ -921,6 +924,8 @@ extension Cursor {
     private mutating func body(of view: inout BeetleView, _ first: Int, _ last: Int) throws {
         var base: Int?
         var index = first + 1
+        // An intro or footer has one or more elements.
+        var elements: [BeetleElement] = []
         while index <= last {
             let line = source.lines[index]
             if line.isBlank { index += 1; continue }
@@ -929,8 +934,16 @@ extension Cursor {
             if line.isComment { index += 1; continue }
             let start = line.start + line.indent
             var c = Cursor(source, start, source.lines[last].end)
-            guard let word = c.nameHere, ["state", "keep", "on", "every"].contains(word) else {
-                view.body = try c.element()
+            guard elements.isEmpty, let word = c.nameHere, ["state", "keep", "on", "every"].contains(word) else {
+                let element = try c.element()
+                if view.part != nil {
+                    elements.append(element)
+                    c.skipInlineSpace()
+                    if !c.atLineEnd { throw c.failure("Unexpected text after the element") }
+                    repeat { index += 1 } while index <= last && source.lines[index].start <= c.position
+                    continue
+                }
+                view.body = element
                 try c.finish("the view's element (a view has one)")
                 return
             }
@@ -947,6 +960,9 @@ extension Cursor {
                 try c.finish("\(word) \(name)")
             } else { view.hasEvents = true }
             index = end + 1
+        }
+        if let part = view.part, let first = elements.first {
+            view.body = BeetleElement(type: part.element, offset: first.offset, attributes: [], children: elements.map { .element($0) })
         }
         if base == nil { throw failure("Expected the view's element") }
     }

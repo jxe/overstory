@@ -135,6 +135,13 @@ struct BeetleView: Sendable {
         var conditions: [BeetleExpr]
     }
 
+    /// Where on a row's own page a `intro for` or `footer for` goes: above its text, or below it.
+    enum Part: String, CaseIterable, Sendable {
+        case intro, footer
+        /// The element that holds what it draws, in the row's `#page`.
+        var element: String { "#\(rawValue)" }
+    }
+
     /// Nil for an unnamed view.
     var name: String?
     var parameters: [BeetleParameter]
@@ -144,6 +151,8 @@ struct BeetleView: Sendable {
     var data: BeetleRecord?
     /// Set for a `view for`, which has no name and which no other view draws.
     var rows: Rows?
+    /// Set where it goes around the row's text, rather than drawing the whole page.
+    var part: Part?
     /// It has `on` or `every` lines.
     var hasEvents = false
 }

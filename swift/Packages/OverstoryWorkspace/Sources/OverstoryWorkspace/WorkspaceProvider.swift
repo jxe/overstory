@@ -506,6 +506,11 @@ public protocol WorkspaceProvider: Sendable {
     /// host derives the tables they make; until its result arrives,
     /// `collectionRows` shows them applied over the rows last received.
     func appendRowEdits(_ edits: [RowEdit], to reference: WorkspaceReference) async throws
+    /// Queue a reader's writing in rows' fields. One whose field has changed since is merged by
+    /// lines; one that can't be, or that the host refuses, is held in `collectionRows` until the
+    /// next writing of that field or `dropHeldRowEdit`, and never lost.
+    func appendRowWriting(_ edits: [RowEdit], to reference: WorkspaceReference) async throws
+    func dropHeldRowEdit(_ held: HeldRowEdit, in reference: WorkspaceReference) async throws
     /// An element at once, and one whenever the tree may have changed after that. Changes that
     /// come together can be one element.
     func changes() async -> AsyncStream<Int>
@@ -515,8 +520,10 @@ public protocol WorkspaceProvider: Sendable {
 public struct WorkspaceCollectionRows: Sendable {
     public var schema: SchemaCheckResult
     public var rows: SchemaRowsByTable { didSet { revision = nil } }
-    /// Two reads with the same one hold the same schema and rows. Nil where that isn't known, as with
-    /// edits the host hasn't taken yet.
+    /// Writing that isn't in `rows`.
+    public var held: [HeldRowEdit] = [] { didSet { if held != oldValue { revision = nil } } }
+    /// Two reads with the same one hold the same schema, rows and held writing. Nil where that isn't
+    /// known, as with edits the host hasn't taken yet.
     public var revision: String?
 
     public init(schema: SchemaCheckResult, rows: SchemaRowsByTable) {
@@ -560,6 +567,12 @@ public extension WorkspaceProvider {
     func appendRowEdits(_ edits: [RowEdit], to reference: WorkspaceReference) async throws {
         throw WorkspaceProviderError.readOnly(reference)
     }
+
+    func appendRowWriting(_ edits: [RowEdit], to reference: WorkspaceReference) async throws {
+        try await appendRowEdits(edits, to: reference)
+    }
+
+    func dropHeldRowEdit(_ held: HeldRowEdit, in reference: WorkspaceReference) async throws {}
 
     func changes() async -> AsyncStream<Int> {
         AsyncStream { $0.yield(0); $0.finish() }

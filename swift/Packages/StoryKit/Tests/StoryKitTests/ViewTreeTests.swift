@@ -838,6 +838,59 @@ struct LocalViewsTests {
         #expect(views.unmatched.isEmpty)
     }
 
+    @Test("An intro and a footer each have a state of their own, in the page's address")
+    func introAndFooterState() async throws {
+        let schema = """
+        main table Game:
+          name: Text as title
+          about: Markdown? as body
+
+        intro for g in Game:
+          state open = false
+
+          <Toggle do={open = _}>Open</Toggle>
+          <Text>{g.name} {open}</Text>
+
+        footer for g in Game:
+          state q = ""
+          state open = true
+
+          <TextField do={q = _} />
+          <Text>{q} {open}</Text>
+
+        """
+        let at = JSONValue.string("2026-11-01T00:00:00.000Z")
+        let source = try #require(try await LocalViewSource.load(path: "/app/schema.beetle", names: ["for:Game"], context: BeetleContext(me: nil),
+            read: { $0 == "/app/schema.beetle" ? schema : nil }, rows: { _ in
+                WorkspaceCollectionRows(schema: compileCollectionSchema(schema), rows: ["Game": [["id": .string("g"), "name": .string("Go"), "created": at, "modified": at]]])
+            }))
+        let defaults = try defaults("LocalViewsTests.introAndFooterState")
+        func opened(_ query: String?) -> LocalViews {
+            let views = LocalViews(defaults: defaults)
+            views.show(source, names: ["for:Game"], input: ViewAddress(query: query).input.merging(["for": [#"[["id","g"]]"#]]) { $1 }, query: query, spot: "g", place: UUID())
+            return views
+        }
+        func parts(_ views: LocalViews) -> (intro: [ViewElement], footer: [ViewElement]) {
+            let page = views.trees["for:Game"]?.rowPage
+            func elements(_ items: [ViewTreeItem]?) -> [ViewElement] { (items ?? []).compactMap { if case let .element(element) = $0 { element } else { nil } } }
+            return (elements(page?.intro), elements(page?.footer))
+        }
+        func texts(_ views: LocalViews) -> [String] { [parts(views).intro, parts(views).footer].map { $0.first { $0.type == "Text" }?.text ?? "" } }
+        let views = opened(nil)
+        var query: String?
+        views.queryChanged = { query = $0 }
+        try await settled { texts(views) == ["Go false", " true"] }
+        let open = try #require(BeetleStateKey(parts(views).intro.first { $0.type == "Toggle" }?.props["state"]))
+        let search = try #require(BeetleStateKey(parts(views).footer.first { $0.type == "TextField" }?.props["state"]))
+        views.state(of: "for:Game").set(search, to: .string("x"))
+        try await settled { texts(views) == ["Go false", "x true"] }
+        try await settled { query?.contains("q=x") == true }
+        views.state(of: "for:Game").set(open, to: .bool(true))
+        try await settled { texts(views) == ["Go true", "x true"] }
+        let again = opened(query)
+        try await settled { texts(again) == ["Go true", "x true"] }
+    }
+
     @Test("A mutation call carries the code version the host gives its file")
     func versions() async throws {
         let views = LocalViews(defaults: try defaults("LocalViewsTests.versions"))

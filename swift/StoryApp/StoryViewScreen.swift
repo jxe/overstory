@@ -6,7 +6,7 @@ import SwiftUI
 /// A `.beetle` file opened by itself (Beetle, "View addresses"): what its view draws for the
 /// link's query, or its source when it has no such view, or no host draws it. A collection folder
 /// whose schema has a view of its own opens as that, or as its plain table, and a row as the first
-/// `view for` its table that draws it, or as its fields. A person no view draws is shown by their profile.
+/// `view for` its table that draws it, as an ordinary page with the intro and footer its table has, or as its fields. A person no view draws is shown by their profile.
 struct StoryViewScreen: View {
     let node: WorkspaceNode
     let place: StoryViewPlace?
@@ -46,6 +46,50 @@ struct StoryViewScreen: View {
         let answer = views.answer(address.name)
         // A file of only mutations or named views has nothing to open.
         let canDraw = workspace.viewsClient(for: node.reference) != nil && answer != .waiting && answer != .noView
+        Group {
+            if let row, !showsSource, case let .tree(tree)? = answer, let page = tree.rowPage, let text = RowPageText(row) {
+                StoryRowPage(text: text, row: row, node: node, folder: folder, workspace: workspace, open: open) {
+                    part(page.intro)
+                } footer: {
+                    part(page.footer)
+                }
+                .overlay(alignment: .topTrailing) { sourceButton.padding() }
+                .id(row.path)
+            } else {
+                page(answer, canDraw: canDraw)
+            }
+        }
+        .background(StoryStyle.editorTheme.background)
+        // A row has a title of its own.
+        .onChange(of: row.map(title) ?? answer?.heading, initial: true) { _, title in titled(title) }
+        .onChange(of: answer == .noView, initial: true) { _, isUndrawn in
+            if isUndrawn, let person = row?.person, let profile = StoryPersonCard.profile(person) { replace?(profile) }
+        }
+        .onChange(of: place?.id, initial: true) { views.open(node.reference, at: place) }
+        .task(id: request) { if let request { await views.follow(request) } }
+        .task(id: localRequest) { if let localRequest { await views.evaluate(localRequest, provider: workspace.provider) } }
+    }
+
+    /// What a row's page shows around its text.
+    private func part(_ tree: [ViewTreeItem]) -> some View {
+        StoryViewAnswer(answer: .tree(tree), isDisconnected: views.isDisconnected, host: treeHost)
+            .font(StoryStyle.editorTheme.body())
+            .foregroundStyle(StoryStyle.editorTheme.foreground)
+            .accessibilityElement(children: .contain)
+    }
+
+    private var sourceButton: some View {
+        let name = showsSource ? "Show View" : row != nil ? "Show Fields" : isCollection ? "Show Table" : "Show Source"
+        return Button(name, systemImage: showsSource ? "rectangle.on.rectangle" : row != nil ? "list.bullet.rectangle" : isCollection ? "tablecells" : "chevron.left.forwardslash.chevron.right") {
+            showsSource.toggle()
+        }
+        .labelStyle(.iconOnly)
+        .buttonStyle(.plain)
+        .foregroundStyle(.secondary)
+        .help(name)
+    }
+
+    private func page(_ answer: StoryPageViews.Answer?, canDraw: Bool) -> some View {
         ScrollView {
             HStack(alignment: .top, spacing: 8) {
                 VStack(alignment: .leading, spacing: 16) {
@@ -67,16 +111,7 @@ struct StoryViewScreen: View {
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
                 // Most people have been given no fields to show.
-                if canDraw, row?.person == nil || row?.fields.isEmpty == false {
-                    let name = showsSource ? "Show View" : row != nil ? "Show Fields" : isCollection ? "Show Table" : "Show Source"
-                    Button(name, systemImage: showsSource ? "rectangle.on.rectangle" : row != nil ? "list.bullet.rectangle" : isCollection ? "tablecells" : "chevron.left.forwardslash.chevron.right") {
-                        showsSource.toggle()
-                    }
-                    .labelStyle(.iconOnly)
-                    .buttonStyle(.plain)
-                    .foregroundStyle(.secondary)
-                    .help(name)
-                }
+                if canDraw, row?.person == nil || row?.fields.isEmpty == false { sourceButton }
             }
             .font(StoryStyle.editorTheme.body())
             .foregroundStyle(StoryStyle.editorTheme.foreground)
@@ -84,15 +119,6 @@ struct StoryViewScreen: View {
             .padding()
             .frame(maxWidth: .infinity)
         }
-        .background(StoryStyle.editorTheme.background)
-        // A row has a title of its own.
-        .onChange(of: row.map(title) ?? answer?.heading, initial: true) { _, title in titled(title) }
-        .onChange(of: answer == .noView, initial: true) { _, isUndrawn in
-            if isUndrawn, let person = row?.person, let profile = StoryPersonCard.profile(person) { replace?(profile) }
-        }
-        .onChange(of: place?.id, initial: true) { views.open(node.reference, at: place) }
-        .task(id: request) { if let request { await views.follow(request) } }
-        .task(id: localRequest) { if let localRequest { await views.evaluate(localRequest, provider: workspace.provider) } }
     }
 
     /// A person's name may come, or change, after their page is opened.

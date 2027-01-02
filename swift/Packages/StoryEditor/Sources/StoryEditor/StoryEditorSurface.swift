@@ -14,6 +14,7 @@ public struct StoryEditorSurface<Footer: View>: View {
     private let footer: Footer
     private var editorPeers: [EditorPeer] = []
     private var tintsPeerRows = false
+    private var belowTitle: AnyView?
     private var editorCallouts: [EditorCallout] = []
     private var codeHighlight: @MainActor (String, String?) -> AttributedString? = { _, _ in nil }
     private var codeDrawing: @MainActor (Block) -> AnyView? = { _ in nil }
@@ -41,6 +42,13 @@ public struct StoryEditorSurface<Footer: View>: View {
         var copy = self
         copy.codeHighlight = highlight
         copy.codeDrawing = drawing
+        return copy
+    }
+
+    /// Host content between the page's title and its text.
+    public func belowTitle<Content: View>(@ViewBuilder _ content: () -> Content) -> Self {
+        var copy = self
+        copy.belowTitle = AnyView(content())
         return copy
     }
 
@@ -92,6 +100,7 @@ public struct StoryEditorSurface<Footer: View>: View {
         .callouts(editorCallouts)
         .codeBlocks(highlight: codeHighlight, drawing: codeDrawing)
         .bulletMarkers([.timeRows])
+        .hostContent(belowTitle: belowTitle)
         // EditorView keeps its key monitor, commands, undo history and document
         // hooks in @State for the document it first appeared with. A new
         // binding at the same place in the view tree (a page reloaded in place
@@ -131,4 +140,8 @@ public extension StoryEditorSurface where Footer == EmptyView {
             readOnly: readOnly
         ) { EmptyView() }
     }
+}
+
+private extension EditorView {
+    func hostContent(belowTitle content: AnyView?) -> Self { if let content { belowTitle { content } } else { self } }
 }

@@ -58,9 +58,10 @@ public struct WorkingTreeProvider: WorkspaceProvider, Sendable {
             guard let node = try? await resolveNode(folder) else { continue }
             guard case .collection = node.surface else { return nil }
             let collection = try await collectionRows(folder), below = Array(parts.suffix(depth))
-            guard let row = collection.row(at: below, in: node.reference.path) else {
+            guard var row = collection.row(at: below, in: node.reference.path) else {
                 return depth == 1 && collection.holdsTable(below[0]) ? node : nil
             }
+            row.isWritable = coordinator != nil && node.isWritable
             var page = WorkspaceNode(reference: WorkspaceReference(tree: reference.tree, path: row.path), title: row.title, surface: .row(row),
                                      provenance: node.provenance, isWritable: false)
             page.provenance.physicalURL = nil
@@ -72,9 +73,10 @@ public struct WorkingTreeProvider: WorkspaceProvider, Sendable {
     private func resolveNode(_ reference: WorkspaceReference) async throws -> WorkspaceNode {
         try await workingTree.ensureLoaded(reference.path)
         if let coordinator {
+            // Not a row, which `resolveRow` finds with the edits still queued.
             return try await coordinator
                 .sourceReadProvider(readOnly: readOnly, materializedRoot: materializedRoot, rootName: rootName)
-                .resolve(reference)
+                .resolveNode(reference)
         }
         if let diagnostic = try await diagnostic(for: reference) { return diagnostic }
         let record: WorkingTreeNode
@@ -220,7 +222,9 @@ public struct WorkingTreeProvider: WorkspaceProvider, Sendable {
             // Queued row edits show over the rows last received, one at a
             // time: one the rows no longer allow is left out, not the rest.
             let path = try await workingTree.resolve(reference).path
-            for edit in await coordinator.pendingRowEdits(collection: path) {
+            let writing = await coordinator.settleRowWriting(collection: path, in: collection)
+            collection.held = writing.held
+            for edit in writing.edits {
                 if let rows = try? applyRowEdits(collection.schema, collection.rows, [edit]) { collection.rows = rows }
             }
             return collection
@@ -238,6 +242,17 @@ public struct WorkingTreeProvider: WorkspaceProvider, Sendable {
         let node = try await workingTree.resolve(reference)
         guard node.kind == .directory, node.collection != nil || node.nodeTemplate?.schema != nil else { throw WorkspaceCollectionError.notCollection }
         try await coordinator.appendRows(collection: node.path, edits)
+    }
+
+    public func appendRowWriting(_ edits: [RowEdit], to reference: WorkspaceReference) async throws {
+        guard !readOnly, let coordinator else { throw WorkspaceProviderError.readOnly(reference) }
+        try await workingTree.ensureLoaded(reference.path)
+        try await coordinator.appendRows(collection: try await workingTree.resolve(reference).path, edits, isWriting: true)
+    }
+
+    public func dropHeldRowEdit(_ held: HeldRowEdit, in reference: WorkspaceReference) async throws {
+        guard let coordinator else { return }
+        try await coordinator.dropHeld(held, collection: try await workingTree.resolve(reference).path)
     }
 
     @discardableResult

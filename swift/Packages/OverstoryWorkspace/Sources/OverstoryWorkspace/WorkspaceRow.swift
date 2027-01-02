@@ -14,6 +14,13 @@ public struct WorkspaceRow: Hashable, Codable, Sendable {
     public var fields: [String: JSONValue]
     /// Its address by key, `/practices/@(id:p1)`, which a change of name leaves alone.
     public var path: String
+    /// The fields that are its page's title and text, for a table that says which (`as title`, `as body`).
+    public var titleField: String?
+    public var bodyField: String?
+    /// Writing in its fields that isn't stored.
+    public var held: [HeldRowEdit] = []
+    /// Whether whoever opened it may change its fields.
+    public var isWritable = false
 
     /// The profile id of the person whose page it is, `/practices/Person/@(id:tr_…)`. Everyone has
     /// one in every collection, and only their `name` and `title` come from elsewhere.
@@ -62,7 +69,9 @@ extension WorkspaceCollectionRows {
             let fields = row.fields.merging(row.key.map { ($0.name, $0.value) }) { $1 }
             let title = ([model.title].compactMap { $0 } + ["title", "name", "slug"]).lazy.compactMap { fields[$0]?.stringValue }.first { !$0.isEmpty }
             return WorkspaceRow(collection: path, table: table, key: row.keyText, name: name, title: title ?? name, fields: fields,
-                                path: "\(path == "/" ? "" : path)/\(table == main ? "" : "\(table)/")@(\(token))")
+                                path: "\(path == "/" ? "" : path)/\(table == main ? "" : "\(table)/")@(\(token))",
+                                titleField: model.title, bodyField: model.body,
+                                held: held.filter { $0.table == table && $0.row == row.keyText })
         }
         return nil
     }

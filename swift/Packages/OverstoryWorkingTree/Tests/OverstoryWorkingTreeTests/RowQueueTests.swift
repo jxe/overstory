@@ -183,4 +183,59 @@ struct RowQueueTests {
             await coordinator.close()
         }
     }
+
+    private func about(_ before: String?, _ value: String) -> RowEdit {
+        .set(table: "Game", row: Self.chess, field: "about", before: before.map { .string($0) } ?? .null, value: .string(value), at: nil)
+    }
+
+    private func chessRow(_ provider: WorkingTreeProvider) async throws -> WorkspaceRow {
+        guard case let .row(row) = try await provider.resolve(WorkspaceReference(tree: Self.tree, path: "/games/@(id:chess)")).surface else { throw CocoaError(.fileNoSuchFile) }
+        return row
+    }
+
+    @Test("Writing in a field that has changed since is merged by lines, or held and shown until it is settled")
+    func writing() async throws {
+        try await withRoot { root in
+            let (snapshot, _) = try gamesTree()
+            let (_, provider) = try await open(snapshot, at: root, transport: RowTransport(snapshot: snapshot, offline: .max) { _ in throw CancellationError() })
+            let games = WorkspaceReference(tree: Self.tree, path: "/games")
+            // What someone else wrote, which the reader's page hadn't shown.
+            try await provider.appendRowEdits([about(nil, "one\ntwo\nthree\nTHEIRS")], to: games)
+            try await provider.appendRowWriting([about("one\ntwo\nthree\n", "ONE\ntwo\nthree\n")], to: games)
+            var row = try await chessRow(provider)
+            #expect(row.fields["about"] == .string("ONE\ntwo\nthree\nTHEIRS") && row.held.isEmpty)
+
+            // The same line, written from before that.
+            try await provider.appendRowWriting([about("one\ntwo\nthree\n", "uno\ntwo\nthree\n")], to: games)
+            row = try await chessRow(provider)
+            #expect(row.fields["about"] == .string("ONE\ntwo\nthree\nTHEIRS"))
+            #expect(row.held.map(\.value) == [.string("uno\ntwo\nthree\n")] && row.held.first?.refusal == nil)
+
+            // Going on writing keeps one held edit, and a reader can keep it over theirs.
+            try await provider.appendRowWriting([about("uno\ntwo\nthree\n", "uno\ntwo\nthree!\n")], to: games)
+            row = try await chessRow(provider)
+            #expect(row.held.map(\.value) == [.string("uno\ntwo\nthree!\n")] && row.held.first?.before == .string("one\ntwo\nthree\n"))
+            try await provider.appendRowWriting([about("ONE\ntwo\nthree\nTHEIRS", "uno\ntwo\nthree!\n")], to: games)
+            row = try await chessRow(provider)
+            #expect(row.fields["about"] == .string("uno\ntwo\nthree!\n") && row.held.isEmpty)
+        }
+    }
+
+    @Test("Writing the host refuses is held with its reason, and dropped only when asked")
+    func refusedWriting() async throws {
+        try await withRoot { root in
+            let (snapshot, _) = try gamesTree()
+            let transport = RowTransport(snapshot: snapshot, offline: 0) { _ in throw ProtocolHTTPError(status: 403 + 19, code: "invalid", message: "Too long", retryable: false) }
+            let (coordinator, provider) = try await open(snapshot, at: root, transport: transport)
+            let games = WorkspaceReference(tree: Self.tree, path: "/games")
+            try await provider.appendRowWriting([about(nil, "mine")], to: games)
+            try await waitUntil { await coordinator.refusedRowEdits() != nil }
+            let held = try #require(try await chessRow(provider).held.first)
+            #expect(held.refusal == "Too long" && held.value == .string("mine"))
+            #expect(try await chessRow(provider).fields["about"] == nil)
+            try await provider.dropHeldRowEdit(held, in: games)
+            #expect(try await chessRow(provider).held.isEmpty)
+            await coordinator.close()
+        }
+    }
 }

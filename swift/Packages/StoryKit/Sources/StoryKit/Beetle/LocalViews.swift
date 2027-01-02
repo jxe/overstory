@@ -20,7 +20,7 @@ public final class ViewState {
     }
 
     /// Goes back to what the page's address says of it.
-    func forget(_ key: BeetleStateKey) { values[key] = nil }
+    func forget(_ name: String) { values = values.filter { !$0.key.isPageOwn || $0.key.isKept || $0.key.name != name } }
 
     /// The items of the view's long lists that have been drawn. A page lets go of a block the
     /// reader scrolls past, and one drawn again has to be as tall as it was.
@@ -284,7 +284,7 @@ public final class LocalViews {
         state.changed = { [weak self, weak state] key in
             guard let self, let state else { return }
             if key.isKept { self.keep(state.values, name) }
-            else if key.instance.isEmpty, self.addressedNames.contains(key.name) { self.unwritten[key.name] = name }
+            else if key.isPageOwn, self.addressedNames.contains(key.name) { self.unwritten[key.name] = name }
             self.draw(name)
         }
         states[name] = state
@@ -333,7 +333,7 @@ public final class LocalViews {
                 addressed[other]?[index].written = value.written
             }
             for other in trees.keys where other != name && source.views.addressedState(other).contains(value.name) {
-                states[other]?.forget(BeetleStateKey(instance: "", name: value.name, isKept: false))
+                states[other]?.forget(value.name)
                 draw(other)
             }
         }

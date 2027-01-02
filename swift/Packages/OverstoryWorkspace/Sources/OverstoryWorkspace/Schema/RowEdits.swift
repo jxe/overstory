@@ -84,6 +84,51 @@ public enum RowEdit: Sendable, Equatable {
     }
 }
 
+/// A change to a row's field that isn't stored, kept for whoever wrote it to settle.
+public struct HeldRowEdit: Codable, Hashable, Sendable {
+    public var table: String
+    public var row: String
+    public var field: String
+    /// What the field held when it was written from, and what it was to hold.
+    public var before: JSONValue
+    public var value: JSONValue
+    /// Why the host refused it; nil when someone else changed the same lines.
+    public var refusal: String?
+
+    public init?(_ edit: RowEdit, refusal: String? = nil) {
+        guard case let .set(table, row, field, before, value, _) = edit else { return nil }
+        (self.table, self.row, self.field, self.before, self.value, self.refusal) = (table, row, field, before, value, refusal)
+    }
+
+    public func isOf(_ edit: RowEdit) -> Bool {
+        guard case let .set(table, row, field, _, _, _) = edit else { return false }
+        return (table, row, field) == (self.table, self.row, self.field)
+    }
+}
+
+/// What to do with an edit whose field may have changed since it was written.
+public enum RebasedRowEdit: Sendable, Equatable {
+    case edit(RowEdit)
+    /// The field has the value already.
+    case done
+    /// Both changed the same lines, or a value that isn't text in lines.
+    case conflict
+}
+
+public func rebaseRowEdit(_ edit: RowEdit, _ schema: SchemaCheckResult, _ rows: SchemaRowsByTable) -> RebasedRowEdit {
+    guard case let .set(table, key, field, before, value, at) = edit, let tables = try? schemaLayout(schema, store: .files),
+          let stored = tables.first(where: { $0.ends == nil && $0.stores == table }),
+          let row = rows[stored.name]?.first(where: { schemaRowKey(stored, $0) == key }) else { return .edit(edit) }
+    let now = row[field] ?? .null
+    if sameJSON(now, value) { return .done }
+    if sameJSON(now, before) { return .edit(edit) }
+    let type = schema.models.first { $0.name == table }?.fields.first { ($0.column ?? $0.name) == field }?.type
+    func text(_ value: JSONValue) -> String? { value.isNull ? "" : value.stringValue }
+    guard type == "Markdown", let old = text(before), let ours = text(value), let theirs = text(now),
+          let merged = mergeLines(base: old, candidate: ours, current: theirs) else { return .conflict }
+    return merged == theirs ? .done : .edit(.set(table: table, row: key, field: field, before: now, value: merged.isEmpty ? .null : .string(merged), at: at))
+}
+
 func sameJSON(_ a: JSONValue?, _ b: JSONValue?) -> Bool { (a ?? .null).jsonText == (b ?? .null).jsonText }
 
 /// A row's canonical stable key, or nil when a key column holds no scalar.
