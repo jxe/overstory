@@ -1532,7 +1532,7 @@ export async function serveHost(options: {
             if (drawn?.kind === "view") {
               const name = logicalPath.split("/").filter(Boolean).at(-1) ?? overstoryd.communityHandle();
               return html(renderPublicMarkdownPage({
-                source: "```view\n```\n", views: [drawn.tree as ViewTree], fallbackTitle: url.searchParams.get("view") ?? name, origin: shownOrigin,
+                source: "```view\n```\n", views: [drawn.tree as ViewTree], fallbackTitle: url.searchParams.get("view") ?? name, titled: false, origin: shownOrigin,
                 treeCanonicalPath: shown(canonicalPath), sourceDirectory: markdownSourceDirectory(logicalPath, "sibling"), publicPath, storyDownloads: options.storyDownloads,
               }));
             }

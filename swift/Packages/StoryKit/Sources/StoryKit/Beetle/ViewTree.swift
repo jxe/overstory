@@ -13,6 +13,8 @@ public struct ViewElement: Sendable, Equatable {
     public var props: [String: JSONValue]
     public var children: [ViewTreeItem]
     public var key: String?
+    /// The heading that titles a page of its own, drawn larger than the others.
+    var isPageTitle = false
 
     public init(type: String, props: [String: JSONValue] = [:], children: [ViewTreeItem] = [], key: String? = nil) {
         self.type = type
@@ -51,6 +53,20 @@ public struct ViewElement: Sendable, Equatable {
         return nil
     }
 
+    /// Marks the first heading in it, and says whether there is one.
+    fileprivate mutating func markPageTitle() -> Bool {
+        if type == "Menu" || string("style") == "card" { return false }
+        if string("style") == "heading" {
+            // With nothing in it yet it is still the title, and the next one isn't.
+            isPageTitle = true
+            return true
+        }
+        let marked = children.titled
+        guard marked != children else { return false }
+        children = marked
+        return true
+    }
+
     var elements: [ViewElement] {
         children.compactMap { if case let .element(element) = $0 { element } else { nil } }
     }
@@ -61,6 +77,18 @@ extension [ViewTreeItem] {
     public var heading: String? {
         for case let .element(element) in self { if let heading = element.heading { return heading } }
         return nil
+    }
+
+    /// As a page of its own shows it, where the first heading is the page's title. A card's
+    /// heading is the card's, and what a menu holds isn't on the page until it opens.
+    var titled: [ViewTreeItem] {
+        for (index, item) in enumerated() {
+            guard case var .element(element) = item, element.markPageTitle() else { continue }
+            var tree = self
+            tree[index] = .element(element)
+            return tree
+        }
+        return self
     }
 }
 
@@ -129,6 +157,12 @@ public struct ViewStateChange: Sendable, Equatable {
 /// How the values in an element's props read: a row is `{row, key}`, with its `name`, `color`
 /// and `portrait` when the element draws it, and an enum value `{enum, name, …fields}`.
 public enum ViewValue {
+    /// The color a row or an enum's value has of its own, as it is stored.
+    static func color(_ value: JSONValue?) -> String? {
+        guard case let .object(fields)? = value, case let .string(color)? = fields["color"] else { return nil }
+        return color
+    }
+
     /// The value as a mutation's input takes it.
     public static func input(_ value: JSONValue) -> JSONValue {
         switch value {

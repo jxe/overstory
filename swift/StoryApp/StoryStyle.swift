@@ -32,6 +32,9 @@ enum StoryStyle {
         )
     )
 
+    /// The editor's page title, for a page that isn't drawn by it.
+    static let pageTitleFont = editorTheme.body(size: editorTheme.typography.pageTitleSize, weight: editorTheme.typography.headingWeight)
+
     static var editorConfiguration: EditorConfiguration {
         EditorConfiguration(
             theme: editorTheme,

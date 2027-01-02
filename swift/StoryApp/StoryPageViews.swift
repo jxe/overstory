@@ -424,11 +424,13 @@ struct StoryViewAnswer: View {
     let answer: StoryPageViews.Answer?
     let isDisconnected: Bool
     let host: ViewTreeHost
+    /// Given where the view is a page of its own.
+    var titleFont: Font?
 
     var body: some View {
         switch answer {
         case let .tree(tree)?:
-            ViewTreeView(tree: tree, host: host)
+            ViewTreeView(tree: tree, host: host, titleFont: titleFont)
         case let .data(data)?:
             Text(Self.json(data))
                 .font(StoryStyle.editorTheme.mono())

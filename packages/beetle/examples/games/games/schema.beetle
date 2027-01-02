@@ -32,8 +32,7 @@ view for g in Game:
     <Authors g={g} />
     <Row>
       <GameLike g={g} />
-      <Bullet value={g.status} />
-      <Menu label="Add to list" icon="text.badge.plus">
+      <Menu label="{count(g.lists)}" icon="bookmark" on={count(g.lists) > 0}>
         <Toggle do={g in l.games = _}
           for={l in List}
           orderBy={l.name}
@@ -42,6 +41,7 @@ view for g in Game:
         </Toggle>
         <NewList g={g} />
       </Menu>
+      <Picker do={g.status = _} />
     </Row>
 
     // Above the description, which can be long.

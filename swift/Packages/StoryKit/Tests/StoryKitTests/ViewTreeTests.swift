@@ -42,6 +42,75 @@ struct ViewTreeTests {
         #expect(try !ViewRows(element(inside("Rows", inside("#row", inside("Menu", button))))).isNative)
     }
 
+    @Test("A page's title is its first heading that isn't a card's or a menu's")
+    func pageTitle() throws {
+        func text(_ words: String, _ props: String = #""style":"heading""#) -> String { #"{"type":"Text","props":{\#(props)},"children":["\#(words)"],"key":null}"# }
+        func inside(_ type: String, _ props: String = "", _ children: String...) -> String {
+            #"{"type":"\#(type)","props":{\#(props)},"children":[\#(children.joined(separator: ","))],"key":null}"#
+        }
+        func titles(_ items: String...) throws -> [String] {
+            func marked(_ items: [ViewTreeItem]) -> [String] {
+                items.flatMap { item -> [String] in
+                    guard case let .element(element) = item else { return [] }
+                    return (element.isPageTitle ? [element.text] : []) + marked(element.children)
+                }
+            }
+            return marked(try decode("[\(items.joined(separator: ","))]").titled)
+        }
+        #expect(try titles(text("Plain", ""), text("Game"), text("Lists")) == ["Game"])
+        // Two with the same words are still one title.
+        #expect(try titles(text("Game"), text("Game")) == ["Game"])
+        #expect(try titles(inside("Column", "", inside("Row", "", inside("Image"), text("Person"))), text("Lists")) == ["Person"])
+        #expect(try titles(inside("Column", #""style":"card""#, text("Card")), inside("Menu", "", text("Hidden")), text("Page")) == ["Page"])
+        #expect(try titles(inside("Column", #""style":"card""#, text("Card"))) == [])
+        #expect(try titles(text(""), text("Later")) == [""])
+    }
+
+    @Test("What a reader chose shows until the view has it")
+    @MainActor func pendingValue() async throws {
+        let old = JSONValue.string("Draft"), new = JSONValue.string("Tested"), other = JSONValue.string("Polished")
+        func host(_ run: @escaping @MainActor @Sendable () async throws -> Void) -> ViewTreeHost {
+            ViewTreeHost(run: { _ in try await run() }, open: { _ in }, markdown: { _, _ in AnyView(EmptyView()) }, image: { _, _ in AnyView(EmptyView()) },
+                         portrait: { _ in AnyView(EmptyView()) }, personName: { _ in nil }, state: nil)
+        }
+        let action = ViewAction(name: "set", from: nil, input: [:])
+        func give(_ pending: ViewPendingValue, _ value: JSONValue, _ run: @escaping @MainActor @Sendable () async throws -> Void = {}) async {
+            await pending.give(value) { await $0.start(action, then: nil, host: host(run)) }
+        }
+
+        // The call answers first, and the view follows.
+        let pending = ViewPendingValue()
+        await give(pending, new) {
+            #expect(pending.value == new)
+            // An older drawing, and another choice, change nothing while it runs.
+            pending.drawn(old)
+            await give(pending, other)
+            #expect(pending.value == new)
+        }
+        #expect(pending.value == new && !pending.run.isRunning)
+        pending.drawn(new)
+        #expect(pending.value == nil)
+
+        // The view is first.
+        await give(pending, new) { pending.drawn(new) }
+        #expect(pending.value == nil)
+
+        // Someone else's change comes after.
+        await give(pending, new)
+        pending.drawn(other)
+        #expect(pending.value == nil)
+
+        await give(pending, new) { throw ViewActionError(code: "conflict", message: "No") }
+        #expect(pending.value == nil && pending.run.error?.message == "No")
+
+        // A mutation that stores nothing is waited for only so long.
+        let brief = ViewPendingValue(patience: .milliseconds(20))
+        await give(brief, new)
+        #expect(brief.value == new)
+        for _ in 0..<200 where brief.value != nil { try await Task.sleep(for: .milliseconds(10)) }
+        #expect(brief.value == nil)
+    }
+
     @Test("An icon is the SF Symbol it names, and nothing when there is none")
     func icons() throws {
         func symbol(_ props: String) throws -> String? { try element(#"{"type":"Button","props":{\#(props)},"children":["Delete"],"key":null}"#).symbol }
@@ -52,6 +121,28 @@ struct ViewTreeTests {
         func spoken(_ icon: String) throws -> String { try element(#"{"type":"Toggle","props":{"icon":"\#(icon)"},"children":["12"],"key":null}"#).spokenWithSymbol }
         #expect(try spoken("hand.thumbsup").hasSuffix(", 12"))
         #expect(try spoken("no.such.icon") == "12")
+    }
+
+    @Test("A menu with an icon is quiet, and a picker with no words reads as its value")
+    func quietControls() throws {
+        func menu(_ props: String) throws -> Bool { try element(#"{"type":"Menu","props":{\#(props)},"children":[],"key":null}"#).isQuietMenu }
+        #expect(try menu(#""label":"Add to list","icon":"text.badge.plus""#))
+        // A count is spoken after its symbol, and titles no panel.
+        let count = try element(#"{"type":"Menu","props":{"label":"2","icon":"bookmark","on":true},"children":["Lists"],"key":null}"#)
+        #expect(count.spokenWithSymbol.hasSuffix(", 2") && count.panelTitle == nil)
+        #expect(try element(#"{"type":"Menu","props":{"label":"Add to list"},"children":[],"key":null}"#).panelTitle == "Add to list")
+        // The words stay quiet on a system without the symbol.
+        #expect(try menu(#""label":"Add to list","icon":"no.such.icon""#))
+        #expect(try !menu(#""label":"Add to list""#))
+        #expect(try !menu(#""label":"…","icon":"gear""#))
+        func picker(_ children: String) throws -> Bool { try element(#"{"type":"Picker","props":{},"children":[\#(children)],"key":null}"#).readsAsValue }
+        #expect(try picker(""))
+        #expect(try picker(#"" ""#))
+        #expect(try !picker(#""Status""#))
+        #expect(try !picker(#"{"type":"Bullet","props":{},"children":[],"key":null}"#))
+        #expect(ViewValue.color(.object(["enum": .string("Status"), "name": .string("Draft"), "color": .string("#9aa0aa")])) == "#9aa0aa")
+        #expect(ViewValue.color(.object(["enum": .string("Status"), "name": .string("Draft"), "color": .null])) == nil)
+        #expect(ViewValue.color(.string("#9aa0aa")) == nil)
     }
 
     @Test("A host's tree answer decodes, text and elements alike")

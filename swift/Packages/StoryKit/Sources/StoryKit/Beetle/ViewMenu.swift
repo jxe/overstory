@@ -29,10 +29,10 @@ extension ViewElement {
         #endif
     }
 
-    /// What VoiceOver calls a `Toggle` with an icon: the symbol's own name and then its words,
-    /// which are often only a count.
+    /// What VoiceOver calls a `Toggle` or `Menu` with an icon: the symbol's own name and then its
+    /// words, which are often only a count.
     var spokenWithSymbol: String {
-        let words = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        let words = type == "Menu" ? menuName : text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard let symbol else { return words }
         #if os(macOS)
         let name = NSImage(systemSymbolName: symbol, accessibilityDescription: nil)?.accessibilityDescription
@@ -50,6 +50,20 @@ extension ViewElement {
     /// Whether a `Menu`'s label is only dots, which draws as a symbol with no border.
     var isMoreMenu: Bool {
         ViewValue.text(props["label"]).allSatisfy { "….⋯".contains($0) || $0.isWhitespace }
+    }
+
+    /// Whether a `Menu` has no border and is quieter than the text around it, as one with an icon is.
+    var isQuietMenu: Bool { !isMoreMenu && !(string("icon") ?? "").isEmpty }
+
+    /// What a `Menu`'s panel is titled where it has a bar of its own. A count says nothing there.
+    var panelTitle: String? { menuName.contains(where: \.isLetter) ? menuName : nil }
+
+    /// Whether a `Picker` has nothing between its tags, and so reads as its value.
+    var readsAsValue: Bool {
+        children.allSatisfy { child in
+            guard case let .text(text) = child else { return false }
+            return text.allSatisfy(\.isWhitespace)
+        }
     }
 }
 
@@ -77,8 +91,9 @@ struct ViewMenu: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
             button
-                .modifier(ViewMenuButtonStyle(isMore: element.isMoreMenu))
-                .accessibilityLabel(element.menuName)
+                .modifier(ViewMenuButtonStyle(isMore: element.isMoreMenu, isQuiet: element.isQuietMenu))
+                .accessibilityLabel(element.isQuietMenu ? element.spokenWithSymbol : element.menuName)
+                .accessibilityAddTraits(element.isQuietMenu && element.flag("on") ? .isSelected : [])
                 .opacity(run.isRunning ? 0.4 : 1)
                 .overlay { if run.isRunning { ProgressView().controlSize(.small) } }
             if let error = run.error { ViewErrorText(message: error.message) }
@@ -97,8 +112,12 @@ struct ViewMenu: View {
                     .contentShape(.rect)
                     #endif
             }
-        } else if let symbol = element.symbol {
-            opener { Label(title, systemImage: symbol).labelStyle(ViewIconLabelStyle()) }
+        } else if element.isQuietMenu {
+            if let symbol = element.symbol {
+                opener { ViewLitLabel(symbol: symbol, isOn: element.flag("on")) { Text(title) } }
+            } else {
+                opener { ViewQuietLabel { Text(title) } }
+            }
         } else {
             opener { Text(title) }
         }
@@ -137,10 +156,10 @@ struct ViewMenu: View {
         }
     }
 
-    /// Whether the button points down, as the Mac's pull-down buttons do. An ellipsis says it already.
+    /// Whether the button points down, as the Mac's pull-down buttons do. An ellipsis says it already, and a quiet one has no room for it.
     private var showsIndicator: Bool {
         #if os(macOS)
-        !element.isMoreMenu
+        !element.isMoreMenu && !element.isQuietMenu
         #else
         false
         #endif
@@ -159,9 +178,11 @@ struct ViewMenu: View {
     }
 }
 
-/// A "…" has no border, as in Apple's apps, and on the Mac shows one under the pointer.
+/// A "…" has no border, as in Apple's apps, and on the Mac shows one under the pointer. One with an
+/// icon never has.
 private struct ViewMenuButtonStyle: ViewModifier {
     let isMore: Bool
+    let isQuiet: Bool
 
     func body(content: Content) -> some View {
         if isMore {
@@ -171,6 +192,8 @@ private struct ViewMenuButtonStyle: ViewModifier {
             #else
             content.buttonStyle(.borderless).tint(.secondary)
             #endif
+        } else if isQuiet {
+            content.viewQuietButton()
         } else {
             content.buttonStyle(.bordered)
         }
@@ -240,7 +263,7 @@ struct ViewMenuPanel: View {
         VStack(alignment: .leading, spacing: 0) {
             if let close {
                 HStack {
-                    Text(element.menuName).font(.headline).accessibilityAddTraits(.isHeader)
+                    if let title = element.panelTitle { Text(title).font(.headline).accessibilityAddTraits(.isHeader) }
                     Spacer()
                     Button("Done", action: close)
                 }

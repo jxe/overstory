@@ -41,7 +41,7 @@ export const ELEMENT_TYPES: Readonly<Record<string, ElementType>> = {
   Toggle: { attributes: { ...CONTROL, icon: "value" }, holds: "elements" },
   Picker: { attributes: { ...CONTROL, options: "options" }, holds: "elements" },
   Form: { attributes: { do: "do", then: "then" }, requires: [["do"]], holds: "elements" },
-  Menu: { attributes: { label: "value", icon: "value" }, requires: [["label"]], holds: "elements" },
+  Menu: { attributes: { label: "value", icon: "value", on: "bool" }, requires: [["label"]], holds: "elements" },
   Column: { attributes: {}, holds: "elements" },
   Row: { attributes: {}, holds: "elements" },
   Rows: { attributes: {}, holds: "elements" },
