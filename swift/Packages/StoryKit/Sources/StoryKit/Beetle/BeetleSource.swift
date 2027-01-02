@@ -6,11 +6,15 @@ import SwiftUI
 public enum BeetleSource {
     public enum Kind: Sendable, Equatable {
         case comment, string, number, constant, keyword, type, element, function, attribute
+        /// Only in a note, where every word has one: a name in scope, a field after a period, and punctuation.
+        case name, field, punctuation
     }
 
     public struct Token: Equatable, Sendable {
         public var range: Range<String.Index>
         public var kind: Kind
+        /// Whether it is in a note (`| each g in games`), which has one hue of its own.
+        public var isNote = false
     }
 
     private static let keywords: Set<String> = [
@@ -71,6 +75,40 @@ public enum BeetleSource {
             }
             previous = source[source.index(before: index)]
         }
+        return withNotes(tokens, in: source)
+    }
+
+    /// Marks the tokens in notes, and adds one for everything else there.
+    private static func withNotes(_ tokens: [Token], in source: String) -> [Token] {
+        let notes = BeetleMargin(source).columns.flatMap(\.notes)
+        guard !notes.isEmpty else { return tokens }
+        let units = source.utf16
+        var result: [Token] = [], next = 0, place = source.startIndex, offset = 0
+        for note in notes {
+            let start = units.index(place, offsetBy: note.bar - offset), end = units.index(start, offsetBy: note.end - note.bar)
+            (place, offset) = (end, note.end)
+            while next < tokens.count, tokens[next].range.lowerBound < start { result.append(tokens[next]); next += 1 }
+            var position = start
+            while next < tokens.count, tokens[next].range.lowerBound < end {
+                result += rest(of: source, in: position..<tokens[next].range.lowerBound)
+                result.append(Token(range: tokens[next].range, kind: tokens[next].kind, isNote: true))
+                position = tokens[next].range.upperBound
+                next += 1
+            }
+            if position < end { result += rest(of: source, in: position..<end) }
+        }
+        return result + tokens[next...]
+    }
+
+    private static func rest(of source: String, in range: Range<String.Index>) -> [Token] {
+        var tokens: [Token] = [], index = range.lowerBound
+        while index < range.upperBound {
+            let start = index, isWord = source[index].isLetter || source[index] == "_"
+            guard !source[index].isWhitespace else { index = source.index(after: index); continue }
+            index = source[index..<range.upperBound].firstIndex { $0.isWhitespace || ($0.isLetter || $0.isNumber || $0 == "_") != isWord } ?? range.upperBound
+            let isField = start > source.startIndex && source[source.index(before: start)] == "."
+            tokens.append(Token(range: start..<index, kind: !isWord ? .punctuation : isField ? .field : .name, isNote: true))
+        }
         return tokens
     }
 
@@ -102,14 +140,20 @@ public enum BeetleSource {
         for token in tokens(source) {
             text += AttributedString(source[position..<token.range.lowerBound])
             var run = AttributedString(source[token.range])
-            run.foregroundColor = color(token.kind)
+            run.foregroundColor = color(token)
+            if isStrong(token) { run.inlinePresentationIntent = .stronglyEmphasized }
             text += run
             position = token.range.upperBound
         }
         return text + AttributedString(source[position...])
     }
 
-    static func color(_ kind: Kind) -> Color {
+    /// The words a note is read by stand out from the rest of it.
+    static func isStrong(_ token: Token) -> Bool { token.isNote && token.kind == .keyword }
+
+    static func color(_ token: Token) -> Color { token.isNote ? noteColor(token.kind) : color(token.kind) }
+
+    private static func color(_ kind: Kind) -> Color {
         switch kind {
         case .comment: .secondary
         case .string: .red
@@ -119,6 +163,44 @@ public enum BeetleSource {
         case .element: .blue
         case .function: .purple
         case .attribute: .indigo
+        case .name, .field, .punctuation: .primary
+        }
+    }
+
+    /// One hue, so a note reads apart from the element it is beside.
+    private static func noteColor(_ kind: Kind) -> Color {
+        switch kind {
+        case .comment: .secondary
+        case .keyword: NoteColor.keyword
+        case .type, .element, .function: NoteColor.bright
+        case .string, .number, .constant: NoteColor.literal
+        case .field, .attribute: NoteColor.field
+        case .name: NoteColor.name
+        case .punctuation: NoteColor.faint
+        }
+    }
+
+    private enum NoteColor {
+        static let keyword = color(light: 0x5F20B6, dark: 0xA76EF7)
+        static let bright = color(light: 0x3C1178, dark: 0xD4BCF5)
+        static let name = color(light: 0x6F5E87, dark: 0xBCACD2)
+        static let field = color(light: 0x7143B1, dark: 0xB798E1)
+        static let literal = color(light: 0x382786, dark: 0xB9ADEB)
+        static let faint = color(light: 0xA597BA, dark: 0x755C99)
+
+        private static func color(light: Int, dark: Int) -> Color {
+            func part(_ hex: Int, _ shift: Int) -> CGFloat { CGFloat((hex >> shift) & 0xFF) / 255 }
+            #if os(macOS)
+            return Color(nsColor: NSColor(name: nil) {
+                let hex = $0.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua ? dark : light
+                return NSColor(srgbRed: part(hex, 16), green: part(hex, 8), blue: part(hex, 0), alpha: 1)
+            })
+            #else
+            return Color(uiColor: UIColor {
+                let hex = $0.userInterfaceStyle == .dark ? dark : light
+                return UIColor(red: part(hex, 16), green: part(hex, 8), blue: part(hex, 0), alpha: 1)
+            })
+            #endif
         }
     }
 }

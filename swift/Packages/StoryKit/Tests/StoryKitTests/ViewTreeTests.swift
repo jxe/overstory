@@ -336,6 +336,14 @@ struct ViewTreeTests {
         // Words of a note are ordinary ones in a view's text.
         let fourth = "let all1 = all g in G sort by g.name\nview:\n  <Text>by all, each sort</Text>  | each g in all1"
         #expect(BeetleSource.tokens(fourth).filter { $0.kind == .keyword }.map { fourth[$0.range] } == ["let", "all", "in", "sort", "by", "view", "each", "in"])
+        // Everything in a note is a token of its own kind, in the note's hue; what it is beside keeps its colors.
+        let fifth = "view:\n  <A b={c.d} />  | each g in all1, sort by g.name\n                 |   where g.n > 2\n  <B />"
+        let notes = BeetleSource.tokens(fifth).filter(\.isNote)
+        #expect(notes.map { String(fifth[$0.range]) } == ["|", "each", "g", "in", "all1", ",", "sort", "by", "g", ".", "name", "|", "where", "g", ".", "n", ">", "2"])
+        #expect(notes.filter { $0.kind == .field }.map { String(fifth[$0.range]) } == ["name", "n"])
+        #expect(notes.filter(BeetleSource.isStrong).count == 5)
+        #expect(BeetleSource.tokens(fifth).filter { !$0.isNote }.map { String(fifth[$0.range]) } == ["view", "A", "b", "B"])
+        #expect(String(BeetleSource.highlighted(fifth).characters) == fifth)
     }
 
     @Test("Notes are found and line up by declaration, and a narrow screen shows their first words")
