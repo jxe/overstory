@@ -187,9 +187,10 @@ if let problem = collection.schema.diagnostics.first { fatalError("\(problem)") 
 measure("rows as views read them") { _ = try! beetleRows(collection) }
 let tables = try beetleRows(collection)
 
-let host = ViewTreeHost(run: { _ in }, open: { _ in }, markdown: { source, lines in Asked.add("markdown \(source)"); return AnyView(Text(ViewMarkdown.text(source)).lineLimit(lines)) },
+// Made anew for each drawing, as the app does.
+var host: ViewTreeHost { ViewTreeHost(run: { _ in }, open: { _ in }, markdown: { source, lines in Asked.add("markdown \(source)"); return AnyView(Text(ViewMarkdown.text(source)).lineLimit(lines)) },
                         image: { source, _ in Asked.add("image \(source)"); return AnyView(Color.clear.frame(width: 20, height: 20)) },
-                        portrait: { person in Asked.add("portrait \(person)"); return AnyView(Circle().frame(width: 20, height: 20)) }, personName: { _ in nil })
+                        portrait: { person in Asked.add("portrait \(person)"); return AnyView(Circle().frame(width: 20, height: 20)) }, personName: { _ in nil }) }
 _ = NSApplication.shared
 setvbuf(stdout, nil, _IOLBF, 0)
 

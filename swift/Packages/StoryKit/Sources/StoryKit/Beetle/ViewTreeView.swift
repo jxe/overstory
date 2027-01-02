@@ -208,6 +208,7 @@ public struct ViewTreeView: View {
     let tree: [ViewTreeItem]
     let host: ViewTreeHost
     let titleFont: Font?
+    @State private var held = ViewHeldHost()
 
     /// With a `titleFont` the view is a page of its own, and its first heading the page's title.
     public init(tree: [ViewTreeItem], host: ViewTreeHost, titleFont: Font? = nil) {
@@ -218,15 +219,50 @@ public struct ViewTreeView: View {
 
     public var body: some View {
         ViewColumnLayout(spacing: ViewLayoutFacts.Step.medium.points, fills: true) {
-            ViewItems(items: tree, context: ViewContext(host: host), container: .root)
+            ViewItems(items: tree, context: ViewContext(host: held.host(as: host)), container: .root)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .environment(\.viewTitleFont, titleFont)
     }
 }
 
-private extension EnvironmentValues {
-    @Entry var viewTitleFont: Font?
+extension EnvironmentValues {
+    @Entry fileprivate var viewTitleFont: Font?
+    /// Whether a long list is drawn at once, as where its height decides its container's.
+    @Entry var viewDrawsWhole = false
+}
+
+/// One host for as long as a view is shown, whose functions are always the app's latest. The app
+/// makes its host anew each time it draws, and to SwiftUI new functions are a change to every
+/// element: one like would draw every card again.
+@MainActor
+final class ViewHeldHost {
+    /// Apart from the host, whose functions keep it: an action can outlive the view.
+    @MainActor private final class Latest {
+        var host: ViewTreeHost
+        init(_ host: ViewTreeHost) { self.host = host }
+    }
+    private var latest: Latest?
+    private var held: ViewTreeHost?
+
+    func host(as host: ViewTreeHost) -> ViewTreeHost {
+        if let latest, let held, held.state === host.state {
+            latest.host = host
+            return held
+        }
+        let latest = Latest(host)
+        let next = ViewTreeHost(
+            run: { try await latest.host.run($0) },
+            open: { latest.host.open($0) },
+            markdown: { latest.host.markdown($0, $1) },
+            image: { latest.host.image($0, $1) },
+            portrait: { latest.host.portrait($0) },
+            personName: { latest.host.personName($0) },
+            state: host.state)
+        self.latest = latest
+        held = next
+        return next
+    }
 }
 
 @MainActor
@@ -304,10 +340,11 @@ private struct ViewGradually<Item: Identifiable, Content: View>: View where Item
     let items: [Item]
     @ViewBuilder let content: (Item) -> Content
     @State private var batches = ViewBatches()
+    @Environment(\.viewDrawsWhole) private var drawsWhole
 
     var body: some View {
-        let ids = items.map(\.id)
-        ForEach(items.prefix(batches.count(of: ids))) { content($0) }
+        let ids = drawsWhole ? [] : items.map(\.id)
+        ForEach(drawsWhole ? items[...] : items.prefix(batches.count(of: ids))) { content($0) }
         // Only a list with something left to draw, or to remember, has this last item.
         let next = { var next = batches; next.advance(past: ids); return next }()
         if next != batches {

@@ -390,6 +390,32 @@ struct ViewActionTests {
     }
 
     #if os(macOS)
+    @Test("A view drawn with a host made anew draws only what changed, and calls the newest host")
+    func heldHost() throws {
+        @MainActor final class Counted { var drawn: [String] = []; var opened: [String] = [] }
+        let counted = Counted()
+        func host(_ name: String) -> ViewTreeHost {
+            ViewTreeHost(run: { _ in }, open: { counted.opened.append("\(name) \($0)") },
+                         markdown: { source, _ in counted.drawn.append(source); return AnyView(Text(source)) },
+                         image: { _, _ in AnyView(EmptyView()) }, portrait: { _ in AnyView(EmptyView()) }, personName: { _ in nil })
+        }
+        func tree(_ last: String) -> [ViewTreeItem] {
+            ["A", "B", last].enumerated().map { .element(ViewElement(type: "Markdown", props: ["source": .string($1)], key: "\($0)")) }
+        }
+        let view = NSHostingView(rootView: ViewTreeView(tree: tree("C"), host: host("first")))
+        view.frame = CGRect(x: 0, y: 0, width: 300, height: 300)
+        view.layoutSubtreeIfNeeded()
+        #expect(Set(counted.drawn) == ["A", "B", "C"])
+        counted.drawn = []
+        view.rootView = ViewTreeView(tree: tree("D"), host: host("second"))
+        view.layoutSubtreeIfNeeded()
+        #expect(Set(counted.drawn) == ["D"])
+        let held = ViewHeldHost(), kept = held.host(as: host("first"))
+        _ = held.host(as: host("second"))
+        kept.open("link")
+        #expect(counted.opened == ["second link"])
+    }
+
     @Test("A minimum width holds where there is room, and shrinks to what is offered where there isn't")
     func minimumWidthShrinks() {
         func width(_ view: some View, in offered: CGFloat) -> CGFloat {
