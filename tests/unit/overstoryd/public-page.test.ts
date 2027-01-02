@@ -30,9 +30,9 @@ describe("public Markdown pages", () => {
       source: "```view\n```\n", fallbackTitle: "Page", origin: "https://garden.example.org", treeCanonicalPath: "/", sourceDirectory: "/",
       views: [[{ type: "Toggle", props: { icon: "hand.thumbsup", value }, children: ["3"] }]],
     });
-    expect(like(true)).toMatch(/<button class="v v-Toggle"[^>]* aria-pressed="true"><svg .*<\/svg>3<\/button>/);
+    expect(like(true)).toMatch(/<button class="v v-Toggle"[^>]* aria-pressed="true"><svg .*<\/svg><span class="v-count">3<\/span><\/button>/);
     expect(like(false)).toContain('aria-pressed="false"');
-    const drawing = (html: string) => html.match(/<path d="([^"]+)"\/><\/svg>3/)![1];
+    const drawing = (html: string) => html.match(/<path d="([^"]+)"\/><\/svg><span class="v-count">3/)![1];
     expect(drawing(like(true))).not.toBe(drawing(like(false)));
     for (const unknown of ["no.such.icon", "constructor", "<b>"]) expect(draw(unknown)).toContain("disabled>Delete</button>");
   });
@@ -59,6 +59,7 @@ describe("public Markdown pages", () => {
     expect(draw({ type: "Menu", props: { label: "Add", icon: "trash" }, children: [] })).toContain('<summary class="v-quiet"><svg');
     expect(draw({ type: "Menu", props: { label: "Add" }, children: [] })).toContain('<summary class="v-Button">Add');
     expect(draw({ type: "Menu", props: { label: "2", icon: "bookmark", on: true }, children: [] })).toContain('<summary class="v-quiet v-on"><svg');
+    expect(draw({ type: "Toggle", props: { icon: "bookmark", value: false }, children: ["0"] })).toContain('<span class="v-count" style="visibility:hidden">0</span>');
     const green = { enum: "Status", name: "Polished", color: "#27815a" };
     const picker = (value: object, children: string[] = []) => draw({ type: "Picker", props: { value, options: [value] }, children });
     expect(picker(green)).toContain('<span class="v v-Picker"><span class="v-dot" style="background:#27815a"></span>Polished</span>');
