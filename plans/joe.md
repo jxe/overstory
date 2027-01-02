@@ -34,6 +34,9 @@ copy on the Mac; no live tree has a view block yet.
   ([status](../status.md#views-in-story-likes-at-once-long-lists-and-saving--2027-01-02)): the
   count changes at once, and the page doesn't jump.
 
+- [ ] On the iPhone, edit the source of a view block: each note is one word at the right, and a tap on it shows the rest
+  ([status](../status.md#notes-beside-a-views-elements--2027-01-02)).
+
 - [ ] After the live games page is switched to its "Add to list" menu: open the menu on the iPhone
   (it is a sheet there), tick a list, and make a new one.
 

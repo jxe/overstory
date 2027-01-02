@@ -12,6 +12,19 @@ States used below: **implemented** (built and tested), **installed** (running
 in Joe's Mac and iPhone builds), **deployed** (running on the public host),
 **verified** (exercised by hand against live data).
 
+## Notes beside a view's elements — 2027-01-02
+
+Implemented on the host, the Mac and the iPhone; not yet used on a live tree.
+
+- **Which rows, and when, is said beside an element** after a `|`: `each`, `if`, `else`
+  ([chapter](docs/overstory-spec/2.1-beetle.md#choosing-rows)). `let` names rows, a condition or a
+  value, for a view or a file, and takes the place of `rule`. Mutations use `each` in place of `for`.
+- **The forms before these are still read,** and `beetle fmt` rewrites them
+  ([plan](plans/soon/schema-language-011-retire-the-older-beetle-spellings.md)). No live schema has been converted.
+- **Story's source view** lines the notes up beside a drawn margin whatever is typed. Where there is no room
+  for one, each note is its first word at the end of its line, and all of it once it is tapped.
+- **Zed and VS Code** color the new words.
+
 ## A folder of rows without a view — 2027-01-02
 
 Implemented on the host, the Mac and the iPhone; not yet looked at on screen.
