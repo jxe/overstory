@@ -29,6 +29,19 @@ extension ViewElement {
         #endif
     }
 
+    /// What VoiceOver calls a `Toggle` with an icon: the symbol's own name and then its words,
+    /// which are often only a count.
+    var spokenWithSymbol: String {
+        let words = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard let symbol else { return words }
+        #if os(macOS)
+        let name = NSImage(systemSymbolName: symbol, accessibilityDescription: nil)?.accessibilityDescription
+        #else
+        let name = UIImage(systemName: symbol)?.accessibilityLabel
+        #endif
+        return [name, words].compactMap(\.self).filter { !$0.isEmpty }.joined(separator: ", ")
+    }
+
     /// What VoiceOver calls a `Menu`: its label, or "More" when that is only dots.
     var menuName: String {
         isMoreMenu ? "More" : ViewValue.text(props["label"]).trimmingCharacters(in: .whitespacesAndNewlines)
@@ -63,46 +76,74 @@ struct ViewMenu: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
-            Group {
-                if let items = element.menuItems {
-                    Menu {
-                        ForEach(Array(items.enumerated()), id: \.offset) { _, item in
-                            ViewMenuItem(element: item, context: context, run: run)
-                        }
-                    } label: { label }
-                        .menuStyle(.button)
-                        .menuIndicator(.hidden)
-                        .fixedSize()
-                        .disabled(items.isEmpty || run.isRunning)
-                } else {
-                    Button { isOpen = true } label: { label }
-                        .popover(isPresented: $isOpen, arrowEdge: .bottom) {
-                            ViewMenuPanel(element: element, context: panelContext, close: isSheet ? { isOpen = false } : nil)
-                                .controlSize(.regular)
-                                .presentationCompactAdaptation(.sheet)
-                        }
-                }
-            }
-            .modifier(ViewMenuButtonStyle(isMore: element.isMoreMenu))
-            .accessibilityLabel(element.menuName)
+            button
+                .modifier(ViewMenuButtonStyle(isMore: element.isMoreMenu))
+                .accessibilityLabel(element.menuName)
+                .opacity(run.isRunning ? 0.4 : 1)
+                .overlay { if run.isRunning { ProgressView().controlSize(.small) } }
             if let error = run.error { ViewErrorText(message: error.message) }
         }
     }
 
-    private var label: some View {
-        Group {
-            if element.isMoreMenu {
+    /// Each label is given to the menu whole: iOS draws no border for one with a choice inside it.
+    @ViewBuilder
+    private var button: some View {
+        let title = ViewValue.text(element.props["label"])
+        if element.isMoreMenu {
+            opener {
                 Image(systemName: element.symbol ?? "ellipsis")
                     #if os(iOS)
                     .frame(minWidth: 44, minHeight: 44)
                     .contentShape(.rect)
                     #endif
-            } else {
-                ViewIconLabel(symbol: element.symbol) { Text(ViewValue.text(element.props["label"])) }
+            }
+        } else if let symbol = element.symbol {
+            opener { Label(title, systemImage: symbol).labelStyle(ViewIconLabelStyle()) }
+        } else {
+            opener { Text(title) }
+        }
+    }
+
+    @ViewBuilder
+    private func opener(@ViewBuilder label: () -> some View) -> some View {
+        let label = label()
+        if let items = element.menuItems {
+            Menu {
+                ForEach(Array(items.enumerated()), id: \.offset) { _, item in
+                    ViewMenuItem(element: item, context: context, run: run)
+                }
+            } label: { label }
+                .menuStyle(.button)
+                .menuIndicator(showsIndicator ? .visible : .hidden)
+                .fixedSize()
+                .disabled(items.isEmpty || run.isRunning)
+        } else {
+            Button { isOpen = true } label: {
+                if showsIndicator {
+                    // As the system draws on its own menus, which a panel isn't.
+                    HStack(spacing: 10) {
+                        label
+                        Image(systemName: "chevron.down").imageScale(.small).font(.caption2.weight(.bold)).accessibilityHidden(true)
+                    }
+                } else {
+                    label
+                }
+            }
+            .popover(isPresented: $isOpen, arrowEdge: .bottom) {
+                ViewMenuPanel(element: element, context: panelContext, close: isSheet ? { isOpen = false } : nil)
+                    .controlSize(.regular)
+                    .presentationCompactAdaptation(.sheet)
             }
         }
-        .opacity(run.isRunning ? 0.4 : 1)
-        .overlay { if run.isRunning { ProgressView().controlSize(.small) } }
+    }
+
+    /// Whether the button points down, as the Mac's pull-down buttons do. An ellipsis says it already.
+    private var showsIndicator: Bool {
+        #if os(macOS)
+        !element.isMoreMenu
+        #else
+        false
+        #endif
     }
 
     /// Following a link closes the panel first, so it doesn't stay over the page it opens.
@@ -139,13 +180,11 @@ private struct ViewMenuButtonStyle: ViewModifier {
 /// What a Button, a Link, a Menu or a Toggle says, with its icon before it when there is one to draw.
 struct ViewIconLabel<Title: View>: View {
     let symbol: String?
-    /// Whether VoiceOver names the symbol beside the words.
-    var readsSymbol = false
     @ViewBuilder let title: Title
 
     var body: some View {
         if let symbol {
-            Label { title } icon: { Image(systemName: symbol).accessibilityHidden(!readsSymbol) }.labelStyle(ViewIconLabelStyle())
+            Label { title } icon: { Image(systemName: symbol).accessibilityHidden(true) }.labelStyle(ViewIconLabelStyle())
         } else {
             title
         }

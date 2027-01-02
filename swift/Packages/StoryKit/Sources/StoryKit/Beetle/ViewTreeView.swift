@@ -609,9 +609,9 @@ private struct ViewToggle: View {
             })) {
                 let words = ViewItems(items: element.children, context: context, container: .row)
                 if let symbol = element.symbol {
-                    // Its words are often only a count, so VoiceOver reads the symbol too.
-                    ViewIconLabel(symbol: symbol, readsSymbol: true) { HStack(spacing: 6) { words } }
+                    ViewIconLabel(symbol: symbol) { HStack(spacing: 6) { words } }
                         .symbolVariant(pending ?? shown ? .fill : .none)
+                        .accessibilityLabel(element.spokenWithSymbol)
                 } else {
                     words
                 }
@@ -628,7 +628,7 @@ private struct ViewToggleShape: ViewModifier {
     let isButton: Bool
 
     func body(content: Content) -> some View {
-        if isButton { content.toggleStyle(.button) } else { content }
+        if isButton { content.toggleStyle(.button).buttonStyle(.bordered) } else { content }
     }
 }
 

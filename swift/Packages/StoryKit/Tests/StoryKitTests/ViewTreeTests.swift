@@ -49,6 +49,9 @@ struct ViewTreeTests {
         #expect(try symbol(#""icon":"no.such.icon""#) == nil)
         #expect(try symbol(#""icon":"""#) == nil)
         #expect(try symbol("") == nil)
+        func spoken(_ icon: String) throws -> String { try element(#"{"type":"Toggle","props":{"icon":"\#(icon)"},"children":["12"],"key":null}"#).spokenWithSymbol }
+        #expect(try spoken("hand.thumbsup").hasSuffix(", 12"))
+        #expect(try spoken("no.such.icon") == "12")
     }
 
     @Test("A host's tree answer decodes, text and elements alike")
