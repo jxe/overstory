@@ -12,6 +12,17 @@ States used below: **implemented** (built and tested), **installed** (running
 in Joe's Mac and iPhone builds), **deployed** (running on the public host),
 **verified** (exercised by hand against live data).
 
+## A folder of rows without a view — 2027-01-02
+
+Implemented on the host, the Mac and the iPhone; not yet looked at on screen.
+
+- **A schema with no unnamed view of its own is drawn as a list:** a dot for the first enum field,
+  the row's name linking to its page, and its people. Clicking the dot changes the field. The
+  host and Story each write that view from the tables, and shared cases check that both draw the same.
+- **Your own lists of people and trees** keep their tables, where a tree can be removed.
+- **Known gaps:** a collection's web page still shows the plain list, and the generated view's
+  source can't be edited in Story.
+
 ## Views in Story: likes at once, long lists, and saving — 2027-01-02
 
 Implemented, and tried in a lab app on a Mac over a copy of the games tree; not yet on an iPhone.
