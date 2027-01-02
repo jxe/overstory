@@ -99,6 +99,14 @@ struct BeetleElement: Sendable {
     var children: [BeetleChild]
 
     subscript(name: String) -> BeetleAttribute.Value? { attributes.first { $0.name == name }?.value }
+
+    /// Holds a view's elements where it has several, which are drawn one below the other.
+    static let view = "#view"
+
+    /// `elements`, of which there is at least one, in an element of `type`.
+    static func holding(_ elements: [BeetleElement], as type: String? = nil) -> BeetleElement {
+        BeetleElement(type: type ?? view, offset: elements[0].offset, attributes: [], children: elements.map { .element($0) })
+    }
 }
 
 enum BeetleChild: Sendable {

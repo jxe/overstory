@@ -51,9 +51,14 @@ public enum PageViewBlocks {
         var unnamed = 0
         return sources.map { source in
             let lines = source.split(whereSeparator: \.isNewline)
+            // Elements with nothing but comments between them are one view.
+            var isInElements = false
             return lines.indices.compactMap { index -> String? in
                 let line = lines[index]
-                if (line.first == "<" && line.dropFirst().first?.isLetter == true) || (line.wholeMatch(of: /view\s*[(:{].*/) != nil && !drawsRows(line)) {
+                let isElement = line.first == "<" && line.dropFirst().first?.isLetter == true
+                if isElement, isInElements { return nil }
+                if let first = line.first, !first.isWhitespace, !"}|/>".contains(first), !line.hasPrefix("</") { isInElements = isElement }
+                if isElement || (line.wholeMatch(of: /view\s*[(:{].*/) != nil && !drawsRows(line)) {
                     unnamed += 1
                     return "#\(unnamed)"
                 }

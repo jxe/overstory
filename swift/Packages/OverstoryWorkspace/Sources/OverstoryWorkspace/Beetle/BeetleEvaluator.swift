@@ -802,7 +802,9 @@ private final class BeetleRun {
         case .asked(_, let exists): return try evaluate(exists, names, place)
         // A change reads the rows from before it, so this only says so.
         case .before(let operand): return try evaluate(operand, names, place)
-        case .element, .comprehension: return .null
+        // Under a path from the rows a `let` names.
+        case .comprehension(let binding, let conditions): return .list(try matched(binding, conditions, names, place))
+        case .element: return .null
         }
     }
 
@@ -886,12 +888,17 @@ private final class BeetleRun {
         }
     }
 
+    /// The rows or values a comprehension matches.
+    private func matched(_ binding: BeetleBinding, _ conditions: [BeetleExpr], _ names: Names, _ place: Place) throws -> [BeetleValue] {
+        try bound(binding, names, place).filter { try holds(conditions, $0, place) }.map { $0[binding.name] ?? .null }
+    }
+
     private func call(_ callee: String, _ arguments: [BeetleArgument], _ names: Names, _ place: Place) throws -> BeetleValue {
         func argument(_ index: Int) throws -> BeetleValue { arguments.indices.contains(index) ? try evaluate(arguments[index].value, names, place) : .null }
         switch callee {
         case "count", "exists", "sum", "min", "max":
             if case .comprehension(let binding, let conditions)? = arguments.first?.value {
-                return aggregate(callee, try bound(binding, names, place).filter { try holds(conditions, $0, place) }.map { $0[binding.name] ?? .null })
+                return aggregate(callee, try matched(binding, conditions, names, place))
             }
             return aggregate(callee, try argument(0).members)
         case "lower": if case .string(let text) = try argument(0) { return .string(text.lowercased()) } else { return .null }
@@ -1308,6 +1315,10 @@ private final class BeetleRun {
 
     /// An element once: a declared view drawn in place, or a UI element with its props and children.
     private func draw(_ element: BeetleElement, _ names: Names, _ key: String?, _ place: Place, _ out: inout [BeetleNode]) throws {
+        if element.type == BeetleElement.view {
+            for case .element(let child) in element.children { try self.element(child, names, place, &out) }
+            return
+        }
         var key = key
         if let own = element.attributes.expr("key") { key = try evaluate(own, names, place).json.jsonText }
         if let (view, from) = place.program.views[element.type], view.data == nil, let owner = views.programs[from] {
@@ -1318,7 +1329,10 @@ private final class BeetleRun {
                 inner[parameter.name] = coerced(value, parameter, owner)
             }
             let drawing = Place(program: owner, instance: "\(place.instance)/\(element.type)@\(element.offset)\(key ?? "")")
-            for node in try draw(view, inner, drawing) {
+            var nodes = try draw(view, inner, drawing)
+            // All that a view draws stays together in what it is drawn in.
+            if nodes.count > 1 { nodes = [.element(type: "Section", props: [:], children: nodes, key: nil)] }
+            for node in nodes {
                 if case .element(let type, let props, let children, nil) = node { out.append(.element(type: type, props: props, children: children, key: key)) }
                 else { out.append(node) }
             }

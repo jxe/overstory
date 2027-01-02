@@ -308,7 +308,7 @@ describe.serial("Beetle on the host", () => {
       const stream = events(response);
       const first = await nextResult(stream);
       expect(first.error).toBeUndefined();
-      expect(first.value[0]).toMatchObject({ type: "Column", children: [{ type: "Text", children: ["Drawn in Beetle"] }, {}, {}, {}, {}, {}] });
+      expect(first.value[0]).toMatchObject({ type: "Section", children: [{ type: "Text", children: ["Drawn in Beetle"] }, {}, {}, {}, {}, {}] });
       // Its owner's avatar shows their profile card's name.
       expect(nodes(first.value).some((n) => n.type === "Image")).toBe(true);
       // The like button holds the mutation it runs, with the file that declares it.

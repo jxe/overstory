@@ -1,6 +1,6 @@
 # Schema language 012: `List`, `Section` and `Card`, and no `Column`
 
-**Why and when:** the [Beetle chapter](../../docs/overstory-spec/2.1-beetle.md#editable-lists) is ahead of the code. `Rows` broke
+**Why and when:** the [Beetle chapter](../../docs/overstory-spec/2.1-beetle.md#editable-lists) replaced three older forms. `Rows` broke
 the rule that what starts on a note's line is what repeats: `<Rows> | each g in Guide` drew one list whose lines
 repeated. Its name also read as the plural of `Row`, which only puts things side by side. `Column` did four jobs, and only
 one of them, a wrapper around a whole view, was about going down the page. Joe chose the new forms on 2027-01-02.
@@ -9,7 +9,8 @@ one of them, a wrapper around a whole view, was about going down the page. Joe c
 
 - **Effort:** M.
 - **Risk:** MEDIUM. Stored schemas use `Rows`, and an older Story can't draw a `List`.
-- **State:** TODO.
+- **State:** Steps 1 to 3 are done (2027-01-02), and so are the examples and the getting-started guide of step 5. Left: moving a line
+  between sections (step 4), `beetle fmt` rewriting the older forms (step 5), and the seed and stored schemas (step 6).
 
 ## What changes
 
@@ -37,10 +38,10 @@ one of them, a wrapper around a whole view, was about going down the page. Joe c
    them so. It can come after the rest.
 5. **Keep reading `Rows`, `group` and `Column`.** `beetle fmt` can rewrite a `Rows` without `group`, a `Column` around a whole view that has no
    note or attributes, and a card. Any other `Column` becomes a `Section`, except for its `spacing="large"`, which a person checks. A `Rows` with `group` needs a
-   heading and an order, so a person converts it. Rewrite the examples, the
-   getting-started guide and the directory seed (`tools/directory-seed`), whose Trees view groups by a computed
-   word. That becomes four `Section`s, each with its heading written out and a `Row` for its kinds, drawn only if there are any.
-6. **Stored schemas,** once every Story that reads them draws a `List`: Joe's directory and games, which needs his go-ahead.
+   heading and an order, so a person converts it. Rewrite the examples and the getting-started guide.
+6. **Stored schemas,** once every Story that reads them draws a `List`: Joe's directory and games, which needs his go-ahead,
+   and the directory seed (`tools/directory-seed`), since an older Story reads no rows from a schema it can't parse. The seed's Trees view
+   groups by a computed word. That becomes four `Section`s, each with its heading written out and a `Row` for its kinds, drawn only if there are any.
    Then `Rows`, `group` and `Column` go with the other older spellings ([Schema language 011](schema-language-011-retire-the-older-beetle-spellings.md)).
 
 Not covered: groups by a computed value, such as the month of a date. If they are needed, an `each` could name its groups.

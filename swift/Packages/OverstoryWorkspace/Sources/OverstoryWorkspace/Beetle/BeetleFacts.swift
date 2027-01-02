@@ -18,7 +18,7 @@ enum BeetleWord {
 /// The element types every client draws. Any other type is a view, whose attributes are its own.
 private let elementTypes: Set<String> = [
     "Text", "Markdown", "Link", "Image", "Button", "TextField", "Toggle", "Picker", "Form", "Menu",
-    "Column", "Row", "Rows", "Bullet", "People", "Count", "Date",
+    "Section", "Card", "Row", "List", "Column", "Rows", "Bullet", "People", "Count", "Date",
 ]
 private let controlTypes: Set<String> = ["TextField", "Toggle", "Picker"]
 

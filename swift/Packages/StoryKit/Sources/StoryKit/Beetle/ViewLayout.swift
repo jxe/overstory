@@ -29,6 +29,8 @@ public struct ViewLayoutFacts: Equatable, Sendable {
     /// In `em` of the reader's body text.
     public var minWidth: Double?
     public var maxWidth: Double?
+    /// How wide a `Card` is that doesn't say.
+    static let cardWidth = 20.0
     /// The role a view names, when this client knows it.
     public var role: Role?
 
@@ -52,6 +54,11 @@ public struct ViewLayoutFacts: Equatable, Sendable {
         minWidth = Self.ems(element.string("minWidth"))
         maxWidth = Self.ems(element.string("maxWidth"))
         role = element.string("style").flatMap(Role.init)
+        if element.type == "Card" {
+            role = .card
+            if element.props["minWidth"] == nil, element.props["maxWidth"] == nil { (minWidth, maxWidth) = (Self.cardWidth, Self.cardWidth) }
+            if inRow, !["top", "center", "bottom", "stretch"].contains(where: element.flag) { placement = .start }
+        }
     }
 
     private static func ems(_ text: String?) -> Double? {
@@ -60,12 +67,16 @@ public struct ViewLayoutFacts: Equatable, Sendable {
     }
 }
 
-/// How a `Rows` is drawn: as the client's own list when every cell is one of the native
+/// How a `List` or `Rows` is drawn: as the client's own list when every cell is one of the native
 /// kinds, and otherwise whole, as columns and rows ("Editable lists").
 public struct ViewRows: Equatable, Sendable {
     public struct Group: Equatable, Sendable {
-        /// The value the lines are grouped by; nil for an ungrouped list.
+        /// The value a `Rows`'s lines are grouped by; nil for an ungrouped list.
         public var value: JSONValue?
+        /// What is above the lines: a `Section`'s heading, or what a list with no lines says.
+        public var heading: [ViewTreeItem] = []
+        /// Whether it is a `Section` with a heading.
+        public var isHeaded = false
         public var lines: [ViewElement]
     }
 
@@ -74,9 +85,31 @@ public struct ViewRows: Equatable, Sendable {
     public var groups: [Group]
     public var isNative: Bool
 
+    /// A `List`'s lines: each `Section`'s in a group of its own, and those between them together.
+    private static func groups(_ items: [ViewTreeItem]) -> [Group] {
+        var groups: [Group] = []
+        var isOpen = false
+        for item in items {
+            if case let .element(section) = item, section.type == "Section" {
+                var inside = Self.groups(section.children)
+                if section.isHeaded { inside[0].isHeaded = true }
+                groups += inside
+                isOpen = false
+                continue
+            }
+            let line: ViewElement? = if case let .element(row) = item, row.type == "Row" { row } else { nil }
+            if !isOpen || (line == nil && !groups[groups.count - 1].lines.isEmpty) { groups.append(Group(lines: [])) }
+            if let line { groups[groups.count - 1].lines.append(line) } else { groups[groups.count - 1].heading.append(item) }
+            isOpen = true
+        }
+        return groups
+    }
+
     public init(_ element: ViewElement) {
         let children = element.elements
-        if children.contains(where: { $0.type == "#group" }) {
+        if element.type == "List" {
+            groups = Self.groups(element.children)
+        } else if children.contains(where: { $0.type == "#group" }) {
             groups = children.filter { $0.type == "#group" }.map { group in
                 Group(value: group.props["value"] ?? .null, lines: group.elements.filter { $0.type == "#row" })
             }
@@ -132,6 +165,8 @@ struct ViewFlowItem: LayoutValueKey, Equatable {
     static let defaultValue = ViewFlowItem()
     var grow: Double = 0
     var placement = ViewLayoutFacts.Placement.start
+    /// Whether it is a `Section` with a heading, which has more space around it.
+    var isHeaded = false
     /// On the last child of a list drawn gradually: how many more are to come after it. Its
     /// container leaves room for them, or the page would change height under the reader.
     var rest = 0
@@ -199,8 +234,9 @@ struct ViewRowLayout: Layout {
     }
 }
 
-/// A `Column`: children top to bottom, each placed across the column.
+/// A `Section` or `Card`: children top to bottom, each placed across the column.
 struct ViewColumnLayout: Layout {
+    static let aroundHeaded: CGFloat = 8
     var spacing: CGFloat
     /// Whether the column takes all the width it is offered.
     var fills: Bool
@@ -208,6 +244,14 @@ struct ViewColumnLayout: Layout {
     private func sizes(_ subviews: Subviews, width: CGFloat?) -> [CGSize] {
         subviews.map { $0.sizeThatFits(ProposedViewSize(width: width, height: nil)) }
     }
+
+    /// The space above the child at `index`.
+    private func space(above index: Int, _ subviews: Subviews) -> CGFloat {
+        guard index > 0 else { return 0 }
+        return spacing + (subviews[index].isHeaded ? Self.aroundHeaded : 0) + (subviews[index - 1].isHeaded ? Self.aroundHeaded : 0)
+    }
+
+    private func spaces(_ subviews: Subviews) -> CGFloat { subviews.indices.map { space(above: $0, subviews) }.reduce(0, +) }
 
     private func room(_ subviews: Subviews, _ heights: [CGFloat]) -> CGFloat {
         ViewFlowItem.room(for: subviews.last?[ViewFlowItem.self].rest ?? 0, after: heights.dropLast(), spacing: spacing)
@@ -227,7 +271,7 @@ struct ViewColumnLayout: Layout {
     func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache _: inout ()) -> CGSize {
         let width = width(subviews, offered: proposal.width)
         let heights = sizes(subviews, width: proposal.width == nil ? nil : width).map(\.height)
-        let content = heights.reduce(0, +) + spacing * CGFloat(max(0, subviews.count - 1)) + room(subviews, heights)
+        let content = heights.reduce(0, +) + spaces(subviews) + room(subviews, heights)
         let grows = subviews.contains { $0[ViewFlowItem.self].grow > 0 }
         let height = if grows, let offered = proposal.height, offered.isFinite { max(offered, content) } else { content }
         return CGSize(width: width, height: height)
@@ -237,9 +281,10 @@ struct ViewColumnLayout: Layout {
         let heights = sizes(subviews, width: bounds.width).map(\.height)
         let shares = subviews.map { $0[ViewFlowItem.self].grow }
         let total = shares.reduce(0, +)
-        let left = max(0, bounds.height - room(subviews, heights) - heights.reduce(0, +) - spacing * CGFloat(max(0, subviews.count - 1)))
+        let left = max(0, bounds.height - room(subviews, heights) - heights.reduce(0, +) - spaces(subviews))
         var y = bounds.minY
         for (index, subview) in subviews.enumerated() {
+            y += space(above: index, subviews)
             let (anchor, x): (UnitPoint, CGFloat) = switch subview[ViewFlowItem.self].placement {
             case .start, .stretch: (.topLeading, bounds.minX)
             case .center: (.top, bounds.midX)
@@ -248,9 +293,13 @@ struct ViewColumnLayout: Layout {
             let height = heights[index] + (total > 0 ? left * shares[index] / total : 0)
             subview.place(at: CGPoint(x: x, y: y), anchor: anchor,
                           proposal: ProposedViewSize(width: bounds.width, height: shares[index] > 0 ? height : nil))
-            y += height + spacing
+            y += height
         }
     }
+}
+
+private extension LayoutSubview {
+    var isHeaded: Bool { self[ViewFlowItem.self].isHeaded }
 }
 
 /// `minWidth` and `maxWidth`: bounds on the width, without taking more than the content needs.

@@ -28,7 +28,7 @@ describe("beetle views", () => {
   test("List draws its curators, likes, items in order and their tags", () => {
     const tree = evaluator("/supplies/List.beetle", BOB).view("", { id: "L1" });
     expect(tree).toHaveLength(1);
-    expect(tree[0]!.type).toBe("Column");
+    expect(tree[0]!.type).toBe("Section");
     expect(text(tree[0]!.children[0]!)).toBe("Rituals");
     const all = nodes(tree);
     // The owner's avatar, drawn from the Avatar view in place.
@@ -38,7 +38,7 @@ describe("beetle views", () => {
     expect(text(like).trim()).toBe("👍 1");
     expect(like.props.action).toEqual({ action: "toggleListReaction", from: "/supplies/mutations.beetle", args: { l: { row: "List", key: "L1" } } });
     // One column per item, in the list's order; Walks first.
-    const columns = all.filter((n) => n.type === "Column" && n.props.minWidth && !n.props.style);
+    const columns = all.filter((n) => n.type === "Section" && n.props.minWidth);
     expect(columns.map((c) => nodes(c.children).find((n) => n.type === "Link")!.props.to)).toEqual(["Practice.beetle?id=P2", "Practice.beetle?id=P1"]);
     expect(columns.map((c) => c.key)).toEqual(['["P2"]', '["P1"]']);
     const tags = all.filter((n) => n.type === "Bullet");
@@ -53,7 +53,7 @@ describe("beetle views", () => {
 
   test("Home lists public lists, most liked first", () => {
     const all = nodes(evaluator("/supplies/Home.beetle", null).view("", {}));
-    const cards = all.filter((n) => n.props.style === "card");
+    const cards = all.filter((n) => n.type === "Card");
     expect(cards.map((c) => text(nodes(c.children).find((n) => n.type === "Link")!))).toEqual(["Rituals", "Open"]);
     expect(text(cards[0]!)).toContain("2 practices");
   });
@@ -61,12 +61,12 @@ describe("beetle views", () => {
   test("Profile expands by the names an element uses", () => {
     const all = nodes(evaluator("/supplies/Profile.beetle", null).view("", { id: BOB }));
     // One avatar per collaborator, one line per (practice, collaborator) pair.
-    const collaborators = all.filter((n) => n.type === "Column" && text(n.children[0] ?? "") === "Collaborators");
+    const collaborators = all.filter((n) => n.type === "Section" && text(n.children[0] ?? "") === "Collaborators");
     expect(nodes(collaborators).filter((n) => n.type === "Image").map((n) => (n.props.person as { name: string }).name)).toEqual(["Cara"]);
     const lines = all.filter((n) => n.type === "Text" && text(n).includes(" on "));
     expect(lines.map((n) => text(n).trim())).toEqual(["Cara on Walks"]);
     // Rules with two alternatives: lists Bob owns or contributed to.
-    const curated = all.find((n) => n.type === "Column" && text(n.children[0] ?? "") === "Lists they curate")!;
+    const curated = all.find((n) => n.type === "Section" && text(n.children[0] ?? "") === "Lists they curate")!;
     expect(nodes([curated]).filter((n) => n.type === "Link" && n.props.style === "heading").map(text)).toEqual(["Open", "Secret"]);
   });
 
@@ -106,14 +106,26 @@ describe("beetle views", () => {
     ]);
   });
 
-  test("the schema's Rows view groups lines", () => {
+  test("a List's Sections are its groups, each with its heading and its lines", () => {
     const tree = evaluator(SCHEMA, null).view("ByOwner", {});
-    expect(tree[0]!.type).toBe("Rows");
-    expect(tree[0]!.children.map((g) => (g as ViewNode).props.value)).toEqual([{ row: "Person", key: ALICE }, { row: "Person", key: BOB }]);
-    const bob = tree[0]!.children[1] as ViewNode;
+    expect(tree[0]!.type).toBe("List");
+    const sections = tree[0]!.children as ViewNode[];
+    expect(sections.map((s) => [s.type, text(s.children[0]!)])).toEqual([["Section", "Alice"], ["Section", "Bob"]]);
     // Newest first within the group.
-    expect(bob.children.map((line) => text((line as ViewNode).children[1]!))).toEqual(["Open", "Secret"]);
-    expect((bob.children[0] as ViewNode).children[0]).toMatchObject({ type: "Bullet", props: { value: { enum: "Visibility", name: "Public" } } });
+    const lines = sections[1]!.children.slice(1) as ViewNode[];
+    expect(lines.map((line) => [line.type, text(line.children[1]!)])).toEqual([["Row", "Open"], ["Row", "Secret"]]);
+    expect(lines[0]!.children[0]).toMatchObject({ type: "Bullet", props: { value: { enum: "Visibility", name: "Public" } } });
+  });
+
+  test("a view's several elements are drawn one below the other, and stay together in another view", () => {
+    const tree = evaluator("/supplies/lists.beetle", BOB).view("", { q: "" });
+    expect(tree.map((n) => n.type)).toEqual(["Text", "List", "Row"]);
+    expect(tree[2]!.children.map((n) => (n as ViewNode).type)).toEqual(["Section", "Text", "Card", "Card", "Card"]);
+  });
+
+  test("the rows a let names are followed along a path, each once", () => {
+    const at = (q: string) => text(evaluator("/supplies/lists.beetle", BOB).view("", { q })[0]!);
+    expect([at(""), at("e"), at("zzz")]).toEqual(["3 lists by 2", "2 lists by 1", "0 lists by 0"]);
   });
 });
 
@@ -431,6 +443,8 @@ mutation add(l: List, p: Practice):
     return { memory, sqlite, store };
   }
 
+  /** Views that read more than once: each of two groups on its own, after the read that finds the groups, and a view drawn with two searches. */
+  const more: Record<string, number> = { [`${SCHEMA}?ByOwner`]: 3, "/supplies/lists.beetle?": 5 };
   const cases: Array<[string, string | null, string, Record<string, unknown>, boolean]> = [
     ["/supplies/List.beetle", BOB, "", { id: "L1" }, false],
     ["/supplies/List.beetle", BOB, "", { id: "nope" }, false],
@@ -440,6 +454,9 @@ mutation add(l: List, p: Practice):
     ["/supplies/Feeds.beetle", null, "ListsByOwner", { owner: ALICE }, true],
     ["/supplies/Feeds.beetle", null, "OnePractice", { id: "P1" }, true],
     [SCHEMA, null, "ByOwner", {}, false],
+    ["/supplies/lists.beetle", BOB, "", { q: "" }, false],
+    ["/supplies/lists.beetle", BOB, "Writers", {}, false],
+    ["/supplies/lists.beetle", BOB, "Data", {}, true],
     ["/supplies/controls.beetle", ALICE, "", { l: "L1" }, false],
     ["/supplies/more.beetle", null, "SameOwner", {}, true],
     ["/supplies/more.beetle", null, "Owners", {}, false],
@@ -460,7 +477,7 @@ mutation add(l: List, p: Practice):
     for (const [path, me, name, input, data] of cases) {
       const { sqlite, store } = both(path, me);
       if (data) sqlite.data(name, input); else sqlite.view(name, input);
-      expect([path, name, store.statements.length]).toEqual([path, name, 1]);
+      expect([path, name, store.statements.length]).toEqual([path, name, more[`${path}?${name}`] ?? 1]);
     }
   });
 

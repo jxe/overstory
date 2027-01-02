@@ -109,6 +109,8 @@ const CASES: Case[] = [
   ...["", "a", "zzz"].map((q): Case => ({ path: "/supplies/named-uses.beetle", view: "", me: BOB, input: { q } })),
   { path: "/supplies/named-uses.beetle", view: "", input: { q: "" } },
   ...[ALICE, BOB].map((owner): Case => ({ path: "/supplies/named-uses.beetle", view: "Data", me: BOB, input: { owner } })),
+  ...["", "e", "zzz"].map((q): Case => ({ path: "/supplies/lists.beetle", view: "", me: BOB, input: { q } })),
+  ...["Writers", "Data"].map((view): Case => ({ path: "/supplies/lists.beetle", view, me: ALICE })),
   { path: "/supplies/Notes.md", view: "#1", me: ALICE },
   { path: "/supplies/Notes.md", view: "#2", input: { who: BOB } },
   { path: "/supplies/Notes.md", view: "Shared" },

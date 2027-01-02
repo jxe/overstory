@@ -12,7 +12,7 @@ import { addsTo } from "./ast.ts";
 import { asked, parseView } from "./parse.ts";
 import { actionLine, BLANK, isBlank, replaced } from "./facts.ts";
 import { pageSource, type PageSource } from "./blocks.ts";
-import { CONTROLS, ELEMENT_TYPES, PLACEMENTS, SPACED, STEPS, WIDTH, type AttributeKind } from "./elements.ts";
+import { CONTROLS, ELEMENT_TYPES, DOWN, PLACEMENTS, SPACED, STEPS, WIDTH, type AttributeKind } from "./elements.ts";
 import { Lets } from "./lets.ts";
 import { ElementPlanner, type DataPlan, type ElementPlan, type PlanExpr } from "./plan.ts";
 import { checkSchemaTables, tablesFileOf } from "./schema.ts";
@@ -430,6 +430,8 @@ interface Place {
   form?: { action: { decl: MutationDecl; call: Call } | null };
   /** In a named view, which may be drawn in a form or container written elsewhere. */
   drawnElsewhere?: boolean;
+  /** In a `List`, whose `Section`s hold lines. */
+  inList?: boolean;
 }
 
 export class Checker {
@@ -862,6 +864,12 @@ export class Checker {
 
   /** The type of what a field is read from or set on, where a binding's second name may stand. */
   private objectType(e: Expr, scope: Scope, ctx: Context): Ty {
+    if (e.kind === "comprehension") { // the rows a `let` names, followed along a path
+      const inner = scope.child();
+      const ty = this.bindNames(e.binding, scope, inner, ctx);
+      for (const condition of e.where) this.condition(condition, inner, ctx);
+      return ty.k === "row" ? { ...ty, many: true } : ty;
+    }
     return e.kind === "name" ? this.nameType(e, scope, ctx) : this.typeOf(e, scope, ctx);
   }
 
@@ -1254,10 +1262,26 @@ export class Checker {
       parent: el.type === "Rows" ? "Row" : el.type,
       form: el.type === "Form" ? { action: this.calledMutation(el) } : place.form,
       drawnElsewhere: place.drawnElsewhere,
+      inList: el.type === "List",
     };
+    if (el.type === "List" || (el.type === "Section" && place.inList)) this.listLines(el);
     for (const child of el.children ?? []) {
       if (child.kind === "element") this.checkElement(child.element, inner, inMutation, inside);
       else if (child.kind === "text") this.textParts(child.parts, inner, ctx);
+    }
+  }
+
+  /** What a `List` holds, or a `Section` in one: lines, and in a `Section` a heading above them. */
+  private listLines(el: Element): void {
+    const isSection = el.type === "Section";
+    let isFirst = true;
+    for (const child of el.children ?? []) {
+      if (child.kind === "comment") continue;
+      const isHeading = isSection && isFirst && child.kind === "element" && child.element.type !== "Section";
+      isFirst = false;
+      if (isHeading || (child.kind === "element" && (child.element.type === "Row" || (!isSection && child.element.type === "Section")))) continue;
+      this.error("unexpected-children", isSection ? "A Section in a List holds a heading, and then Rows" : "A List holds Rows and Sections, and an else for when there are none",
+        child.kind === "element" ? child.element.typeSpan : child.span);
     }
   }
 
@@ -1383,14 +1407,16 @@ export class Checker {
         if (a.value.kind === "bare" || (ty.k !== "any" && ty.k !== "null" && !(ty.k === "value" && ty.t === "Text" && !ty.many))) this.error("attribute-value", "style names a role, such as \"heading\"", a.span);
         return;
       case "grow":
-        if (place.parent && place.parent !== "Row" && place.parent !== "Column") break;
+        if (place.parent && place.parent !== "Row" && !DOWN.has(place.parent)) break;
         if (a.value.kind !== "bare" && ty.k !== "any" && !(ty.k === "value" && (ty.t === "Int" || ty.t === "Number") && !ty.many)) this.error("attribute-value", "grow is bare or a number: grow={2}", a.span);
         return;
       default: {
-        const places = Object.hasOwn(PLACEMENTS, a.name) ? PLACEMENTS[a.name] : undefined;
-        if (!places) break;
-        if (place.parent && !places.includes(place.parent)) {
-          this.error("unknown-attribute", `${a.name} places a child of a ${places.join(" or ")}, and this is in a ${place.parent}`, a.nameSpan);
+        const goes = Object.hasOwn(PLACEMENTS, a.name) ? PLACEMENTS[a.name] : undefined;
+        if (!goes) break;
+        const inRow = place.parent === "Row";
+        if (place.parent && !(inRow ? goes !== "down" : goes !== "row" && DOWN.has(place.parent))) {
+          const where = goes === "row" ? "a child of a Row" : goes === "down" ? "what is drawn from top to bottom" : "a child of a Row, or what is drawn from top to bottom";
+          this.error("unknown-attribute", `${a.name} places ${where}, and this is ${place.parent.startsWith("#") ? "not in a Row" : `in a ${place.parent}`}`, a.nameSpan);
         } else if (a.value.kind !== "bare" && ty.k !== "any" && !(ty.k === "value" && ty.t === "Bool" && !ty.many)) {
           this.error("attribute-value", `${a.name} is bare, or true or false`, a.span);
         }
@@ -2311,7 +2337,7 @@ export class Checker {
     }
     if (this.source.blocks) {
       for (const block of this.source.blocks) {
-        if (block.elements > 1) this.error("two-elements", "A view block holds at most one element on its own", block.span);
+        if (block.elements > 1) this.error("two-elements", "A view block's elements on their own are one view, so they go together, with nothing else between them", block.span);
       }
     }
     const tables: ViewCheck["tables"] = {};

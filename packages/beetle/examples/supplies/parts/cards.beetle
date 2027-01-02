@@ -2,7 +2,7 @@
 import ../data/schema.beetle
 
 view ListCard(list: List):
-  <Column top style="card" minWidth="20em" maxWidth="20em">
+  <Card>
     <Row>
       <Link style="heading" to="../List.beetle?id={list.id}">{list.name}</Link>
       <Text style="secondary">
@@ -10,17 +10,17 @@ view ListCard(list: List):
       </Text>
     </Row>
     <Markdown source={list.about} />
-  </Column>
+  </Card>
 
 view PracticeCard(p: Practice):
-  <Column top style="card" minWidth="20em" maxWidth="20em">
+  <Card>
     <Link style="heading" to="../Practice.beetle?id={p.id}">{p.name}</Link>
     <Row>
       <Text style="secondary">by</Text>
       <Avatar person={a} />  | each a in p.authors, sort by a.name
     </Row>
     <Markdown source={p.about} lines={6} />
-  </Column>
+  </Card>
 
 view Avatar(person: Person):
   <Link to="../Profile.beetle?id={person.id}">

@@ -214,13 +214,11 @@ mutation recommend(e: Essay):
   Recommendation(essay: e, person: me)
 
 view(status):
-  <Column>
-    <Row>  | each e in Essay where e.status = (status ?? Published), sort by e.date desc
-      <Link to="../essays/{e.id}">{e.title}</Link>
-      <Text style="secondary">{e.date}</Text>
-      <Button do={recommend(e: e)}>Recommend</Button>
-    </Row>
-  </Column>
+  <Row>  | each e in Essay where e.status = (status ?? Published), sort by e.date desc
+    <Link to="../essays/{e.id}">{e.title}</Link>
+    <Text style="secondary">{e.date}</Text>
+    <Button do={recommend(e: e)}>Recommend</Button>
+  </Row>
 ```
 
 To use it, draw it from a `view` block in any page:
@@ -243,7 +241,7 @@ child pages.
 It looks like JSX, but it isn't JavaScript, and there's no web view. The
 `Row` repeats once per essay that matches its `for` and `where`, and that's
 the whole query: you never write one separately. Elements build a plain
-tree of `Column`, `Row`, `Text` and `Button`, which Story draws natively on
+tree of `Section`, `Row`, `Text` and `Button`, which Story draws natively on
 the Mac and iPhone and a browser gets as HTML. Because nothing in the file is
 general-purpose code, the host knows exactly what a view reads before it
 runs anything. The view is evaluated on your device over the rows that come
@@ -390,7 +388,7 @@ a side effect:
 
 The usual move would have been to ship v1 on React and promise something
 better later. Views skipped that. There's no React: a view builds a plain
-tree of abstract primitives, `Column`, `Row`, `Text`, not `div` and `span`,
+tree of abstract primitives, `Section`, `Row`, `Text`, not `div` and `span`,
 and each client maps them to its own surface. Story draws them in SwiftUI,
 and a browser gets HTML, so a future browser doesn't have to implement the
 DOM. And there's no TypeScript either: reads are Datalog-style facts, with

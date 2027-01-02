@@ -2,7 +2,7 @@ import OverstoryWorkspace
 import SwiftUI
 
 extension ViewElement {
-    /// What a `Menu` offers when it holds only Buttons and Links, beside each other or in Columns
+    /// What a `Menu` offers when it holds only Buttons and Links, beside each other or in Sections
     /// and Rows: the items of a native menu. Nil when it holds anything else, which needs a panel.
     var menuItems: [ViewElement]? {
         var items: [ViewElement] = []
@@ -10,7 +10,7 @@ extension ViewElement {
             guard case let .element(element) = child else { return nil }
             switch element.type {
             case "Button", "Link": items.append(element)
-            case "Column", "Row":
+            case "Section", "Column", "Row":
                 guard let inside = element.menuItems else { return nil }
                 items += inside
             default: return nil

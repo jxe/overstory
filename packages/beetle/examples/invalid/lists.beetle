@@ -1,0 +1,35 @@
+// What a `List` holds, where things sit, and a view's several elements.
+import ../supplies/data/schema.beetle
+
+let some = all l in List, sort by l.modified desc, limit 3
+
+view:
+  // expect: unknown-attribute
+  <Text top>Not in a row</Text>
+  <Text right>Nothing wrong here</Text>
+  <List>
+    // expect: unexpected-children
+    <Text>Not a line</Text>
+    // expect: unexpected-children
+    words
+    <Row>                    | each l in List
+      // expect: unknown-attribute
+      <Text left>{l.name}</Text>
+    </Row>
+    <Text>None</Text>        | else
+    <Section>                | each owner in List.owner
+      <Text style="heading">{owner.name}</Text>
+      // expect: unexpected-children
+      <Text>{l.name}</Text>  | each l in List where l.owner = owner
+      // expect: unexpected-children
+      <Section />
+    </Section>
+  </List>
+  <Section>
+    <Text>Anything goes in one of its own</Text>
+    <Section />
+  </Section>
+  // expect: let-rows
+  <Text>{o.name}</Text>      | each o in some.owner
+  // expect: unknown-attribute
+  <Card title="Lists" />

@@ -3,7 +3,7 @@ import data/schema.beetle
 import parts/cards.beetle
 
 view(id):
-  <Column spacing="large">                                     | each p in Practice where p.id = id
+  <Section>                                                    | each p in Practice where p.id = id
     <Text style="heading">{p.name}</Text>
 
     <Row>
@@ -13,7 +13,7 @@ view(id):
 
     <Markdown source={p.about} />
 
-    <Column>
+    <Section>
       <Text style="heading">On these lists</Text>
       <Row>
         <ListCard list={l} />                                  | each l in p.lists
@@ -21,6 +21,6 @@ view(id):
                                                                |   sort by l.name
         <Text style="secondary">None that you can see.</Text>  | else
       </Row>
-    </Column>
-  </Column>
+    </Section>
+  </Section>
   <Text style="heading">Practice unavailable</Text>            | else

@@ -408,7 +408,7 @@ export class Evaluator {
       case "list": return e.items.map((x) => this.expr(x, env));
       case "record": return Object.fromEntries(e.entries.map((x) => [x.name, this.expr(x.value, env)]));
       case "name": return this.name(e.name, env);
-      case "field": return this.field(this.expr(e.object, env), e.name);
+      case "field": return this.field(this.wholeTable(e.object, env) ?? this.expr(e.object, env), e.name);
       case "unary": {
         const v = this.expr(e.operand, env);
         // A mutation's lines all read the rows from before it, so ^ only says so.
@@ -419,7 +419,8 @@ export class Evaluator {
       case "choice": return truthy(this.expr(e.test, env)) ? this.expr(e.then, env) : this.expr(e.otherwise, env);
       case "binary": return this.binary(e.operator, e.left, e.right, env);
       case "call": return this.call(e, env);
-      case "element": case "comprehension": case "annotated": return null;
+      case "comprehension": return this.matched(e, env); // under a path from the rows a `let` names
+      case "element": case "annotated": return null;
     }
   }
 
@@ -515,11 +516,7 @@ export class Evaluator {
     const first = e.args[0]?.value;
     const aggregate = ["count", "exists", "sum", "min", "max"].includes(e.callee);
     if (aggregate && first?.kind === "comprehension") {
-      const inner = first.binding.pair
-        ? this.bound(first.binding, env)
-        : this.over(first, env).map((m) => new Map(env).set(first.binding.name, m));
-      const matches = inner.filter((x) => first.where.every((c) => truthy(this.expr(c, x))));
-      return this.aggregate(e.callee, matches.map((x) => x.get(first.binding.name)!));
+      return this.aggregate(e.callee, this.matched(first, env));
     }
     if (aggregate) return this.aggregate(e.callee, first ? this.members(this.expr(first, env)) : []);
     const arg = (i: number) => (e.args[i] ? this.expr(e.args[i]!.value, env) : null);
@@ -557,15 +554,25 @@ export class Evaluator {
     return null;
   }
 
+  /** The rows or values a comprehension matches. */
+  private matched(c: Extract<Expr, { kind: "comprehension" }>, env: Env): Value[] {
+    const inner = c.binding.pair
+      ? this.bound(c.binding, env)
+      : this.over(c, env).map((m) => new Map(env).set(c.binding.name, m));
+    return inner.filter((x) => c.where.every((condition) => truthy(this.expr(condition, x)))).map((x) => x.get(c.binding.name)!);
+  }
+
   /** What a comprehension ranges over; a whole table is read at once with what its condition follows. */
   private over(c: Extract<Expr, { kind: "comprehension" }>, env: Env): Value[] {
-    const source = c.binding.source;
-    if (source.kind === "name" && !env.has(source.name) && this.checker.models.get(source.name)?.kind === "data") {
-      const shape = this.tableShape(c.binding, () => comprehensionShape(this.checker, c));
-      const rows = shape.empty ? null : this.storeOf(source.name)?.query(source.name, { condition: null, order: [] }, shape);
-      if (rows) return [...rows];
-    }
-    return this.members(this.expr(source, env));
+    return this.wholeTable(c.binding.source, env, () => comprehensionShape(this.checker, c)) ?? this.members(this.expr(c.binding.source, env));
+  }
+
+  /** A whole table's rows, when `e` names one, read at once with what the view follows from them. */
+  private wholeTable(e: Expr, env: Env, own?: () => ReadShape): Value[] | null {
+    if (e.kind !== "name" || env.has(e.name) || this.checker.models.get(e.name)?.kind !== "data") return null;
+    const shape = this.shapes?.tables.get(e.name) ?? own?.();
+    const rows = !shape || shape.empty ? null : this.storeOf(e.name)?.query(e.name, { condition: null, order: [] }, shape);
+    return rows ? [...rows] : null;
   }
 
   private aggregate(name: string, values: Value[]): Value {
@@ -1029,7 +1036,13 @@ export class Evaluator {
         case "template": e.parts.forEach((p) => typeof p !== "string" && expr(p)); break;
         case "list": e.items.forEach(expr); break;
         case "record": e.entries.forEach((x) => expr(x.value)); break;
-        case "field": expr(e.object); break;
+        case "field": {
+          const object = e.object;
+          // A path from a whole table reads all of it.
+          if (object.kind === "name" && shapes.tables.has(object.name)) binding({ name: "#it", nameSpan: object.span, source: object }, [], [], undefined, false, () => new ReadShape());
+          expr(object);
+          break;
+        }
         case "call": e.args.forEach((a) => expr(a.value)); break;
         case "unary": expr(e.operand); break;
         case "binary": expr(e.left); expr(e.right); break;
@@ -1165,6 +1178,10 @@ export class Evaluator {
 
   /** An element once: a declared view drawn in place, or a UI element with its props and children. */
   private draw(el: Element, env: Env, key: string | null, out: Array<ViewNode | string>): void {
+    if (el.type === "#view") { // a view's several elements
+      for (const child of el.children ?? []) if (child.kind === "element") this.element(child.element, env, out);
+      return;
+    }
     const view = this.checker.views.get(el.type);
     const explicit = el.attributes.find((a) => a.name === "key");
     const ownKey = explicit?.value.kind === "expr" ? canonical(keyOf(this.expr(explicit.value.expr, env))) : key;
@@ -1175,7 +1192,10 @@ export class Evaluator {
       for (const p of view.decl.params) inner.set(p.name, this.coerce(p, args[p.name] ?? null));
       // Its file's own copy of it, which is the one that file's checker knows the actions and controls of.
       const owner = this.fileOf(view.from);
-      for (const node of owner.drawView(owner.declaredView(view.decl.name ?? "") ?? view.decl, inner)) {
+      let nodes = owner.drawView(owner.declaredView(view.decl.name ?? "") ?? view.decl, inner);
+      // All that a view draws stays together in what it is drawn in.
+      if (nodes.length > 1) nodes = [{ type: "Section", props: {}, children: nodes, key: null }];
+      for (const node of nodes) {
         if (typeof node !== "string" && ownKey !== null && node.key === null) node.key = ownKey;
         out.push(node);
       }

@@ -3,13 +3,13 @@ import data/schema.beetle
 import parts/cards.beetle
 
 view:
-  <Column spacing="large">
-    <Text style="heading">Meaning Supplies</Text>
-    <Text style="secondary">a directory of social practices</Text>
+  <Text style="heading">Meaning Supplies</Text>
+  <Text style="secondary">a directory of social practices</Text>
 
+  <Section>
     <Text style="heading">Popular lists</Text>
     <Row>
       <ListCard list={l} />  | each l in List
     </Row>                   |   where l.visibility = Public
-  </Column>                  |   sort by count(l.reactions) desc
+  </Section>                 |   sort by count(l.reactions) desc
                              |   limit 12

@@ -60,7 +60,7 @@ public struct ViewElement: Sendable, Equatable {
 
     /// Marks the first heading in it, and says whether there is one.
     fileprivate mutating func markPageTitle() -> Bool {
-        if type == "Menu" || string("style") == "card" { return false }
+        if type == "Menu" || type == "Card" || string("style") == "card" { return false }
         if string("style") == "heading" {
             // With nothing in it yet it is still the title, and the next one isn't.
             isPageTitle = true
@@ -70,6 +70,12 @@ public struct ViewElement: Sendable, Equatable {
         guard marked != children else { return false }
         children = marked
         return true
+    }
+
+    /// Whether it is a `Section` that starts with a heading.
+    var isHeaded: Bool {
+        guard type == "Section", case let .element(first)? = children.first else { return false }
+        return first.string("style") == "heading"
     }
 
     var elements: [ViewElement] {

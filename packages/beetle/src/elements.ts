@@ -42,13 +42,19 @@ export const ELEMENT_TYPES: Readonly<Record<string, ElementType>> = {
   Picker: { attributes: { ...CONTROL, options: "options" }, holds: "elements" },
   Form: { attributes: { do: "do", then: "then" }, requires: [["do"]], holds: "elements" },
   Menu: { attributes: { label: "value", icon: "value", on: "bool" }, requires: [["label"]], holds: "elements" },
-  Column: { attributes: {}, holds: "elements" },
+  Section: { attributes: {}, holds: "elements" },
+  Card: { attributes: {}, holds: "elements" },
   Row: { attributes: {}, holds: "elements" },
+  List: { attributes: {}, holds: "elements" },
+  // The forms before 2027-01-02, which stored schemas still use: a `Section`, and a `List` whose lines its own `each` repeats.
+  Column: { attributes: {}, holds: "elements" },
   Rows: { attributes: {}, holds: "elements" },
   Bullet: { attributes: { value: "any", color: "value", do: "do", then: "then" }, requires: [["value", "do"]], holds: "nothing" },
   People: { attributes: { value: "people" }, requires: [["value"]], holds: "nothing" },
   Count: { attributes: { of: "rows" }, requires: [["of"]], holds: "nothing" },
   Date: { attributes: { value: "value" }, requires: [["value"]], holds: "nothing" },
+  // A view with several elements, which no file writes: they are drawn one below the other.
+  "#view": { attributes: {}, holds: "elements" },
   // What a `panel for` and a `footer for` draw, which no file can write.
   "#panel": { attributes: { title: "value", body: "value" }, holds: "elements" },
   "#footer": { attributes: { title: "value", body: "value" }, holds: "elements" },
@@ -58,9 +64,11 @@ export const CONTROLS: ReadonlySet<string> = new Set(["TextField", "Toggle", "Pi
 
 export const STEPS = ["none", "small", "medium", "large"] as const;
 /** The containers whose children `spacing` sets apart. */
-export const SPACED: ReadonlySet<string> = new Set(["Column", "Row", "Rows"]);
-/** Where a child sits across its container: each word, and the containers it goes in. */
-export const PLACEMENTS: Readonly<Record<string, readonly string[]>> = {
-  top: ["Row"], bottom: ["Row"], left: ["Column"], right: ["Column"], center: ["Row", "Column"], stretch: ["Row", "Column"],
+export const SPACED: ReadonlySet<string> = new Set(["Section", "Card", "Row", "List", "Column", "Rows"]);
+/** The containers that draw their children one below the other. */
+export const DOWN: ReadonlySet<string> = new Set(["Section", "Card", "Column", "Form", "#view", "#panel", "#footer"]);
+/** Where a child sits across its container: each word, and whether it goes in a `Row` or in what is drawn downwards. */
+export const PLACEMENTS: Readonly<Record<string, "row" | "down" | "either">> = {
+  top: "row", bottom: "row", left: "down", right: "down", center: "either", stretch: "either",
 };
 export const WIDTH = /^\d+(\.\d+)?em$/;

@@ -66,6 +66,9 @@ function filterOf(attributes: Attribute[]): Filter {
 
 const MAX_DEPTH = 8;
 
+/** In `Aliases`, says that a name's row is one a whole table leads to. No name in a file starts with #. */
+const led = (name: string) => `#led:${name}`;
+
 class Walker {
   /** Views and rules already being walked with these shapes, so recursion ends. */
   private readonly active = new Set<unknown>();
@@ -88,8 +91,14 @@ class Walker {
   private chain(e: Expr, aliases: Aliases): ReadShape | null {
     if (e.kind === "name") return aliases.get(e.name) ?? null;
     if (e.kind === "field") {
-      const object = this.chain(e.object, aliases);
+      // From a whole table, as in Guide.owner, each of its rows is read with what the path leads to.
+      const object = this.chain(e.object, aliases) ?? this.tableShape(e.object, aliases);
       return object ? object.child(e.name) : null;
+    }
+    if (e.kind === "comprehension") { // the rows a `let` names, followed along a path
+      const inner = this.bind([e.binding], aliases);
+      e.where.forEach((c) => this.expr(c, inner));
+      return inner.get(e.binding.name) ?? null;
     }
     if (e.kind === "call") {
       // A `let` may give a row of what it is given: owner(g).name.
@@ -105,6 +114,12 @@ class Walker {
     return null;
   }
 
+  /** Whether `e` is a path from a whole table, as Guide.owner is, or from the rows a `let` names. */
+  private isFromTable(e: Expr, aliases: Aliases): boolean {
+    if (e.kind !== "field") return false;
+    return e.object.kind === "comprehension" || (e.object.kind === "name" ? !aliases.has(e.object.name) : this.isFromTable(e.object, aliases));
+  }
+
   /**
    * A `for`'s first binding over a table whose conditions name exactly one outer row: read
    * once per outer row, inside that row's own read.
@@ -118,7 +133,8 @@ class Walker {
     filter.order.forEach((t) => visit(t.value));
     if (filter.limit) visit(filter.limit);
     const outers = [...used].filter((n) => !bound.has(n) && aliases.has(n));
-    if (outers.length !== 1) return null;
+    // What a whole table leads to is a row of many, so there is no one outer row to read it inside.
+    if (outers.length !== 1 || aliases.has(led(outers[0]!))) return null;
     const holder = aliases.get(outers[0]!)!;
     const known = holder.correlated.find((r) => r.binding === b);
     if (known) return known.shape;
@@ -138,6 +154,8 @@ class Walker {
       const shape = this.chain(b.source, inner) ?? (i === 0 && filter ? this.correlate(b, bindings, filter, inner) : null) ?? this.tableShape(b.source, inner);
       if (shape) inner.set(b.name, shape);
       else inner.delete(b.name);
+      if (shape && this.isFromTable(b.source, inner)) inner.set(led(b.name), shape);
+      else inner.delete(led(b.name));
       // A connection's own fields come with the rows it reaches.
       if (b.pair) inner.delete(b.pair.name);
     }
@@ -157,6 +175,7 @@ class Walker {
       case "comprehension": {
         const inner = this.bind([e.binding], aliases);
         e.where.forEach((c) => this.expr(c, inner));
+        this.follow(e, inner);
         break;
       }
       case "call": {
@@ -174,6 +193,12 @@ class Walker {
       }
       default: break;
     }
+  }
+
+  /** The path followed from a comprehension's rows, which reads each of them. */
+  follow(e: Extract<Expr, { kind: "comprehension" }>, inner: Aliases): void {
+    let shape = inner.get(e.binding.name);
+    for (const name of e.follows ?? []) shape = shape?.child(name);
   }
 
   private nested(key: unknown, walk: () => void): void {
@@ -308,6 +333,7 @@ export function comprehensionShape(checker: Checker, e: Extract<Expr, { kind: "c
   const walker = new Walker(checker);
   const aliases = new Map([[e.binding.name, shape]]);
   e.where.forEach((c) => walker.expr(c, aliases));
+  walker.follow(e, aliases);
   elementShapes.set(e, shape);
   return shape;
 }

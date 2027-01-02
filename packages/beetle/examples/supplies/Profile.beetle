@@ -9,41 +9,41 @@ rule curatedBy(l: List, person: Person):
   person in l.contributors
 
 view(id):
-  <Column spacing="large">                        | each person in Person where person.id = id
+  <Section>                                       | each person in Person where person.id = id
     <Text style="heading">{person.name}</Text>
     <Text style="secondary">@{person.handle}</Text>
 
-    <Column>
+    <Section>
       <Text style="heading">Practices</Text>
       <Row>
         <PracticeCard p={p} />                    | each p in Practice
       </Row>                                      |   where person in p.authors
-    </Column>                                     |   sort by p.name
+    </Section>                                    |   sort by p.name
 
-    <Column>
+    <Section>
       <Text style="heading">Lists featuring their practices</Text>
       <Row>
         <ListCard list={l} />                     | each l in List where person in l.items.authors
       </Row>
-    </Column>
+    </Section>
 
-    <Column>
+    <Section>
       <Text style="heading">Lists they curate</Text>
       <Row>
         <ListCard list={l} />                     | each l in List
       </Row>                                      |   where curatedBy(l, person)
-    </Column>                                     |   sort by l.name
+    </Section>                                    |   sort by l.name
 
-    <Column>
+    <Section>
       <Text style="heading">Collaborators</Text>
       <Row>
         <Avatar person={other} />                 | each p in Practice, other in p.authors
       </Row>                                      |   where person in p.authors, other != person
-    </Column>                                     |   sort by other.name
+    </Section>                                    |   sort by other.name
 
-    <Column>
+    <Section>
       <Text style="heading">Who wrote what with them</Text>
       <Text>{other.name} on {p.name}</Text>       | each p in Practice, other in p.authors
-    </Column>                                     |   where person in p.authors, other != person
-  </Column>
+    </Section>                                    |   where person in p.authors, other != person
+  </Section>
   <Text style="heading">Profile not found</Text>  | else

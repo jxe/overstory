@@ -51,6 +51,23 @@ describe("public Markdown pages", () => {
     expect(draw(true)).toContain('<h3 class="v v-Text v-heading">Alice</h3>');
   });
 
+  test("a view's several elements are in one column, and a Card has its own width and place unless it says otherwise", () => {
+    const text = (words: string, style?: string) => ({ type: "Text", props: style ? { style } : {}, children: [words] });
+    const draw = (tree: object[]) => renderPublicMarkdownPage({
+      source: "```view\n```\n", fallbackTitle: "Page", origin: "https://garden.example.org", treeCanonicalPath: "/", sourceDirectory: "/", titled: false, views: [tree as never],
+    });
+    const html = draw([
+      { type: "Row", props: {}, children: [
+        { type: "Card", props: {}, children: [text("Card", "heading")] }, { type: "Card", props: { stretch: true, maxWidth: "30em" }, children: [text("Wide")] },
+      ] },
+      { type: "Section", props: {}, children: [text("Shared", "heading"), { type: "List", props: {}, children: [{ type: "Row", props: {}, children: [text("Line")] }] }] },
+    ]);
+    expect(html).toContain('<div class="view-block"><div class="v v-Section"><div class="v v-Row">');
+    expect(html).toContain('<div class="v v-Card v-card" style="min-width:min(20 * var(--view-em), 100%);max-width:min(20 * var(--view-em), 100%);align-self:flex-start"><h3');
+    expect(html).toContain('<div class="v v-Card v-card" style="max-width:min(30 * var(--view-em), 100%);align-self:stretch"><p');
+    expect(html).toContain('<div class="v v-Section v-headed"><h1 class="v v-Text v-heading v-title">Shared</h1><div class="v v-List"><div class="v v-Row"><p');
+  });
+
   test("a row's page is its title and text, with its panel between them and its footer below", () => {
     const part = (type: string, text: string) => ({ type, props: {}, children: [{ type: "Text", props: { style: "heading" }, children: [text] }] });
     const html = renderPublicMarkdownPage({

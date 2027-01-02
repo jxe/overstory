@@ -165,7 +165,7 @@ struct BeetleLets {
     // MARK: - Expressions
 
     private func onlyRows(_ name: String) -> BeetleFailure {
-        failure("\(name) names rows: range over them, each g in \(name), count them, count(\(name)), or ask whether one is there, g in \(name)")
+        failure("\(name) names rows: range over them, each g in \(name), count them, count(\(name)), ask whether one is there, g in \(name), or follow a path, each x in \(name).field")
     }
 
     /// Named rows as the argument of `count(…)` and the like.
@@ -214,7 +214,10 @@ struct BeetleLets {
         case .template(let parts): return .template(try text(parts, scope))
         case .list(let items): return .list(try items.map { try self.expr($0, scope) })
         case .record(let entries): return .record(try entries.map { ($0.name, try self.expr($0.value, scope)) })
-        case .field(let object, let name): return .field(try self.expr(object, scope), name)
+        case .field(let object, let name):
+            // `found.owner`: what the rows a `let` names lead to.
+            if let rows = try named(object, scope) { return .field(try asked(rows, scope), name) }
+            return .field(try self.expr(object, scope), name)
         case .not(let operand): return .not(try self.expr(operand, scope))
         case .negative(let operand): return .negative(try self.expr(operand, scope))
         case .before(let operand): return .before(try self.expr(operand, scope))

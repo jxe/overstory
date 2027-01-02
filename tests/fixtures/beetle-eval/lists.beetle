@@ -1,0 +1,52 @@
+// Views of several elements, lists in sections, cards, and paths from the rows a `let` names.
+import data/schema.beetle
+from named.beetle import lists, latest
+
+let liked(least: Int) = all l in List where count(l.reactions) >= least, sort by l.name
+
+view(q: Text):
+  let found = all l in List where q in l.name, sort by l.name
+
+  <Text style="heading">{count(found)} lists by {count(found.owner)}</Text>
+  // Nobody made what nobody found.
+  <Text>Nobody you know</Text>  | if not me in found.owner
+
+  <List spacing="small">
+    <Section>                   | each owner in found.owner, sort by owner.name
+      <Text style="heading">{owner.name}</Text>
+      <Row>                     | each l in found where l.owner = owner
+        <Text>{l.name}</Text>
+        <People value={l.contributors} />
+      </Row>
+    </Section>
+    <Text>None</Text>           | else
+  </List>
+  <Row>
+    <Two q={q} />
+    <Two q="none of them" />
+    <Card>                      | each p in found.items, sort by p.name
+      <Text>{p.name}</Text>
+    </Card>
+  </Row>
+
+view Two(q: Text):
+  <Text>{l.name}</Text>  | each l in List where q in l.name, sort by l.name
+  <Text left>Searched for {q}</Text>
+
+view Writers:
+  <Text>{a.name}</Text>  | each a in lists.items.authors, sort by a.name
+  <Text>{o.name}</Text>  | each o in liked(1).owner, sort by o.name
+  <List>
+    <Row>                | each l in latest
+      <Text>{l.name}</Text>
+    </Row>
+  </List>
+
+view Data:
+  let shown = all l in List where count(l.items) > 0
+
+  {
+    owners: [
+      { name, lists: count(l in shown where l.owner = o) }  | each o in shown.owner, sort by o.name
+    ]
+  }

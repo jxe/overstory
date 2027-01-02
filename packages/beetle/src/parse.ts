@@ -49,8 +49,6 @@ class Source {
   /** The notes in views' margins: where each `|` is and where its line ends, by the `|`'s offset. */
   readonly notes = new Map<number, number>();
   /** Everything a note can be beside, by where it starts, with where the tag or brackets it opens with end. */
-  /** A view's element and the one below it, which has to be its `else`. */
-  readonly pairs: { element: Element; other: Element; at: Span }[] = [];
   readonly openings = new Map<number, { end: number; of: Noted }>();
   readonly lineStarts: number[] = [];
   readonly comments: { text: string; offset: number }[] = [];
@@ -1197,14 +1195,17 @@ function dataStart(src: Source, header: number, last: number): number {
   return -1;
 }
 
-function viewBody(src: Source, c: Cursor, headerLine: number, last: number, diagnostics: Diagnostic[], part?: "panel" | "footer", linesOnly = false): { lines: ViewLine[]; body: Element | null } {
+/** A view's lines and its elements, held in one `#view`, `#panel` or `#footer` element. */
+function viewBody(src: Source, c: Cursor, headerLine: number, last: number, diagnostics: Diagnostic[], part: "view" | "panel" | "footer" = "view", linesOnly = false): { lines: ViewLine[]; body: Element | null } {
   const lines: ViewLine[] = [];
   const elements: Child[] = [];
   let pending: string[] = [];
   let base = -1;
+  /** A blank line is above the comments that go with the next element, or above the element. */
+  let isApart = false;
   for (let i = headerLine + 1; i <= last; i += 1) {
     const line = src.lines[i]!;
-    if (line.blank) continue;
+    if (line.blank) { isApart = elements.length > 0; continue; }
     if (src.text[line.start + line.indent] === "|") {
       new Cursor(src, line.start + line.indent, line.end, true).note();
       continue;
@@ -1233,42 +1234,27 @@ function viewBody(src: Source, c: Cursor, headerLine: number, last: number, diag
     const cursor = stretch(src, i, last, undefined, true);
     const body = parseElement(cursor);
     body.comments.unshift(...pending);
-    if (part) {
-      cursor.inlineWs();
-      if (cursor.peek() === "|") cursor.note();
-      const at = cursor.pos;
-      const trailing = headerEnd(cursor);
-      if (trailing !== undefined) body.comments.push(trailing);
-      elements.push({ kind: "element", element: body, blankBefore: elements.length > 0 && src.lines[i - 1]!.blank });
-      pending = [];
-      while (i < last && src.lines[i + 1]!.start <= at) i += 1;
-      continue;
-    }
-    return { lines, body: orElse(cursor, body, "the view's element (a view has one)") };
+    cursor.inlineWs();
+    if (cursor.peek() === "|") cursor.note();
+    const at = cursor.pos;
+    const trailing = headerEnd(cursor);
+    if (trailing !== undefined) body.comments.push(trailing);
+    elements.push({ kind: "element", element: body, blankBefore: isApart });
+    pending = [];
+    isApart = false;
+    while (i < last && src.lines[i + 1]!.start <= at) i += 1;
   }
   if (linesOnly) {
     if (pending.length) lines.at(-1)?.comments.push(...pending);
     return { lines, body: null };
   }
-  if (base < 0) throw new ViewSyntaxError("syntax", "Expected the view's element", c.pos, c.pos + 1);
+  if (base < 0) throw new ViewSyntaxError("syntax", "Expected the view's elements", c.pos, c.pos + 1);
   const top = elements[0];
-  if (part && top?.kind === "element") {
+  if (top?.kind === "element") {
     for (const text of pending) elements.push({ kind: "comment", text, span: top.element.span, blankBefore: false });
     return { lines, body: { type: `#${part}`, typeSpan: top.element.typeSpan, attributes: [], children: elements, span: top.element.span, comments: [] } };
   }
   return { lines, body: null };
-}
-
-/** The element an `else` beside it may follow: a view's own. Leaves the second in `elses`, to be put in the first. */
-function orElse(c: Cursor, element: Element, what: string): Element {
-  c.ws();
-  if (c.peek() === "<") {
-    const start = c.pos;
-    const other = parseElement(c);
-    c.src.pairs.push({ element, other, at: c.src.span(start, c.pos) });
-  }
-  finish(c, what);
-  return element;
 }
 
 function diagnosticOf(src: Source, error: ViewSyntaxError): Diagnostic {
@@ -1843,7 +1829,8 @@ function declaration(src: Source, first: number, last: number, diagnostics: Diag
     if (last === first) c.fail("Expected the body on the lines below, indented", start, line.end);
   };
   if (c.peek() === "<") {
-    const element = orElse(c, parseElement(c), "the element (a view block has at most one)");
+    const element = parseElement(c);
+    finish(c, "the element");
     return { decl: { kind: "element", element, span: element.span } };
   }
   if (atEnd(c)) c.fail("A connection is a field of one of its tables: `owner: Person <-> ownedLists[]`");
@@ -1897,7 +1884,7 @@ function declaration(src: Source, first: number, last: number, diagnostics: Diag
       const trailing = headerEnd(c);
       needBody();
       if (c.lookingAt("{")) c.fail(`A ${word} for a table's rows draws an element, not data`);
-      const { lines, body } = viewBody(src, c, first, last, diagnostics, part);
+      const { lines, body } = viewBody(src, c, first, last, diagnostics, part ?? "view");
       const param: Param = { name: row, type: { name: table, arity: "one", span: rows.tableSpan }, span: rowSpan };
       const decl: ViewDecl = { kind: "view", name: `for:${table}`, nameSpan, params: [...ps, param], lines, body, rows, ...(part ? { part } : {}), span: src.span(start, src.lines[last]!.end) };
       return { decl, trailing };
@@ -1929,7 +1916,7 @@ function declaration(src: Source, first: number, last: number, diagnostics: Diag
     // A data view's `let` lines come before its braces.
     const braces = dataStart(src, first, last);
     if (braces >= 0) {
-      lets.push(...viewBody(src, stretch(src, first, braces - 1), first, braces - 1, diagnostics, undefined, true).lines);
+      lets.push(...viewBody(src, stretch(src, first, braces - 1), first, braces - 1, diagnostics, "view", true).lines);
       const other = lets.find((line) => line.kind !== "let");
       if (other) diagnostics.push({ code: "syntax", message: "A data view has let lines, and no state or actions", ...other.span });
       c.pos = src.lines[braces]!.start;
@@ -2154,11 +2141,7 @@ function elsesIn(el: Element, src: Source, diagnostics: Diagnostic[]): void {
     if (!before || !wants) diagnostics.push({ code: "else-alone", message: "else follows an element with each or if beside it", ...at });
     else before.attributes.push({ name: "else", nameSpan: at, span: at, value: { kind: "expr", expr: { kind: "element", element: other, span: other.span } } });
   };
-  const pair = src.pairs.find((x) => x.element === el);
-  if (pair) {
-    if (elses.has(pair.other)) into(el, pair.other);
-    else diagnostics.push({ code: "syntax", message: "A view has one element, and below it at most another with else beside it", ...pair.at });
-  } else if (elses.has(el)) diagnostics.push({ code: "else-alone", message: "else follows an element with each or if beside it", ...elses.get(el)! });
+  if (elses.has(el)) diagnostics.push({ code: "else-alone", message: "else follows an element with each or if beside it", ...elses.get(el)! });
   for (const a of el.attributes) if (a.value.kind === "expr" && a.value.expr.kind === "element") elsesIn(a.value.expr.element, src, diagnostics);
   if (!el.children) return;
   let before: Element | undefined;
@@ -2244,16 +2227,29 @@ export function parseView(text: string): ParseResult {
     i = end;
   }
   placeNotes(src, diagnostics);
-  // An element on its own in a page's block may have one drawn otherwise below it.
-  for (let i = declarations.length - 1; i > 0; i -= 1) {
-    const { decl } = declarations[i]!, before = declarations[i - 1]!.decl;
-    if (decl.kind !== "element" || !elses.has(decl.element) || before.kind !== "element") continue;
-    src.pairs.push({ element: before.element, other: decl.element, at: decl.span });
-    declarations.splice(i, 1);
+  // A page's block's elements on their own are one view, drawn one below the other.
+  for (let i = 0; i < declarations.length; i += 1) {
+    const first = declarations[i]!.decl;
+    if (first.kind !== "element") continue;
+    let end = i + 1;
+    for (let j = end; j < declarations.length && ["element", "comment"].includes(declarations[j]!.decl.kind); j += 1) if (declarations[j]!.decl.kind === "element") end = j + 1;
+    if (end === i + 1) continue;
+    const children = declarations.slice(i, end).map(({ decl, blankBefore }): Child => (
+      decl.kind === "element" ? { kind: "element", element: decl.element, blankBefore } : { kind: "comment", text: (decl as Extract<Declaration, { kind: "comment" }>).text, span: decl.span, blankBefore }));
+    children[0]!.blankBefore = false;
+    first.element = { type: "#view", typeSpan: first.element.typeSpan, attributes: [], children, span: joinSpan(first.span, declarations[end - 1]!.decl.span), comments: [] };
+    first.span = first.element.span;
+    declarations.splice(i + 1, end - i - 1);
   }
   for (const { decl } of declarations) {
-    if (decl.kind === "element") elsesIn(decl.element, src, diagnostics);
-    else if (decl.kind === "view" && decl.body) elsesIn(decl.body, src, diagnostics);
+    const body = decl.kind === "element" ? decl.element : decl.kind === "view" ? decl.body : null;
+    if (!body) continue;
+    elsesIn(body, src, diagnostics);
+    // One element alone is the view's own.
+    const only = body.type === "#view" && body.children?.length === 1 ? body.children[0]! : null;
+    if (only?.kind !== "element") continue;
+    if (decl.kind === "element") decl.element = only.element;
+    else if (decl.kind === "view") decl.body = only.element;
   }
   return { file: { declarations }, diagnostics, comments: src.comments.map((x) => x.text) };
 }

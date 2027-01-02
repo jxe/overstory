@@ -38,14 +38,19 @@ enum ListKind:
   Tagged
 
 // --------------------------------------------------------------- arrangements
-// What `~views` used to say: ordinary views over the standard Rows element, which
+// What `~views` used to say: ordinary views over the standard List element, which
 // Story draws natively and lets readers edit. Addressed as data/schema?view=ByOwner.
 
 view ByOwner:
-  <Rows group={l.owner}>  | each l in List, sort by l.modified desc
-    <Bullet value={l.visibility} />
-    <Text>{l.name}</Text>
-    <Count of={l.items} />
-  </Rows>
+  <List>
+    <Section>  | each owner in List.owner, sort by owner.name
+      <Text style="heading">{owner.name}</Text>
+      <Row>    | each l in List where l.owner = owner, sort by l.modified desc
+        <Bullet value={l.visibility} />
+        <Text>{l.name}</Text>
+        <Count of={l.items} />
+      </Row>
+    </Section>
+  </List>
 
 // Rules and mutations: ../mutations.beetle (they could sit here just as well).

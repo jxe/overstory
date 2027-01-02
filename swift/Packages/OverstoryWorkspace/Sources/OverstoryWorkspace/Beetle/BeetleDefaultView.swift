@@ -17,7 +17,7 @@ enum BeetleDefaultView {
         let body = single.first { $0.name == table.body } ?? single.first
         let found = [title, body].compactMap(\.self).map { "lower(search) in lower(\(row).\($0.name))" }.joined(separator: " or ")
         let none = "    <Text style=\"secondary\">Nothing found</Text>"
-        let rows = "    <Rows>".padding(toLength: none.count, withPad: " ", startingAt: 0)
+        let rows = "    <Row>".padding(toLength: none.count, withPad: " ", startingAt: 0)
         var lines = [
             "view:",
             "  state search = \"\"",
@@ -26,15 +26,15 @@ enum BeetleDefaultView {
             "      where \(found)",
             "      sort by \(row).\(title.name)",
             "",
-            "  <Column>",
-            "    <TextField do={search = _} placeholder=\"Search\" maxWidth=\"20em\" />",
+            "  <TextField do={search = _} placeholder=\"Search\" maxWidth=\"20em\" />",
+            "  <List>",
             "\(rows)  | each \(row) in found",
         ]
         if let status { lines.append("      <Bullet do={\(row).\(status.name) = _} />") }
         lines.append("      <Link to={\(row)}>{\(row).\(title.name)}</Link>")
         if let people { lines.append("      <People value={\(row).\(people.name)} />") }
         if let body { lines.append("      <Markdown source={\(row).\(body.name)} lines={2} />") }
-        return (lines + ["    </Rows>", "\(none)  | else", "  </Column>", ""]).joined(separator: "\n")
+        return (lines + ["    </Row>", "\(none)  | else", "  </List>", ""]).joined(separator: "\n")
     }
 
     /// A schema's source with that view added at its end when it has none of its own, so that

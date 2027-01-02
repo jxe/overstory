@@ -30,8 +30,6 @@ private final class Source {
     var notes: [Int: Int] = [:]
     /// What a note can be about, by where it starts: where its opening ends, and the offset it is known by.
     var openings: [Int: (end: Int, id: Int)] = [:]
-    /// The element below a view's own, by the offset of that one.
-    var seconds: [Int: BeetleElement] = [:]
 
     convenience init(_ source: String, linesAbove: Int = 0) { self.init(Array(source.utf16), linesAbove: linesAbove) }
 
@@ -897,7 +895,7 @@ extension Cursor {
         if next(is: "<") {
             hasNotes = true
             let element = try element()
-            try finish("the element (a view block has at most one)")
+            try finish("the element")
             return .element(element)
         }
         let word = try name("a declaration (import, from, view, panel, footer, let, mutation, table or enum)")
@@ -1082,7 +1080,6 @@ extension Cursor {
     private mutating func body(of view: inout BeetleView, _ first: Int, _ last: Int, isData: Bool = false) throws {
         var base: Int?
         var index = first + 1
-        // A panel or footer has one or more elements.
         var elements: [BeetleElement] = []
         while index <= last {
             let line = source.lines[index]
@@ -1099,19 +1096,12 @@ extension Cursor {
             if line.isComment { index += 1; continue }
             guard elements.isEmpty, let word = c.nameHere, viewLineWords.contains(word) else {
                 let element = try c.element()
-                if view.part != nil {
-                    elements.append(element)
-                    c.skipInlineSpace()
-                    if c.atNote { c.skipNote() }
-                    if !c.atLineEnd { throw c.failure("Unexpected text after the element") }
-                    repeat { index += 1 } while index <= last && source.lines[index].start <= c.position
-                    continue
-                }
-                view.body = element
-                c.skipSpace()
-                if c.next(is: "<") { source.seconds[element.offset] = try c.element() }
-                try c.finish("the view's element (a view has one)")
-                return
+                elements.append(element)
+                c.skipInlineSpace()
+                if c.atNote { c.skipNote() }
+                if !c.atLineEnd { throw c.failure("Unexpected text after the element") }
+                repeat { index += 1 } while index <= last && source.lines[index].start <= c.position
+                continue
             }
             let end = itemEnd(source, index, last, line.indent)
             c = Cursor(source, start + word.utf16.count, source.lines[end].end)
@@ -1133,10 +1123,8 @@ extension Cursor {
             } else { view.hasEvents = true }
             index = end + 1
         }
-        if let part = view.part, let first = elements.first {
-            view.body = BeetleElement(type: part.element, offset: first.offset, attributes: [], children: elements.map { .element($0) })
-        }
-        if base == nil, !isData { throw failure("Expected the view's element") }
+        if !elements.isEmpty { view.body = .holding(elements, as: view.part?.element) }
+        if base == nil, !isData { throw failure("Expected the view's elements") }
     }
 
     /// A body's lines at its own indentation, each with the lines indented past it.
@@ -1223,31 +1211,34 @@ private struct BeetleNotes {
     }
 
     func beside(_ declarations: [BeetleDeclaration]) throws -> [BeetleDeclaration] {
-        guard !source.notes.isEmpty || !source.seconds.isEmpty else { return declarations }
         var result: [BeetleDeclaration] = []
+        // A page's block's elements on their own are one view, drawn one below the other.
+        var own: [BeetleElement] = []
+        func endOwn() throws {
+            if !own.isEmpty { result.append(.element(try stacked(.holding(own)))) }
+            own = []
+        }
         for declaration in declarations {
+            if case .element(let element) = declaration { own.append(element); continue }
+            try endOwn()
             switch declaration {
-            case .element(let element):
-                // An element on its own in a page's block may have one drawn otherwise below it.
-                if elses.contains(element.offset), case .element(let before)? = result.last {
-                    result[result.count - 1] = .element(try self.element(before, otherwise: element))
-                } else { result.append(.element(try self.element(element))) }
             case .view(var view):
-                if view.part != nil {
-                    let drawn = try children(view.body?.children ?? [])
-                    view.body?.children = drawn
-                } else if let body = view.body {
-                    let second = source.seconds[body.offset]
-                    if let second, !elses.contains(second.offset) { throw failure("A view has one element, and below it at most another with else beside it", second.offset) }
-                    view.body = try element(body)
-                    if let second { view.body = try element(view.body!, otherwise: second) }
-                }
+                view.body = try view.body.map(stacked)
                 if let data = view.data { view.data = try record(data) }
                 result.append(.view(view))
             default: result.append(declaration)
             }
         }
+        try endOwn()
         return result
+    }
+
+    /// A view's elements with their notes in place. One alone is the view's own.
+    private func stacked(_ body: BeetleElement) throws -> BeetleElement {
+        var body = body
+        body.children = try children(body.children)
+        if body.type == BeetleElement.view, body.children.count == 1, case .element(let only) = body.children[0] { return only }
+        return body
     }
 
     private func failure(_ message: String, _ offset: Int) -> BeetleSyntaxError {

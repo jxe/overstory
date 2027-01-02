@@ -63,6 +63,7 @@ struct ViewTreeTests {
         #expect(try titles(inside("Column", "", inside("Row", "", inside("Image"), text("Person"))), text("Lists")) == ["Person"])
         #expect(try titles(inside("Column", #""style":"card""#, text("Card")), inside("Menu", "", text("Hidden")), text("Page")) == ["Page"])
         #expect(try titles(inside("Column", #""style":"card""#, text("Card"))) == [])
+        #expect(try titles(inside("Card", "", text("Card")), inside("Section", "", text("Page"))) == ["Page"])
         #expect(try titles(text(""), text("Later")) == [""])
     }
 
@@ -246,7 +247,9 @@ struct ViewTreeTests {
             "view:\n  <Text>c</Text>\n\nview Short:\n  <Text/>\n\nmutation add():\n  let x = 1",
             "// nothing",
             "<Text>\n  d\n</Text>",
-        ]) == [["#1"], ["Late"], ["#2", "Short"], [], ["#3"]])
+            // Elements with nothing but comments between them are one view.
+            "<Text>\n  e\n</Text>\n\n// more\n<List>\n  <Row/>\n</List>\n\nview Last:\n  <Text/>\n\n<Text/>",
+        ]) == [["#1"], ["Late"], ["#2", "Short"], [], ["#3"], ["#4", "Last", "#5"]])
     }
 
     @Test("A view's Markdown reads as text with its marks")
@@ -304,6 +307,32 @@ struct ViewTreeTests {
         #expect(try rows(#"{"type":"Image","props":{"person":{"row":"Person","key":"tr_a"}},"children":[],"key":null}"#).isNative)
         #expect(try !rows(#"{"type":"Image","props":{"src":"a.png"},"children":[],"key":null}"#).isNative)
         #expect(ViewRows(ViewElement(type: "Rows")).groups == [ViewRows.Group(value: nil, lines: [])])
+    }
+
+    @Test("A List's Sections are its groups, and its other lines are together")
+    func list() throws {
+        let text = { (words: String, style: String) in #"{"type":"Text","props":{"style":"\#(style)"},"children":["\#(words)"],"key":null}"# }
+        let row = { (cell: String) in #"{"type":"Row","props":{},"children":[\#(cell)],"key":null}"# }
+        let list = { (inside: String) in ViewRows(try element(#"{"type":"List","props":{},"children":[\#(inside)],"key":null}"#)) }
+        let section = #"{"type":"Section","props":{},"children":[\#(text("Ann", "heading")),\#(row(text("a", ""))),\#(row(text("b", "")))],"key":null}"#
+        let rows = try list("\(row(text("first", ""))),\(section),\(row(text("last", "")))")
+        #expect(rows.isNative && rows.groups.map(\.lines.count) == [1, 2, 1])
+        #expect(rows.groups.map(\.isHeaded) == [false, true, false])
+        #expect(rows.groups[1].heading.count == 1 && rows.groups.allSatisfy { $0.value == nil })
+        #expect(try !list(row(#"{"type":"Button","props":{},"children":["Go"],"key":null}"#)).isNative)
+        // What it draws when nothing matches.
+        let none = try list(text("None", "secondary"))
+        #expect(none.groups.count == 1 && none.groups[0].heading.count == 1 && none.groups[0].lines.isEmpty && !none.groups[0].isHeaded)
+        #expect(ViewRows(ViewElement(type: "List")).groups.isEmpty)
+    }
+
+    @Test("A Card has its own width and place unless its attributes say otherwise")
+    func cardFacts() {
+        let plain = ViewLayoutFacts(ViewElement(type: "Card"), inRow: true)
+        #expect(plain.role == .card && plain.placement == .start && plain.minWidth == 20 && plain.maxWidth == 20)
+        let wide = ViewLayoutFacts(ViewElement(type: "Card", props: ["maxWidth": .string("30em"), "stretch": .bool(true)]), inRow: true)
+        #expect(wide.placement == .stretch && wide.minWidth == nil && wide.maxWidth == 30)
+        #expect(ViewLayoutFacts(ViewElement(type: "Card", props: ["center": .bool(true)]), inRow: true).placement == .center)
     }
 
     @Test("A row wraps what doesn't fit and shares what is left")
@@ -607,6 +636,13 @@ struct ViewActionTests {
                 {"type":"Text","props":{},"children":["Evening"],"key":null},
                 {"type":"Count","props":{"of":4},"children":[],"key":null},
                 {"type":"Date","props":{"value":"2026-11-12"},"children":[],"key":null}]}]}]},
+          {"type":"List","props":{},"key":null,"children":[
+            {"type":"Section","props":{},"key":"Ann","children":[{"type":"Text","props":{"style":"heading"},"children":["Ann"],"key":null},{"type":"Row","props":{},"key":"Dawn","children":[{"type":"Bullet","props":{"value":{"enum":"V","name":"Public","color":"#2e9e6b"}},"children":[],"key":null},{"type":"Text","props":{},"children":["Dawn"],"key":null}]},{"type":"Row","props":{},"key":"Dusk","children":[{"type":"Bullet","props":{"value":{"enum":"V","name":"Public","color":"#9aa0aa"}},"children":[],"key":null},{"type":"Text","props":{},"children":["Dusk"],"key":null}]}]},
+            {"type":"Section","props":{},"key":"Bob","children":[{"type":"Text","props":{"style":"heading"},"children":["Bob"],"key":null},{"type":"Row","props":{},"key":"Noon","children":[{"type":"Bullet","props":{"value":{"enum":"V","name":"Public","color":"#2e9e6b"}},"children":[],"key":null},{"type":"Text","props":{},"children":["Noon"],"key":null}]}]}]},
+          {"type":"Section","props":{},"key":"A section","children":[{"type":"Text","props":{"style":"heading"},"children":["A section"],"key":null},{"type":"Text","props":{},"children":["More space around it."],"key":null}]},
+          {"type":"Row","props":{},"key":null,"children":[
+            {"type":"Card","props":{},"key":"Short","children":[{"type":"Text","props":{"style":"heading"},"children":["Short"],"key":null},{"type":"Text","props":{},"children":["As wide as any other"],"key":null}]},
+            {"type":"Card","props":{},"key":"Second","children":[{"type":"Text","props":{"style":"heading"},"children":["Second"],"key":null},{"type":"Text","props":{},"children":["As wide as any other"],"key":null}]}]},
           {"type":"Row","props":{"stretch":true},"key":null,"children":[
             {"type":"Column","props":{"grow":1,"style":"card","stretch":true},"key":null,"children":[{"type":"Text","props":{},"children":["one share"],"key":null}]},
             {"type":"Column","props":{"grow":2,"style":"card","stretch":true},"key":null,"children":[{"type":"Text","props":{},"children":["two shares"],"key":null},{"type":"Text","props":{"center":true},"children":["centered"],"key":null}]}]}

@@ -12,11 +12,9 @@ view(minutes: Int?):  // configuration is the view block's attributes
   state elapsed = 0
   every 1s → elapsed = (running ? ^elapsed + 1 : ^elapsed)
 
-  <Column>
-    <Text style="heading">{elapsed} s of {(minutes ?? 25) * 60}</Text>
-    <Row>
-      <Button do={running = (not ^running)}>{running ? "Stop" : "Start"}</Button>
-      <Button do={lap(label: "Lap " + (count(Lap) + 1))}>Lap</Button>
-    </Row>
-    <Text>{l.label}</Text>  | each l in Lap, sort by l.at desc
-  </Column>
+  <Text style="heading">{elapsed} s of {(minutes ?? 25) * 60}</Text>
+  <Row>
+    <Button do={running = (not ^running)}>{running ? "Stop" : "Start"}</Button>
+    <Button do={lap(label: "Lap " + (count(Lap) + 1))}>Lap</Button>
+  </Row>
+  <Text>{l.label}</Text>  | each l in Lap, sort by l.at desc

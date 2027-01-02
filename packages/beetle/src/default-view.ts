@@ -20,7 +20,7 @@ export function defaultView(models: readonly ResolvedModel[]): string | null {
   const row = table.name[0]!.toLowerCase();
   const found = [title, ...(body ? [body] : [])].map((f) => `lower(search) in lower(${row}.${f.name})`).join(" or ");
   const none = '    <Text style="secondary">Nothing found</Text>';
-  const rows = "    <Rows>".padEnd(none.length);
+  const rows = "    <Row>".padEnd(none.length);
   return [
     "view:",
     '  state search = ""',
@@ -29,16 +29,16 @@ export function defaultView(models: readonly ResolvedModel[]): string | null {
     `      where ${found}`,
     `      sort by ${row}.${title.name}`,
     "",
-    "  <Column>",
-    '    <TextField do={search = _} placeholder="Search" maxWidth="20em" />',
+    '  <TextField do={search = _} placeholder="Search" maxWidth="20em" />',
+    "  <List>",
     `${rows}  | each ${row} in found`,
     ...(status ? [`      <Bullet do={${row}.${status.name} = _} />`] : []),
     `      <Link to={${row}}>{${row}.${title.name}}</Link>`,
     ...(people ? [`      <People value={${row}.${people.name}} />`] : []),
     ...(body ? [`      <Markdown source={${row}.${body.name}} lines={2} />`] : []),
-    "    </Rows>",
+    "    </Row>",
     `${none}  | else`,
-    "  </Column>",
+    "  </List>",
     "",
   ].join("\n");
 }

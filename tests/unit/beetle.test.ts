@@ -63,13 +63,22 @@ describe("beetle schemas", () => {
     const result = checkView(files["/supplies/data/schema.beetle"]!, { path: "/supplies/data/schema.beetle", read });
     expect(result.diagnostics).toEqual([]);
     expect(result.views.map((v) => v.name)).toEqual(["ByOwner"]);
-    expect(result.views[0]!.plan).toMatchObject({ type: "Rows", group: { path: { name: "l" }, fields: ["owner"] } });
+    expect(result.views[0]!.plan).toMatchObject({ type: "Section", for: [{ name: "owner", source: { path: { model: "List" }, fields: ["owner"] } }] });
     const broken = checkView("table A:\n  b: B\n", { path: "/schema.beetle" });
     expect(broken.diagnostics.map((d) => d.code)).toEqual(["unknown-type"]);
   });
 });
 
 describe("beetle formatting", () => {
+  test("a view's several elements keep their order, comments and blank lines", () => {
+    const view = "view:\n  // The title.\n  <Text>A</Text>\n\n  // Below it.\n  <Row>             | each l in List\n    <Text>{l.name}</Text>\n  </Row>\n  <Text>None</Text>  | else\n  // The end.\n";
+    expect(formatView(formatView(view))).toBe(formatView(view));
+    expect(formatView(view).split("\n").filter((line) => !line.includes("|")).join("\n")).toBe(view.split("\n").filter((line) => !line.includes("|")).join("\n"));
+    const block = "<Text>A</Text>\n// Below it.\n<Text>B</Text>\n\nview Late:\n  <Text>C</Text>\n";
+    expect(formatView(block)).toBe(block);
+    expect(parseView(block).file.declarations.map((d) => d.decl.kind)).toEqual(["element", "view"]);
+  });
+
   for (const path of Object.keys(files).filter((p) => p !== "/invalid/syntax.beetle")) {
     test(`${path} is in the conventional form`, () => {
       const format = path.endsWith(".md") ? (text: string) => formatPage(text, formatView) : formatView;

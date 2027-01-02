@@ -114,7 +114,8 @@ export class ElementPlanner {
       const k = scope.get(name)?.kind;
       return k as Kind | undefined;
     };
-    return this.plan(el, env, lookup)[0] ?? null;
+    const planned = this.plan(el, env, lookup);
+    return planned.length > 1 ? { type: el.type, at: `${el.span.line}:${el.span.column}`, children: planned } : planned[0] ?? null;
   }
 
   /** Conditions over names in `scope`. */
@@ -354,6 +355,17 @@ export class ElementPlanner {
     if ("action" in p) return Object.values(p.args).forEach((x) => this.reads(x, add));
   }
 
+  /** A call over the rows a comprehension matches; `all` gives the rows themselves. */
+  private over(call: string, e: Extract<Expr, { kind: "comprehension" }>, env: Env, lookup: (name: string) => Kind | undefined): PlanExpr {
+    const inner: Env = { ...env, kinds: new Map([...env.kinds, ...boundNames(e.binding).map((n) => [n, "binding"] as const)]) };
+    const innerLookup = (name: string) => inner.kinds.get(name) ?? lookup(name);
+    return {
+      call,
+      over: { name: e.binding.name, ...(e.binding.pair ? { pair: e.binding.pair.name } : {}), source: this.expr(e.binding.source, env, lookup) },
+      where: e.where.map((c) => this.expr(c, inner, innerLookup)),
+    };
+  }
+
   expr(e: Expr, env: Env, lookup: (name: string) => Kind | undefined): PlanExpr {
     switch (e.kind) {
       case "literal": return { value: e.value };
@@ -384,17 +396,12 @@ export class ElementPlanner {
       case "unary": return { op: e.operator, args: [this.expr(e.operand, env, lookup)] };
       case "binary": return { op: e.operator, args: [this.expr(e.left, env, lookup), this.expr(e.right, env, lookup)] };
       case "choice": return { op: "?:", args: [this.expr(e.test, env, lookup), this.expr(e.then, env, lookup), this.expr(e.otherwise, env, lookup)] };
-      case "comprehension": case "annotated": return { value: null };
+      case "annotated": return { value: null };
+      case "comprehension": return this.over("all", e, env, lookup);
       case "call": {
         const first = e.args[0]?.value;
         if (AGGREGATES.has(e.callee) && first?.kind === "comprehension") {
-          const inner: Env = { ...env, kinds: new Map([...env.kinds, ...boundNames(first.binding).map((n) => [n, "binding"] as const)]) };
-          const innerLookup = (name: string) => inner.kinds.get(name) ?? lookup(name);
-          return {
-            call: e.callee,
-            over: { name: first.binding.name, ...(first.binding.pair ? { pair: first.binding.pair.name } : {}), source: this.expr(first.binding.source, env, lookup) },
-            where: first.where.map((c) => this.expr(c, inner, innerLookup)),
-          };
+          return this.over(e.callee, first, env, lookup);
         }
         const rule = this.checker.rules.get(e.callee);
         if (rule && env.depth < 32) {

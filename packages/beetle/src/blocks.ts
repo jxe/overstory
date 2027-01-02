@@ -118,9 +118,17 @@ export function withoutBroken(markdown: string, diagnostics: readonly Diagnostic
   let unnamed = 0;
   for (const [index, block] of viewBlocks(markdown).entries()) {
     const lines = block.text.split("\n");
-    // As the parser splits them: a declaration runs to the next line that starts one, and an
-    // element with `else` beside it goes with the one above.
-    const starts = lines.flatMap((line, i) => (/^(?!\}|\||<\/|\/?>)\S/.test(line) && !/^<.*\|\s*else\s*$/.test(line) ? [i] : []));
+    // As the parser splits them: a declaration runs to the next line that starts one, and
+    // elements with nothing but comments between them are one view.
+    const starts: number[] = [];
+    let isInElements = false;
+    for (const [i, line] of lines.entries()) {
+      if (!/^(?!\}|\||<\/|\/?>)\S/.test(line)) continue;
+      const isElement = /^<[A-Za-z]/.test(line);
+      if (line.startsWith("//") || (isElement && isInElements)) continue;
+      starts.push(i);
+      isInElements = isElement;
+    }
     for (const [k, start] of starts.entries()) {
       const first = lines[start]!, end = starts[k + 1] ?? lines.length;
       const isUnnamed = /^(?:<[A-Za-z]|view\s*[(:{])/.test(first);

@@ -42,7 +42,7 @@ view:
     // expect: else-element
     <Text else="none">x</Text>
     // expect: unknown-element
-    <Card />
+    <Cards />
     // expect: unknown-attribute
     <Column title="Practices" />
     // expect: unknown-attribute

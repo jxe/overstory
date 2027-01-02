@@ -263,6 +263,17 @@ function indentElement(el: Element, indent: string): string[] {
   return elementLines(el, indent).map((line) => (line ? indent + line : line));
 }
 
+/** The elements a view, a panel or a footer draws one below the other. */
+function stacked(body: Element, indent: string): string[] {
+  const lines: string[] = [];
+  for (const child of body.children ?? []) {
+    if (child.blankBefore) lines.push("");
+    if (child.kind === "comment") lines.push(indent + comment(child.text));
+    if (child.kind === "element") lines.push(...child.element.comments.map((c) => indent + comment(c)), ...indentElement(child.element, indent));
+  }
+  return lines;
+}
+
 function comment(text: string): string {
   return `//${text}`;
 }
@@ -562,7 +573,7 @@ function declarationLines(entry: DeclarationEntry, enums: ReadonlySet<string>, s
       }
       return [`rule ${decl.name}${params(decl.params)}:${trailing}`, ...ruleLines(decl.body)];
     case "element":
-      return [...decl.element.comments.map(comment), ...indentElement(decl.element, "")];
+      return decl.element.type === "#view" ? stacked(decl.element, "") : [...decl.element.comments.map(comment), ...indentElement(decl.element, "")];
     case "view": {
       if (decl.data) {
         const header = `view${decl.name ? " " + decl.name : ""}${decl.params.length ? params(decl.params) : ""}:${trailing}`;
@@ -576,14 +587,8 @@ function declarationLines(entry: DeclarationEntry, enums: ReadonlySet<string>, s
       if (decl.body) {
         if (decl.lines.length) lines.push("");
         for (const c of decl.body.comments) lines.push("  " + comment(c));
-        if (decl.part) {
-          for (const child of decl.body.children ?? []) {
-            if (child.blankBefore) lines.push("");
-            if (child.kind === "comment") lines.push("  " + comment(child.text));
-            if (child.kind !== "element") continue;
-            lines.push(...child.element.comments.map((c) => "  " + comment(c)), ...indentElement(child.element, "  "));
-          }
-        } else lines.push(...indentElement(decl.body, "  "));
+        if (decl.body.type.startsWith("#")) lines.push(...stacked(decl.body, "  "));
+        else lines.push(...indentElement(decl.body, "  "));
       }
       return lines;
     }

@@ -280,6 +280,16 @@ export class Lets {
         if (found.limit) this.above.report("let-rows", "These rows are cut to a limit, and can only be drawn", e.binding.source.span);
         return { ...e, binding: found.bindings[0]!, where: found.where };
       }
+      case "field": {
+        // `found.owner`: what the rows a `let` names lead to.
+        const follows = [e.name];
+        let root = e.object;
+        for (; root.kind === "field"; root = root.object) follows.unshift(root.name);
+        const rows = this.named(root, scope);
+        if (!rows) return this.inside(e, scope);
+        const over = { ...asked(rows, root.span).value, follows } as Expr;
+        return copy(e, (x) => (x === root ? over : undefined));
+      }
       case "element": this.element(e.element, scope); return e;
       default: return this.inside(e, scope);
     }
@@ -287,7 +297,7 @@ export class Lets {
 
   private onlyRows(e: Extract<Expr, { kind: "name" | "call" }>): Expr {
     const name = e.kind === "name" ? e.name : e.callee;
-    this.above.report("let-rows", `${name} names rows: range over them, each g in ${name}, count them, count(${name}), or ask whether one is there, g in ${name}`, e.span);
+    this.above.report("let-rows", `${name} names rows: range over them, each g in ${name}, count them, count(${name}), ask whether one is there, g in ${name}, or follow a path, each x in ${name}.field`, e.span);
     return { kind: "literal", value: null, span: e.span };
   }
 

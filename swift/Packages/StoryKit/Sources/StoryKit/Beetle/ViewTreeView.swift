@@ -414,7 +414,8 @@ private struct ViewElementView: View {
             .viewPadding(facts.padding.points)
             .viewRole(facts.role == .tag && element.drawsOwnTag ? nil : facts.role, isPageTitle: element.isPageTitle)
             .viewWidth(minimum: facts.minWidth.map { $0 * em }, maximum: facts.maxWidth.map { $0 * em })
-            .layoutValue(key: ViewFlowItem.self, value: ViewFlowItem(grow: facts.grow, placement: container == .root ? .start : facts.placement))
+            .layoutValue(key: ViewFlowItem.self, value: ViewFlowItem(grow: facts.grow, placement: container == .root ? .start : facts.placement,
+                                                                     isHeaded: element.isHeaded))
     }
 
     @ViewBuilder
@@ -464,7 +465,7 @@ private struct ViewElementView: View {
             ViewRowLayout(spacing: facts.spacing.points, fills: fillsWidth) {
                 ViewItems(items: element.children, context: context, container: .row)
             }
-        case "Rows":
+        case "List", "Rows":
             ViewRowsView(rows: ViewRows(element), context: context, spacing: facts.spacing.points)
         case "Bullet" where element.props["action"] != nil:
             ViewPicker(element: element, context: context)
@@ -489,7 +490,7 @@ private struct ViewElementView: View {
                 children(facts, fills: false)
             }
         default:
-            // `Column`, and a type this version doesn't know, whose children still read.
+            // `Section`, `Card`, `Column`, and a type this version doesn't know, whose children still read.
             children(facts, fills: fillsWidth)
         }
     }
@@ -534,11 +535,12 @@ private struct ViewRoleModifier: ViewModifier {
     var role: ViewLayoutFacts.Role
     var isPageTitle = false
     @Environment(\.viewTitleFont) private var titleFont
+    @Environment(\.viewIsInList) private var isInList
 
     func body(content: Content) -> some View {
         switch role {
         case .heading:
-            content.font((isPageTitle ? titleFont : nil) ?? .title3.weight(.semibold)).accessibilityAddTraits(.isHeader)
+            content.font((isPageTitle ? titleFont : nil) ?? (isInList ? .headline : .title3.weight(.semibold))).accessibilityAddTraits(.isHeader)
         case .secondary:
             content.foregroundStyle(.secondary)
         case .card:
@@ -1103,6 +1105,11 @@ private struct ViewRowsView: View {
                 if let value = group.value {
                     ViewGroupHeading(value: value, context: context).padding(.top, index == 0 ? 0 : 12)
                 }
+                if !group.heading.isEmpty {
+                    ViewColumnLayout(spacing: spacing, fills: true) { ViewItems(items: group.heading, context: context, container: .column) }
+                        .environment(\.viewIsInList, true)
+                        .padding(.top, index > 0 && group.isHeaded ? 12 : 0)
+                }
                 ViewColumnLayout(spacing: rows.isNative ? 0 : spacing, fills: true) {
                     ViewGradually(items: group.lines.enumerated().map { Line(id: $1.key ?? "# \($0)", element: $1) }, state: context.host.state) { line in
                         if rows.isNative {
@@ -1133,7 +1140,7 @@ private struct ViewRowsView: View {
                             }
                             .padding(.top, 8)
                         } else {
-                            ViewRowLayout(spacing: spacing, fills: true) {
+                            ViewRowLayout(spacing: line.element.type == "Row" ? ViewLayoutFacts(line.element, inRow: false).spacing.points : spacing, fills: true) {
                                 ViewItems(items: line.element.children, context: context, container: .row)
                             }
                         }
@@ -1153,6 +1160,8 @@ private extension View {
 }
 
 extension EnvironmentValues {
+    /// Whether a heading is a list's, which is smaller than a page's.
+    @Entry fileprivate var viewIsInList = false
     /// How large a host draws the portraits of a `People`.
     @Entry public var viewPortraitSize: CGFloat = 24
 }

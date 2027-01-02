@@ -50,12 +50,12 @@ panel for l in List:
 
 footer for l in List:
   <Row>
-    <Column>                  | each g in l.games
+    <Section>                 | each g in l.games
       <GameCard g={g} />
       <Menu label="…">
         <Button icon="minus.circle" do={not g in l.games}>Remove from list</Button>
       </Menu>
-    </Column>
+    </Section>
     <Text style="secondary">  | else
       No games yet. Add one from the game's own page.
     </Text>
@@ -63,29 +63,27 @@ footer for l in List:
 
 // One person: their games, and the lists those are on.
 view for p in Person:
-  <Column spacing="large">
-    <Column>
-      <Row>
-        <Image person={p} />
-        <Text style="heading">{p.name}</Text>
-      </Row>
-      <Link to={p.profile}>Profile</Link>           | if p.profile != null
-    </Column>
+  <Section>
     <Row>
-      <GameCard g={g} />                            | each g in p.games, sort by g.name
-      <Text style="secondary">No games yet.</Text>  | else
+      <Image person={p} />
+      <Text style="heading">{p.name}</Text>
     </Row>
-    <Column>                                        | if count(l in List where p in l.games.authors) > 0
-      <Text style="heading">Lists featuring their games</Text>
-      <Row>
-        <ListCard l={l} />                          | each l in List
-      </Row>                                        |   where p in l.games.authors
-    </Column>                                       |   sort by l.name
-  </Column>
+    <Link to={p.profile}>Profile</Link>           | if p.profile != null
+  </Section>
+  <Row>
+    <GameCard g={g} />                            | each g in p.games, sort by g.name
+    <Text style="secondary">No games yet.</Text>  | else
+  </Row>
+  <Section>                                       | if count(l in List where p in l.games.authors) > 0
+    <Text style="heading">Lists featuring their games</Text>
+    <Row>
+      <ListCard l={l} />                          | each l in List
+    </Row>                                        |   where p in l.games.authors
+  </Section>                                      |   sort by l.name
 
 // Cards, and the people beside them.
 view GameCard(g: Game):
-  <Column top style="card" minWidth="20em" maxWidth="20em">
+  <Card>
     <Link style="heading" to={g}>{g.name}</Link>
     <Authors g={g} />
     <Markdown source={g.description} lines={6} />
@@ -93,31 +91,29 @@ view GameCard(g: Game):
       <GameLike g={g} />
       <Bullet value={g.status} />
     </Row>
-  </Column>
+  </Card>
 
 view ListCard(l: List):
-  <Column top style="card" minWidth="20em" maxWidth="20em">
+  <Card>
     <Link style="heading" to={l}>{l.name}</Link>
     <Text style="secondary">{count(l.games)} {count(l.games) = 1 ? "game" : "games"}</Text>
     <ListLike l={l} />
-  </Column>
+  </Card>
 
 // A field that makes a list: holding `g` from its page, empty and then shown among all lists elsewhere.
 view NewList(g: Game?):
-  <Column>
-    <Form do={createList(game: g)}>                  | if g != null
-      <Row>
-        <TextField name="name" placeholder="New list with this game" />
-        <Button>Create list</Button>
-      </Row>
-    </Form>
-    <Form do={createList()} then="../all-lists.md">  | if g = null
-      <Row>
-        <TextField name="name" placeholder="New list" />
-        <Button>Create list</Button>
-      </Row>
-    </Form>
-  </Column>
+  <Form do={createList(game: g)}>                  | if g != null
+    <Row>
+      <TextField name="name" placeholder="New list with this game" />
+      <Button>Create list</Button>
+    </Row>
+  </Form>
+  <Form do={createList()} then="../all-lists.md">  | if g = null
+    <Row>
+      <TextField name="name" placeholder="New list" />
+      <Button>Create list</Button>
+    </Row>
+  </Form>
 
 view Authors(g: Game):
   <Row>                    | if count(g.authors) > 0
