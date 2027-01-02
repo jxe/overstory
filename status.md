@@ -12,6 +12,28 @@ States used below: **implemented** (built and tested), **installed** (running
 in Joe's Mac and iPhone builds), **deployed** (running on the public host),
 **verified** (exercised by hand against live data).
 
+## Views in Story: likes at once, long lists, and saving — 2027-01-02
+
+Implemented, and tried in a lab app on a Mac over a copy of the games tree; not yet on an iPhone.
+
+- **A one-line change shows at once.** Story makes an action's one line on its own rows (a field
+  set, or a member added to or taken from a connection) until the host's rows arrive, and undoes
+  it if the host refuses. A like's count changed 30–60 ms after the click, also with the host
+  held for a second. Anything else an action does still waits for the host, and nothing is kept
+  while offline ([plan](plans/later/apps-020-mutations-offline.md)).
+- **Clicks while one is on its way count:** the last of them goes next.
+- **A long list is drawn as far as a window past the reader**, with room kept for the rest. In
+  `ViewBenchmark` (debug) a like with the list drawn went from 136 ms to 4, and a search cleared
+  from 737 to 89.
+- **Story asks the host to check the views it draws, not to draw them.**
+- **Keeping a page edit** checks the tree once: 296 ms to 26 in a release build, on 700 pages in
+  28 folders.
+- **A card** costs 2.6 ms in a release build, from 2.8. Plain SwiftUI takes about 1.4.
+
+Known gaps: a scroll thrown past the end of a list of 133 cards can hold a frame for half a second
+when it comes back. While a second click on one control waits for the first, the count beside it
+waits too.
+
 ## The host touches only what a change touches — 2027-01-02
 
 An update to a tree reads, checks and hashes only the objects that differ from the head, where it
