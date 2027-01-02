@@ -5,7 +5,7 @@ import SwiftUI
 
 /// A `.beetle` file opened by itself (Beetle, "View addresses"): what its view draws for the
 /// link's query, or its source when it has no such view, or no host draws it. A collection folder
-/// whose schema has a view of its own opens as that, or as its plain table, and a row as the first
+/// opens as its schema's view, or as its plain table, and a row as the first
 /// `view for` its table that draws it, as an ordinary page with the panel and footer its table has, or as its fields. A person no view draws is shown by their profile.
 struct StoryViewScreen: View {
     let node: WorkspaceNode
@@ -150,7 +150,9 @@ struct StoryViewScreen: View {
     }
 }
 
-/// A collection folder: what its schema's unnamed view draws, or `table` when it declares none.
+/// A collection folder: what its schema's unnamed view draws, or the list written from its tables when
+/// it declares none. `table` stands in where neither can, and for your own lists of people and trees,
+/// whose rows open there and can be taken off.
 struct StoryCollectionScreen<Table: View>: View {
     let node: WorkspaceNode
     let place: StoryViewPlace?
@@ -179,7 +181,8 @@ struct StoryCollectionScreen<Table: View>: View {
             for await _ in await workspace.provider.changes() {
                 let source = (try? await workspace.provider.readFile(schema)).map { String(decoding: $0, as: UTF8.self) }
                 guard !Task.isCancelled else { return }
-                let found = source.map(PageViewBlocks.hasUnnamedView) ?? false
+                let isDirectory = node.reference.tree == workspace.directoryTreesReference?.tree
+                let found = source.map { PageViewBlocks.hasUnnamedView($0) || (!isDirectory && BeetleViews.hasDefault($0)) } ?? false
                 if hasView != found { hasView = found }
                 try? await Task.sleep(for: .milliseconds(200))
             }

@@ -28,7 +28,9 @@ Implemented, and tried in a lab app on a Mac over a copy of the games tree; not 
 - **Story asks the host to check the views it draws, not to draw them.**
 - **Keeping a page edit** checks the tree once: 296 ms to 26 in a release build, on 700 pages in
   28 folders.
-- **A card** costs 2.6 ms in a release build, from 2.8. Plain SwiftUI takes about 1.4.
+- **A card** costs about 2.65 ms in a release build. One with the same content in plain SwiftUI
+  takes 1.66: a third of the gap is the layers around each element, and the rest mostly the like
+  button and its width.
 
 Known gaps: a scroll thrown past the end of a list of 133 cards can hold a frame for half a second
 when it comes back. While a second click on one control waits for the first, the count beside it

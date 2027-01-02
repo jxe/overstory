@@ -346,7 +346,13 @@ public struct BeetleViews: Sendable {
     /// Reads `path` and what it uses from `files`. Throws `BeetleFailure` when one doesn't read.
     public init(path: String, files: BeetleFiles) throws {
         self.path = path
+        // Code versions are made from the files as they are.
         self.files = files
+        var files = files
+        if BeetlePath.isSchema(path), let source = files[path] {
+            var own = BeetleSources()
+            files[path] = try BeetleDefaultView.adding(to: source, at: path, files, &own)
+        }
         var sources = BeetleSources(), programs: [String: BeetleProgram] = [:], queue = [path]
         while let next = queue.popLast() {
             guard programs[next] == nil else { continue }
@@ -356,6 +362,12 @@ public struct BeetleViews: Sendable {
         }
         self.sources = sources
         self.programs = programs
+    }
+
+    /// Whether a schema with no unnamed view of its own is drawn with one written from its tables.
+    public static func hasDefault(_ schema: String) -> Bool {
+        let result = compileCollectionSchema(schema)
+        return result.diagnostics.isEmpty && BeetleDefaultView.text(result.models) != nil
     }
 
     /// The files `path` needs that `files` doesn't hold yet: what it imports, and the schemas that
@@ -1364,7 +1376,7 @@ private final class BeetleRun {
             if case .name(let name) = shown, let key = stateKey(name, place) { props["state"] = key.json }
         }
         if element.type == "Text" { props["editable"] = .bool(true) }
-        if element.type == "Picker", props["options"] == nil, let offered = try offeredEnum(element, shown, names, place) {
+        if element.type == "Picker" || element.type == "Bullet", props["options"] == nil, let offered = try offeredEnum(element, shown, names, place) {
             for (_, store) in stores {
                 if let values = store.schema.enums[offered] {
                     props["options"] = .array(values.map { BeetleValue.enumeration($0).prop })
@@ -1375,7 +1387,7 @@ private final class BeetleRun {
         return props
     }
 
-    /// The enum whose values a `Picker` without `options` offers: its field's, its parameter's, its state's or its value's.
+    /// The enum whose values a `Picker` without `options`, or a `Bullet`, offers: its field's, its parameter's, its state's or its value's.
     private func offeredEnum(_ element: BeetleElement, _ shown: BeetleExpr?, _ names: Names, _ place: Place) throws -> String? {
         if case .text(let parts)? = element["name"], let form = place.form {
             let name = try text(parts, names, place)

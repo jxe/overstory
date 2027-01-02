@@ -45,7 +45,7 @@ export const ELEMENT_TYPES: Readonly<Record<string, ElementType>> = {
   Column: { attributes: {}, holds: "elements" },
   Row: { attributes: {}, holds: "elements" },
   Rows: { attributes: {}, holds: "elements" },
-  Bullet: { attributes: { value: "any", color: "value" }, requires: [["value"]], holds: "nothing" },
+  Bullet: { attributes: { value: "any", color: "value", do: "do", then: "then" }, requires: [["value", "do"]], holds: "nothing" },
   People: { attributes: { value: "people" }, requires: [["value"]], holds: "nothing" },
   Count: { attributes: { of: "rows" }, requires: [["of"]], holds: "nothing" },
   Date: { attributes: { value: "value" }, requires: [["value"]], holds: "nothing" },

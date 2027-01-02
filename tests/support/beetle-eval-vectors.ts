@@ -2,7 +2,7 @@
 // Supplies doesn't, as packages/beetle evaluates them. Story's evaluator runs the same ones.
 import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
-import { BeetleError, codeVersion, compileProgram, Evaluator } from "@ovst/beetle";
+import { BeetleError, codeVersion, compileProgram, Evaluator, isSchemaPath, withDefaultView } from "@ovst/beetle";
 import type { RowsByTable } from "@ovst/beetle/tables";
 import { exampleFiles } from "./beetle-vectors.ts";
 
@@ -124,6 +124,8 @@ const CASES: Case[] = [
   { path: ROWS, view: "for:Note", input: { for: '[["id","N2"]]' } },
   { path: PEOPLE, view: "", me: BOB },
   ...[ALICE, BOB, CARA].map((id): Case => ({ path: PEOPLE, view: "for:Person", me: ALICE, input: { for: JSON.stringify([["id", id]]) } })),
+  // A schema with no view of its own is drawn with the one written from its tables.
+  ...[GAMES, ROWS, SCHEMA].map((path): Case => ({ path, view: "", me: ALICE })),
   { path: ROWS, view: "for:Slot", input: { for: '[["day","Mon"],["hour",9]]' } },
 ];
 
@@ -185,7 +187,7 @@ export async function beetleEvalVectors() {
   const read = (path: string) => files[path];
   const page = { title: "Notes" };
   const cases = CASES.map((one) => {
-    const program = compileProgram(files[one.path]!, { path: one.path, read });
+    const program = compileProgram(isSchemaPath(one.path) ? withDefaultView(files[one.path]!) : files[one.path]!, { path: one.path, read });
     if (program.check.diagnostics.length) throw new Error(`${one.path}: ${JSON.stringify(program.check.diagnostics)}`);
     const evaluator = new Evaluator(program, { [SCHEMA]: rows(), [GAMES]: gameRows(), [ROWS]: noteRows(), [PEOPLE]: peopleRows() }, { me: one.me ?? null, now: new Date(NOW), page, community: "tr_commons", person: (id) => people[id] ?? null });
     const isData = Boolean(evaluator.declaredView(one.view)?.data);

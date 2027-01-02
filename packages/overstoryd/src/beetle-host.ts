@@ -14,6 +14,7 @@ import {
   compileProgram,
   Evaluator,
   isSchemaPath,
+  withDefaultView,
   pageSource, withoutBroken,
   type BlockProblem,
   parseView,
@@ -281,8 +282,9 @@ export class BeetleHost implements AsyncDisposable {
       if (!files.has(p)) files.set(p, await this.textAt(root, p));
       return files.get(p);
     };
-    const own = await load(path);
-    if (own === undefined) throw new BeetleRefusal("not-found", `There is no file at ${path}`, 404);
+    const source = await load(path);
+    if (source === undefined) throw new BeetleRefusal("not-found", `There is no file at ${path}`, 404);
+    const own = isSchemaPath(path) ? withDefaultView(source) : source;
     // The nearest collection schema at or above the file binds its tables.
     for (let dir = path.slice(0, path.lastIndexOf("/")); ; dir = dir.slice(0, dir.lastIndexOf("/"))) {
       if (await load(`${dir}/schema.beetle`) !== undefined || !dir) break;
@@ -302,7 +304,7 @@ export class BeetleHost implements AsyncDisposable {
         queue.push(target);
       }
     }
-    const read = (p: string) => files.get(p);
+    const read = (p: string) => (p === path ? own : files.get(p));
     let program = compileProgram(own, { path, read });
     const broken = new Map<string, string>();
     if (partly && path.endsWith(".md")) {

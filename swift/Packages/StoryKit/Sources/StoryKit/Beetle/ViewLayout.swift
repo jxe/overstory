@@ -69,7 +69,7 @@ public struct ViewRows: Equatable, Sendable {
         public var lines: [ViewElement]
     }
 
-    public static let nativeCells: Set<String> = ["Bullet", "Text", "People", "Count", "Date"]
+    public static let nativeCells: Set<String> = ["Bullet", "Text", "Link", "People", "Count", "Date"]
 
     public var groups: [Group]
     public var isNative: Bool
@@ -268,10 +268,11 @@ struct ViewWidthBounds: Layout {
 
     func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache _: inout ()) -> CGSize {
         guard let only = subviews.first else { return .zero }
-        // With no width offered, content narrower than the maximum keeps its own width.
-        let own = only.sizeThatFits(.unspecified)
-        if proposal.width == nil, own.width <= maximum ?? .infinity {
-            return CGSize(width: bounded(own.width, offered: nil), height: own.height)
+        // With no width offered, content narrower than the maximum keeps its own width. Only then is
+        // it measured at that width, as measuring a card's text twice shows in a long list.
+        if proposal.width == nil, minimum == nil || minimum != maximum {
+            let own = only.sizeThatFits(.unspecified)
+            if own.width <= maximum ?? .infinity { return CGSize(width: bounded(own.width, offered: nil), height: own.height) }
         }
         let size = only.sizeThatFits(self.proposal(proposal))
         return CGSize(width: bounded(size.width, offered: proposal.width), height: size.height)

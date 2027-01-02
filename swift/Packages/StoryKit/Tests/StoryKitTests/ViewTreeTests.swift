@@ -295,6 +295,7 @@ struct ViewTreeTests {
             ViewRows(try element(##"{"type":"Rows","props":{},"children":[{"type":"#group","props":{"value":{"enum":"V","name":"Public"}},"children":[{"type":"#row","props":{},"children":[{"type":"Text","props":{},"children":["a"],"key":null},"## + cell + ##"],"key":"[1]"}],"key":"enum:Public"}],"key":null}"##))
         }
         let native = try rows(#"{"type":"Count","props":{"of":[]},"children":[],"key":null}"#)
+        #expect(try rows(#"{"type":"Link","props":{"to":"@(id:G1)"},"children":["Go"],"key":null}"#).isNative)
         #expect(native.isNative && native.groups.count == 1 && native.groups[0].lines.count == 1)
         #expect(native.groups[0].value.map { ViewValue.text($0) } == "Public")
         #expect(try !rows(#"{"type":"Button","props":{},"children":["Go"],"key":null}"#).isNative)
@@ -477,6 +478,33 @@ struct ViewActionTests {
             #expect(width(column, in: 900) == 320)
             #expect(width(column, in: 200) == 200)
         }
+    }
+
+    @Test("A fixed width's content is measured at that width only")
+    func fixedWidthMeasuresOnce() {
+        final class Widths: @unchecked Sendable { var asked: Set<CGFloat?> = [] }
+        struct Measured: Layout {
+            let widths: Widths
+            func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache _: inout ()) -> CGSize {
+                widths.asked.insert(proposal.width)
+                return subviews[0].sizeThatFits(proposal)
+            }
+            func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache _: inout ()) {
+                subviews[0].place(at: bounds.origin, proposal: proposal)
+            }
+        }
+        func asked(_ maximum: CGFloat?) -> Set<CGFloat?> {
+            let widths = Widths()
+            // A row first asks each card for the width it would like.
+            let view = NSHostingView(rootView: ViewRowLayout(spacing: 8, fills: true) {
+                ViewWidthBounds(minimum: 320, maximum: maximum) { Measured(widths: widths) { Text("Card") } }
+            })
+            view.frame = CGRect(x: 0, y: 0, width: 900, height: 300)
+            view.layoutSubtreeIfNeeded()
+            return widths.asked
+        }
+        #expect(asked(320) == [320])
+        #expect(asked(500).contains(nil))
     }
 
     /// Set STORY_MENU_IMAGE to a path to look at the panel.

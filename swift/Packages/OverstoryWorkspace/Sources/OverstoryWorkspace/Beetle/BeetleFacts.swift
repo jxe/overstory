@@ -164,8 +164,8 @@ extension BeetleExpr {
 }
 
 extension BeetleElement {
-    /// An element a reader changes, `Text` being one when it has an action or a form's `name`.
-    var isControl: Bool { controlTypes.contains(type) || (type == "Text" && (self[BeetleWord.does] != nil || self["name"] != nil)) }
+    /// An element a reader changes, `Text` being one when it has an action or a form's `name`, and `Bullet` when it has an action.
+    var isControl: Bool { controlTypes.contains(type) || (type == "Bullet" && self[BeetleWord.does] != nil) || (type == "Text" && (self[BeetleWord.does] != nil || self["name"] != nil)) }
 
     /// What a control shows, when no `value` says: what would make its fact so now.
     func shown(in program: BeetleProgram) -> BeetleExpr? {
