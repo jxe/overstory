@@ -37,7 +37,10 @@ view for g in Game:
 
     // Above the description, which can be long.
     <Row>
-      <Menu label={count(g.lists) > 0 ? "On" : "Add to list"} icon="bookmark" on={count(g.lists) > 0}>
+      <Menu
+        label={count(g.lists) > 0 ? "On" : "Add to list"}
+        icon="bookmark"
+        on={count(g.lists) > 0}>
         <Toggle do={g in l.games = _}
           for={l in List}
           orderBy={l.name}
