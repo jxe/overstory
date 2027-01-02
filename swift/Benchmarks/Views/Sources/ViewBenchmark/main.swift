@@ -38,9 +38,18 @@ func madeUpRows() -> SchemaRowsByTable {
 }
 
 /// The tree after its first change of `text`, as an answer after a like differs.
+/// A page without a like (Authors) has its first text changed.
 func changed(_ items: [ViewTreeItem]) -> [ViewTreeItem] {
     var isDone = false
+    func hasToggle(_ item: ViewTreeItem) -> Bool {
+        if case let .element(element) = item { element.type == "Toggle" || element.children.contains(where: hasToggle) } else { false }
+    }
+    let hasLike = items.contains(where: hasToggle)
     func visit(_ item: ViewTreeItem) -> ViewTreeItem {
+        if !hasLike, !isDone, case .text = item {
+            isDone = true
+            return .text("99")
+        }
         guard !isDone, case var .element(element) = item else { return item }
         if element.type == "Toggle" {
             isDone = true
@@ -78,7 +87,15 @@ if CommandLine.arguments.count > 1 {
 }
 let pages = ["/_index.md", "/all-games.md", "/all-lists.md", "/authors.md"]
 let schemaPath = "/games/schema.beetle"
-let context = BeetleContext(me: "tr_person0", people: Dictionary(uniqueKeysWithValues: (0..<12).map { ("tr_person\($0)", ["name": JSONValue.string("Person \($0)")]) }))
+// Real rows name other people: give each of them a name too, as the app has.
+let inRows = Set(rows.values.joined().flatMap { row in
+    ["authors", "likes"].flatMap { field -> [String] in
+        if case let .array(ids)? = row[field] { ids.compactMap(\.stringValue) } else { [] }
+    }
+}).subtracting((0..<12).map { "tr_person\($0)" }).sorted()
+let people = (0..<12).map { ("tr_person\($0)", ["name": JSONValue.string("Person \($0)")]) }
+    + inRows.enumerated().map { ($1, ["name": JSONValue.string("Person \($0 + 12)")]) }
+let context = BeetleContext(me: "tr_person0", people: Dictionary(uniqueKeysWithValues: people))
 
 measure("compile schema") { _ = compileCollectionSchema(schemaText, nodeSchema: true) }
 let collection = WorkspaceCollectionRows(schema: compileCollectionSchema(schemaText, nodeSchema: true), rows: rows)
@@ -91,6 +108,7 @@ let host = ViewTreeHost(run: { _ in }, open: { _ in }, markdown: { source, lines
                         portrait: { _ in AnyView(Circle().frame(width: 20, height: 20)) }, personName: { _ in nil })
 _ = NSApplication.shared
 
+@MainActor
 func bench(_ label: String, path: String, name: String, input: [String: JSONValue] = [:]) throws {
     print("\n\(label)")
     var files: BeetleFiles = [schemaPath: schemaText]
