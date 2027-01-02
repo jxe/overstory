@@ -37,6 +37,20 @@ describe("public Markdown pages", () => {
     for (const unknown of ["no.such.icon", "constructor", "<b>"]) expect(draw(unknown)).toContain("disabled>Delete</button>");
   });
 
+  test("a view that is the whole page draws its first heading outside a card as the page's title", () => {
+    const heading = (text: string) => ({ type: "Text", props: { style: "heading" }, children: [text] });
+    const view = { type: "Column", props: {}, children: [
+      { type: "Column", props: { style: "card" }, children: [heading("Card")] },
+      { type: "Row", props: {}, children: [{ type: "Text", props: {}, children: ["x"] }, heading("Alice")] }, heading("Games"),
+    ] };
+    const draw = (titled: boolean) => renderPublicMarkdownPage({
+      source: "```view\n```\n", fallbackTitle: "Page", titled, origin: "https://garden.example.org", treeCanonicalPath: "/", sourceDirectory: "/", views: [[view as never]],
+    });
+    expect(draw(false)).toContain('<h1 class="v v-Text v-heading v-title">Alice</h1>');
+    for (const other of ["Card", "Games"]) expect(draw(false)).toContain(`<h3 class="v v-Text v-heading">${other}</h3>`);
+    expect(draw(true)).toContain('<h3 class="v v-Text v-heading">Alice</h3>');
+  });
+
   test("a menu with an icon has no border, and a picker with no words reads as its value", () => {
     const draw = (node: object) => renderPublicMarkdownPage({
       source: "```view\n```\n", fallbackTitle: "Page", origin: "https://garden.example.org", treeCanonicalPath: "/", sourceDirectory: "/",
@@ -44,6 +58,7 @@ describe("public Markdown pages", () => {
     });
     expect(draw({ type: "Menu", props: { label: "Add", icon: "trash" }, children: [] })).toContain('<summary class="v-quiet"><svg');
     expect(draw({ type: "Menu", props: { label: "Add" }, children: [] })).toContain('<summary class="v-Button">Add');
+    expect(draw({ type: "Menu", props: { label: "2", icon: "bookmark", on: true }, children: [] })).toContain('<summary class="v-quiet v-on"><svg');
     const green = { enum: "Status", name: "Polished", color: "#27815a" };
     const picker = (value: object, children: string[] = []) => draw({ type: "Picker", props: { value, options: [value] }, children });
     expect(picker(green)).toContain('<span class="v v-Picker"><span class="v-dot" style="background:#27815a"></span>Polished</span>');

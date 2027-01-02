@@ -63,6 +63,8 @@ interface RenderContext {
   /** What each `view` block draws, and how many blocks are drawn so far. */
   views?: Array<ViewTree | undefined>;
   viewIndex?: number;
+  /** The heading that is the page's title, when the page is one view. */
+  titleNode?: ViewTree[number];
 }
 
 /** How wide each layout step is, as Story draws it. */
@@ -104,6 +106,16 @@ function portrait(person: unknown): string {
     : `<span class="v-portrait" role="img" aria-label="${escapeHTML(name)}" title="${escapeHTML(name)}">${escapeHTML([...name][0] ?? "")}</span>`;
 }
 
+/** The first heading a view shows, which is the page's title when the view is the whole page. One in a card is the card's. */
+function firstHeading(tree: ViewTree): ViewTree[number] | undefined {
+  for (const node of tree) {
+    if (typeof node === "string" || node.type === "Menu" || node.props?.style === "card") continue;
+    const found = node.props?.style === "heading" ? node : firstHeading(node.children ?? []);
+    if (found) return found;
+  }
+  return undefined;
+}
+
 /** A value's name after a dot in `color`, or in the value's own. With `color` null, a value with no color has no dot. */
 function dotted(value: unknown, color: unknown): string {
   const own = typeof color === "string" && color ? color : isShown(value) ? value.color : null;
@@ -120,13 +132,14 @@ function renderViewTree(tree: ViewTree, context: RenderContext, inRow = false): 
     if (typeof node === "string") return escapeHTML(node);
     const props = node.props ?? {};
     const inner = renderViewTree(node.children ?? [], context, node.type === "Row" || node.type === "#row");
-    const role = typeof props.style === "string" && ["heading", "secondary", "card", "tag"].includes(props.style) ? ` v-${props.style}` : "";
+    const isTitle = node === context.titleNode;
+    const role = isTitle ? " v-heading v-title" : typeof props.style === "string" && ["heading", "secondary", "card", "tag"].includes(props.style) ? ` v-${props.style}` : "";
     const open = (tag: string, attributes = "") => `<${tag} class="v v-${node.type.replace("#", "")}${role}"${layoutCSS(props, inRow)}${attributes}>`;
     const box = (tag: string, content: string, attributes = "") => `${open(tag, attributes)}${content}</${tag}>`;
     const shown = props.value ?? props.initial;
-    const icon = iconSVG(props.icon, node.type === "Toggle" && shown === true);
+    const icon = iconSVG(props.icon, node.type === "Toggle" ? shown === true : node.type === "Menu" && props.on === true);
     switch (node.type) {
-      case "Text": return box(props.style === "heading" ? "h3" : "p", props.editable === true ? escapeHTML(shownText(shown)) : inner);
+      case "Text": return box(isTitle ? "h1" : props.style === "heading" ? "h3" : "p", props.editable === true ? escapeHTML(shownText(shown)) : inner);
       case "Link": {
         const href = typeof props.to === "string" ? linkHref(props.to, context) : null;
         return href ? box("a", icon + inner, ` href="${escapeHTML(href)}"`) : box("span", icon + inner);
@@ -147,7 +160,7 @@ function renderViewTree(tree: ViewTree, context: RenderContext, inRow = false): 
       case "Toggle":
         if (typeof props.icon === "string") return box("button", icon + inner, ` type="button" disabled aria-pressed="${shown === true}"`);
         return box("label", `<input type="checkbox" disabled${shown === true ? " checked" : ""}>${inner}`);
-      case "Menu": return box("details", `<summary class="${icon ? "v-quiet" : "v-Button"}">${icon}${escapeHTML(String(props.label ?? ""))}</summary><div class="v v-Column">${inner}</div>`);
+      case "Menu": return box("details", `<summary class="${icon ? "v-quiet" : "v-Button"}${icon && props.on === true ? " v-on" : ""}">${icon}${escapeHTML(String(props.label ?? ""))}</summary><div class="v v-Column">${inner}</div>`);
       case "Picker": {
         // With no words of its own it reads as its value, which nothing here can change.
         if (!inner) return box("span", dotted(shown, null));
@@ -479,8 +492,8 @@ const PUBLIC_STYLES = `
 .story-document :is(ul,ol,details,a.child-page,.callout)+:is(ul,ol,details,a.child-page){margin-top:1px}.story-document :is(ul,ol,details,a.child-page)+.callout{margin-top:1px}.story-document :is(h1,h2,h3,h4,h5,h6)+:is(ul,ol,details,a.child-page,.callout){margin-top:7px}
 .story-bar{display:flex;justify-content:flex-end;gap:16px;padding:12px 20px;font-size:14px}.story-bar a{color:var(--muted);text-decoration:none}.story-bar a:hover{color:var(--fg)}.story-bar a.open-in-story{color:var(--link);font-weight:500}.story-bar .on-phone{display:none}@media(pointer:coarse){.story-bar .on-desktop{display:none}.story-bar .on-phone{display:inline}}
 .data-properties{margin:28px 0 0}.data-properties>div{display:grid;grid-template-columns:minmax(120px,1fr) minmax(0,2fr);gap:24px;padding:10px 0;border-top:1px solid var(--border)}.data-properties dt{color:var(--muted);font-size:14px}.data-properties dd{min-width:0;margin:0;overflow-wrap:anywhere}.data-properties pre{margin:0;overflow:auto;white-space:pre-wrap}.data-properties code{padding:0;background:none;color:var(--fg)}
-.view-block{margin:8px 0}button.v-Toggle{font:inherit;padding:2px 0;margin-right:6px;border:0;background:none;color:var(--muted)}button.v-Toggle[aria-pressed=true] .v-icon{color:var(--link)}.v-icon{width:1.2em;height:1.2em;margin-right:.35em;vertical-align:-.22em;fill:currentColor}button.v-Toggle .v-icon{margin-right:.15em}.view-block{--view-em:15px}.v{box-sizing:border-box}.v.v-Column,.v.v-Rows,.v.v-group,.v.v-Form{display:flex;flex-direction:column;align-items:flex-start;gap:8px}.v.v-Row,.v.v-row{display:flex;flex-wrap:wrap;align-items:center;gap:8px}.v.v-Rows,.v.v-group,.v.v-row,.v.v-Markdown{align-self:stretch}.v.v-Text,.v-group h4{margin:0;padding:0}.v-group h4{font-size:14px;font-weight:600}.v-heading{font-weight:600;font-size:18px;line-height:1.35}.v-secondary{color:var(--muted)}.v.v-card{padding:12px 16px;border:1px solid var(--border);border-radius:8px}.v.v-tag{display:inline-block;padding:2px 7px;border-radius:99px;background:var(--code-panel);font-size:12px}.v-Button,.v-TextField,.v-Picker select{font:inherit;padding:2px 10px;border:1px solid var(--border);border-radius:6px;background:none;color:var(--fg)}.view-page>.view-block>.v>.v-heading:first-child{font-size:40px;line-height:calc(1.19em + 1px)}
-.story-document .v-Menu{margin:0}.story-document .v-Menu summary{display:inline-block;padding:2px 10px;cursor:pointer}.story-document .v-Menu summary.v-quiet{padding:2px 0;color:var(--muted)}.v-Menu .v-Column{margin:6px 0 0 10px}.v-Toggle,.v-Picker,.v-Bullet,.v-People{display:inline-flex;align-items:center;gap:6px}.v-dot{width:8px;height:8px;border-radius:50%;background:var(--muted)}.v-portrait{display:inline-flex;align-items:center;justify-content:center;width:24px;height:24px;border-radius:50%;object-fit:cover;background:var(--code-panel);font-size:12px}img.v-Image{max-width:100%}.v-lines{display:-webkit-box;overflow:hidden;-webkit-box-orient:vertical}
+.view-block{margin:8px 0}button.v-Toggle{font:inherit;padding:2px 0;margin-right:6px;border:0;background:none;color:var(--muted)}button.v-Toggle[aria-pressed=true] .v-icon{color:var(--link)}.v-icon{width:1.2em;height:1.2em;margin-right:.35em;vertical-align:-.22em;fill:currentColor}button.v-Toggle .v-icon{margin-right:.15em}.view-block{--view-em:15px}.v{box-sizing:border-box}.v.v-Column,.v.v-Rows,.v.v-group,.v.v-Form{display:flex;flex-direction:column;align-items:flex-start;gap:8px}.v.v-Row,.v.v-row{display:flex;flex-wrap:wrap;align-items:center;gap:8px}.v.v-Rows,.v.v-group,.v.v-row,.v.v-Markdown{align-self:stretch}.v.v-Text,.v-group h4{margin:0;padding:0}.v-group h4{font-size:14px;font-weight:600}.v-heading{font-weight:600;font-size:18px;line-height:1.35}.v-secondary{color:var(--muted)}.v.v-card{padding:12px 16px;border:1px solid var(--border);border-radius:8px}.v.v-tag{display:inline-block;padding:2px 7px;border-radius:99px;background:var(--code-panel);font-size:12px}.v-Button,.v-TextField,.v-Picker select{font:inherit;padding:2px 10px;border:1px solid var(--border);border-radius:6px;background:none;color:var(--fg)}.story-document .v-title{margin:0;padding:0;font-size:40px}
+.story-document .v-Menu{margin:0}.story-document .v-Menu summary{display:inline-block;padding:2px 10px;cursor:pointer}.story-document .v-Menu summary.v-quiet{padding:2px 0;color:var(--muted)}.v-Menu .v-quiet .v-icon{margin-right:.15em}.v-Menu .v-on .v-icon{color:var(--link)}.v-Menu .v-Column{margin:6px 0 0 10px}.v-Toggle,.v-Picker,.v-Bullet,.v-People{display:inline-flex;align-items:center;gap:6px}.v-dot{width:8px;height:8px;border-radius:50%;background:var(--muted)}.v-portrait{display:inline-flex;align-items:center;justify-content:center;width:24px;height:24px;border-radius:50%;object-fit:cover;background:var(--code-panel);font-size:12px}img.v-Image{max-width:100%}.v-lines{display:-webkit-box;overflow:hidden;-webkit-box-orient:vertical}
 @media(max-width:760px){.public-page{width:auto;max-width:none;margin:42px 20px 72px}.data-properties>div{grid-template-columns:1fr;gap:3px}}
 `;
 
@@ -494,6 +507,7 @@ export function renderPublicMarkdownPage(options: PublicMarkdownPageOptions): st
     sourceDirectory: options.sourceDirectory,
     footnotes: collectFootnotes(document.blocks),
     ...(options.views ? { views: options.views } : {}),
+    ...(options.titled === false && options.views?.[0] ? { titleNode: firstHeading(options.views[0]) } : {}),
   };
   // Presented headings (directory format §4.1): a page whose body does not
   // begin with an H1 opens with its name, hyphens shown as spaces, and

@@ -17,7 +17,7 @@ view(l: List):
     <Text do={renameList(l, name: _)} />
     <TextField do={renameList(l, name: trim(_))} then={q = ""} />
     <Picker do={l.visibility = _}>Visibility</Picker>
-    <Menu label="Practices">
+    <Menu label="{count(l.items)}" icon="bookmark" on={count(l.items) > 0}>
       <Toggle do={p in l.items = _}
         for={p in Practice}
         orderBy={p.name}

@@ -461,7 +461,7 @@ describe.serial("Beetle on the host", () => {
     const list = await get(`/supplies/List?id=${LIST}`);
     expect(list.status).toBe(200);
     const drawn = await list.text();
-    expect(drawn).toContain('<h3 class="v v-Text v-heading">Community care</h3>');
+    expect(drawn).toContain('<h1 class="v v-Text v-heading v-title">Community care</h1>');
     expect(drawn).toContain('style="gap:16px"');
     // A card in another folder links from there; the page's link works as it is.
     const link = drawn.match(/href="([^"]*Practice\.beetle\?id=[^"]*)"/)![1]!;
