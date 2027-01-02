@@ -53,7 +53,8 @@ formatter rewrites.
 
 A view without parameters is written without `()` (`view:`, `view Late:`). The formatter drops an empty `()`.
 
-The host answers a signed-out caller of any mutation with `401 unauthorized`, so mutations no longer check `me = null`.
+The host answers a signed-out caller of any mutation with `401 unauthorized`, so mutations no longer check `me = null`. Known gap:
+Story shows the message where the control is, and doesn't yet offer its sign-in as the spec says.
 
 `table Person:` with `...` gives people fields that belong to one tree ([Fields on Person](docs/overstory-spec/2.1-beetle.md#fields-on-person)).
 They are rows of a table named `People`, keyed by profile id and made when first written. Known gap: when someone with a
