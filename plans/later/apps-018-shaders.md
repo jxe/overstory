@@ -16,7 +16,7 @@ element draws with, not a plugin kind.
 use "shaders/ripple.wgsl" (ripple)
 
 <Canvas>
-  <Rect for={b in Ball} width={400} height={300}
+  <Rect width={400} height={300}  | each b in Ball
     effect={ripple(center: [b.x, b.y], strength: score / 10)} />
 </Canvas>
 ```

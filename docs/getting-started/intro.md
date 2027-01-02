@@ -215,7 +215,7 @@ mutation recommend(e: Essay):
 
 view(status):
   <Column>
-    <Row for={e in Essay} where={e.status = (status ?? Published)} orderBy={e.date desc}>
+    <Row>  | each e in Essay where e.status = (status ?? Published) sort by e.date desc
       <Link to="../essays/{e.id}">{e.title}</Link>
       <Text style="secondary">{e.date}</Text>
       <Button do={recommend(e: e)}>Recommend</Button>
@@ -394,12 +394,11 @@ tree of abstract primitives, `Column`, `Row`, `Text`, not `div` and `span`,
 and each client maps them to its own surface. Story draws them in SwiftUI,
 and a browser gets HTML, so a future browser doesn't have to implement the
 DOM. And there's no TypeScript either: reads are Datalog-style facts, with
-shared names for joins and named rules for reuse,
+shared names for joins and `let` for reuse,
 
 ```
-<Avatar person={other}
-  for={p in Practice, other in p.authors}
-  where={person in p.authors, other != person} />
+<Avatar person={other} />  | each p in Practice, other in p.authors
+                           |   where person in p.authors, other != person
 ```
 
 so the host knows a view's plan, and its exact read set, from the source

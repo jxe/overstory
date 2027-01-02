@@ -13,6 +13,7 @@
 [
   "import" "from" "as" "view" "panel" "footer" "rule" "mutation" "table" "enum" "re"
   "state" "keep" "on" "every" "if" "for" "where" "let" "new" "with"
+  "each" "all" "sort" "by" "limit"
   "desc" "asc"
 ] @keyword
 (table kind: _ @keyword)
@@ -26,7 +27,10 @@
 
 ; Declarations.
 (view name: (identifier) @function)
+(note "else" @keyword)
+(note "|" @punctuation.special)
 (rule name: (identifier) @function)
+(let name: (identifier) @function)
 (mutation name: (identifier) @function)
 (mutation table: (identifier) @type op: (identifier) @function)
 (table name: (identifier) @type)

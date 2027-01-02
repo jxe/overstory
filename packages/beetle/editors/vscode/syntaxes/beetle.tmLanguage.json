@@ -13,6 +13,9 @@
       "include": "#declaration"
     },
     {
+      "include": "#note"
+    },
+    {
       "include": "#line"
     },
     {
@@ -186,7 +189,7 @@
           }
         },
         {
-          "match": "^\\s+(?!(?:not|if|for|let|state|keep|on|every|unauthorized|forbidden|missing|invalid|conflict|true|false|null)\\b)([a-z_][A-Za-z0-9_]*)\\s*:\\s*((?:(?:ordered|unordered|unique|path)\\s+)*)(Text|Markdown|Int|Number|Bool|Date|Duration|Person)\\b",
+          "match": "^\\s+(?!(?:not|if|for|each|let|state|keep|on|every|unauthorized|forbidden|missing|invalid|conflict|true|false|null)\\b)([a-z_][A-Za-z0-9_]*)\\s*:\\s*((?:(?:ordered|unordered|unique|path)\\s+)*)(Text|Markdown|Int|Number|Bool|Date|Duration|Person)\\b",
           "captures": {
             "1": {
               "name": "variable.other.property.beetle"
@@ -200,7 +203,7 @@
           }
         },
         {
-          "match": "^\\s+(?!(?:not|if|for|let|state|keep|on|every|unauthorized|forbidden|missing|invalid|conflict|true|false|null)\\b)([a-z_][A-Za-z0-9_]*)\\s*:\\s*((?:(?:ordered|unordered|unique|path)\\s+)*)([A-Z][A-Za-z0-9_]*)\\b",
+          "match": "^\\s+(?!(?:not|if|for|each|let|state|keep|on|every|unauthorized|forbidden|missing|invalid|conflict|true|false|null)\\b)([a-z_][A-Za-z0-9_]*)\\s*:\\s*((?:(?:ordered|unordered|unique|path)\\s+)*)([A-Z][A-Za-z0-9_]*)\\b",
           "captures": {
             "1": {
               "name": "variable.other.property.beetle"
@@ -276,9 +279,12 @@
           }
         },
         {
-          "match": "^\\s+(if|for|let)\\b",
+          "match": "^(?:\\s*(let)|\\s+(if|for|each|limit|sort by|where))\\b",
           "captures": {
             "1": {
+              "name": "keyword.control.beetle"
+            },
+            "2": {
               "name": "keyword.control.beetle"
             }
           }
@@ -313,6 +319,9 @@
           },
           "name": "meta.tag.beetle",
           "patterns": [
+            {
+              "include": "#note"
+            },
             {
               "include": "#comment"
             },
@@ -353,6 +362,9 @@
       },
       "name": "meta.embedded.expression.beetle",
       "patterns": [
+        {
+          "include": "#note"
+        },
         {
           "include": "#expression"
         }
@@ -400,7 +412,7 @@
           "name": "keyword.operator.word.beetle"
         },
         {
-          "match": "\\b(where|desc|asc|for|if|new|with)\\b",
+          "match": "\\b(where|desc|asc|for|if|new|with|sort by)\\b|(?<=[=] )all\\b",
           "name": "keyword.control.beetle"
         },
         {
@@ -468,6 +480,9 @@
           "begin": "\\{",
           "end": "\\}",
           "patterns": [
+            {
+              "include": "#note"
+            },
             {
               "include": "#expression"
             }
@@ -538,6 +553,27 @@
               "name": "keyword.operator.arity.beetle"
             }
           }
+        }
+      ]
+    },
+    "note": {
+      "begin": "(?<=\\s)\\|(?=\\s|$)|^\\|(?=\\s)",
+      "beginCaptures": {
+        "0": {
+          "name": "punctuation.separator.note.beetle"
+        }
+      },
+      "end": "$",
+      "patterns": [
+        {
+          "include": "#comment"
+        },
+        {
+          "match": "\\b(each|where|sort by|limit|if|else|desc|asc)\\b",
+          "name": "keyword.control.beetle"
+        },
+        {
+          "include": "#expression"
         }
       ]
     }

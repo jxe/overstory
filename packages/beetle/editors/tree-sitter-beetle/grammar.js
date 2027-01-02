@@ -2,7 +2,7 @@
 // ../../src are the definition of the language; this grammar is looser, which is enough to
 // highlight and outline a file. Indentation isn't tracked: a declaration's body is the
 // lines after its header up to the next declaration, and a mutation's `if` and `for` lines
-// are lines like any other. Line feeds end table members and body lines; inside brackets,
+// are lines like any other, as is a note (`| each g in games`) with no element before it. Line feeds end table members and body lines; inside brackets,
 // braces, parentheses and tags they are ignored.
 
 const PREC = {
@@ -37,7 +37,7 @@ module.exports = grammar({
     source_file: ($) => repeat(choice($._declaration, $._newline)),
 
     _declaration: ($) =>
-      choice($.import, $.view, $.page_part, $.rule, $.mutation, $.table, $.enum, $.re, $.element),
+      choice($.import, $.view, $.page_part, $.rule, $.let, $.note, $.mutation, $.table, $.enum, $.re, $.element),
 
     // ------------------------------------------------------------ imports
 
@@ -57,7 +57,7 @@ module.exports = grammar({
           seq(optional(field("name", $.identifier)), optional($.parameters)),
           seq(optional($.parameters), $.view_rows),
         ),
-        choice(seq(":", repeat(choice($._newline, seq(choice($.view_line, $.element, $.data_record), $._newline)))), $.data_record),
+        choice(seq(":", repeat(choice($._newline, seq(choice(seq(choice($.view_line, $.element, $.data_record), optional($.note)), $.note), $._newline)))), $.data_record),
       )),
     // What goes above and below the text of a row's own page.
     page_part: ($) =>
@@ -66,7 +66,7 @@ module.exports = grammar({
         optional($.parameters),
         $.view_rows,
         ":",
-        repeat(choice($._newline, seq(choice($.view_line, $.element), $._newline))),
+        repeat(choice($._newline, seq(choice(seq(choice($.view_line, $.element), optional($.note)), $.note), $._newline))),
       )),
     // `for p in Practice where …`: which rows' own pages the view draws.
     view_rows: ($) => seq("for", field("row", $.identifier), "in", field("table", $.identifier), optional(seq("where", sep1($, $._expression)))),
@@ -78,13 +78,34 @@ module.exports = grammar({
     view_line: ($) =>
       choice(
         seq(choice("state", "keep"), field("name", $.identifier), choice(seq("=", $._expression), seq(":", field("type", $.type), optional(seq("=", $._expression))))),
+        $.let_line,
+        repeat1($._clause),
         seq("on", field("event", $.identifier), optional($.string), $.arrow, $._expression),
         seq("every", $.duration, $.arrow, $._expression),
       ),
     arrow: (_) => choice("→", "->"),
 
+    // A note beside an element, list or record, after `|`. It may go on after a `|` on the
+    // lines below, so each part of it is enough to start one.
+    note: ($) => prec.right(seq("|", choice(
+      seq($.each, repeat($._clause)),
+      seq("if", going($, $._expression)),
+      "else",
+      repeat1($._clause),
+      going($, $._expression),
+    ))),
+    each: ($) => prec.right(seq("each", going($, choice($._expression, $.pair_binding)))),
+    _clause: ($) => prec.right(choice(
+      seq("where", optional(going($, $._expression))),
+      seq("sort", "by", optional(going($, seq($._expression, optional(choice("desc", "asc")))))),
+      seq("limit", $._expression),
+    )),
+    // `all g in Game where … sort by …`, a `let`'s rows. Clauses on lines of their own are lines
+    // of what holds it.
+    rows: ($) => prec.right(seq("all", going($, choice($._expression, $.pair_binding)), repeat($._clause))),
+
     // A data view's braces: entries separated by commas or line feeds.
-    data_record: ($) => seq("{", optional(entries($, $.data_entry)), "}"),
+    data_record: ($) => seq("{", optional(entries($, choice(seq($.data_entry, optional($.note)), $.note))), "}"),
     data_entry: ($) =>
       choice(
         seq(field("key", $.identifier), ":", choice(
@@ -97,7 +118,7 @@ module.exports = grammar({
         seq(field("key", $.identifier), optional($.data_record)),
       ),
     // `[for={…} where={…} { … }]`: one record per match.
-    data_list: ($) => seq("[", gap($), repeat1(seq(alias($.valued_attribute, $.attribute), gap($))), $.data_record, gap($), "]"),
+    data_list: ($) => seq("[", gap($), repeat(seq(alias($.valued_attribute, $.attribute), gap($))), $.data_record, gap($), "]"),
 
     // ------------------------------------------------------------ elements
 
@@ -106,15 +127,15 @@ module.exports = grammar({
         seq($.start_tag, repeat($._child), $.end_tag),
         $.self_closing_tag,
       ),
-    start_tag: ($) => seq("<", field("name", $.tag_name), repeat(choice($.attribute, $._newline)), ">"),
-    self_closing_tag: ($) => seq("<", field("name", $.tag_name), repeat(choice($.attribute, $._newline)), "/>"),
+    start_tag: ($) => seq("<", field("name", $.tag_name), repeat(choice($.attribute, seq($.note, $._newline), $._newline)), ">"),
+    self_closing_tag: ($) => seq("<", field("name", $.tag_name), repeat(choice($.attribute, seq($.note, $._newline), $._newline)), "/>"),
     end_tag: ($) => seq("</", field("name", $.tag_name), ">"),
     tag_name: (_) => token.immediate(/[A-Za-z_][A-Za-z0-9_]*/),
     attribute: ($) =>
       seq(field("name", $.identifier), optional(seq("=", field("value", choice($.string, $.interpolation))))),
     valued_attribute: ($) => seq(field("name", $.identifier), "=", field("value", choice($.string, $.interpolation))),
-    _child: ($) => choice($.element, $.interpolation, $.text, $._newline),
-    text: (_) => token(prec(-1, /[^<>{}\n]+/)),
+    _child: ($) => choice($.element, $.interpolation, $.text, $.note, $._newline),
+    text: (_) => token(prec(-1, /([^<>{\n|\\]|\\[^\n])+/)),
 
     // `{…}` in attributes, text and strings: expressions separated by commas, each maybe
     // followed by `desc` or `asc` (in `orderBy`).
@@ -124,21 +145,24 @@ module.exports = grammar({
 
     rule: ($) => prec.right(seq("rule", field("name", $.identifier), $.parameters, ":", repeat(choice($._newline, seq($._expression, $._newline))))),
 
+    // A value, a condition or rows named for the file.
+    let: ($) => prec.right(seq("let", field("name", $.identifier), optional($.parameters), "=", repeat(choice($._newline, seq(choice($.rows, repeat1($._clause), going($, $._expression)), $._newline))))),
+
     mutation: ($) =>
       prec.right(seq(
         "mutation",
         field("name", $.identifier),
         $.parameters,
-        optional(seq("for", field("table", $.identifier), ".", field("op", $.identifier))),
+        optional(seq(choice("as", "for"), field("table", $.identifier), ".", field("op", $.identifier))),
         ":",
         repeat(choice($._newline, seq($._mutation_line, $._newline))),
       )),
-    _mutation_line: ($) => choice($.if_line, $.for_line, $.error_line, $.let_line, $.new_row, $._expression),
+    _mutation_line: ($) => choice($.if_line, $.for_line, $.error_line, $.let_line, $.new_row, repeat1($._clause), $._expression),
     if_line: ($) => seq("if", $._expression, ":"),
-    for_line: ($) => seq("for", sep1($, choice($._expression, $.pair_binding)), optional(seq("where", sep1($, $._expression))), ":"),
+    for_line: ($) => seq(choice("each", "for"), sep1($, choice($._expression, $.pair_binding)), optional(seq("where", sep1($, $._expression))), ":"),
     error_line: ($) => seq(field("code", $.error_code), optional($.string)),
     error_code: (_) => choice(...ERROR_CODES),
-    let_line: ($) => seq("let", field("name", $.identifier), "=", choice($.new_row, $._expression)),
+    let_line: ($) => seq("let", field("name", $.identifier), "=", choice($.new_row, $.rows, $._expression)),
     new_row: ($) => seq("new", $.call),
 
     // ------------------------------------------------------------ tables
@@ -293,6 +317,11 @@ function gap($) {
 // Items separated by commas on one line.
 function sep1($, rule) {
   return seq(rule, repeat(seq(",", rule)));
+}
+
+// The same, where the last comma may have its next item on the line below.
+function going($, rule) {
+  return seq(sep1($, rule), optional(","));
 }
 
 // Inside brackets: items separated by commas, line feeds ignored.

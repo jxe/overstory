@@ -23,7 +23,7 @@ Games call it entity-component-system, and Beetle already has most of it:
   device. Every part of the view can read them, like any rows.
 - **Beetle views draw it.** Plugins never draw. A built-in `Canvas` element (and later
   `Canvas3D`) takes shapes as children, drawn from rows like any element:
-  `<Circle for={b in Ball} x={b.x} y={b.y} r={4} />`.
+  `<Circle x={b.x} y={b.y} r={4} />  | each b in Ball`.
 - **A client plugin is a mutation written in code.** It reads what it is given and writes
   only session tables. It is called as an action, so the event lines views already have
   drive it ([views §7](../../docs/overstory-spec/2.1-beetle.md#7-actions-forms-and-events)):
@@ -41,7 +41,7 @@ Games call it entity-component-system, and Beetle already has most of it:
     every 16ms → step(Ball, Paddle)
     on key "space" → launch(Ball)
     <Canvas width={400} height={300}>
-      <Circle for={b in Ball} x={b.x} y={b.y} r={4} />
+      <Circle x={b.x} y={b.y} r={4} />  | each b in Ball
     </Canvas>
   ```
 
@@ -62,7 +62,7 @@ Two jobs, in two places (proposed to Joe 2026-11-11):
   element, and the action gets the row and the point:
 
   ```
-  <Circle for={b in Ball} x={b.x} y={b.y} r={8}
+  <Circle x={b.x} y={b.y} r={8}  | each b in Ball
     onTap={grab(b)} onDrag={drag(b, point.x, point.y)} onDrop={release(b)} />
   <Canvas onTap={place(point.x, point.y)}>…</Canvas>
   ```

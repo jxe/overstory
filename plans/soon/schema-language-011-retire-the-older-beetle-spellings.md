@@ -29,6 +29,10 @@ new way except `Table(…)` for a new row, which becomes `new Table(…)` by han
 The value of a mutation's `=` line may also still be a `not`, `and`, `or` or choice without
 parentheses.
 
+Notes beside elements came after that: `for`, `where`, `orderBy`, `limit`, `if` and `else` as attributes, a data view's
+`[for={…} { … }]`, `rule`, a mutation's `for` lines, and a row action's `for Table.op`. `beetle fmt` writes all of
+them the new way, except a `rule` declared more than once, whose conditions a `let` joins with `or` by hand.
+
 A mutation used to check for a signed-in caller itself (`if me = null: unauthorized "…"`). The host does that
 now. The parser still reads `unauthorized`, and the lines can be deleted wherever they are.
 
