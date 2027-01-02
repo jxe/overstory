@@ -123,8 +123,8 @@ module.exports = grammar({
         )),
         seq(field("key", $.identifier), optional($.data_record)),
       ),
-    // `[for={…} where={…} { … }]`: one record per match.
-    data_list: ($) => seq("[", gap($), repeat(seq(alias($.valued_attribute, $.attribute), gap($))), $.data_record, gap($), "]"),
+    // `[ { … } ]` with a note beside the record, or `[for={…} where={…} { … }]`: one record per match.
+    data_list: ($) => seq("[", gap($), repeat(seq(alias($.valued_attribute, $.attribute), gap($))), $.data_record, optional($.note), gap($), "]"),
 
     // ------------------------------------------------------------ elements
 

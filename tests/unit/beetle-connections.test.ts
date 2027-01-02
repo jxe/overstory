@@ -31,24 +31,32 @@ const APP = `import schema.beetle
 
 view Editors(g: Guide):
   {
-    editors: [{                                             | each (person, pair) in g.editors
-      id: person.id                                         |   where pair.since > "2020-01-01"
-      since: pair.since                                     |   sort by pair.since
-      roles: pair.roles
-    }]
+    editors: [
+      {                                               | each (person, pair) in g.editors
+        id: person.id                                 |   where pair.since > "2020-01-01"
+        since: pair.since                             |   sort by pair.since
+        roles: pair.roles
+      }
+    ]
     recent: count((p, pair) in g.editors where pair.since > "2025-01-01")
-    tags: [{ name, weight: pair.weight, note: pair.note }]  | each (t, pair) in g.tags
+    tags: [
+      { name, weight: pair.weight, note: pair.note }  | each (t, pair) in g.tags
+    ]
   }
 
 view Mine(who: Person):
   {
-    guides: [{ name, since: pair.since }]  | each (g, pair) in who.editableGuides
+    guides: [
+      { name, since: pair.since }  | each (g, pair) in who.editableGuides
+    ]
   }
 
 view All:
   {
-    guides: [{ name, tag: t.name, weight: pair.weight }]  | each g in Guide, (t, pair) in g.tags
-  }                                                       |   sort by pair.weight
+    guides: [
+      { name, tag: t.name, weight: pair.weight }  | each g in Guide, (t, pair) in g.tags
+    ]                                             |   sort by pair.weight
+  }
 
 view Drawn(g: Guide):
   <Column>

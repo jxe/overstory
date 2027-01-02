@@ -36,6 +36,9 @@ them the new way, except a `rule` declared more than once, whose conditions a `l
 A mutation used to check for a signed-in caller itself (`if me = null: unauthorized "…"`). The host does that
 now. The parser still reads `unauthorized`, and the lines can be deleted wherever they are.
 
+A data view's list now has its note beside the record inside the brackets, so that what repeats is what starts on the
+line. The note used to go beside the whole list: `guides: [{ … }]  | each g in Guide`. `beetle fmt` writes the new layout.
+
 What is left:
 
 - **Trees that exist only on the host.** They weren't looked at. List their schemas before step 3.

@@ -173,12 +173,14 @@ table List:
     const source = "view A(o: Person):{\n  x: [ for={l in List} limit={2} orderBy={l.name}\n // most\n {name, size: count(l.items)}]\n  // note\n\n  y: 1, z: if={ o != null } { a: 2 }\n  by: o.friend{name}, owner: {\n name }}\n";
     const formatted = `view A(o: Person):
   {
-    // most
-    x: [{ name, size: count(l.items) }]  | each l in List, sort by l.name, limit 2
+    x: [
+      // most
+      { name, size: count(l.items) }  | each l in List, sort by l.name, limit 2
+    ]
     // note
 
     y: 1
-    z: { a: 2 }                          | if o != null
+    z: { a: 2 }                       | if o != null
     by: o.friend { name }
     owner: {
       name
@@ -189,7 +191,28 @@ table List:
     expect(formatView(formatted)).toBe(formatted);
     // The forms stored views may still use, attributes after the record and no colon, are read and rewritten.
     expect(formatView("view A(o: Person) {\n  x: { name } orderBy={l.name} for={l in List}\n  z: { a: 2 } if={o != null}\n}\n"))
-      .toBe("view A(o: Person):\n  {\n    x: [{ name }]  | each l in List, sort by l.name\n    z: { a: 2 }    | if o != null\n  }\n");
+      .toBe("view A(o: Person):\n  {\n    x: [\n      { name }   | each l in List, sort by l.name\n    ]\n    z: { a: 2 }  | if o != null\n  }\n");
+  });
+
+  test("a list's note is beside its record, and may still be beside the whole list", () => {
+    const formatted = `view A:
+  {
+    x: [
+      { name, owner: { name } }  | each l in List
+    ]
+    y: [
+      {                          | each l in List
+        name
+        items: [
+          { name }               | each p in l.items
+        ]
+      }
+    ]
+  }
+`;
+    expect(parseView(formatted).diagnostics).toEqual([]);
+    expect(formatView(formatted)).toBe(formatted);
+    expect(formatView("view A:\n  {\n    x: [{ name, owner: { name } }]  | each l in List\n    y: [{  | each l in List\n      name\n      items: [{ name }]  | each p in l.items\n    }]\n  }\n")).toBe(formatted);
   });
 
   test("a comma sets a clause off on one line, and may be left out", () => {

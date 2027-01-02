@@ -634,12 +634,14 @@ extension Cursor {
             let at = position
             let entry = try entry()
             entries.append(entry)
-            let record: BeetleRecord? = switch entry {
-            case .matches(_, _, let record): record
-            case .field(_, let record): record
-            case .value, .path: nil
+            let opened: (at: Int, record: BeetleRecord)? = switch entry {
+            // A list's note is beside its record, which may be on a line below the key.
+            case .matches(_, let attributes, let record) where attributes.isEmpty: (record.offset, record)
+            case .matches(_, _, let record): (at, record)
+            case .field(_, let record?): (at, record)
+            case .field, .value, .path: nil
             }
-            if let record { source.openings[at] = (source.lines[source.line(at: record.offset)].end, record.offset) }
+            if let opened { source.openings[opened.at] = (source.lines[source.line(at: opened.record.offset)].end, opened.record.offset) }
         }
     }
 
@@ -674,7 +676,7 @@ extension Cursor {
         position += 1
         let word = nextName
         if word == "for" || (word == "if" && !atAttribute()) {
-            throw failure("A list of records is written key: [{ … }]  | each …, and a conditional record key: { … }  | if …")
+            throw failure("A list of records is written key: [ { … } ] with | each … beside the record, and a conditional record key: { … }  | if …")
         }
         if word == "if" {
             skipSpace()
@@ -693,7 +695,7 @@ extension Cursor {
             try expect("]")
             return .matches(key, attributes, record)
         }
-        // `[{ … }]` with a note beside it is a list of records. Without one it is a list of values.
+        // `[ { … } ]` with a note beside the record is a list of records. Without one it is a list of values.
         list = self
         if list.accept("["), list.hasNotes, list.looking(at: "{"), list.hasNoteBeside {
             self = list
@@ -1306,7 +1308,7 @@ private struct BeetleNotes {
             case .field(_, nil): return entry
             case .field(let key, let inner?):
                 guard let note = try note(inner) else { return .field(key, try self.record(inner)) }
-                guard note.first?.name == "if" else { throw failure("each goes beside a list, such as guides: [{ … }]", inner.offset) }
+                guard note.first?.name == "if" else { throw failure("each goes beside a record in brackets, as in guides: [ { … } ]", inner.offset) }
                 return .matches(key, note, try self.record(inner))
             case .matches(let key, let attributes, let inner):
                 let note = try note(inner) ?? []

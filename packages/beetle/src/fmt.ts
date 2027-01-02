@@ -444,7 +444,7 @@ function memberLines(members: TableMember[], indent: string): string[] {
  * otherwise one entry per line. The first line continues `head` and ends with `note`, the
  * last one ends with `tail`, and the rest are at `indent`.
  */
-function dataRecordLines(record: DataRecord, head: string, indent: string, tail = "", note = ""): string[] {
+function dataRecordLines(record: DataRecord, head: string, indent: string, note = "", tail = ""): string[] {
   const oneLine = record.entries.every((e) => !e.newline && e.kind !== "comment" && !e.comments.length);
   if (oneLine) {
     const parts = record.entries.map((e) => dataEntryLines(e, "", "").join("\n"));
@@ -473,11 +473,12 @@ function dataEntryLines(entry: DataEntry, first: string, indent: string): string
     case "record": {
       const { note, own } = noted(entry.attributes);
       const head = `${first}${entry.key}: ${own.map((a) => attribute(a) + " ").join("")}`;
-      if (!entry.list && !entry.attributes.some((a) => a.name === "for")) return dataRecordLines(entry.record, head, indent, "", note);
-      const lines = dataRecordLines(entry.record, `${head}[`, indent, "]", note);
-      // Comments among the attributes an older list has in its brackets go above it.
-      const above = (entry.list?.comments ?? []).map((x) => comment(x.text));
-      return above.length ? [first + above[0]!, ...above.slice(1).map((c) => indent + c), indent + lines[0]!.trimStart(), ...lines.slice(1)] : lines;
+      if (!entry.list && !entry.attributes.some((a) => a.name === "for")) return dataRecordLines(entry.record, head, indent, note);
+      const comments = (entry.list?.comments ?? []).map((x) => comment(x.text));
+      // The brackets go around what the note repeats, as an element's tags do.
+      if (note) return [`${head}[`, ...comments.map((c) => `${indent}  ${c}`), ...dataRecordLines(entry.record, `${indent}  `, `${indent}  `, note), `${indent}]`];
+      const lines = dataRecordLines(entry.record, `${head}[`, indent, "", "]");
+      return comments.length ? [first + comments[0]!, ...comments.slice(1).map((c) => indent + c), indent + lines[0]!.trimStart(), ...lines.slice(1)] : lines;
     }
   }
 }

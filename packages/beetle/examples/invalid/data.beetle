@@ -5,26 +5,30 @@ view Bad(id):
   {
     // expect: data-entry-key
     name
-    lists: [{        | each l in List where l.id = id
-      // expect: unknown-field
-      colour
-      // expect: not-a-relationship
-      name: { size }
-      // expect: duplicate-key
-      colour: 1
-      // expect: to-many-path
-      tags: { name }
-      // expect: to-many-path
-      people: l.contributors { name }
-      // expect: not-a-relationship
-      size: count(l.items) { name }
-      // expect: unknown-name
-      other: nobody { name }
-    }]
+    lists: [
+      {         | each l in List where l.id = id
+        // expect: unknown-field
+        colour
+        // expect: not-a-relationship
+        name: { size }
+        // expect: duplicate-key
+        colour: 1
+        // expect: to-many-path
+        tags: { name }
+        // expect: to-many-path
+        people: l.contributors { name }
+        // expect: not-a-relationship
+        size: count(l.items) { name }
+        // expect: unknown-name
+        other: nobody { name }
+      }
+    ]
     // expect: not-data
     go: <Text>x</Text>
-    // expect: limit
-    few: [{ name }]  | each p in Practice, limit "ten"
+    few: [
+      // expect: limit
+      { name }  | each p in Practice, limit "ten"
+    ]
     // expect: data-entry-key
     three: { a: 1 }
   }

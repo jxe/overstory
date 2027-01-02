@@ -718,6 +718,10 @@
         {
           "type": "data_record",
           "named": true
+        },
+        {
+          "type": "note",
+          "named": true
         }
       ]
     }

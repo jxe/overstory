@@ -776,7 +776,10 @@ function dataEntry(c: Cursor): DataEntry {
   const start = c.pos;
   const entry = dataEntryAt(c);
   if (entry.kind === "record" || (entry.kind === "field" && entry.record)) {
-    c.src.openings.set(start, { end: c.src.lines[entry.record!.span.line - 1]!.end, of: entry });
+    const { line, column } = entry.record!.span;
+    // A list's note is beside its record, which may be on a line below the key.
+    const opens = entry.kind === "record" && entry.list ? c.src.lineStarts[line - 1]! + column - 1 : start;
+    c.src.openings.set(opens, { end: c.src.lines[line - 1]!.end, of: entry });
   }
   return entry;
 }
@@ -809,7 +812,7 @@ function dataEntryAt(c: Cursor): DataEntry {
   if (c.peek() === ":") {
     c.pos += 1;
     const word = c.nextIdent();
-    if (word === "for" || (word === "if" && !atAttribute(c))) c.fail("A list of records is written key: [{ … }]  | each …, and a conditional record key: { … }  | if …", c.pos + 1);
+    if (word === "for" || (word === "if" && !atAttribute(c))) c.fail("A list of records is written key: [ { … } ] with | each … beside the record, and a conditional record key: { … }  | if …", c.pos + 1);
     if (word === "if") {
       c.ws();
       const attributes = [attribute(c)];
@@ -818,7 +821,7 @@ function dataEntryAt(c: Cursor): DataEntry {
     const list = c.mark();
     if (c.accept("[")) {
       if (atAttribute(c)) return { kind: "record", key, keySpan, ...dataList(c), span: c.span(start), ...base };
-      // `[{ … }]` with a note beside it is a list of records. Without one it is a list of values.
+      // `[ { … } ]` with a note beside the record is a list of records. Without one it is a list of values.
       if (c.margin && c.lookingAt("{") && noteBeside(c)) return { kind: "record", key, keySpan, ...dataList(c), span: c.span(start), ...base };
       c.reset(list);
     }
@@ -2130,7 +2133,7 @@ function place(of: Noted, attributes: Attribute[], at: Span, isElse: boolean): v
     if (of.attributes.length) wrong("This has both a note and attributes; say it in the note");
     of.attributes.push(...attributes);
   } else if (of.kind === "field") {
-    if (attributes[0]?.name !== "if") wrong("each goes beside a list, such as guides: [{ … }]");
+    if (attributes[0]?.name !== "if") wrong("each goes beside a record in brackets, as in guides: [ { … } ]");
     const { name, nameSpan, record } = of;
     Object.assign(of, { kind: "record", key: name, keySpan: nameSpan, record, attributes });
     delete (of as Partial<typeof of>).name;

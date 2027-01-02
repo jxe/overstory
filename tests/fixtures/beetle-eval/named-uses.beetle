@@ -38,5 +38,7 @@ view Data(owner: Person):
       items: [{ name }]       | each p in l.items sort by p.name limit 1
       kind: { name: kind }    | if count(l.items) > 0
     }]
-    latest: [{ name }]        | each l in latest
+    latest: [
+      { name, owner: { name } }  | each l in latest
+    ]
   }

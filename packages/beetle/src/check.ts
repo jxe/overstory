@@ -1745,7 +1745,7 @@ export class Checker {
       return { kind: "field", object: { kind: "name", name: "#row", span: e.span }, name: e.name, nameSpan: e.span, span: e.span };
     };
     const follow = (ty: Ty, inner: DataRecord, what: string, span: Span) => {
-      if (isMany(ty)) this.error("to-many-path", `${what} reaches many rows; give a list of records: [{ … }]  | each x in ${what}`, span);
+      if (isMany(ty)) this.error("to-many-path", `${what} reaches many rows; give a list of records: [ { … } ], with | each x in ${what} beside the record`, span);
       if (ty.k === "any") this.checkData(inner, scope, { k: "any" });
       else if (ty.k === "enum" && !ty.name.startsWith("#")) this.checkData(inner, scope, { k: "enum", name: ty.name });
       else if (ty.k !== "row" || ty.model.startsWith("#")) this.error("not-a-relationship", `${what} is ${describe(ty)}, not a relationship to follow`, span);
@@ -1796,7 +1796,7 @@ export class Checker {
           const inner = scope.child();
           let row: Ty | null = about;
           const forAttribute = get("for");
-          if (!forAttribute && !get("if") && !get("where")) this.error("list-without-for", "A list of records has an each beside it: [{ … }]  | each g in Guide", entry.keySpan);
+          if (!forAttribute && !get("if") && !get("where")) this.error("list-without-for", "A list of records has an each beside the record: [ { … } ], with | each g in Guide", entry.keySpan);
           if (forAttribute?.value.kind === "for") {
             // The record is about the first name's row.
             row = forAttribute.value.bindings.map((b) => this.bindNames(b, scope, inner, ctx))[0]!;
