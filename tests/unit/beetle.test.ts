@@ -588,6 +588,13 @@ describe("beetle editor support", () => {
     }
   });
 
+  test("Zed colors a note as it does other code, under names of its own", () => {
+    const patterns = (text: string) => text.slice(text.indexOf("(comment)"));
+    const main = readFileSync(join(editors, "zed/languages/beetle/highlights.scm"), "utf8");
+    const notes = readFileSync(join(editors, "zed/languages/beetle-notes/highlights.scm"), "utf8");
+    expect(patterns(notes)).toBe(patterns(main).replace(/(?<!")@([a-z]+)(?:\.[a-z]+)*/g, "@$1.margin"));
+  });
+
   test("the TextMate grammars are JSON with the scopes the extension names", () => {
     const grammar = JSON.parse(readFileSync(join(editors, "vscode/syntaxes/beetle.tmLanguage.json"), "utf8"));
     expect(grammar.scopeName).toBe("source.beetle");

@@ -1,0 +1,4 @@
+name = "Beetle Notes"
+grammar = "beetle"
+# Only for the notes that ../beetle/injections.scm finds.
+hidden = true

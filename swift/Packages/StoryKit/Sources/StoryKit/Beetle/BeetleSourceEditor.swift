@@ -87,7 +87,10 @@ public struct BeetleSourceEditor {
             storage.beginEditing()
             storage.setAttributes(plain, range: NSRange(location: 0, length: storage.length))
             for token in BeetleSource.tokens(source) {
-                storage.addAttribute(.foregroundColor, value: PlatformColor(BeetleSource.color(token.kind)), range: NSRange(token.range, in: source))
+                let range = NSRange(token.range, in: source)
+                storage.addAttribute(.foregroundColor, value: PlatformColor(BeetleSource.color(token)), range: range)
+                // As wide as the rest, since every letter of the font is.
+                if BeetleSource.isStrong(token) { storage.addAttribute(.font, value: parent.strongFont, range: range) }
             }
             lineUp(storage, selection: view.selectedRange)
             storage.endEditing()
@@ -150,6 +153,7 @@ public struct BeetleSourceEditor {
     }
 
     private var font: PlatformFont { .monospacedSystemFont(ofSize: fontSize, weight: .regular) }
+    fileprivate var strongFont: PlatformFont { .monospacedSystemFont(ofSize: fontSize, weight: .semibold) }
     /// A column's width.
     fileprivate var advance: CGFloat { ("0" as NSString).size(withAttributes: [.font: font]).width }
 
