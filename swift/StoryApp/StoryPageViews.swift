@@ -196,7 +196,8 @@ private struct StoryPageViewsFollower: View {
         // Once for each view, whichever blocks draw it.
         let names = Set(views.names.values.joined()).sorted()
         guard !names.isEmpty else { return nil }
-        return .init(client: client, tree: reference.tree.rawValue, path: StoryWorkspaceState.presencePage(reference).path, names: names)
+        return .init(client: client, tree: reference.tree.rawValue, path: StoryWorkspaceState.presencePage(reference).path, names: names,
+                     input: ViewAddress(query: reference.query).input)
     }
 
     private var localRequest: StoryPageViews.LocalRequest? {
@@ -204,7 +205,8 @@ private struct StoryPageViewsFollower: View {
         let folder = request.path == "/" ? "" : request.path
         // The body's own file, which imports are resolved from.
         let file = sourceDirectory == request.path ? folder + "/_index.md" : folder + ".md"
-        return workspace.localViewRequest(request, tree: reference.tree, file: file, source: views.source, spot: "\(request.tree)\(reference.stableKey ?? request.path)")
+        let query = reference.query.map { "?\($0)" } ?? ""
+        return workspace.localViewRequest(request, tree: reference.tree, file: file, source: views.source, spot: "\(request.tree)\(reference.stableKey ?? request.path)\(query)")
     }
 
     var body: some View {

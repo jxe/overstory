@@ -408,6 +408,28 @@ struct StoryEditorTests {
         #expect(admission.source == source)
     }
 
+    @Test("A page link on a line of its own is a block, whatever line follows it")
+    func adjacentLinkLines() {
+        func shape(_ source: String) -> [String] {
+            StoryMarkdownCodec.open(source: source, revision: "r1", identitySeed: "links").blocks.map { block in
+                switch block.kind {
+                case let .documentLink(label, reference): "link \(String(label.characters)) \(reference.rawValue)"
+                case let .image(source, _): "image \(source)"
+                case let .paragraph(text): "text \(String(text.characters))"
+                default: "other"
+                }
+            }
+        }
+        #expect(shape("[A](a.md)\n[B](b.md)\n[C](c)\n") == ["link A a.md", "link B b.md", "link C c"])
+        #expect(shape("[A](a.md)\nmore text\n") == ["link A a.md", "text more text"])
+        #expect(shape("![A](a.png)\nmore text\n") == ["image a.png", "text more text"])
+        #expect(shape("text\n[B](b.md)\n") == ["text text\nB"])
+        // Links in prose are prose, as is a web link's line with text after it.
+        #expect(shape("[A](a.md) and [B](b.md)\n") == ["text A and B"])
+        #expect(shape("[A](https://example.com)\nmore text\n") == ["text A\nmore text"])
+        #expect(shape("[A](a_(b).md)\n") == ["link A a_(b).md"])
+    }
+
     @Test("Full-row link labels preserve inline Markdown semantics")
     func documentLinkInlineLabel() throws {
         let source = "[🗓️ **Calendar**](Calendar.md#h31mlm)\n"
@@ -2774,6 +2796,25 @@ struct MarkdownLinkWritingTests {
             if case let .documentLink(_, reference) = block.kind { links.append(reference) }
             return links + documentLinks(block.children)
         }
+    }
+
+    @Test("Editing one of several adjacent link lines keeps the others")
+    func adjacentLinkLinesSurviveEdits() {
+        let source = "# Games\n\n[A](a.md)\n[B](b.md)\n[C](c)\n\nEnd\n"
+        let opened = StoryMarkdownCodec.open(source: source, revision: "r1", identitySeed: "links")
+        #expect(StoryMarkdownCodec.admission(blocks: opened.blocks, ledger: opened.ledger).0.source == source)
+        func targets(_ source: String) -> [String] {
+            Self.documentLinks(StoryMarkdownCodec.open(source: source, revision: "r2", identitySeed: "again").blocks).map(\.rawValue)
+        }
+        func edited(_ change: (inout [Block]) -> Void) -> [String] {
+            var blocks = opened.blocks
+            change(&blocks[0].children)
+            return targets(StoryMarkdownCodec.admission(blocks: blocks, ledger: opened.ledger).0.source)
+        }
+        #expect(edited { $0[0].kind = .documentLink(label: AttributedString("New"), reference: DocumentReference("a.md")) } == ["a.md", "b.md", "c"])
+        #expect(edited { $0.remove(at: 1) } == ["a.md", "c"])
+        #expect(edited { $0.swapAt(0, 2) } == ["c", "b.md", "a.md"])
+        #expect(edited { $0.insert(.paragraph(text: AttributedString("between")), at: 1) } == ["a.md", "b.md", "c"])
     }
 
     @Test("Directory placement matches every shared directory-document vector")

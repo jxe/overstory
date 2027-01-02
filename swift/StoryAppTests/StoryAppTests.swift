@@ -1072,6 +1072,30 @@ struct StoryAppTests {
     }
 #endif
 
+    @Test("A page opened with a query is a step of its own on the same document")
+    func queriesPushHistory() async throws {
+        let model = StoryAppModel()
+        await model.load()
+        let welcome = WorkspaceReference(tree: "tr_sample", path: "/welcome", stableKey: markdownStableKey("pg_welcome"))
+        await model.navigate(to: welcome)
+        let all = model.currentLocation
+        let binding = try #require(model.binding)
+        #expect(model.currentReference.query == nil)
+
+        let host = try #require(model.editorHost)
+        host.openDocument(DocumentReference("welcome.md?person=a#@pg_welcome"))
+        for _ in 0..<100 where model.currentReference.query == nil || model.isLoading { try await Task.sleep(for: .milliseconds(20)) }
+        #expect(model.currentReference.query == "person=a")
+        #expect(model.node?.reference.query == "person=a")
+        #expect(model.binding === binding)
+        #expect(binding.reference.query == nil)
+        #expect(model.tabs.selectedTab.back.last == all)
+
+        await model.goBack()
+        #expect(model.currentLocation == all)
+        #expect(model.currentReference.query == nil)
+    }
+
     @Test("Editor links push history and Back restores the previous editor")
     func editorLinkPushesHistory() async throws {
         let model = StoryAppModel()

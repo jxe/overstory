@@ -187,7 +187,7 @@ public enum StoryMarkdownCodec {
                       lines[cursor].content.prefix(while: { $0 == " " || $0 == "\t" }) == indentation {
                     cursor += 1
                 }
-            } else if structuralLine(first) {
+            } else if structuralLine(first) || standaloneLine(first) {
                 cursor += 1
             } else {
                 cursor += 1
@@ -1101,10 +1101,12 @@ public enum StoryMarkdownCodec {
             return .quote(text: parseInline(quoted.map(withoutHardBreak).joined(separator: "\n")), id: id)
         }
         if ["---", "***", "___"].contains(trimmed) { return .divider(id: id) }
-        if let pair = wholeLink(trimmed) {
+        // A link or an image is a block of its own only when nothing follows it:
+        // the lines after it are text that the block could not hold.
+        if contents.count == 1, let pair = wholeLink(trimmed) {
             return .documentLink(label: parseInline(pair.label), reference: DocumentReference(pair.target), id: id)
         }
-        if let image = wholeImage(trimmed) { return .image(source: image.target, alt: image.label, id: id) }
+        if contents.count == 1, let image = wholeImage(trimmed) { return .image(source: image.target, alt: image.label, id: id) }
         if trimmed.hasPrefix("<") || trimmed.hasPrefix("$$") || trimmed.hasPrefix("|") || trimmed.hasPrefix("[^") {
             return .unsupported(
                 payload: lines.map(\.raw).joined(),
@@ -1215,14 +1217,41 @@ public enum StoryMarkdownCodec {
         return foldHeadings(nested)
     }
 
+    /// Whether `line` is a block whatever line follows it: an image, or a link
+    /// to a page. A web link's line starts a paragraph that later lines continue.
+    private static func standaloneLine(_ line: String) -> Bool {
+        let trimmed = line.trimmingCharacters(in: .whitespaces)
+        if wholeImage(trimmed) != nil { return true }
+        guard let target = wholeLink(trimmed)?.target, !target.hasPrefix("#") else { return false }
+        return target.range(of: "^[A-Za-z][A-Za-z0-9+.-]*:", options: .regularExpression) == nil
+    }
+
     private static func wholeLink(_ value: String) -> (label: String, target: String)? {
-        guard value.hasPrefix("["), let middle = value.range(of: "]("), value.hasSuffix(")") else { return nil }
-        return (String(value[value.index(after: value.startIndex)..<middle.lowerBound]), String(value[middle.upperBound..<value.index(before: value.endIndex)]))
+        value.hasPrefix("[") ? wholeTarget(value.dropFirst()) : nil
     }
 
     private static func wholeImage(_ value: String) -> (label: String, target: String)? {
-        guard value.hasPrefix("!["), let middle = value.range(of: "]("), value.hasSuffix(")") else { return nil }
-        return (String(value[value.index(value.startIndex, offsetBy: 2)..<middle.lowerBound]), String(value[middle.upperBound..<value.index(before: value.endIndex)]))
+        value.hasPrefix("![") ? wholeTarget(value.dropFirst(2)) : nil
+    }
+
+    /// `label](target)` when the target's closing parenthesis ends `value`: in
+    /// `a](b) and [c](d)` it closes earlier, so that is prose with links in it.
+    private static func wholeTarget(_ value: Substring) -> (label: String, target: String)? {
+        guard value.hasSuffix(")"), let middle = value.range(of: "](") else { return nil }
+        let target = value[middle.upperBound...].dropLast()
+        var depth = 0
+        var escaped = false
+        for character in target {
+            if escaped { escaped = false; continue }
+            switch character {
+            case "\\": escaped = true
+            case "(": depth += 1
+            case ")": depth -= 1
+            default: break
+            }
+            if depth < 0 { return nil }
+        }
+        return (String(value[..<middle.lowerBound]), String(target))
     }
 
     private static func canonical(

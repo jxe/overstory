@@ -340,6 +340,23 @@ struct BrowserTabControllerTests {
         ])
     }
 
+    @Test("A page that moves keeps each query it was asked as a step of its own")
+    func movesKeepQueries() {
+        let page = WorkspaceReference(tree: "tr_sample", path: "/authors", stableKey: markdownStableKey("pg_a"))
+        func asked(_ path: String, _ query: String?) -> WorkspaceLocation {
+            .reference(.init(tree: "tr_sample", path: path, stableKey: markdownStableKey("pg_a"), query: query))
+        }
+        for move in [BrowserTabController.reconcileReference, { controller in { controller.relocate(from: page, to: $0) } }] {
+            let controller = BrowserTabController(home: WorkspaceReference(tree: "tr_sample", path: "/"))
+            controller.navigate(to: asked("/authors", nil))
+            controller.navigate(to: asked("/authors", "person=a"))
+            controller.navigate(to: asked("/authors", "person=b"))
+            move(controller)(.init(tree: "tr_sample", path: "/people", stableKey: markdownStableKey("pg_a")))
+            #expect(controller.selectedTab.current == asked("/people", "person=b"))
+            #expect(Array(controller.selectedTab.back.dropFirst()) == [asked("/people", nil), asked("/people", "person=a")])
+        }
+    }
+
     @Test("Local locations climb through tree boundaries to filesystem root")
     func localParentReachesFilesystemRoot() {
         let location = WorkspaceLocation.local("/Users/example/tree/page")

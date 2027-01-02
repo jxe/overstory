@@ -465,6 +465,22 @@ struct LocalViewsTests {
         #expect(next.trees.isEmpty)
     }
 
+    @Test("A page's unnamed view takes the page's query, a person among it")
+    func pageInput() async throws {
+        let page = "```view\nview(person: Person?):\n  <Column>\n    <Text if={person = null}>Everyone</Text>\n    <Text if={person != null}>{person.name}</Text>\n  </Column>\n```\n"
+        let source = try await LocalViewSource.load(path: "/authors.md", source: page, names: ["#1"], context: BeetleContext(me: nil, people: ["tr_a": ["name": .string("Ann")]]),
+                                                    read: { _ in nil }, rows: { _ in throw CancellationError() })
+        let views = LocalViews(defaults: try defaults("LocalViewsTests.pageInput"))
+        func texts() -> [String] {
+            guard case let .element(column)? = views.trees["#1"]?.first else { return [] }
+            return column.children.compactMap { if case let .element(text) = $0, case let .text(value)? = text.children.first { value } else { nil } }
+        }
+        views.show(source, names: ["#1"], input: ViewAddress(query: nil).input, spot: "page")
+        try await settled { texts() == ["Everyone"] }
+        views.show(source, names: ["#1"], input: ViewAddress(query: "person=tr_a").input, spot: "page?person=tr_a")
+        try await settled { texts() == ["Ann"] }
+    }
+
     @Test("A row is drawn by the schema's view for it, until none matches")
     func rowPage() async throws {
         func load(_ schema: String, _ status: String) async throws -> LocalViewSource? {

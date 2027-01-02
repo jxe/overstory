@@ -251,7 +251,7 @@ final class StoryWorkspaceState {
         warmedHome = nil
         // The window asks for the home by path; the node also carries its page key.
         guard warmed.generation == generation, case let .reference(asked) = location,
-              asked.tree == warmed.node.reference.tree, asked.path == warmed.node.reference.path,
+              asked.query == nil, asked.tree == warmed.node.reference.tree, asked.path == warmed.node.reference.path,
               asked.stableKey == nil || asked.stableKey == warmed.node.reference.stableKey else {
             if let lease = warmed.lease { Task { await editorWorkspace.release(lease) } }
             return nil
@@ -3297,7 +3297,12 @@ final class StoryAppModel {
             if resolved.surface.supportsDocumentSession {
                 let lease: StoryEditorLease
                 if let warmedLease = warmed?.lease { lease = warmedLease }
-                else { lease = try await workspace.editorWorkspace.lease(resolved.reference, reusing: previousBinding) }
+                else {
+                    // One document, whatever its views are asked for.
+                    var document = resolved.reference
+                    document.query = nil
+                    lease = try await workspace.editorWorkspace.lease(document, reusing: previousBinding)
+                }
                 timing.mark("open-document")
                 guard requestID == loadRequestID else {
                     await workspace.editorWorkspace.release(lease)

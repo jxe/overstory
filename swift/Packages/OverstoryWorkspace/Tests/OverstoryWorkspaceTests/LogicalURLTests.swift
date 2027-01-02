@@ -459,12 +459,17 @@ final class LogicalURLTests: XCTestCase {
         // Under the root tree, but not under the tree whose name it merely starts with.
         XCTAssertEqual(target("https://example.com/~joe/notes-old/x"), ResolvedNodeTarget(tree: "tr_root", path: "/~joe/notes-old/x"))
 
-        // Only a view takes a query: a `.beetle` file's, or one a collection's link names.
+        // A query is the input of the views a link opens: a file's, a collection's, or a page's.
         XCTAssertEqual(resolveNodeTarget(sourceDirectory: "/", href: "?view=GamePage&id=G1"), ResolvedNodeTarget(path: "/", query: "view=GamePage&id=G1"))
         XCTAssertEqual(resolveNodeTarget(sourceDirectory: "/games", href: "?view=GamePage&id=G1"), ResolvedNodeTarget(path: "/games", query: "view=GamePage&id=G1"))
         XCTAssertEqual(target("https://example.com/~joe/notes/games?view=AllGames"), ResolvedNodeTarget(tree: "tr_notes", path: "/games", query: "view=AllGames"))
         XCTAssertEqual(target("https://example.com/~joe/notes/List.beetle?id=a"), ResolvedNodeTarget(tree: "tr_notes", path: "/List.beetle", query: "id=a"))
-        XCTAssertNil(target("https://example.com/~joe/notes/Ideas?id=a")?.query)
+        XCTAssertEqual(target("https://example.com/~joe/notes/Ideas?id=a"), ResolvedNodeTarget(tree: "tr_notes", path: "/Ideas", query: "id=a"))
+        XCTAssertEqual(
+            resolveNodeTarget(sourceDirectory: "/games", href: "../authors.md?@p1&person=tr_a"),
+            ResolvedNodeTarget(path: "/authors", stableKey: markdownStableKey("p1"), query: "person=tr_a")
+        )
+        XCTAssertNil(resolveNodeTarget(sourceDirectory: "/", href: "authors.md?")?.query)
         XCTAssertEqual(resolveNodeTarget(sourceDirectory: "/supplies", href: "../List.beetle?id=a%20b"), ResolvedNodeTarget(path: "/List.beetle", query: "id=a%20b"))
 
         XCTAssertNil(target("https://elsewhere.example/~joe/notes/Ideas"))

@@ -140,7 +140,7 @@ public final class BrowserTabController {
         let identity = reference.identity
         let reconcile: (WorkspaceLocation) -> WorkspaceLocation = { location in
             guard case let .reference(current) = location, current.identity == identity else { return location }
-            return .reference(reference)
+            return .reference(reference.asked(current.query))
         }
         launchLocation = reconcile(launchLocation)
         for index in tabs.indices {
@@ -162,15 +162,16 @@ public final class BrowserTabController {
         let relocate: (WorkspaceLocation) -> WorkspaceLocation = { location in
             guard case let .reference(reference) = location, reference.tree == old.tree else { return location }
             if let key = reference.stableKey {
-                if key == old.stableKey || key == new.stableKey { return .reference(new) }
+                if key == old.stableKey || key == new.stableKey { return .reference(new.asked(reference.query)) }
             } else if reference.path == old.path {
-                return .reference(new)
+                return .reference(new.asked(reference.query))
             }
             guard reference.path.hasPrefix(prefix) else { return location }
             return .reference(WorkspaceReference(
                 tree: new.tree,
                 path: new.path + "/" + reference.path.dropFirst(prefix.count),
-                stableKey: reference.stableKey
+                stableKey: reference.stableKey,
+                query: reference.query
             ))
         }
         launchLocation = relocate(launchLocation)
@@ -242,5 +243,14 @@ public final class BrowserTabController {
 
     private func mutateSelected(_ body: (inout BrowserTab) -> Void) {
         body(&tabs[index(of: selectedTabID)])
+    }
+}
+
+private extension WorkspaceReference {
+    /// This node, asked for what a link to it asked: each query is a place of its own.
+    func asked(_ query: String?) -> WorkspaceReference {
+        var reference = self
+        reference.query = query
+        return reference
     }
 }
