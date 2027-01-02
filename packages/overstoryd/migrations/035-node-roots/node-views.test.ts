@@ -53,7 +53,7 @@ test("converted schema subscriptions follow accepted child changes", async () =>
       const head = (await client.descriptor(tree)).tree;
       const { objects } = await client.snapshot(tree, head.root);
       const top = decodeProtocolDirectory(objects.get(head.root)!);
-      const games = collectionDirectory("main table Game:\n  name: unique Text\n  lists: List[]\n\ntable List:\n  name: Text as title and path\n  games: ordered Game[] (inverse Game.lists[])\n\nview Games() {\n  games: { name } for={g in Game} orderBy={g.name}\n}\n\nmutation rename(g: Game, name: Text):\n  g.name = name\n\nview(tab) for g in Game where g.name != \"Hex\":\n  <Column>\n    <Text style=\"heading\">Page of {g.name}</Text>\n    <Link to={l} for={l in g.lists}>{l.name}</Link>\n    <Text>{tab ?? \"no tab\"}</Text>\n  </Column>\n", { Game: [idRow("g", { name: "Go" }), idRow("h", { name: "Hex" })], List: [idRow("f", { name: "Favorites" })] }, objects);
+      const games = collectionDirectory("main table Game:\n  name: unique Text\n  lists: List[]\n\ntable List:\n  name: Text as title and path\n  games: ordered Game[] (inverse Game.lists[])\n\nview Games() {\n  games: { name } for={g in Game} orderBy={g.name}\n}\n\nmutation rename(g: Game, name: Text):\n  g.name = name\n\nview(tab) for g in Game where g.name != \"Hex\":\n  <Column>\n    <Text style=\"heading\">Page of {g.name}</Text>\n    <Link to={l} for={l in g.lists}>{l.name}</Link>\n    <Text>{tab ?? \"no tab\"}</Text>\n  </Column>\n\ntable Person:\n  ...\n  nickname: Text?\n  seen: Int = 0\n\nmutation nick(name: Text):\n  me.nickname = name\n\nview for p in Person where p = me:\n  <Column>\n    <Text>Me: {p.nickname ?? \"none\"}, seen {p.seen}</Text>\n    <Link to={p}>mine</Link>\n    <Link to={p.profile}>profile</Link>\n  </Column>\n", { Game: [idRow("g", { name: "Go" }), idRow("h", { name: "Hex" })], List: [idRow("f", { name: "Favorites" })] }, objects);
       const feed = new TextEncoder().encode("import games/schema.beetle\n\nview():\n  <Row>\n    <Text>Standalone</Text>\n    <Link to={g} for={g in Game}>{g.name}</Link>\n  </Row>\n\nview List(wanted: Text) {\n  names: { name } for={g in Game} where={g.name == wanted}\n}\n");
       const today = encodeProtocolPage({ type: "page", id: "today", properties: [],
         body: new TextEncoder().encode("# Today\n\n```view\n<Text>Today: {count(page.children)}</Text>\n```\n") });
@@ -173,6 +173,18 @@ test("converted schema subscriptions follow accepted child changes", async () =>
         expect(plain).toContain("Hex");
         expect(plain).not.toContain("Page of");
         expect(await (await page("/games")).text()).toContain("<strong>Go</strong>");
+        // A person has a page there by handle, with no row of their own yet.
+        const me = (await client.account()).account.id;
+        const mine = await page("/games/Person/@(id:" + me + ")");
+        expect(new URL(mine.url).pathname).toBe("/games/Person/owner");
+        const shown = await mine.text();
+        expect(shown).toContain("Me: none, seen 0");
+        expect(shown).toContain(`href="${base}/games/Person/@(id:${me})"`);
+        expect(shown).toContain(`href="/@@${me}"`);
+        expect((await page("/games/Person/nobody")).status).toBe(404);
+        const other = await fetch(converted.url + "/games/Person/@(id:" + community + ")", { redirect: "manual", headers: { accept: "text/html", authorization: "Bearer " + token } });
+        expect(new URL(other.headers.get("location")!, converted.url).pathname).toBe("/games/Person/" + community);
+        expect((await fetch(converted.url + "/games/Person/" + community, { redirect: "manual", headers: { accept: "text/html", authorization: "Bearer " + token } })).headers.get("location")).toBe("/@@" + community);
         // A live page's children are links to the live tree; a snapshot's stay in it.
         expect(await (await page("/Archive")).text()).toContain(`href="${base}/@note"`);
         expect(await (await page(pin + "/Archive")).text()).toContain(`href="${pin}/@note"`);
@@ -272,6 +284,16 @@ test("converted schema subscriptions follow accepted child changes", async () =>
         expect(await restarted.invokeMutation({ handle: { ...handle, name: "rename" }, mutationID: "rename-1",
           input: { g: "g", name: "Shogi" } })).toEqual(receipt);
         expect((await restarted.descriptor(community)).tree.update).toBe(latest);
+        // Writing a person's field here makes the row that holds it.
+        const nick = async (name: string) => fetch(converted.url + "/games?mutation=nick", {
+          method: "POST", headers: { authorization: "Bearer " + token, "content-type": "application/json" },
+          body: JSON.stringify({ version, mutationID: "nick-" + name, input: { name } }),
+        });
+        for (const name of ["Jo", "Joey"]) {
+          const wrote = await nick(name);
+          if (!wrote.ok) throw new Error(await wrote.text());
+          expect(await (await page("/games/Person/owner")).text()).toContain(`Me: ${name}, seen 0`);
+        }
         expect(await (await get("/games?view=Games")).json()).toEqual({ games: [{ name: "Hex" }, { name: "Shogi" }] });
         if (process.env.STORY_REHEARSE_SWIFT === "1") {
           await runSwiftClient("convertedReplicaEdit", { STORY_REPLICA_URL: converted.url,

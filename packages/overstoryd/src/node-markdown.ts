@@ -1,6 +1,7 @@
 import { collectionRowProperties, compileLogicalSchema, loadChildState, nameCollectionRows, plainTables } from "@ovst/collection-schema";
 import { canonicalPageFile, decodeNodeRoot, decodeNodeDirectory, decodeNodeProperties, decodeStableKey,
   encodeStableKey, hashObject, type Hash, type NodeDirectory, type ProtocolNode } from "@ovst/protocol";
+import { isPersonValue } from "@ovst/beetle/tables";
 import { storedFileHeaders } from "./response-policy.ts";
 import { protocolCollectionRowMarkdown, protocolCollectionRowTitle } from "./projection.ts";
 
@@ -8,6 +9,8 @@ import { protocolCollectionRowMarkdown, protocolCollectionRowTitle } from "./pro
 type Link = { name: string; href: string; linked?: string; title?: string };
 /** A row whose page is asked for: its typed node, table, key and title. */
 export type DrawnRow = { node: string; table: string; stableKey: string; title: string };
+/** The handles of the host's people, which name their pages in a collection that draws people. */
+export type People = { id: (handle: string) => string | undefined; handle: (id: string) => string | undefined };
 type List = (title: string, children: Link[]) => string;
 
 /** The graph and Link come from one retained read. Never look up a mutable
@@ -16,7 +19,8 @@ export async function nodeMarkdown(tree: string, root: string, load: (hash: stri
   rawPath: string, list: List,
   render?: (source: string, path: string, index: boolean, children: Link[], row?: DrawnRow) => Promise<Response>,
   readable: (tree: string) => boolean = () => false,
-  resolve?: (logical: string, key: string | null) => Response): Promise<Response | null> {
+  resolve?: (logical: string, key: string | null) => Response,
+  people?: People): Promise<Response | null> {
   const prefix = "/@@" + tree + "~" + root.slice(7);
   async function bytes(hash: string) {
     const value = await load(hash);
@@ -99,6 +103,18 @@ export async function nodeMarkdown(tree: string, root: string, load: (hash: stri
   const state = await loadChildState(schema, node.children as Hash | undefined, bytes);
   const { main, rows } = nameCollectionRows([], schema, plainTables(schema, state));
   const first = parts[0] && literal(parts[0]);
+  if (first === "Person" && parts.length === 2 && !rows.has(first)) {
+    // A person's page in this collection (spec 2.1, Views of rows), which needs no row: by handle, or by key.
+    const raw = parts[1]!;
+    const pairs = raw.startsWith("@(") && raw.endsWith(")") ? JSON.parse(decodeStableKey(raw.slice(2, -1)) ?? "null") as [string, unknown][] | null : null;
+    const named = raw.startsWith("@(") ? null : literal(raw);
+    const id = pairs ? (pairs.length === 1 && pairs[0]![0] === "id" ? pairs[0]![1] : null) : named && (people?.id(named) ?? named);
+    if (!isPersonValue(id)) return null;
+    const typed = logical(), stableKey = JSON.stringify([["id", id]]), title = people?.handle(id) ?? id;
+    path.push("Person", title);
+    if (resolve) return resolve(logical(), stableKey);
+    return render ? render("", logical(), false, [], { node: typed, table: "Person", stableKey, title }) : response(`# ${title}\n`);
+  }
   const table = first && first !== main && !parts[0]!.startsWith("@(") && rows.has(first) ? first : main;
   if (table && table !== main) { path.push(table); parts.shift(); }
   const children = table ? rows.get(table) ?? [] : [];

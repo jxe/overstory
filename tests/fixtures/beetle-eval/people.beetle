@@ -1,7 +1,7 @@
 // Fields a schema gives Person, kept in its own tree, and people's own pages.
 main table Team:
-  name:    Text
-  lead:    Person (inverse Person.leads[])
+  name: Text
+  lead: Person (inverse Person.leads[])
 
 enum Role:
   Member
@@ -10,11 +10,11 @@ enum Role:
 table Person:
   ...
   nickname:  Text?
-  role:     Role (inverse Role.people[]) = Member
+  role:      Role (inverse Role.people[]) = Member
   languages: Text[]
-  team:     Team? (inverse Team.members[])
-  starred:  unordered Team[] (inverse Team.fans[])
-  follows:  unordered Person[] (inverse Person.followers[])
+  team:      Team? (inverse Team.members[])
+  starred:   unordered Team[] (inverse Team.fans[])
+  follows:   unordered Person[] (inverse Person.followers[])
 
 mutation setNickname(p: Person, name: Text):
   p.nickname = name
@@ -49,9 +49,19 @@ view():
     <Row for={t in Team}>
       <Link to={t}>{t.name}</Link>
       <Link to={t.lead}>{t.lead.name}</Link>
-      <Link to={p} for={p in t.members} where={p.role = Editor}>{p.nickname ?? p.name}</Link>
+      <Link to={p}
+        for={p in t.members}
+        where={p.role = Editor}
+      >
+        {p.nickname ?? p.name}
+      </Link>
       <Text>{count(t.fans)} fans</Text>
       <Text if={me in t.fans}>You too</Text>
     </Row>
-    <Text for={p in Person} where={p.role = Member}>{p.name}</Text>
+    <Text
+      for={p in Person}
+      where={p.role = Member}
+    >
+      {p.name}
+    </Text>
   </Column>

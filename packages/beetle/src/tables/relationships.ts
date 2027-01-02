@@ -15,7 +15,7 @@ export const PERSON_RELATION = "Person";
  */
 export const PEOPLE_TABLE = "People";
 /** What a person's profile says, which no schema declares. */
-export const PROFILE_FIELDS = ["id", "name", "handle", "portrait", "bio"] as const;
+export const PROFILE_FIELDS = ["id", "name", "handle", "portrait", "bio", "profile"] as const;
 
 /**
  * A `Person` value is a profile id, or `contact:<key>`: a placeholder naming a

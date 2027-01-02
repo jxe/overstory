@@ -144,6 +144,11 @@ function modelsOf(path: string, result: TablesResult, defaults: Record<string, R
   return [...models, person];
 }
 
+/** Whether a schema has a `view for` people, who then have pages of their own in its collection. */
+function drawsPeople(file: ViewFile): boolean {
+  return file.declarations.some(({ decl }) => decl.kind === "view" && decl.rows?.table === "Person");
+}
+
 /** The state tables and enums a file that isn't a schema declares. */
 function localModels(file: ViewFile, path: string): ModelInfo[] {
   const models: ModelInfo[] = [];
@@ -444,7 +449,7 @@ export class Checker {
   readonly planner: ElementPlanner;
   readonly isSchema: boolean;
   /** Each bound schema's checked tables and field defaults, by logical path, for the evaluator. */
-  readonly schemas = new Map<string, { result: TablesResult; defaults: Record<string, Record<string, Expr>> }>();
+  readonly schemas = new Map<string, { result: TablesResult; defaults: Record<string, Record<string, Expr>>; drawsPeople: boolean }>();
 
   constructor(readonly source: Loaded, readonly options: CheckOptions) {
     this.planner = new ElementPlanner(this);
@@ -487,7 +492,7 @@ export class Checker {
       const { tables, diagnostics, defaults } = tablesFileOf(this.source.file, true);
       const result = checkSchemaTables(tables);
       this.diagnostics.push(...diagnostics, ...result.diagnostics);
-      this.schemas.set(path, { result, defaults });
+      this.schemas.set(path, { result, defaults, drawsPeople: drawsPeople(this.source.file) });
       for (const model of modelsOf(path, result, defaults)) this.addModel(model);
       return;
     }
@@ -500,7 +505,7 @@ export class Checker {
     const { file } = parseView(text);
     const { tables, diagnostics, defaults } = tablesFileOf(file, true);
     const result = checkSchemaTables(tables);
-    this.schemas.set(path, { result, defaults });
+    this.schemas.set(path, { result, defaults, drawsPeople: drawsPeople(file) });
     const problems = [...diagnostics, ...result.diagnostics];
     if (problems.length) {
       this.error("schema-invalid", `${path} doesn't check (${problems[0]!.code}: ${problems[0]!.message})`, span);

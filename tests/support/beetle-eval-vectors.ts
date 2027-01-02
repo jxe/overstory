@@ -114,7 +114,7 @@ const CASES: Case[] = [
   { path: "/games/all-games.md", view: "#1", me: ALICE },
   { path: "/games/all-lists.md", view: "#1", me: ALICE },
   { path: "/games/authors.md", view: "#1" },
-  { path: "/games/authors.md", view: "#1", input: { person: ALICE } },
+  ...[ALICE, "contact:p1", BOB].map((id): Case => ({ path: GAMES, view: "for:Person", input: { for: JSON.stringify([["id", id]]) } })),
   { path: GAMES, view: "for:Game", me: BOB, input: { for: '[["id","G1"]]' } },
   { path: GAMES, view: "for:Game", me: BOB, input: { for: '[["id","G3"]]' } },
   { path: GAMES, view: "for:List", input: { for: '[["id","L1"]]' } },

@@ -34,7 +34,7 @@ import {
   nodeBodyName,
 } from "@ovst/protocol";
 import { escapeHTML, publicTreePath, renderNoticePage, renderPublicDataPage, renderPublicMarkdownPage, renderReservedPage, RESERVED_PAGE_SCRIPT, PAGE_ASSETS, type PublicPageChild, type StoryDownloads, type ViewTree } from "./public-page.ts";
-import { nodeMarkdown, type DrawnRow } from "./node-markdown.ts";
+import { nodeMarkdown, type DrawnRow, type People } from "./node-markdown.ts";
 import { ProtocolProjection, protocolCollectionRowMarkdown, protocolCollectionRowTitle, type ProtocolCollectionRow } from "./projection.ts";
 import { buildDirectory } from "./directory.ts";
 import { DOMAIN_CHECK_PATH, domainOrigin, type CustomDomains } from "./custom-domains.ts";
@@ -646,8 +646,9 @@ export async function serveHost(options: {
             if (!bytes) throw new Error("Missing object in retained page");
             return bytes;
           };
+          const people: People = { id: (handle) => overstoryd.accountByHandle(handle)?.id, handle: (id) => overstoryd.handleForProfile(id) };
           if (unsupported && !mutation && !url.searchParams.has("view")) {
-            return await nodeMarkdown(tree.id, root, load, path, childListMarkdown, undefined, undefined, unavailable) ?? pageNotFound();
+            return await nodeMarkdown(tree.id, root, load, path, childListMarkdown, undefined, undefined, unavailable, people) ?? pageNotFound();
           }
           if (resolveNode && !mutation) {
             const level = levelOf(tree);
@@ -656,7 +657,8 @@ export async function serveHost(options: {
             return await nodeMarkdown(tree.id, root, load, path, childListMarkdown, undefined, undefined,
               (logical, stableKey) => json({
                 ref: { tree: tree.id, path: logical, stableKey }, revision: treeURL?.[2] ? root : null, enclosingTree,
-              }, 200, { "content-type": accept, "cache-control": "no-cache", vary: "Accept, Authorization, Overstory-Access-Link" })
+              }, 200, { "content-type": accept, "cache-control": "no-cache", vary: "Accept, Authorization, Overstory-Access-Link" }),
+              people
             ) ?? pageNotFound();
           }
           // Resolve the selector at the same retained root as the read.
@@ -667,7 +669,7 @@ export async function serveHost(options: {
           if (!mutation && browser && (selector || (treeURL && !pinned && tree.canonicalPath))) {
             let resolved: string | undefined;
             const answer = await nodeMarkdown(tree.id, root, load, path, childListMarkdown, undefined, undefined,
-              logical => { resolved = logical; return new Response(null); });
+              logical => { resolved = logical; return new Response(null); }, people);
             if (!answer || resolved === undefined) return pageNotFound();
             const encode = (name: string) => name === "/" ? "" : name.split("/").map(encodeURIComponent).join("/");
             const suffix = encode(resolved);
@@ -744,6 +746,11 @@ export async function serveHost(options: {
                     publicPath: url.pathname, storyDownloads: options.storyDownloads,
                   }), 200, { vary: "Accept, Authorization, Overstory-Access-Link" });
                 }
+                // Someone no view here is for has only their profile.
+                if (row?.table === "Person") {
+                  const id = (JSON.parse(row.stableKey) as [string, string][])[0]![1];
+                  return overstoryd.get(id) && !url.pathname.startsWith("/@@" + id) ? new Response(null, { status: 302, headers: { location: "/@@" + id, "cache-control": "private, no-store" } }) : pageNotFound();
+                }
                 if (drawn?.kind === "blocks") views = drawn.views as Array<ViewTree | undefined>;
               } catch (error) {
                 if (error instanceof BeetleRefusal) return protocolError(error.code, error.message, error.status);
@@ -761,7 +768,7 @@ export async function serveHost(options: {
           } : undefined, id => {
             const nested = overstoryd.get(id);
             return !!nested && !!levelOf(nested);
-          }) ?? pageNotFound();
+          }, undefined, people) ?? pageNotFound();
         }
         const viewsRoute = liveRoot ?? /^\/\.overstory\/trees\/([^/]+)\/views$/.exec(url.pathname);
         if (request.method === "QUERY" && viewsRoute) {

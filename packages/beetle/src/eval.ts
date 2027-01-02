@@ -200,6 +200,11 @@ export function linkFrom(from: string, link: string, to: string): string {
   return [...base.slice(shared).map(() => ".."), ...target.slice(shared)].join("/") + (path.endsWith("/") ? "/" : "") + (at < 0 ? "" : link.slice(at));
 }
 
+/** The address of a person's profile; null for a placeholder, who has none yet. */
+function profileAddress(person: Row): string | null {
+  return typeof person.data.id === "string" && person.data.id.startsWith("tr_") ? `overstory://${person.data.id}` : null;
+}
+
 /** A value as an element's property: a row as `{ row, key }`, an enum value with its fields. */
 export function toProp(v: Value): unknown {
   if (v instanceof Row) return { row: v.model, key: v.keyValue ?? null };
@@ -326,6 +331,7 @@ export class Evaluator {
           return relationship.cardinality === "many" ? rows : rows[0] ?? null;
         }
       }
+      if (name === "profile") return profileAddress(v);
       return (v.data[name] ?? null) as Value;
     }
     const store = this.storeOf(v.model);
@@ -694,9 +700,19 @@ export class Evaluator {
     return typeof v === "string" ? linkFrom(this.checker.source.path, v, this.files.keys().next().value!) : v instanceof Row ? this.addressOf(v) : null;
   }
 
-  /** The address of a row's page, from the drawn file's folder, or a person's profile; null when it has none. */
+  /**
+   * The address of a row's page, from the drawn file's folder; null when it has none. A person's is
+   * their page in the collection whose schema draws people, or else their profile.
+   */
   private addressOf(row: Row): string | null {
-    if (row.model === "Person") return typeof row.data.id === "string" && row.data.id.startsWith("tr_") ? `overstory://${row.data.id}` : null;
+    if (row.model === "Person") {
+      const id = row.data.id;
+      if (typeof id !== "string") return null;
+      for (const [path, schema] of this.checker.schemas) {
+        if (schema.drawsPeople) return linkFrom(path, `Person/@(${encodeStableKey(JSON.stringify([["id", id]]))})`, this.files.keys().next().value!);
+      }
+      return profileAddress(row);
+    }
     const model = this.checker.models.get(row.model);
     if (model?.kind !== "data" || model.key.length !== row.key.length) return null;
     const token = encodeStableKey(JSON.stringify(model.key.map((name, i) => [name, row.data[row.key[i]!]])));
