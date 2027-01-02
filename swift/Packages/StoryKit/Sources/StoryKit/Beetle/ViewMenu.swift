@@ -31,8 +31,12 @@ extension ViewElement {
 
     /// What VoiceOver calls a `Menu`: its label, or "More" when that is only dots.
     var menuName: String {
-        let label = ViewValue.text(props["label"]).trimmingCharacters(in: .whitespacesAndNewlines)
-        return label.allSatisfy { "….⋯".contains($0) } ? "More" : label
+        isMoreMenu ? "More" : ViewValue.text(props["label"]).trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    /// Whether a `Menu`'s label is only dots, which draws as a symbol with no border.
+    var isMoreMenu: Bool {
+        ViewValue.text(props["label"]).allSatisfy { "….⋯".contains($0) || $0.isWhitespace }
     }
 }
 
@@ -74,20 +78,31 @@ struct ViewMenu: View {
                     Button { isOpen = true } label: { label }
                         .popover(isPresented: $isOpen, arrowEdge: .bottom) {
                             ViewMenuPanel(element: element, context: panelContext, close: isSheet ? { isOpen = false } : nil)
+                                .controlSize(.regular)
                                 .presentationCompactAdaptation(.sheet)
                         }
                 }
             }
-            .buttonStyle(.bordered)
+            .modifier(ViewMenuButtonStyle(isMore: element.isMoreMenu))
             .accessibilityLabel(element.menuName)
             if let error = run.error { ViewErrorText(message: error.message) }
         }
     }
 
     private var label: some View {
-        ViewIconLabel(title: ViewValue.text(element.props["label"]), symbol: element.symbol)
-            .opacity(run.isRunning ? 0.4 : 1)
-            .overlay { if run.isRunning { ProgressView().controlSize(.small) } }
+        Group {
+            if element.isMoreMenu {
+                Image(systemName: element.symbol ?? "ellipsis")
+                    #if os(iOS)
+                    .frame(minWidth: 44, minHeight: 44)
+                    .contentShape(.rect)
+                    #endif
+            } else {
+                ViewIconLabel(symbol: element.symbol) { Text(ViewValue.text(element.props["label"])) }
+            }
+        }
+        .opacity(run.isRunning ? 0.4 : 1)
+        .overlay { if run.isRunning { ProgressView().controlSize(.small) } }
     }
 
     /// Following a link closes the panel first, so it doesn't stay over the page it opens.
@@ -103,16 +118,45 @@ struct ViewMenu: View {
     }
 }
 
-/// Words with their icon before them, when there is one to draw.
-private struct ViewIconLabel: View {
-    let title: String
+/// A "…" has no border, as in Apple's apps, and on the Mac shows one under the pointer.
+private struct ViewMenuButtonStyle: ViewModifier {
+    let isMore: Bool
+
+    func body(content: Content) -> some View {
+        if isMore {
+            #if os(macOS)
+            // A native menu takes its size from the control size, and ignores its label's frame.
+            content.buttonStyle(.accessoryBar).controlSize(.large)
+            #else
+            content.buttonStyle(.borderless).tint(.secondary)
+            #endif
+        } else {
+            content.buttonStyle(.bordered)
+        }
+    }
+}
+
+/// What a Button, a Link or a Menu says, with its icon before it when there is one to draw.
+struct ViewIconLabel<Title: View>: View {
     let symbol: String?
+    @ViewBuilder let title: Title
 
     var body: some View {
         if let symbol {
-            Label(title, systemImage: symbol).labelStyle(.titleAndIcon)
+            Label { title } icon: { Image(systemName: symbol).accessibilityHidden(true) }.labelStyle(ViewIconLabelStyle())
         } else {
-            Text(title)
+            title
+        }
+    }
+}
+
+/// An icon on the words' baseline, at their size. A tall symbol reaches past the line instead of
+/// making it taller, so buttons beside each other have one height.
+private struct ViewIconLabelStyle: LabelStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        HStack(alignment: .firstTextBaseline, spacing: 6) {
+            configuration.icon.padding(.vertical, -3)
+            configuration.title
         }
     }
 }
@@ -123,13 +167,23 @@ private struct ViewMenuItem: View {
     let run: ViewActionRun
 
     var body: some View {
-        let label = ViewIconLabel(title: element.text.trimmingCharacters(in: .whitespacesAndNewlines), symbol: element.symbol)
         if element.type == "Link" {
             let to = element.string("to")
             Button { if let to { context.host.open(to) } } label: { label }.disabled(to == nil)
         } else {
             let press = ViewPress(element, context)
             Button { Task { await press.run(run) } } label: { label }.disabled(!press.isEnabled)
+        }
+    }
+
+    /// The system lays a menu's icons out itself.
+    @ViewBuilder
+    private var label: some View {
+        let title = element.text.trimmingCharacters(in: .whitespacesAndNewlines)
+        if let symbol = element.symbol {
+            Label(title, systemImage: symbol).labelStyle(.titleAndIcon)
+        } else {
+            Text(title)
         }
     }
 }

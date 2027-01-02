@@ -34,6 +34,8 @@ struct ViewTreeTests {
         #expect(try menu(#""Some text",\#(button)"#).menuItems == nil)
         #expect(try menu("", label: "…").menuName == "More")
         #expect(try menu("", label: "Add to list").menuName == "Add to list")
+        #expect(try menu("", label: " ... ").isMoreMenu)
+        #expect(try !menu("", label: "More…").isMoreMenu)
         // What a menu hides doesn't name the page, and a list with one isn't the client's own list.
         let heading = #"{"type":"Text","props":{"style":"heading"},"children":["Hidden"],"key":null}"#
         #expect([ViewTreeItem.element(try menu(heading))].heading == nil)
