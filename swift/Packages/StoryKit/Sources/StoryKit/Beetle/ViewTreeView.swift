@@ -100,16 +100,23 @@ final class ViewPendingValue {
     /// How long to wait for the view after a success. A mutation need not store what it was given.
     @ObservationIgnored private let patience: Duration
     @ObservationIgnored private var choices = 0
+    /// What the reader chose while the last choice was on its way, which goes after it.
+    @ObservationIgnored private var next: (@MainActor (ViewActionRun) async -> Bool)?
 
     init(patience: Duration = .seconds(5)) { self.patience = patience }
 
-    /// Shows `value` and runs `commit`, which says whether it succeeded. While one runs, another is ignored.
-    func give(_ value: JSONValue, commit: (ViewActionRun) async -> Bool) async {
-        guard !run.isRunning else { return }
+    /// Shows `value` and runs `commit`, which says whether it succeeded. What is given while one
+    /// runs shows at once too, and the last of it runs next.
+    func give(_ value: JSONValue, commit: @escaping @MainActor (ViewActionRun) async -> Bool) async {
         choices += 1
-        let choice = choices
         self.value = value
-        guard await commit(run) else { self.value = nil; return }
+        guard !run.isRunning else { next = commit; return }
+        next = commit
+        while let commit = next {
+            next = nil
+            guard await commit(run) else { next = nil; self.value = nil; return }
+        }
+        let choice = choices
         guard self.value != nil else { return }
         let patience = patience
         Task { [weak self] in
@@ -363,11 +370,13 @@ private struct ViewGradually<Item: Identifiable, Content: View>: View where Item
     var body: some View {
         let ids = drawsWhole ? [] : items.map(\.id)
         let batches = latest ?? ViewBatches(of: ids, after: state?.drawnItems ?? [])
-        ForEach(drawsWhole ? items[...] : items.prefix(batches.count(of: ids))) { content($0) }
+        let count = drawsWhole ? items.count : batches.count(of: ids)
+        ForEach(items.prefix(count)) { content($0) }
         // Only a list with something left to draw, or to remember, has this last item.
         let next = { var next = batches; next.advance(past: ids); return next }()
         if next != batches {
             Color.clear.frame(width: 0, height: 0).accessibilityHidden(true)
+                .layoutValue(key: ViewFlowItem.self, value: ViewFlowItem(rest: items.count - count))
                 .onGeometryChange(for: Bool.self) { end in
                     guard let window = end.bounds(of: .scrollView(axis: .vertical)) else { return true }
                     return window.maxY + window.height > 0
@@ -1067,17 +1076,21 @@ private struct ViewRowsView: View {
                 if let value = group.value {
                     ViewGroupHeading(value: value, context: context).padding(.top, index == 0 ? 0 : 12)
                 }
-                ViewGradually(items: group.lines.enumerated().map { Line(id: String($0), element: $1) }, state: context.host.state) { line in
-                    if rows.isNative {
-                        HStack(alignment: .firstTextBaseline, spacing: 8) {
-                            ViewItems(items: line.element.children, context: context, container: .row)
-                            Spacer(minLength: 0)
-                        }
-                        .padding(.vertical, 5)
-                        Divider()
-                    } else {
-                        ViewRowLayout(spacing: spacing, fills: true) {
-                            ViewItems(items: line.element.children, context: context, container: .row)
+                ViewColumnLayout(spacing: rows.isNative ? 0 : spacing, fills: true) {
+                    ViewGradually(items: group.lines.enumerated().map { Line(id: String($0), element: $1) }, state: context.host.state) { line in
+                        if rows.isNative {
+                            VStack(spacing: 0) {
+                                HStack(alignment: .firstTextBaseline, spacing: 8) {
+                                    ViewItems(items: line.element.children, context: context, container: .row)
+                                    Spacer(minLength: 0)
+                                }
+                                .padding(.vertical, 5)
+                                Divider()
+                            }
+                        } else {
+                            ViewRowLayout(spacing: spacing, fills: true) {
+                                ViewItems(items: line.element.children, context: context, container: .row)
+                            }
                         }
                     }
                 }

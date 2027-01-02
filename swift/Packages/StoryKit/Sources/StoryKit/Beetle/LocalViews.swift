@@ -213,9 +213,13 @@ public final class LocalViews {
         }
     }
 
+    /// How many changes have been undone, which a drawing under way may still show.
+    @ObservationIgnored private var undone = 0
+
     private func drop(_ change: Change) {
         guard let index = changes.firstIndex(where: { $0.id == change.id }) else { return }
         changes.remove(at: index)
+        undone += 1
         redraw()
     }
 
@@ -294,9 +298,10 @@ public final class LocalViews {
             repeat {
                 outdated.remove(name)
                 guard let source, source.draws(name) else { break }
+                let undone = undone
                 // A view that can't be drawn here shows what the host answers, which says why.
                 let drawn = await Result { try await source.draw(name, input: input, state: state(of: name).values, changes: changes.map(\.action)) }
-                guard self.source?.draws(name) == true else { continue }
+                guard self.source?.draws(name) == true, undone == self.undone else { continue }
                 let tree = try? drawn.get().tree
                 if trees[name] != tree { trees[name] = tree }
                 // Only what the reader has settled on.

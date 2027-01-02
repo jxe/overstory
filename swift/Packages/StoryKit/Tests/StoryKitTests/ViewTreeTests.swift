@@ -82,14 +82,34 @@ struct ViewTreeTests {
         let pending = ViewPendingValue()
         await give(pending, new) {
             #expect(pending.value == new)
-            // An older drawing, and another choice, change nothing while it runs.
+            // An older drawing changes nothing while it runs.
             pending.drawn(old)
-            await give(pending, other)
             #expect(pending.value == new)
         }
         #expect(pending.value == new && !pending.run.isRunning)
         pending.drawn(new)
         #expect(pending.value == nil)
+
+        // The last of what is chosen meanwhile shows at once, and goes next.
+        @MainActor final class Ran { var values: [JSONValue] = [] }
+        let ran = Ran()
+        await give(pending, new) {
+            ran.values.append(new)
+            await give(pending, old) { ran.values.append(old) }
+            await give(pending, other) { ran.values.append(other) }
+            #expect(pending.value == other)
+            pending.drawn(new)
+            #expect(pending.value == other)
+        }
+        #expect(ran.values == [new, other] && pending.value == other)
+        pending.drawn(other)
+        #expect(pending.value == nil)
+        // None of it goes after a refusal.
+        await give(pending, new) {
+            await give(pending, other) { ran.values.append(other) }
+            throw ViewActionError(code: "conflict", message: "No")
+        }
+        #expect(ran.values.count == 2 && pending.value == nil)
 
         // The view is first.
         await give(pending, new) { pending.drawn(new) }
@@ -626,6 +646,10 @@ struct LocalViewsTests {
         // A list let go of and made again starts as far as it had come.
         #expect(ViewBatches(of: ids, after: Set(ids.prefix(40))).count(of: ids) == 50)
         #expect(ViewBatches(of: ids, after: []).count(of: ids) == 16)
+        // There is room for the rest meanwhile.
+        #expect(ViewFlowItem.room(for: 10, after: [500, 40, 60] + Array(repeating: 50, count: 10), spacing: 8) == 580)
+        #expect(ViewFlowItem.room(for: 10, after: [50, 50], spacing: 8, perLine: 4) == 174)
+        #expect(ViewFlowItem.room(for: 0, after: [50], spacing: 8) == 0)
     }
 
     private func defaults(_ name: String) throws -> UserDefaults {
