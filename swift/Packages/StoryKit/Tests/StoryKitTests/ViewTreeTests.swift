@@ -554,9 +554,10 @@ struct LocalViewsTests {
         files["/schema.beetle"] = files["/app/schema.beetle"]
         files["/app/schema.beetle"] = nil
         files["/app/Search.beetle"] = "view:\n  <Text>{count(Game)}</Text>\n"
-        #expect(try await LocalViewSource.load(path: "/app/Search.beetle", names: [""], context: BeetleContext(me: nil), previous: edited, read: { [files] in files[$0] }, rows: { [files] _ in
+        let moved = try await LocalViewSource.load(path: "/app/Search.beetle", names: [""], context: BeetleContext(me: nil), previous: edited, read: { [files] in files[$0] }, rows: { [files] _ in
             WorkspaceCollectionRows(schema: compileCollectionSchema(files["/schema.beetle"]!), rows: ["Game": []])
-        })?.isChanged == true)
+        })
+        #expect(moved?.isChanged == true)
     }
 
     @Test("A long list is drawn a batch at a time, and what is drawn stays")

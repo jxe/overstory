@@ -74,9 +74,9 @@ struct RowQueueTests {
         let first = try gamesTree()
         let log = try GamesCollection.firstEntryLog()
         let next = try ProtocolObjectCodec.object(.log(ProtocolLog(previous: log.head, rows: 2, rowsHash: GamesCollection.rowsHash, body: .changes([
-            GamesCollection.remove("go"),
-            GamesCollection.set(GamesCollection.game("chess", "Chess", "Polished")),
             GamesCollection.set(GamesCollection.game("baduk", "Baduk", "Draft")),
+            GamesCollection.set(GamesCollection.game("chess", "Chess", "Polished")),
+            GamesCollection.remove("go"),
         ]))))
         let schema = try ProtocolObjectCodec.object(.file(Data(GamesCollection.source.utf8)))
         let games = try ProtocolObjectCodec.object(.directory([.init(name: "schema.beetle", file: schema.hash, created: 0, modified: 0)],

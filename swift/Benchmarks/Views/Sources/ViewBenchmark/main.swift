@@ -18,7 +18,11 @@ func measure(_ name: String, runs: Int = 9, lasting: Duration? = nil, _ work: ()
         let spent = ContinuousClock.now - start
         times.append(Double(spent.components.seconds) * 1000 + Double(spent.components.attoseconds) / 1e15)
     }
-    times.sort()
+    report(name, times)
+}
+
+func report(_ name: String, _ unsorted: [Double]) {
+    let times = unsorted.sorted()
     print(name.padding(toLength: 44, withPad: " ", startingAt: 0), String(format: "median %8.2f   best %8.2f", times[times.count / 2], times[0]))
 }
 
@@ -71,6 +75,76 @@ func item(_ node: BeetleNode) -> ViewTreeItem {
     }
 }
 
+/// What the host was asked to draw: what says whether all of a tree has been.
+@MainActor
+enum Asked {
+    static var drawn: Set<String> = []
+    static var calls = 0
+    static func add(_ name: String) { drawn.insert(name); calls += 1 }
+}
+
+/// What `items` ask the host to draw, by the same names. A menu's own is drawn when it opens.
+func asks(_ items: [ViewTreeItem]) -> Set<String> {
+    items.reduce(into: []) { all, item in
+        guard case let .element(element) = item, element.type != "Menu" else { return }
+        switch element.type {
+        case "Markdown": all.insert("markdown \(element.string("source") ?? "")")
+        case "Image": all.insert(ViewValue.person(element.props["person"]).map { "portrait \($0)" } ?? "image \(element.string("src") ?? "")")
+        default: break
+        }
+        all.formUnion(asks(element.children))
+    }
+}
+
+/// The tree with only the first `limit` of its longest row, as a search leaves it.
+func searched(_ items: [ViewTreeItem], limit: Int) -> [ViewTreeItem] {
+    let longest = longestList(items)
+    func visit(_ item: ViewTreeItem) -> ViewTreeItem {
+        guard case var .element(element) = item else { return item }
+        element.children = element.children.count == longest ? Array(element.children.prefix(limit)) : element.children.map(visit)
+        return .element(element)
+    }
+    return items.map(visit)
+}
+
+func longestList(_ items: [ViewTreeItem]) -> Int {
+    items.reduce(0) { most, item in if case let .element(element) = item { max(most, element.children.count, longestList(element.children)) } else { most } }
+}
+
+func milliseconds(_ duration: Duration) -> Double {
+    Double(duration.components.seconds) * 1000 + Double(duration.components.attoseconds) / 1e15
+}
+
+/// From `change` until all of `tree` is drawn, letting the main thread's other work run in
+/// between as an app does: how long it took, and the longest the main thread was held.
+/// What `view` may show already, `before`, isn't waited for.
+@MainActor
+func drawAll(_ view: NSView, _ tree: [ViewTreeItem], after before: [ViewTreeItem] = [], _ change: () -> Void) -> (total: Double, stall: Double) {
+    let wanted = asks(tree).subtracting(asks(before)), began = ContinuousClock.now
+    Asked.drawn = []
+    change()
+    view.layoutSubtreeIfNeeded()
+    view.displayIfNeeded()
+    var finished = ContinuousClock.now
+    var stall = milliseconds(finished - began), quiet = 0
+    // A list's batches come a frame apart, so ten short turns with nothing drawn are the end.
+    while quiet < 10 || !wanted.isSubset(of: Asked.drawn) {
+        let calls = Asked.calls, start = ContinuousClock.now
+        RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.004))
+        view.layoutSubtreeIfNeeded()
+        view.displayIfNeeded()
+        let end = ContinuousClock.now
+        quiet = Asked.calls == calls ? quiet + 1 : 0
+        if quiet == 0 { finished = end }
+        stall = max(stall, milliseconds(end - start))
+        if milliseconds(end - began) > 15_000 {
+            print("    not all drawn after 15 s: \(wanted.subtracting(Asked.drawn).count) of \(wanted.count) missing")
+            break
+        }
+    }
+    return (milliseconds(finished - began), stall)
+}
+
 func count(_ items: [ViewTreeItem]) -> Int {
     items.reduce(0) { sum, item in if case let .element(element) = item { sum + 1 + count(element.children) } else { sum + 1 } }
 }
@@ -113,10 +187,11 @@ if let problem = collection.schema.diagnostics.first { fatalError("\(problem)") 
 measure("rows as views read them") { _ = try! beetleRows(collection) }
 let tables = try beetleRows(collection)
 
-let host = ViewTreeHost(run: { _ in }, open: { _ in }, markdown: { source, lines in AnyView(Text(ViewMarkdown.text(source)).lineLimit(lines)) },
-                        image: { _, _ in AnyView(Color.clear.frame(width: 20, height: 20)) },
-                        portrait: { _ in AnyView(Circle().frame(width: 20, height: 20)) }, personName: { _ in nil })
+let host = ViewTreeHost(run: { _ in }, open: { _ in }, markdown: { source, lines in Asked.add("markdown \(source)"); return AnyView(Text(ViewMarkdown.text(source)).lineLimit(lines)) },
+                        image: { source, _ in Asked.add("image \(source)"); return AnyView(Color.clear.frame(width: 20, height: 20)) },
+                        portrait: { person in Asked.add("portrait \(person)"); return AnyView(Circle().frame(width: 20, height: 20)) }, personName: { _ in nil })
 _ = NSApplication.shared
+setvbuf(stdout, nil, _IOLBF, 0)
 
 @MainActor
 func bench(_ label: String, path: String, name: String, input: [String: JSONValue] = [:]) throws {
@@ -152,6 +227,15 @@ func bench(_ label: String, path: String, name: String, input: [String: JSONValu
         return
     }
     measure("  first display", runs: 5) { displayFirst() }
+    var all: [(total: Double, stall: Double)] = []
+    for _ in 0..<5 {
+        var shown: NSWindow?
+        let view = NSHostingView(rootView: AnyView(EmptyView()))
+        all.append(drawAll(view, tree) { view.rootView = show(tree); shown = window(view) })
+        shown?.contentView = nil
+    }
+    report("  all of it drawn", all.map(\.total))
+    report("    longest the main thread was held", all.map(\.stall))
     let view = NSHostingView(rootView: show(tree)), shown = window(view)
     view.layoutSubtreeIfNeeded()
     var isNext = false
@@ -160,6 +244,20 @@ func bench(_ label: String, path: String, name: String, input: [String: JSONValu
         view.rootView = show(isNext ? next : tree)
         view.layoutSubtreeIfNeeded()
         view.displayIfNeeded()
+    }
+    if longestList(tree) > 100 {
+        print("  one character typed in search, all drawn before")
+        _ = drawAll(view, tree, after: tree) { view.rootView = show(tree) }
+        let few = searched(tree, limit: 5)
+        var toFew: [(total: Double, stall: Double)] = [], toAll = toFew
+        for _ in 0..<5 {
+            toFew.append(drawAll(view, few, after: tree) { view.rootView = show(few) })
+            toAll.append(drawAll(view, tree, after: few) { view.rootView = show(tree) })
+        }
+        report("    to 5 cards", toFew.map(\.total))
+        report("      longest the main thread was held", toFew.map(\.stall))
+        report("    back to all, all drawn", toAll.map(\.total))
+        report("      longest the main thread was held", toAll.map(\.stall))
     }
     shown.contentView = nil
 }
