@@ -291,7 +291,7 @@ private struct ViewElementView: View {
         content(facts, fillsWidth: fillsWidth)
             .frame(maxWidth: fillsWidth ? .infinity : nil, maxHeight: fillsHeight ? .infinity : nil, alignment: .topLeading)
             .padding(facts.padding.points)
-            .modifier(ViewRoleModifier(role: facts.role, isPageTitle: element.isPageTitle))
+            .modifier(ViewRoleModifier(role: element.type == "Link" && facts.role == .tag ? nil : facts.role, isPageTitle: element.isPageTitle))
             .modifier(ViewWidthModifier(minimum: facts.minWidth.map { $0 * em }, maximum: facts.maxWidth.map { $0 * em }))
             .layoutValue(key: ViewFlowItem.self, value: ViewFlowItem(grow: facts.grow, placement: container == .root ? .start : facts.placement))
     }
@@ -309,15 +309,19 @@ private struct ViewElementView: View {
             let lines: Int? = if case let .number(count)? = element.props["lines"], count >= 1, count < 10_000 { Int(count) } else { nil }
             context.host.markdown(element.string("source") ?? "", lines)
         case "Link":
-            Button {
+            let link = Button {
                 if let to = element.string("to") { context.host.open(to) }
             } label: {
                 ViewIconLabel(symbol: element.symbol) { children(facts, fills: fillsWidth) }
             }
-            .buttonStyle(.plain)
             .foregroundStyle(.tint)
             .accessibilityAddTraits(.isLink)
             .disabled(element.string("to") == nil)
+            if facts.role == .tag {
+                link.buttonStyle(ViewTagLinkStyle()).padding(.vertical, -ViewQuietButtonStyle.reach)
+            } else {
+                link.buttonStyle(.plain)
+            }
         case "Image":
             if let person = ViewValue.person(element.props["person"]) {
                 context.host.portrait(person)
@@ -413,6 +417,30 @@ private struct ViewRoleModifier: ViewModifier {
                 .padding(.vertical, 2)
                 .background(.quaternary.opacity(0.6), in: Capsule())
         }
+    }
+}
+
+/// A tag that is a link: all of it takes the click, and it darkens under the pointer.
+private struct ViewTagLinkStyle: ButtonStyle {
+    @State private var isHovered = false
+    @Environment(\.isEnabled) private var isEnabled
+
+    /// 13 points on either, a little smaller than the text around it.
+    #if os(macOS)
+    private let font = Font.body
+    #else
+    private let font = Font.footnote
+    #endif
+
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .font(font)
+            .padding(.horizontal, 8)
+            .padding(.vertical, 2)
+            .background(.quaternary.opacity(isEnabled && (isHovered || configuration.isPressed) ? 1 : 0.6), in: Capsule())
+            .onHover { isHovered = $0 }
+            .padding(.vertical, ViewQuietButtonStyle.reach)
+            .contentShape(.rect)
     }
 }
 
