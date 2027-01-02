@@ -152,9 +152,10 @@ export async function submitNodes(db: Database, store: AcceptedUpdateStore, vaul
       await validateChildren(changes.typed, candidate.load);
       applyProfile = await prepare(basis === head.root ? candidate
         : { ...candidate, changes: await changedNodeObjects(head.root, root, candidate.load) });
-    } catch {
+    } catch (error) {
       if (fault) throw fault;
-      return reject("Invalid or unsupported operation");
+      // The author needs the cause: a schema the host can't read, most often.
+      return reject(`Invalid or unsupported operation: ${error instanceof Error ? error.message : String(error)}`);
     }
     const record = bindings.finish(changeId);
     let resultsAtRoot = encodeCanonicalCBOR(record);

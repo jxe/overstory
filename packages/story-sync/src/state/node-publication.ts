@@ -11,6 +11,12 @@ import type { SharedTreePlacement, RemoteTreeDescriptor, Hash } from "@ovst/prot
 import type { CollectionProjections } from "./providers/collection-projection.ts";
 
 export type PlacementReset = { behind?: { commitId: string; root: string; snapshot: TreeSnapshot }; previousRoot: string; previousCommit: string; root: string; commitId: string };
+/** The host refused the folder's changes: that folder's own trouble, which says nothing about the others. */
+export class RefusedScanError extends Error {
+  override readonly name = "RefusedScanError";
+  constructor(detail: string, readonly repeated = false) { super(detail); }
+}
+
 type Base = Pick<NodeCommit, "commitId" | "tree" | "root"> & { objects: TreeSnapshot["objects"] };
 type Initial = { tree: string; commitId: null; root: ""; objects: TreeSnapshot["objects"] };
 type Transport = Pick<ProtocolClient, "origin" | "submitNodeUpdates">;
@@ -194,6 +200,8 @@ export class NodePublication {
     }
   }
 
+  /** The change the host refused while this journal was open, and its head then. */
+  private refused?: { change: string; head: string | null };
   private previewed?: { root: string; update: string; directory: string; at: number; candidate: string };
 
   private async scanForPublication(directory: string, basis: TreeSnapshot, update: string, projections: CollectionProjections) {
@@ -409,6 +417,23 @@ export class NodePublication {
     if (pending.length > 1 || (pending.length && pending[0]!.change !== binding?.change_id) ||
         (control.attempt && control.attemptTip !== pending[0]?.change)) throw new Error("Inconsistent retained scan");
     let record = pending[0];
+    if (record && control.held && !binding?.next_commit && writable) {
+      // The host refused this scan, so nothing of it was accepted. Repeating
+      // it can't help until something has changed: the folder, the host's
+      // head, or this process (and perhaps the host) since. Then scan afresh.
+      const now = Date.parse(record.update.at);
+      const scan = await scanNodePlacement(directory, now, projections.readNode.bind(projections), basis);
+      const same = scan.root === record.candidate.root;
+      if (same && this.refused?.change === record.change && this.refused.head === remote.update) {
+        throw new RefusedScanError(control.held.detail ?? control.held.reason, true);
+      }
+      delete control.attempt;
+      delete control.attemptTip;
+      delete control.held;
+      await store.write(control, "current");
+      await log.discard(new Set([record.change]));
+      record = undefined;
+    }
     if (!record) {
       // An interruption before admission leaves only the binding. After settlement
       // the durable control already records incorporation of the local change.
@@ -464,6 +489,11 @@ export class NodePublication {
     });
     try {
       const result = await runner.syncOnce();
+      const held = runner.heldRequest();
+      if (held) {
+        this.refused = { change: record.change, head: remote.update };
+        throw new RefusedScanError(held.detail ?? held.reason);
+      }
       if (result.state !== "current" || result.pending) throw new Error(result.detail ?? result.state);
       this.db.run("DELETE FROM runner_scan");
       return installed;

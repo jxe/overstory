@@ -116,6 +116,22 @@ export class AccessControl {
     });
   }
 
+  /**
+   * Whether the tree was taken down with its people: every administrator it
+   * names is a person whose account here was turned off, as removing them from
+   * the community does (accounts §1.2). It is then served to nobody, and comes
+   * back with any of them. The community's own tree is never taken down. A
+   * group, or a profile that never had an account here, still administers.
+   */
+  withdrawn(tree: HostTree): boolean {
+    const id = tree.governs ?? tree.id;
+    const admins = this.administrators(id);
+    return admins.length > 0 && admins.every((admin) => {
+      const subject = subjectProfile(admin, this.pins(id));
+      return !!subject && this.accounts.account(subject.tree)?.enabled === false;
+    }) && this.host.tree(id)?.canonicalPath !== "/";
+  }
+
   /** Whether a profile holds `operation` at `path` of an ordinary tree by its
    * own access: administration or a rule without `app` that matches it. */
   private holds(profile: string | null, tree: string, path: string, operation: TreeOperation, linkDigest?: string): boolean {
@@ -155,7 +171,7 @@ export class AccessControl {
    */
   executionAllows(context: ExecutionContext, grant: ExecutionGrant, path: string, operation: AccessOperation): boolean {
     const tree = this.host.tree(grant.tree);
-    if (!tree || tree.kind !== "ordinary") return false;
+    if (!tree || tree.kind !== "ordinary" || this.withdrawn(tree)) return false;
     const caller = context.caller ? this.accounts.enabledAccount(context.caller) : null;
     if (context.caller && !caller) return false;
     const callerProfile = caller?.id ?? null;
@@ -200,7 +216,7 @@ export class AccessControl {
    */
   level(account: HostAccount | null, treeOrID: string | HostTree, linkDigest?: string): "write" | "read" | null {
     const tree = typeof treeOrID === "string" ? this.host.tree(treeOrID) : treeOrID;
-    if (!tree) return null;
+    if (!tree || this.withdrawn(tree)) return null;
     const profile = account?.id ?? null;
     if (tree.kind === "tree-configuration") return !!account && !!tree.governs && this.administers(profile, tree.governs) ? "write" : null;
     if (this.administers(profile, tree.id)) return "write";
@@ -211,7 +227,7 @@ export class AccessControl {
 
   private allows(account: HostAccount | null, treeOrID: string | HostTree, operation: "read" | "write", linkDigest?: string): boolean {
     const tree = typeof treeOrID === "string" ? this.host.tree(treeOrID) : treeOrID;
-    if (!tree) return false;
+    if (!tree || this.withdrawn(tree)) return false;
     // Only a tree's administrators see its configuration.
     if (tree.kind === "tree-configuration") return !!account && !!tree.governs && this.administers(account.id, tree.governs);
     return this.holds(account?.id ?? null, tree.id, "/", operation, linkDigest);
@@ -225,7 +241,7 @@ export class AccessControl {
    */
   visitorCanRead(visitor: VisitorAuthentication, treeOrID: string | HostTree, linkDigest?: string): boolean {
     const tree = typeof treeOrID === "string" ? this.host.tree(treeOrID) : treeOrID;
-    if (!tree || tree.kind !== "ordinary") return false;
+    if (!tree || tree.kind !== "ordinary" || this.withdrawn(tree)) return false;
     const context = {
       callerProfile: visitor.profileTree,
       callerHomeHost: visitor.homeHost,

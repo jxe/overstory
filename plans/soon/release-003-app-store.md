@@ -23,4 +23,4 @@
 ## Open questions
 
 - Is the public listing for people with their own host, for people invited to someone's host, or both? The first-launch screen follows from the answer, and so does whether this waits for Sharing 001: until then a person who finds the app with no Mac can only look around.
-- Does account deletion remove the person's trees from the host, or only the account?
+- When are a removed person's trees erased? Removing someone from the community's members takes their trees down and keeps them stored (Joe, 2027-01-02); erasing them, and a person removing themselves in the app, are still to do.
