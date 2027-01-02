@@ -5,7 +5,8 @@ import SwiftUI
 
 /// A `.beetle` file opened by itself (Beetle, "View addresses"): what its view draws for the
 /// link's query, or its source when it has no such view, or no host draws it. A collection folder
-/// whose schema has a view of its own opens as that, or as its plain table.
+/// whose schema has a view of its own opens as that, or as its plain table, and a row as the first
+/// `view for` its table that draws it, or as its fields.
 struct StoryViewScreen: View {
     let node: WorkspaceNode
     let workspace: StoryWorkspaceState
@@ -18,21 +19,29 @@ struct StoryViewScreen: View {
     @Environment(\.openURL) private var openURL
 
     private var isCollection: Bool { if case .collection = node.surface { true } else { false } }
+    private var row: WorkspaceRow? { if case let .row(row) = node.surface { row } else { nil } }
     /// The folder the view's links are written from, which for a schema is the one it describes.
-    private var folder: String { isCollection ? node.reference.path : node.reference.parent?.path ?? "/" }
-    private var file: String { isCollection ? (folder == "/" ? "" : folder) + "/schema.beetle" : node.reference.path }
+    private var folder: String { row?.collection ?? (isCollection ? node.reference.path : node.reference.parent?.path ?? "/") }
+    private var file: String { isCollection || row != nil ? (folder == "/" ? "" : folder) + "/schema.beetle" : node.reference.path }
 
-    private var address: ViewAddress { ViewAddress(query: node.reference.query) }
+    private var address: ViewAddress {
+        var address = ViewAddress(query: node.reference.query)
+        if let row {
+            address.name = "for:\(row.table)"
+            address.input["for"] = [row.key]
+        }
+        return address
+    }
 
     private var request: StoryPageViews.Request? {
         guard scenePhase != .background, let client = workspace.viewsClient(for: node.reference) else { return nil }
-        return .init(client: client, tree: node.reference.tree.rawValue, path: node.reference.path, names: [address.name], input: address.input)
+        return .init(client: client, tree: node.reference.tree.rawValue, path: row?.collection ?? node.reference.path, names: [address.name], input: address.input)
     }
 
     var body: some View {
         let answer = views.answer(address.name)
         // A file of only mutations or named views has nothing to open.
-        let canDraw = workspace.viewsClient(for: node.reference) != nil && answer != .waiting
+        let canDraw = workspace.viewsClient(for: node.reference) != nil && answer != .waiting && answer != .noView
         ScrollView {
             HStack(alignment: .top, spacing: 8) {
                 VStack(alignment: .leading, spacing: 16) {
@@ -43,6 +52,8 @@ struct StoryViewScreen: View {
                     if !canDraw || showsSource {
                         if case let .collection(kind, rowCount) = node.surface {
                             StoryCollectionView(node: node, workspace: workspace, kind: kind, rowCount: rowCount)
+                        } else if let row {
+                            StoryRowFields(row: row)
                         } else {
                             StoryBeetleSourceView(node: node, workspace: workspace)
                         }
@@ -50,8 +61,8 @@ struct StoryViewScreen: View {
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
                 if canDraw {
-                    let name = showsSource ? "Show View" : isCollection ? "Show Table" : "Show Source"
-                    Button(name, systemImage: showsSource ? "rectangle.on.rectangle" : isCollection ? "tablecells" : "chevron.left.forwardslash.chevron.right") {
+                    let name = showsSource ? "Show View" : row != nil ? "Show Fields" : isCollection ? "Show Table" : "Show Source"
+                    Button(name, systemImage: showsSource ? "rectangle.on.rectangle" : row != nil ? "list.bullet.rectangle" : isCollection ? "tablecells" : "chevron.left.forwardslash.chevron.right") {
                         showsSource.toggle()
                     }
                     .labelStyle(.iconOnly)
@@ -67,7 +78,8 @@ struct StoryViewScreen: View {
             .frame(maxWidth: .infinity)
         }
         .background(StoryStyle.editorTheme.background)
-        .onChange(of: answer?.heading, initial: true) { _, heading in titled(heading) }
+        // A row has a title of its own.
+        .onChange(of: row?.title ?? answer?.heading, initial: true) { _, title in titled(title) }
         .task(id: request) { if let request { await views.follow(request) } }
         .task(id: localRequest) { if let localRequest { await views.evaluate(localRequest, provider: workspace.provider) } }
     }
@@ -130,6 +142,77 @@ struct StoryCollectionScreen<Table: View>: View {
                 if hasView != found { hasView = found }
                 try? await Task.sleep(for: .milliseconds(200))
             }
+        }
+    }
+}
+
+/// A row's page, followed while it is open: what its schema's view draws, or its fields.
+struct StoryRowScreen: View {
+    let node: WorkspaceNode
+    let row: WorkspaceRow
+    let workspace: StoryWorkspaceState
+    let titled: @MainActor (String?) -> Void
+    let open: @MainActor (WorkspaceReference) -> Void
+    @State private var current: WorkspaceNode?
+    @State private var isGone = false
+
+    private struct LoadKey: Hashable {
+        var generation: Int
+        var providerRevision: Int
+    }
+
+    var body: some View {
+        Group {
+            if isGone {
+                ContentUnavailableView("“\((current ?? node).title)” was deleted", systemImage: "trash")
+            } else {
+                StoryViewScreen(node: current ?? node, workspace: workspace, titled: titled, open: open)
+            }
+        }
+        .task(id: LoadKey(generation: workspace.generation, providerRevision: workspace.providerRevision)) {
+            for await _ in await workspace.provider.changes() {
+                do {
+                    let found = try await workspace.provider.resolve(node.location)
+                    guard !Task.isCancelled else { return }
+                    if current != found { current = found }
+                    isGone = false
+                } catch {
+                    guard !Task.isCancelled else { return }
+                    // The collection still reads, and the row isn't in it.
+                    let folder = WorkspaceReference(tree: node.reference.tree, path: row.collection)
+                    if (try? await workspace.provider.collectionRows(folder)) != nil { isGone = true }
+                }
+                try? await Task.sleep(for: .milliseconds(200))
+            }
+        }
+    }
+}
+
+/// A row's fields as they are stored.
+struct StoryRowFields: View {
+    let row: WorkspaceRow
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text(row.title).font(.title2.bold())
+            ForEach(row.fields.keys.sorted(), id: \.self) { name in
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(name).font(.caption).foregroundStyle(.secondary)
+                    Text(Self.text(row.fields[name] ?? .null)).textSelection(.enabled)
+                }
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    private static func text(_ value: JSONValue) -> String {
+        switch value {
+        case .null: ""
+        case let .string(text): text
+        case let .bool(value): value ? "yes" : "no"
+        case let .number(value): value.formatted()
+        case let .array(items): items.map(text).joined(separator: ", ")
+        case let .object(fields): fields.keys.sorted().map { "\($0): \(text(fields[$0] ?? .null))" }.joined(separator: ", ")
         }
     }
 }

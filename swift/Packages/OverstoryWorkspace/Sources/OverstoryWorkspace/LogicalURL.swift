@@ -322,6 +322,7 @@ private func resolveTreePath(sourceDirectory: String, rawDestination: String, cl
     }
     for rawSegment in rawDestination.split(separator: "/", omittingEmptySubsequences: false) {
         if rawSegment.isEmpty { continue }
+        if isRowAddress(rawSegment) { stack.append(String(rawSegment)); continue }
         guard let segment = String(rawSegment).removingPercentEncoding else { return nil }
         if segment.contains("/") || segment.contains("\\") || segment.contains("\0") { return nil }
         if segment == "." { continue }

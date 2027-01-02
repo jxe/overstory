@@ -812,9 +812,21 @@ extension Cursor {
             return .use(BeetleImport(path: path, picks: picks))
         case "view":
             skipInlineSpace()
-            let name = nameHere
+            let name = nameHere == "for" ? nil : nameHere
             position += name?.utf16.count ?? 0
-            var view = BeetleView(name: name, parameters: try parameters())
+            var view = BeetleView(name: name, parameters: nameHere == "for" ? [] : try parameters())
+            if keyword("for") {
+                if name != nil { throw failure("A view for a table's rows has no name") }
+                skipSpace()
+                let row = try self.name("a name for the row")
+                guard keyword("in") else { throw failure("Expected 'in'") }
+                skipSpace()
+                view.rows = .init(name: row, table: try self.name("a table"), conditions: keyword("where") ? try conditions() : [])
+                try headerEnd()
+                if looking(at: "{") { throw failure("A view for a table's rows draws an element, not data") }
+                try body(of: &view, first, last)
+                return .view(view)
+            }
             if !looking(at: "{") {
                 try expect(":")
                 skipInlineSpace()

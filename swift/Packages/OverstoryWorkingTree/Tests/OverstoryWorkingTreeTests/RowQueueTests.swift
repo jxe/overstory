@@ -69,6 +69,25 @@ struct RowQueueTests {
 
     private let edit = RowEdit.set(table: "Game", row: RowQueueTests.chess, field: "status", before: .string("Draft"), value: .string("Polished"), at: "2026-10-25T09:00:00.000Z")
 
+    @Test("A row has a page of its own, by its name and by its key")
+    func rowPage() async throws {
+        try await withRoot { root in
+            let workingTree = try await WorkingTree.open(at: root.appending(path: "tree"), tree: Self.tree)
+            try await workingTree.initializeFromSystem(try SnapshotBridge.replacement(snapshot: try gamesTree().snapshot, tree: Self.tree, update: "up_initial", cursor: "up_initial"))
+            let provider = WorkingTreeProvider(workingTree: workingTree)
+            for path in ["/games/chess", "/games/@(id:chess)"] {
+                let page = try await provider.resolve(WorkspaceReference(tree: Self.tree, path: path))
+                #expect(page.title == "Chess" && page.reference.path == "/games/@(id:chess)" && !page.isWritable)
+                guard case let .row(row) = page.surface else { Issue.record("\(path) is no row"); continue }
+                #expect(row.collection == "/games" && row.table == "Game" && row.key == Self.chess && row.fields["status"] == .string("Draft"))
+                #expect(page.listing == .reference(WorkspaceReference(tree: Self.tree, path: "/games")))
+            }
+            for path in ["/games/draughts", "/games/@(id:draughts)", "/games/Game/chess", "/games/chess/more", "/chess"] {
+                await #expect(throws: WorkingTreeError.self) { try await provider.resolve(WorkspaceReference(tree: Self.tree, path: path)) }
+            }
+        }
+    }
+
     @Test("A queued edit shows at once, survives being offline and goes to the host as a derived candidate")
     func queuedAndSent() async throws {
         try await withRoot { root in

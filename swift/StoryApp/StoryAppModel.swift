@@ -3281,12 +3281,7 @@ final class StoryAppModel {
             let resolved: WorkspaceNode
             if let warmed { resolved = warmed.node } else { resolved = try await workspace.provider.resolve(requestedLocation) }
             timing.mark(warmed == nil ? "resolve" : "resolve-warmed")
-            let sidebarBase: WorkspaceLocation = switch resolved.surface {
-            case .directory, .directoryDocument, .collection:
-                resolved.location
-            default:
-                resolved.location.parent ?? workspace.launchLocation
-            }
+            let sidebarBase = resolved.listing ?? workspace.launchLocation
             let listedChildren: [WorkspaceNode]
             if let warmed, sidebarBase == resolved.location { listedChildren = warmed.children }
             else { listedChildren = try await workspace.provider.children(of: sidebarBase) }
@@ -4090,12 +4085,7 @@ final class StoryAppModel {
             node = result
             binding?.reconcileReference(result.reference)
             tabs.reconcileReference(result.reference)
-            switch result.surface {
-            case .directory, .directoryDocument, .collection:
-                sidebarLocation = result.location
-            default:
-                sidebarLocation = result.location.parent ?? workspace.launchLocation
-            }
+            sidebarLocation = result.listing ?? workspace.launchLocation
         }
         pageIndexIsStale = true
         await refreshPageChildren()
@@ -4122,10 +4112,7 @@ final class StoryAppModel {
         let currentBinding = binding
         do {
             let resolved = try await workspace.provider.resolve(currentNode.location)
-            let sidebarBase: WorkspaceLocation = switch resolved.surface {
-            case .directory, .directoryDocument, .collection: resolved.location
-            default: resolved.location.parent ?? workspace.launchLocation
-            }
+            let sidebarBase = resolved.listing ?? workspace.launchLocation
             let refreshed = nestedProfileTitles(
                 in: try await workspace.provider.children(of: sidebarBase), parent: resolved
             )
@@ -4631,6 +4618,7 @@ extension StoryWorkspaceState {
     /// Whether a page can leave its tree: not the home page, and not one in Trash,
     /// which is what remains of a page already moved or thrown away.
     func canMoveToAnotherTree(_ node: WorkspaceNode) -> Bool {
+        if case .row = node.surface { return false }
         let path = node.reference.path
         return path != "/" && path != "/Trash" && !path.hasPrefix("/Trash/")
     }

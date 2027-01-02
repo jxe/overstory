@@ -567,6 +567,17 @@ func convertedBrowseSession() async throws {
 
 private func exerciseRowChoices(client: ProtocolClient, id: String, rows: UpdateCoordinator, queued: TreeSession,
                                 games: WorkspaceReference) async throws {
+    // The fixture's second game gives its key up to the one made below.
+    try await queued.provider.appendRowEdits([.delete(table: "Game", row: #"[["id","h"]]"#)], to: games)
+    for _ in 0..<100 {
+        if await rows.pendingRowEdits(collection: "/games").isEmpty { break }
+        try await Task.sleep(for: .milliseconds(50))
+    }
+    try #require(await rows.pendingRowEdits(collection: "/games").isEmpty)
+    for _ in 0..<100 {
+        if try await queued.workingTree.heads().acceptedUpdate == client.descriptor(tree: id).tree.update { break }
+        try await Task.sleep(for: .milliseconds(50))
+    }
     let gameBase = try await client.descriptor(tree: id).tree.update
     try await queued.provider.appendRowEdits([.delete(table: "Game", row: #"[["id","g"]]"#)], to: games)
     for _ in 0..<100 {

@@ -43,6 +43,33 @@ public struct WorkingTreeProvider: WorkspaceProvider, Sendable {
     }
 
     public func resolve(_ reference: WorkspaceReference) async throws -> WorkspaceNode {
+        do { return try await resolveNode(reference) } catch let error as WorkingTreeError {
+            guard case .notFound = error, reference.stableKey == nil, let row = try await resolveRow(reference) else { throw error }
+            return row
+        }
+    }
+
+    /// A row's page, by its name or its key. A table's own address, which has no page yet, leads to
+    /// the collection.
+    private func resolveRow(_ reference: WorkspaceReference) async throws -> WorkspaceNode? {
+        let parts = reference.path.split(separator: "/").map(String.init)
+        for depth in 1...2 where parts.count >= depth {
+            let folder = WorkspaceReference(tree: reference.tree, path: "/" + parts.dropLast(depth).joined(separator: "/"))
+            guard let node = try? await resolveNode(folder) else { continue }
+            guard case .collection = node.surface else { return nil }
+            let collection = try await collectionRows(folder), below = Array(parts.suffix(depth))
+            guard let row = collection.row(at: below, in: node.reference.path) else {
+                return depth == 1 && collection.holdsTable(below[0]) ? node : nil
+            }
+            var page = WorkspaceNode(reference: WorkspaceReference(tree: reference.tree, path: row.path), title: row.title, surface: .row(row),
+                                     provenance: node.provenance, isWritable: false)
+            page.provenance.physicalURL = nil
+            return page
+        }
+        return nil
+    }
+
+    private func resolveNode(_ reference: WorkspaceReference) async throws -> WorkspaceNode {
         try await workingTree.ensureLoaded(reference.path)
         if let coordinator {
             return try await coordinator

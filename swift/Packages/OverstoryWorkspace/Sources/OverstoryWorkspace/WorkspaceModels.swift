@@ -221,6 +221,7 @@ public enum WorkspaceSurface: Hashable, Codable, Sendable {
     case directoryDocument(source: String, contentRevision: String, stored: Bool)
     case file(name: String, byteCount: Int?, mediaType: String?)
     case collection(kind: String, rowCount: Int?)
+    case row(WorkspaceRow)
     case placeholder(message: String)
     case diagnostic(title: String, detail: String)
     case historical(source: String, revision: String)
@@ -284,6 +285,15 @@ public struct WorkspaceNode: Hashable, Codable, Sendable, Identifiable {
     }
 
     public var id: WorkspaceIdentity { reference.identity }
+
+    /// The folder whose children are listed beside the page: itself, or the one it is in.
+    public var listing: WorkspaceLocation? {
+        switch surface {
+        case .directory, .directoryDocument, .collection: location
+        case let .row(row): .reference(WorkspaceReference(tree: reference.tree, path: row.collection))
+        default: location.parent
+        }
+    }
 
     /// The tree directory holding the node's body file, which its relative links resolve against.
     public var sourceDirectory: String {

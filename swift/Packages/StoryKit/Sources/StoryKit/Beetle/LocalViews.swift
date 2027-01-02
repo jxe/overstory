@@ -63,7 +63,10 @@ public struct LocalViewSource: Sendable {
     /// Whether this device can draw the view, rather than show the host's drawing.
     func draws(_ name: String) -> Bool { Self.draws(name, views) }
 
-    private static func draws(_ name: String, _ views: BeetleViews) -> Bool { views.isData(name) == false && !views.isUnsupported(name) }
+    private static func draws(_ name: String, _ views: BeetleViews) -> Bool {
+        // Whether any view draws a table's rows is for the drawing to say.
+        (name.hasPrefix("for:") || views.isData(name) == false) && !views.isUnsupported(name)
+    }
 
     @concurrent
     func draw(_ name: String, input: [String: [String]], state: [BeetleStateKey: JSONValue]) async throws -> [ViewTreeItem] {
@@ -94,6 +97,8 @@ public struct LocalViewSource: Sendable {
 @Observable
 public final class LocalViews {
     public private(set) var trees: [String: [ViewTreeItem]] = [:]
+    /// Of the names that draw a row, those the schema has no view for.
+    public private(set) var unmatched: Set<String> = []
     @ObservationIgnored private var source: LocalViewSource?
     @ObservationIgnored private var input: [String: [String]] = [:]
     @ObservationIgnored private var states: [String: ViewState] = [:]
@@ -115,6 +120,7 @@ public final class LocalViews {
         self.input = input
         let drawn = source.map { source in names.filter(source.draws) } ?? []
         for name in trees.keys where !drawn.contains(name) { trees[name] = nil }
+        if !unmatched.isSubset(of: drawn) { unmatched.formIntersection(drawn) }
         for name in drawn { draw(name) }
     }
 
@@ -139,8 +145,11 @@ public final class LocalViews {
                 outdated.remove(name)
                 guard let source, source.draws(name) else { break }
                 // A view that can't be drawn here shows what the host answers, which says why.
-                let tree = try? await source.draw(name, input: input, state: state(of: name).values)
-                if self.source?.draws(name) == true, trees[name] != tree { trees[name] = tree }
+                let drawn = await Result { try await source.draw(name, input: input, state: state(of: name).values) }
+                guard self.source?.draws(name) == true else { continue }
+                if trees[name] != (try? drawn.get()) { trees[name] = try? drawn.get() }
+                let isUnmatched = if case let .failure(error as BeetleFailure) = drawn { error.code == .noView } else { false }
+                if unmatched.contains(name) != isUnmatched { if isUnmatched { unmatched.insert(name) } else { unmatched.remove(name) } }
             } while outdated.contains(name)
             drawing.remove(name)
         }

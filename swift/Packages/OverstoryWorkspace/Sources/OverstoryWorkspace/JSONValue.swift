@@ -1,7 +1,7 @@
 import Foundation
 
 /// A generic JSON document, shared by the REST protocol models and locator helpers.
-public enum JSONValue: Codable, Sendable, Equatable {
+public enum JSONValue: Codable, Sendable, Hashable {
     case null
     case bool(Bool)
     case number(Double)

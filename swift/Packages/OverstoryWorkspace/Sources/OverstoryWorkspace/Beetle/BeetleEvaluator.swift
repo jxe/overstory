@@ -384,8 +384,10 @@ public struct BeetleViews: Sendable {
             if case .expr(.element(let fallback))? = element["else"], visit(fallback, program) { return true }
             return element.children.contains { if case .element(let child) = $0 { visit(child, program) } else { false } }
         }
-        guard let program = programs[path], let view = program.view(name) else { return false }
-        return visit(view, program)
+        guard let program = programs[path] else { return false }
+        // Which of a table's views draws a row isn't known before the row is.
+        let drawn = BeetlePath.table(drawnBy: name).map { table in program.rowViews.filter { $0.rows?.table == table } } ?? program.view(name).map { [$0] } ?? []
+        return drawn.contains { visit($0, program) }
     }
 
     /// Whether the address names a data view; nil when it names no view.
@@ -460,6 +462,7 @@ private final class BeetleRun {
     }
 
     func view(_ name: String, _ input: [String: JSONValue]) throws -> [BeetleNode] {
+        if let table = BeetlePath.table(drawnBy: name) { return try rowPage(table, input) }
         let (program, view) = try find(name)
         if view.data != nil { throw BeetleFailure(.invalid, "\(name) is a data view") }
         return try draw(view, try bind(view.parameters, input, program), Place(program: program))
@@ -469,6 +472,49 @@ private final class BeetleRun {
         let (program, view) = try find(name)
         guard let record = view.data else { throw BeetleFailure(.missing, "There is no data view \(name)") }
         return try self.record(record, try bind(view.parameters, input, program), .null, Place(program: program))
+    }
+
+    /// The page of one of `table`'s rows: the first `view for` it whose `where` holds. The input's
+    /// `for` is the row's stable key, and the rest the view's own parameters.
+    private func rowPage(_ table: String, _ input: [String: JSONValue]) throws -> [BeetleNode] {
+        let drawing = (views.programs[views.path]?.rowViews ?? []).filter { $0.rows?.table == table }
+        if let program = views.programs[views.path], !drawing.isEmpty {
+            guard let row = row(table, stableKey: input["for"], program) else { throw BeetleFailure(.missing, "No \(table) has this key") }
+            for view in drawing {
+                guard let rows = view.rows else { continue }
+                var names = try bind(view.parameters, input, program)
+                names[rows.name] = row
+                let place = Place(program: program)
+                if try holds(rows.conditions, names, place) { return try draw(view, names, place) }
+            }
+        }
+        throw BeetleFailure(.noView, "No view for \(table) draws this row")
+    }
+
+    /// The row a stable key names, `[["id","p1"]]`, its values in the order of the table's key.
+    private func row(_ table: String, stableKey: JSONValue?, _ program: BeetleProgram) -> BeetleValue? {
+        guard case .data(let schema, let model)? = program.models[table], let store = store(schema), let stored = store.schema.table(model),
+              let text = stableKey?.stringValue, case .array(let pairs)? = try? JSONDecoder().decode(JSONValue.self, from: Data(text.utf8)) else { return nil }
+        let columns = store.schema.key(stored)
+        let values = pairs.compactMap { pair -> JSONValue? in if case .array(let parts) = pair, parts.count == 2 { parts[1] } else { nil } }
+        guard values.count == pairs.count, values.count == columns.count else { return nil }
+        return row(table, columns.count == 1 ? values[0] : .object(Dictionary(zip(columns, values)) { $1 }), program)
+    }
+
+    /// An address or a row as a link from the drawn file's folder: a person's is their profile.
+    /// Null when it leads nowhere, and nil when the value is neither.
+    private func link(_ value: BeetleValue, _ place: Place) -> JSONValue? {
+        switch value {
+        case .string(let link): return .string(BeetlePath.link(link, from: place.program.path, to: views.path))
+        case .row(let row) where row.model == "Person":
+            return row.data["id"]?.stringValue.flatMap { $0.hasPrefix("tr_") ? .string("overstory://\($0)") : nil } ?? .null
+        case .row(let row):
+            guard let (path, store) = stores.first(where: { $0.store.schema.table(row.model) != nil }),
+                  let model = store.schema.result.models.first(where: { $0.name == row.model }), model.key.count == row.key.count,
+                  let key = try? canonicalStableKey(zip(model.key, row.key).map { ($0, row.data[$1] ?? .null) }), let token = encodeStableKey(key) else { return .null }
+            return .string(BeetlePath.link("\(model.main ? "" : "\(row.model)/")@(\(token))", from: path, to: views.path))
+        default: return nil
+        }
     }
 
     private func find(_ name: String) throws -> (BeetleProgram, BeetleView) {
@@ -979,13 +1025,13 @@ private final class BeetleRun {
                 let value = try action(expr, at: attribute.at, isControl: isAction && isControl, names, place)
                 // A control on state only sets what it shows, which its `state` prop says.
                 if isAction, shown != nil, case .action(let action) = value, case .set = action.kind { continue }
-                props[isAction ? "action" : attribute.name] = value.prop
+                props[isAction ? "action" : attribute.name] = (isAction ? nil : link(value, place)) ?? value.prop
                 continue
             }
             let value = try self.attribute(attribute, names, place)
             if element.type == "Count", attribute.name == "of" { props["of"] = .number(Double(value.members.count)) }
-            else if case .string(let link) = value, linkAttributes[element.type] == attribute.name {
-                props[attribute.name] = .string(BeetlePath.link(link, from: place.program.path, to: views.path))
+            else if linkAttributes[element.type] == attribute.name || attribute.name == "then", let link = link(value, place) {
+                props[attribute.name] = link
             } else { props[attribute.name] = isShown(attribute.name) ? value.shown : value.prop }
         }
         guard isControl else { return props }

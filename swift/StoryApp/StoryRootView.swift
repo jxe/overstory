@@ -2451,7 +2451,9 @@ struct StoryRootView: View {
                     Text("/")
                         .foregroundStyle(.secondary)
                 }
-                pageFilenameHeading(String(leaf), location: location)
+                if case let .row(row)? = model.pagePresentation(for: location)?.node.surface {
+                    Text(model.viewTitle.flatMap { $0.location == location ? $0.title : nil } ?? row.title)
+                } else { pageFilenameHeading(String(leaf), location: location) }
             } else {
                 Text(path)
             }
@@ -2766,7 +2768,12 @@ struct StoryRootView: View {
         guard let canonical = workspace.currentTreeCanonical,
               reference.tree == workspace.home.tree else { return nil }
         let page = reference.path == "/" ? "" : reference.path
-        let address = canonical.canonicalURL(below: page)
+        var address = canonical.canonicalURL(below: page)
+        // A row's key is encoded already.
+        if reference.isRow {
+            let root = canonical.canonicalURL(below: "")
+            address = (root.hasSuffix("/") ? String(root.dropLast()) : root) + reference.encodedPath
+        }
         return URL(string: buildNetworkLocator(rawPath: address, stableKey: reference.stableKey, applicationQuery: reference.query) ?? address)
     }
 
@@ -3384,6 +3391,11 @@ struct StoryRootView: View {
                     WorkspaceSurfaceView(node: node, workspace: workspace)
                 }
                 .id(node.location)
+            } else if case let .row(row) = node.surface {
+                StoryRowScreen(node: node, row: row, workspace: workspace, titled: { title in
+                    if let title { model.viewTitle = (node.location, title) }
+                }, open: { destination in Task { await model.navigate(to: destination) } })
+                    .id(node.location)
             } else if case let .file(name, _, _) = node.surface, name.hasSuffix(".beetle") {
                 StoryViewScreen(node: node, workspace: workspace, titled: { title in
                     if let title { model.viewTitle = (node.location, title) }
@@ -3857,8 +3869,8 @@ private struct StorySharePanel: View {
     }
 
     private func shareURL(_ access: NativeTreeAccessPresentation) -> String {
-        guard let currentNode, workspace.canMoveToAnotherTree(currentNode) else { return access.canonical }
-        let path = currentNode.reference.path.split(separator: "/").map {
+        guard let currentNode, currentNode.reference.isRow || workspace.canMoveToAnotherTree(currentNode) else { return access.canonical }
+        let path = currentNode.reference.isRow ? String(currentNode.reference.encodedPath.dropFirst()) : currentNode.reference.path.split(separator: "/").map {
             String($0).addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? String($0)
         }.joined(separator: "/")
         let base = access.canonical.hasSuffix("/") ? String(access.canonical.dropLast()) : access.canonical
@@ -6264,6 +6276,8 @@ private struct WorkspaceSurfaceView: View {
                     if let mediaType { LabeledContent("Type", value: mediaType) }
                 case let .collection(kind, rowCount):
                     StoryCollectionView(node: node, workspace: workspace, kind: kind, rowCount: rowCount)
+                case let .row(row):
+                    StoryRowFields(row: row)
                 case let .placeholder(message):
                     ContentUnavailableView("Not available offline", systemImage: "icloud.slash", description: Text(message))
                 case let .diagnostic(title, detail):

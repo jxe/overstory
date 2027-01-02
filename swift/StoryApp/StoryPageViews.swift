@@ -22,6 +22,8 @@ final class StoryPageViews {
         case data(JSONValue)
         /// The host has no such view yet, as when the page's last edit is on its way there.
         case waiting
+        /// No view draws this row, which shows its fields instead.
+        case noView
         case failed(String)
 
         var heading: String? { if case let .tree(tree) = self { tree.heading } else { nil } }
@@ -70,7 +72,7 @@ final class StoryPageViews {
     /// view's types and who may read it, so what it refuses stays refused.
     func answer(_ name: String) -> Answer? {
         if case .failed? = answers[name] { return answers[name] }
-        return local.trees[name].map(Answer.tree) ?? answers[name]
+        return local.trees[name].map(Answer.tree) ?? (local.unmatched.contains(name) ? .noView : answers[name])
     }
 
     static func viewBlocks(in blocks: [Block], lists: Int = 0) -> [ViewBlock] {
@@ -152,7 +154,7 @@ final class StoryPageViews {
         switch event {
         case let .answer(id, .tree(tree)): answers[name(id)] = .tree(tree)
         case let .answer(id, .data(data)): answers[name(id)] = .data(data)
-        case let .failed(id, failure): answers[name(id)] = failure.code == "not-found" ? .waiting : .failed(failure.message)
+        case let .failed(id, failure): answers[name(id)] = failure.code == "not-found" ? .waiting : failure.code == "no-view" ? .noView : .failed(failure.message)
         case .ready, .reload, .other: break
         }
     }
@@ -374,6 +376,8 @@ struct StoryViewAnswer: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
         case .waiting?:
             Label("Waiting for the host to have this view", systemImage: "clock").foregroundStyle(.secondary)
+        case .noView?:
+            EmptyView()
         case let .failed(message)?:
             Label(message, systemImage: "exclamationmark.triangle").foregroundStyle(.secondary)
         case nil where isDisconnected:

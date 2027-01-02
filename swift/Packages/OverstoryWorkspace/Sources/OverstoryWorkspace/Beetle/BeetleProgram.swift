@@ -6,6 +6,8 @@ public struct BeetleFailure: Error, Sendable, Equatable {
         case missing, invalid
         /// The file, or one it uses, doesn't read.
         case broken
+        /// No `view for` its table draws the row, which then shows its plain page.
+        case noView = "no-view"
     }
 
     public var code: Code
@@ -61,6 +63,9 @@ enum BeetlePath {
         return name.wholeMatch(of: /[A-Za-z_][A-Za-z0-9_]*/) == nil ? nil : name
     }
 
+    /// The table whose rows `name` draws, when it is `for:Table`.
+    static func table(drawnBy name: String) -> String? { name.hasPrefix("for:") ? String(name.dropFirst(4)) : nil }
+
     /// A link written in the file `from`, as the file `to`, whose view is drawn, would write it.
     static func link(_ link: String, from: String, to: String) -> String {
         let here = directory(to)
@@ -99,6 +104,8 @@ struct BeetleProgram: Sendable {
     private(set) var schemas: [String] = []
     /// The file's unnamed views from the top; a bare element in a page's block is one.
     private(set) var unnamed: [BeetleView] = []
+    /// The file's `view for` declarations from the top, which draw its tables' rows.
+    private(set) var rowViews: [BeetleView] = []
 
     init(path: String, files: BeetleFiles, parsed: inout BeetleSources) throws {
         self.path = path
@@ -146,6 +153,7 @@ struct BeetleProgram: Sendable {
         mutations.merge(names.mutations) { $1 }
         for table in names.tables { add(table, as: table.name) }
         unnamed = names.unnamed
+        rowViews = names.rowViews
     }
 
     private mutating func add(_ table: BeetleTable, as name: String) {
@@ -176,8 +184,10 @@ struct BeetleProgram: Sendable {
             || mutations[name] != nil || views[name] != nil || rules[name] != nil
     }
 
-    /// The view an address names: `""` for the file's unnamed view, `#n` for a page's n-th.
+    /// The view an address names: `""` for the file's unnamed view, `#n` for a page's n-th, and
+    /// `for:Table` for the first of the views that draw a table's rows.
     func view(_ name: String) -> BeetleView? {
+        if let table = BeetlePath.table(drawnBy: name) { return rowViews.first { $0.rows?.table == table } }
         if name.isEmpty { return unnamed.first }
         if name.hasPrefix("#") {
             guard let number = Int(name.dropFirst()), unnamed.indices.contains(number - 1) else { return nil }
@@ -194,10 +204,12 @@ private struct BeetleNames {
     var mutations: [String: (mutation: BeetleMutation, from: String)] = [:]
     var tables: [BeetleTable] = []
     var unnamed: [BeetleView] = []
+    var rowViews: [BeetleView] = []
 
     init(_ declarations: [BeetleDeclaration], from path: String, tables includesTables: Bool) {
         for declaration in declarations {
             switch declaration {
+            case .view(let view) where view.rows != nil: rowViews.append(view)
             case .view(let view):
                 if let name = view.name { if views[name] == nil { views[name] = (view, path) } } else { unnamed.append(view) }
             case .element(let element): unnamed.append(BeetleView(name: nil, parameters: [], body: element))

@@ -125,6 +125,14 @@ struct BeetleView: Sendable {
         var isKept: Bool
     }
 
+    /// The rows whose own pages a view draws: `view for p in Practice where …:`.
+    struct Rows: Sendable {
+        /// What the view calls the row.
+        var name: String
+        var table: String
+        var conditions: [BeetleExpr]
+    }
+
     /// Nil for an unnamed view.
     var name: String?
     var parameters: [BeetleParameter]
@@ -132,6 +140,8 @@ struct BeetleView: Sendable {
     var body: BeetleElement?
     /// A data view's shape, in place of `state` and `body`.
     var data: BeetleRecord?
+    /// Set for a `view for`, which has no name and which no other view draws.
+    var rows: Rows?
     /// It has `on` or `every` lines.
     var hasEvents = false
 }

@@ -283,6 +283,54 @@ struct BeetleTests {
             == views.draw("", input: ["id": .string("L1")], rows: [schema: rows], context: context))
     }
 
+    @Test("A row's address by key survives a link, whatever the key holds")
+    func rowAddresses() throws {
+        let result = compileCollectionSchema("main table Game:\n  name: Text as title and path\n\ntable List:\n  name: Text\n\ntable Slot(day, hour):\n  day: Text\n  hour: Int\n")
+        #expect(result.diagnostics.isEmpty)
+        let at = JSONValue.string("2026-11-01T00:00:00.000Z")
+        func row(_ id: String, _ name: String) -> SchemaRow { ["id": .string(id), "name": .string(name), "created": at, "modified": at] }
+        let rows = WorkspaceCollectionRows(schema: result, rows: [
+            "Game": [row("a/b c,(d)", "Star Map"), row("g2", "List of things")], "List": [row("L1", "Favorites")],
+            "Slot": [["day": .string("Mon"), "hour": .number(9), "created": at, "modified": at]],
+        ])
+        let game = try #require(rows.row(at: ["Star Map"], in: "/games"))
+        #expect(game.path == "/games/@(id:a%2Fb%20c%2C%28d%29)" && game.title == "Star Map" && game.table == "Game")
+        for link in ["games/@(id:a%2Fb%20c%2C%28d%29)", buildOverstoryLocator(tree: "tr_x", path: game.path)!] {
+            let target = try #require(resolveNodeTarget(sourceDirectory: "/", href: link))
+            #expect(target.path == game.path && target.stableKey == nil)
+            #expect(rows.row(at: [String(target.path.dropFirst("/games/".count))], in: "/games") == game)
+        }
+        #expect(WorkspaceReference(tree: "tr_x", path: game.path).encodedPath == game.path)
+        let list = try #require(rows.row(at: ["List", "L1"], in: "/"))
+        #expect(list.path == "/List/@(id:L1)" && list.title == "Favorites" && list.key == #"[["id","L1"]]"#)
+        #expect(rows.row(at: ["Slot", "@(day:Mon,hour=9)"], in: "/games")?.path == "/games/Slot/@(day:Mon,hour=9)")
+        #expect(rows.row(at: ["List"], in: "/games") == nil && rows.holdsTable("List") && !rows.holdsTable("Game"))
+    }
+
+    @Test("A row whose name can't be an address, or is taken, goes by its key")
+    func rowNames() throws {
+        let result = compileCollectionSchema("main table Game:\n  name: Text as title and path\n\ntable List:\n  name: Text as title and path\n")
+        let at = JSONValue.string("2026-11-01T00:00:00.000Z")
+        func row(_ id: String, _ name: String) -> SchemaRow { ["id": .string(id), "name": .string(name), "created": at, "modified": at] }
+        let rows = WorkspaceCollectionRows(schema: result, rows: [
+            "Game": [row("p3", "Go"), row("p1", "Go"), row("p2", "Aversion / Attraction"), row("p4", "List"), row("p5", "p2")], "List": [row("a/b", "x/y")],
+        ])
+        for (name, id) in ["Go": "p1", "p2": "p2", "p3": "p3", "p4": "p4", "p5": "p5"] {
+            #expect(rows.row(at: [name], in: "/")?.key == "[[\"id\",\"\(id)\"]]")
+            #expect(rows.row(at: ["@(id:\(id))"], in: "/")?.name == name)
+        }
+        #expect(rows.row(at: ["p2"], in: "/")?.title == "Aversion / Attraction")
+        #expect(rows.row(at: ["List", "@(id:a%2Fb)"], in: "/")?.name.hasPrefix("~row-") == true)
+    }
+
+    @Test("A view for a table's rows has no name and draws an element")
+    func rowViewProblems() throws {
+        let table = "main table Game:\n  name: Text\n\n"
+        for (view, problem) in ["view Page() for g in Game:\n  <Text/>\n": "has no name", "view for g in Game:\n  { a: 1 }\n": "draws an element, not data"] {
+            #expect { try BeetleViews(path: "/schema.beetle", files: ["/schema.beetle": table + view]) } throws: { ($0 as? BeetleFailure)?.message.contains(problem) == true }
+        }
+    }
+
     @Test("Source that doesn't read fails with its line, and never crashes")
     func broken() throws {
         func problem(_ source: String) -> String? {

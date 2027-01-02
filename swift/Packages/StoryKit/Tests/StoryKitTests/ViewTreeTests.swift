@@ -88,6 +88,7 @@ struct ViewTreeTests {
     func unnamedView() {
         #expect(PageViewBlocks.hasUnnamedView("main table Game:\n  name: Text\n\nview():\n  <Text>a</Text>\n"))
         #expect(!PageViewBlocks.hasUnnamedView("main table Game:\n  name: Text\n\nview ByName():\n  <Text>view(</Text>\n"))
+        #expect(!PageViewBlocks.hasUnnamedView("main table Game:\n  name: Text\n\nview(tab) for g in Game:\n  <Text>a</Text>\n"))
     }
 
     @Test("A page's blocks are numbered as the host numbers them")
@@ -462,6 +463,31 @@ struct LocalViewsTests {
         #expect(elsewhere.state(of: "").values.isEmpty)
         next.show(nil, names: [""], spot: "here")
         #expect(next.trees.isEmpty)
+    }
+
+    @Test("A row is drawn by the schema's view for it, until none matches")
+    func rowPage() async throws {
+        func load(_ schema: String, _ status: String) async throws -> LocalViewSource? {
+            try await LocalViewSource.load(path: "/app/schema.beetle", names: ["for:Game"], context: BeetleContext(me: nil), read: { $0 == "/app/schema.beetle" ? schema : nil }, rows: { _ in
+                let at = JSONValue.string("2026-11-01T00:00:00.000Z")
+                return WorkspaceCollectionRows(schema: compileCollectionSchema(schema), rows: ["Game": [["id": .string("g"), "name": .string("Go"), "status": .string(status), "created": at, "modified": at]]])
+            })
+        }
+        let tables = "main table Game:\n  name: Text\n  status: Text\n"
+        let schema = tables + "\nview(tab) for g in Game where g.status = \"open\":\n  <Text>{g.name} {tab}</Text>\n"
+        let views = LocalViews(defaults: try defaults("LocalViewsTests.rowPage"))
+        func show(_ source: LocalViewSource?) { views.show(source, names: ["for:Game"], input: ["for": [#"[["id","g"]]"#], "tab": ["log"]], spot: "here") }
+        show(try await load(schema, "open"))
+        try await settled { views.trees["for:Game"] == [.element(ViewElement(type: "Text", props: [:], children: [.text("Go log")], key: nil))] }
+        #expect(views.unmatched.isEmpty)
+        show(try await load(schema, "done"))
+        try await settled { views.unmatched == ["for:Game"] && views.trees.isEmpty }
+        show(try await load(schema.replacing("open", with: "done"), "done"))
+        try await settled { views.unmatched.isEmpty && !views.trees.isEmpty }
+        show(try await load(tables, "done"))
+        try await settled { views.unmatched == ["for:Game"] && views.trees.isEmpty }
+        show(nil)
+        #expect(views.unmatched.isEmpty)
     }
 
     @Test("A mutation call carries the code version the host gives its file")
