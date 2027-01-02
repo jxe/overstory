@@ -188,7 +188,7 @@ describe("beetle mutations", () => {
     // The game's page puts it on lists from a menu, whose toggles are facts.
     const program = compileProgram(files[path]!, { path, read });
     const page = nodes(new Evaluator(program, { [path]: gameRows() }, { me: ALICE, now: new Date("2026-11-11T12:00:00Z") }).view("for:Game", { for: '[["id","G3"]]' }));
-    const toggle = page.find((n) => n.type === "Toggle")!.props as { value: boolean; action: { action: string; fills: string } };
+    const toggle = page.find((n) => n.type === "Toggle" && !n.props.icon)!.props as { value: boolean; action: { action: string; fills: string } };
     expect(toggle.value).toBe(false);
     expect(on(game(ALICE, toggle.action.action, { l: "L1", g: "G3", [toggle.action.fills]: true }), "L1")).toEqual(["G2", "G1", "G3"]);
     expect(on(game(ALICE, toggle.action.action, { l: "L1", g: "G2", [toggle.action.fills]: false }), "L1")).toEqual(["G1"]);

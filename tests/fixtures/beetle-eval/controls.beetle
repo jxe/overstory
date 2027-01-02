@@ -26,7 +26,7 @@ view(l: List):
       </Toggle>
     </Menu>
     <Menu label="…">
-      <Toggle do={pin(l, p, _)}
+      <Toggle icon="pin" do={pin(l, p, _)}
         for={p in Practice}
         orderBy={p.name}
       >

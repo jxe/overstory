@@ -136,14 +136,16 @@ private struct ViewMenuButtonStyle: ViewModifier {
     }
 }
 
-/// What a Button, a Link or a Menu says, with its icon before it when there is one to draw.
+/// What a Button, a Link, a Menu or a Toggle says, with its icon before it when there is one to draw.
 struct ViewIconLabel<Title: View>: View {
     let symbol: String?
+    /// Whether VoiceOver names the symbol beside the words.
+    var readsSymbol = false
     @ViewBuilder let title: Title
 
     var body: some View {
         if let symbol {
-            Label { title } icon: { Image(systemName: symbol).accessibilityHidden(true) }.labelStyle(ViewIconLabelStyle())
+            Label { title } icon: { Image(systemName: symbol).accessibilityHidden(!readsSymbol) }.labelStyle(ViewIconLabelStyle())
         } else {
             title
         }

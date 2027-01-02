@@ -47,8 +47,8 @@ lose the others on an edit, and a link's query reaches a page's views. Not tried
 
 ## Icons in views — 2027-01-02
 
-A `Button`, `Link` or `Menu` takes an `icon`, named as SF Symbols names it
-([Icons](docs/overstory-spec/2.1-beetle.md#icons)). Story draws the symbol. The host's pages draw the
+A `Button`, `Link`, `Menu` or `Toggle` takes an `icon`, named as SF Symbols names it
+([Icons](docs/overstory-spec/2.1-beetle.md#icons)); a `Toggle` with one is a button that stays lit. Story draws the symbol. The host's pages draw the
 nearest Material Symbol for 179 of the names (`packages/overstoryd/src/view-icons.ts`) and only the
 words for the rest.
 

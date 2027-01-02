@@ -26,6 +26,14 @@ describe("public Markdown pages", () => {
     });
     expect(draw("trash")).toMatch(/<svg class="v-icon"[^>]*aria-hidden="true"><path d="[^"]+"\/><\/svg>Delete<\/button>/);
     expect(draw("trash.fill")).toContain('class="v-icon" ');
+    const like = (value: boolean) => renderPublicMarkdownPage({
+      source: "```view\n```\n", fallbackTitle: "Page", origin: "https://garden.example.org", treeCanonicalPath: "/", sourceDirectory: "/",
+      views: [[{ type: "Toggle", props: { icon: "hand.thumbsup", value }, children: ["3"] }]],
+    });
+    expect(like(true)).toMatch(/<button class="v v-Toggle"[^>]* aria-pressed="true"><svg .*<\/svg>3<\/button>/);
+    expect(like(false)).toContain('aria-pressed="false"');
+    const drawing = (html: string) => html.match(/<path d="([^"]+)"\/><\/svg>3/)![1];
+    expect(drawing(like(true))).not.toBe(drawing(like(false)));
     for (const unknown of ["no.such.icon", "constructor", "<b>"]) expect(draw(unknown)).toContain("disabled>Delete</button>");
   });
 

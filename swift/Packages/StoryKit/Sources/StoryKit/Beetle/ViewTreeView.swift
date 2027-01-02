@@ -606,10 +606,29 @@ private struct ViewToggle: View {
                     await binding.commit(.bool(value), run: run)
                     pending = nil
                 }
-            })) { ViewItems(items: element.children, context: context, container: .row) }
+            })) {
+                let words = ViewItems(items: element.children, context: context, container: .row)
+                if let symbol = element.symbol {
+                    // Its words are often only a count, so VoiceOver reads the symbol too.
+                    ViewIconLabel(symbol: symbol, readsSymbol: true) { HStack(spacing: 6) { words } }
+                        .symbolVariant(pending ?? shown ? .fill : .none)
+                } else {
+                    words
+                }
+            }
+                .modifier(ViewToggleShape(isButton: element.string("icon") != nil))
                 .disabled(!binding.isEditable || run.isRunning)
             if let error = binding.error(run) { ViewErrorText(message: error) }
         }
+    }
+}
+
+/// A toggle with an icon is a button that stays lit while it is on (Beetle, "Icons").
+private struct ViewToggleShape: ViewModifier {
+    let isButton: Bool
+
+    func body(content: Content) -> some View {
+        if isButton { content.toggleStyle(.button) } else { content }
     }
 }
 

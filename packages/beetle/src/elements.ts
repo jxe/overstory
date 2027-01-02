@@ -38,7 +38,7 @@ export const ELEMENT_TYPES: Readonly<Record<string, ElementType>> = {
   Image: { attributes: { src: "value", alt: "value", person: "person" }, requires: [["src", "person"]], holds: "nothing" },
   Button: { attributes: { do: "do", then: "then", icon: "value" }, holds: "elements" },
   TextField: { attributes: { ...CONTROL, placeholder: "value" }, holds: "nothing" },
-  Toggle: { attributes: CONTROL, holds: "elements" },
+  Toggle: { attributes: { ...CONTROL, icon: "value" }, holds: "elements" },
   Picker: { attributes: { ...CONTROL, options: "options" }, holds: "elements" },
   Form: { attributes: { do: "do", then: "then" }, requires: [["do"]], holds: "elements" },
   Menu: { attributes: { label: "value", icon: "value" }, requires: [["label"]], holds: "elements" },

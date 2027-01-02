@@ -133,10 +133,10 @@ view Avatar(person: Person):
   </Link>
 
 view GameLike(g: Game):
-  <Button do={toggleGameLike(g: g)}>👍 {count(g.likes)}</Button>
+  <Toggle icon="hand.thumbsup" do={likeGame(g, liked: _)}>{count(g.likes)}</Toggle>
 
 view ListLike(l: List):
-  <Button do={toggleListLike(l: l)}>👍 {count(l.likes)}</Button>
+  <Toggle icon="hand.thumbsup" do={likeList(l, liked: _)}>{count(l.likes)}</Toggle>
 
 // Lists. Anyone who may write in this folder may change any of them.
 mutation createList(name: Text, game: Game?):
@@ -156,18 +156,12 @@ mutation renameList(l: List, name: Text):
   l.name = name
 
 // Likes. Games themselves are edited in the folder's `Game.jsonl`.
-mutation toggleGameLike(g: Game):
+mutation likeGame(g: Game, liked: Bool):
   if me = null:
     unauthorized "Sign in to like a game"
-  if me in g.likes:
-    not me in g.likes
-  if not me in g.likes:
-    me in g.likes
+  me in g.likes = liked
 
-mutation toggleListLike(l: List):
+mutation likeList(l: List, liked: Bool):
   if me = null:
     unauthorized "Sign in to like a list"
-  if me in l.likes:
-    not me in l.likes
-  if not me in l.likes:
-    me in l.likes
+  me in l.likes = liked
