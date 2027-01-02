@@ -663,21 +663,31 @@ export class Evaluator {
   }
 
   /**
-   * The page of one of `table`'s rows: the first `view for` it whose `where` holds. `input.for`
-   * is the row's stable key, and the rest the view's own parameters.
+   * The page of one of `table`'s rows, from the first declaration for it whose `where` holds: what
+   * a `view for` draws, or a `#page` with the row's title and text and the first header and footer
+   * for it. `input.for` is the row's stable key, and the rest the view's own parameters.
    */
   private rowView(table: string, input: unknown): ViewNode[] {
     const { for: key, ...given } = (input && typeof input === "object" && !Array.isArray(input) ? input : {}) as Record<string, unknown>;
     const decls = this.checker.source.file.declarations.flatMap(({ decl }) => (decl.kind === "view" && decl.rows?.table === table ? [decl] : []));
     const row = decls.length ? this.rowWithKey(table, key) : null;
     if (decls.length && !row) throw new BeetleError("missing", `No ${table} has this key`);
+    const parts = new Map<"header" | "footer", ViewNode>();
     for (const decl of decls) {
+      if (parts.size && (!decl.part || parts.has(decl.part))) continue;
       const at = { ...given, [decl.rows!.name]: row };
       const drawn = this.withShapes(viewShapes(this.checker, decl), () => {
         const env = this.bind(decl.params, at, new Map(), this.shapes!.params);
         return decl.rows!.where.every((c) => truthy(this.expr(c, env))) ? this.drawView(decl, env, given) : null;
       });
-      if (drawn) return drawn;
+      if (!drawn) continue;
+      if (!decl.part) return drawn;
+      parts.set(decl.part, drawn[0] as ViewNode);
+    }
+    const header = parts.get("header"), footer = parts.get("footer");
+    if (header || footer) {
+      const children = [header, footer].flatMap((part) => (part ? [{ ...part, props: {} }] : []));
+      return [{ type: "#page", props: (header ?? footer)!.props, children, key: null }];
     }
     throw new BeetleError("no-view", `No view for ${table} draws this row`);
   }
@@ -1195,6 +1205,12 @@ export class Evaluator {
 
   private props(el: Element, env: Env): Record<string, unknown> {
     const props: Record<string, unknown> = {};
+    if (el.type === "#header" || el.type === "#footer") {
+      // What the page it is on is given: the row's title and text, and the fields they are.
+      const field = (name: string) => el.attributes.find((a) => a.name === name)?.value as { expr: Extract<Expr, { kind: "field" }> };
+      const of = (name: string) => this.expr(field(name).expr, env) ?? "";
+      return { title: of("title"), body: of("body"), fields: { title: field("title").expr.name, body: field("body").expr.name } };
+    }
     for (const a of el.attributes) {
       if (LANGUAGE.has(a.name)) continue;
       if (a.value.kind === "expr" && (a.name === "do" || a.name === "then")) {

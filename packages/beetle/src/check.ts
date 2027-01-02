@@ -80,6 +80,9 @@ export interface ModelInfo {
   state?: "my" | "session";
   key: string[];
   fields: Map<string, FieldInfo>;
+  /** The fields written as a row's page title and as its text. */
+  title?: string;
+  body?: string;
   /** Fields with a default, which a new row may leave out. */
   defaults: Set<string>;
   /** A connection table's ends: the field each gives it, and the table it points at. */
@@ -118,6 +121,8 @@ function modelsOf(path: string, result: TablesResult, defaults: Record<string, R
       defaults: new Set(Object.keys(defaults[m.name] ?? {})),
       ends: m.ends.map((e) => ({ as: e.as, model: e.model })),
       values: m.rows === "fixed" ? m.schemaRows.map((r) => r.name) : [],
+      ...(m.title ? { title: m.title } : {}),
+      ...(m.body ? { body: m.body } : {}),
       schema: path,
     });
   }
@@ -2182,10 +2187,18 @@ export class Checker {
           if (decl.rows) {
             const { table, tableSpan, where } = decl.rows;
             const model = this.models.get(table);
-            if (!this.isSchema) this.error("rows-view", "view for goes in the schema.beetle that declares the table", decl.nameSpan);
-            else if (model && ((model.kind !== "data" && model.kind !== "person") || model.schema !== this.source.path)) this.error("rows-view", `view for draws the rows of a table this schema declares, or Person, and ${table} isn't one`, tableSpan);
-            if (everyRow.has(table)) this.error("rows-view", `This is never drawn: an earlier view for ${table} has no where, and draws every row`, decl.nameSpan);
-            if (!where.length) everyRow.add(table);
+            const word = decl.part ?? "view";
+            if (!this.isSchema) this.error("rows-view", `${word} for goes in the schema.beetle that declares the table`, decl.nameSpan);
+            else if (model && ((model.kind !== "data" && (model.kind !== "person" || decl.part)) || model.schema !== this.source.path)) this.error("rows-view", `${word} for draws the rows of a table this schema declares${decl.part ? "" : ", or Person"}, and ${table} isn't one`, tableSpan);
+            // A view draws the whole page; a header and a footer share one.
+            const earlier = (["view", "header", "footer"] as const).find((w) => (w === "view" || w === word || word === "view") && everyRow.has(`${w} ${table}`));
+            if (earlier) this.error("rows-view", `This is never drawn: an earlier ${earlier} for ${table} has no where, and draws every row`, decl.nameSpan);
+            if (!where.length) everyRow.add(`${word} ${table}`);
+            if (decl.part && decl.body && this.isSchema && model?.kind === "data" && model.schema === this.source.path) {
+              const missing = [...(model.title ? [] : ["as title"]), ...(model.body ? [] : ["as body"])];
+              if (missing.length) this.error("header-page", `A ${decl.part} goes on a page with a title and a text, and ${table} has no field ${missing.join(" or ")}`, tableSpan);
+              else decl.body.attributes = [model.title!, model.body!].map((field, i) => pageField(decl, field, i ? "body" : "title"));
+            }
           }
           if (decl.name === null) {
             unnamed += 1;
@@ -2241,6 +2254,12 @@ function factOp(model: ModelInfo, given: Set<string>): "insert" | "upsert" | nul
 /** A path as written, for a message. */
 function pathText(e: Expr): string {
   return e.kind === "field" ? (e.object.kind === "name" && e.object.name === "#row" ? e.name : `${pathText(e.object)}.${e.name}`) : e.kind === "name" ? e.name : "…";
+}
+
+/** `title={g.name}`: what the page a header or footer is on shows of the row itself. */
+function pageField(decl: ViewDecl, field: string, as: "title" | "body"): Attribute {
+  const { name, tableSpan: span } = decl.rows!;
+  return { name: as, nameSpan: span, span, value: { kind: "expr", expr: { kind: "field", object: { kind: "name", name, span }, name: field, nameSpan: span, span } } } as Attribute;
 }
 
 const NOT_AN_ACTION = "An action is a mutation call, or a fact to make so, such as q = \"\" or not p in g.practices";

@@ -2,6 +2,9 @@
 main table Note:
   name: Text as title and path
 
+table Word:
+  text: Text
+
 // expect: unknown-type
 view for x in Nothing:
   <Text>{x.name}</Text>
@@ -24,3 +27,32 @@ view for n in Note:
 // expect: rows-view
 view for n in Note where n.name = "x":
   <Text>{n.name}</Text>
+
+// expect: rows-view
+// expect: header-page
+footer for n in Note:
+  <Text>{n.name}</Text>
+
+// expect: header-page
+header for w in Word where w.text != "":
+  <Text>{w.text}</Text>
+
+// expect: rows-view
+footer for p in Person:
+  <Text>{p.name}</Text>
+
+table Entry:
+  name:  Text as title and path
+  about: Markdown? as body
+
+header for e in Entry:
+  // expect: unknown-element
+  <Nothing />
+
+// A header and a footer share a page, so this one is drawn.
+footer for e in Entry:
+  <Text>{e.about}</Text>
+
+// expect: rows-view
+footer for e in Entry where e.name = "x":
+  <Text>{e.name}</Text>

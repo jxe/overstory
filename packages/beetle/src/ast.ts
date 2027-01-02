@@ -163,6 +163,12 @@ export interface ViewDecl {
    * `for:Practice`, and the row is its last parameter.
    */
   rows?: { name: string; nameSpan: Span; table: string; tableSpan: Span; where: Expr[] };
+  /**
+   * `header for p in Practice where …:` goes between the title and the text of a row's page, and
+   * `footer for` below the text. Its `body` is a `#header` or `#footer` element, which holds the
+   * elements written and, once checked, the row's `title` and `body`.
+   */
+  part?: "header" | "footer";
   /** A data view's shape (`view Name(params):` and a record), in place of `lines` and `body`. */
   data?: DataRecord;
   /** Comment lines between a data view's header and its record. */

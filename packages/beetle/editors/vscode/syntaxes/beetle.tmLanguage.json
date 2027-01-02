@@ -84,6 +84,10 @@
           "name": "keyword.control.import.beetle"
         },
         {
+          "match": "^(header|footer)\\b(?=\\s*(\\(|for\\b))",
+          "name": "storage.type.view.beetle"
+        },
+        {
           "match": "^(view)\\b\\s*(?!for\\b)([A-Za-z_][A-Za-z0-9_]*)?\\s*(?=[:{])",
           "captures": {
             "1": {

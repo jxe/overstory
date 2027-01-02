@@ -32,6 +32,10 @@
         },
         {
           "type": "SYMBOL",
+          "name": "page_part"
+        },
+        {
+          "type": "SYMBOL",
           "name": "rule"
         },
         {
@@ -303,6 +307,82 @@
                 "name": "data_record"
               }
             ]
+          }
+        ]
+      }
+    },
+    "page_part": {
+      "type": "PREC_RIGHT",
+      "value": 0,
+      "content": {
+        "type": "SEQ",
+        "members": [
+          {
+            "type": "CHOICE",
+            "members": [
+              {
+                "type": "STRING",
+                "value": "header"
+              },
+              {
+                "type": "STRING",
+                "value": "footer"
+              }
+            ]
+          },
+          {
+            "type": "CHOICE",
+            "members": [
+              {
+                "type": "SYMBOL",
+                "name": "parameters"
+              },
+              {
+                "type": "BLANK"
+              }
+            ]
+          },
+          {
+            "type": "SYMBOL",
+            "name": "view_rows"
+          },
+          {
+            "type": "STRING",
+            "value": ":"
+          },
+          {
+            "type": "REPEAT",
+            "content": {
+              "type": "CHOICE",
+              "members": [
+                {
+                  "type": "SYMBOL",
+                  "name": "_newline"
+                },
+                {
+                  "type": "SEQ",
+                  "members": [
+                    {
+                      "type": "CHOICE",
+                      "members": [
+                        {
+                          "type": "SYMBOL",
+                          "name": "view_line"
+                        },
+                        {
+                          "type": "SYMBOL",
+                          "name": "element"
+                        }
+                      ]
+                    },
+                    {
+                      "type": "SYMBOL",
+                      "name": "_newline"
+                    }
+                  ]
+                }
+              ]
+            }
           }
         ]
       }

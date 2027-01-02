@@ -9,15 +9,16 @@
 main table Game:
   name:        Text as title and path
   status:      Status (inverse Status.games[])  // stored as "Draft"
-  description: Markdown?
+  description: Markdown? as body
   tags:        Text[]  // values, stored on the row
   authors:     unordered Person[] (inverse Person.games[])
   likes:       unordered Person[] (inverse Person.likedGames[])
 
 table List:
-  name:  Text as title and path
-  games: ordered Game[] (inverse Game.lists[])
-  likes: unordered Person[] (inverse Person.likedLists[])
+  name:        Text as title and path
+  description: Markdown? as body
+  games:       ordered Game[] (inverse Game.lists[])
+  likes:       unordered Person[] (inverse Person.likedLists[])
 
 enum Status:
   color: Text
@@ -25,62 +26,50 @@ enum Status:
   Playtested { color: "#bd861a" }
   Polished   { color: "#27815a" }
 
-// One game: who wrote it, how it is played, and the lists it is on, with a menu that puts it on others.
-view for g in Game:
-  <Column spacing="large">
-    <Column>
-      <Text style="heading">{g.name}</Text>
-      <Authors g={g} />
-      <Row>
-        <GameLike g={g} />
-        <Picker style="tag" do={g.status = _} />
-      </Row>
-
-      // Above the description, which can be long.
-      <Row>
-        <Menu
-          label={count(g.lists) > 0 ? count(g.lists) : "Add to list"}
-          icon="bookmark"
-          on={count(g.lists) > 0}>
-          <Toggle do={g in l.games = _}
-            for={l in List}
-            orderBy={l.name}
-          >
-            {l.name}
-          </Toggle>
-          <NewList g={g} />
-        </Menu>
-        <Link style="tag" to={l}
-          for={l in g.lists}
-          orderBy={l.name}
-        >
-          {l.name}
-        </Link>
-      </Row>
-    </Column>
-
-    <Markdown source={g.description} />
-  </Column>
-
-// One list: its games in the list's own order.
-view for l in List:
-  <Column spacing="large">
-    <Column>
-      <Text style="heading" do={renameList(l, name: _)} />
-      <ListLike l={l} />
-    </Column>
-    <Row>
-      <Column
-        for={g in l.games}
-        else={<Text style="secondary">No games yet. Add one from the game's own page.</Text>}
+// A game's page: its name and description, which are written there, with these between them.
+header for g in Game:
+  <Authors g={g} />
+  <Row>
+    <GameLike g={g} />
+    <Picker style="tag" do={g.status = _} />
+  </Row>
+  <Row>
+    <Menu
+      label={count(g.lists) > 0 ? count(g.lists) : "Add to list"}
+      icon="bookmark"
+      on={count(g.lists) > 0}>
+      <Toggle do={g in l.games = _}
+        for={l in List}
+        orderBy={l.name}
       >
-        <GameCard g={g} />
-        <Menu label="…">
-          <Button icon="minus.circle" do={not g in l.games}>Remove from list</Button>
-        </Menu>
-      </Column>
-    </Row>
-  </Column>
+        {l.name}
+      </Toggle>
+      <NewList g={g} />
+    </Menu>
+    <Link style="tag" to={l}
+      for={l in g.lists}
+      orderBy={l.name}
+    >
+      {l.name}
+    </Link>
+  </Row>
+
+// A list's page: its name and description, then its games in the list's own order.
+header for l in List:
+  <ListLike l={l} />
+
+footer for l in List:
+  <Row>
+    <Column
+      for={g in l.games}
+      else={<Text style="secondary">No games yet. Add one from the game's own page.</Text>}
+    >
+      <GameCard g={g} />
+      <Menu label="…">
+        <Button icon="minus.circle" do={not g in l.games}>Remove from list</Button>
+      </Menu>
+    </Column>
+  </Row>
 
 // One person: their games, and the lists those are on.
 view for p in Person:
@@ -177,8 +166,3 @@ mutation createList(name: Text, game: Game?):
   let l = new List(name: name)
   if game != null:
     game in l.games
-
-mutation renameList(l: List, name: Text):
-  if name = "":
-    invalid "Give the list a name"
-  l.name = name

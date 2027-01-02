@@ -1891,6 +1891,33 @@
     }
   },
   {
+    "type": "page_part",
+    "named": true,
+    "fields": {},
+    "children": {
+      "multiple": true,
+      "required": true,
+      "types": [
+        {
+          "type": "element",
+          "named": true
+        },
+        {
+          "type": "parameters",
+          "named": true
+        },
+        {
+          "type": "view_line",
+          "named": true
+        },
+        {
+          "type": "view_rows",
+          "named": true
+        }
+      ]
+    }
+  },
+  {
     "type": "pair",
     "named": true,
     "fields": {
@@ -2518,6 +2545,10 @@
         },
         {
           "type": "mutation",
+          "named": true
+        },
+        {
+          "type": "page_part",
           "named": true
         },
         {
@@ -3463,6 +3494,10 @@
     "named": false
   },
   {
+    "type": "footer",
+    "named": false
+  },
+  {
     "type": "for",
     "named": false
   },
@@ -3472,6 +3507,10 @@
   },
   {
     "type": "from",
+    "named": false
+  },
+  {
+    "type": "header",
     "named": false
   },
   {

@@ -49,6 +49,9 @@ export const ELEMENT_TYPES: Readonly<Record<string, ElementType>> = {
   People: { attributes: { value: "people" }, requires: [["value"]], holds: "nothing" },
   Count: { attributes: { of: "rows" }, requires: [["of"]], holds: "nothing" },
   Date: { attributes: { value: "value" }, requires: [["value"]], holds: "nothing" },
+  // What a `header for` and a `footer for` draw, which no file can write.
+  "#header": { attributes: { title: "value", body: "value" }, holds: "elements" },
+  "#footer": { attributes: { title: "value", body: "value" }, holds: "elements" },
 };
 
 export const CONTROLS: ReadonlySet<string> = new Set(["TextField", "Toggle", "Picker"]);

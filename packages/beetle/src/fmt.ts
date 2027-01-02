@@ -451,7 +451,7 @@ function declarationLines(entry: DeclarationEntry, enums: ReadonlySet<string>): 
       }
       const given = decl.rows ? decl.params.slice(0, -1) : [];
       const header = decl.rows
-        ? `view${given.length ? params(given) : ""} for ${decl.rows.name} in ${decl.rows.table}${decl.rows.where.length ? ` where ${decl.rows.where.map(expr).join(", ")}` : ""}`
+        ? `${decl.part ?? "view"}${given.length ? params(given) : ""} for ${decl.rows.name} in ${decl.rows.table}${decl.rows.where.length ? ` where ${decl.rows.where.map(expr).join(", ")}` : ""}`
         : `view${decl.name ? " " + decl.name : ""}${decl.params.length ? params(decl.params) : ""}`;
       const lines = [`${header}:${trailing}`];
       for (const line of decl.lines) {
@@ -461,7 +461,14 @@ function declarationLines(entry: DeclarationEntry, enums: ReadonlySet<string>): 
       if (decl.body) {
         if (decl.lines.length) lines.push("");
         for (const c of decl.body.comments) lines.push("  " + comment(c));
-        lines.push(...indentElement(decl.body, "  "));
+        if (decl.part) {
+          for (const child of decl.body.children ?? []) {
+            if (child.blankBefore) lines.push("");
+            if (child.kind === "comment") lines.push("  " + comment(child.text));
+            if (child.kind !== "element") continue;
+            lines.push(...child.element.comments.map((c) => "  " + comment(c)), ...indentElement(child.element, "  "));
+          }
+        } else lines.push(...indentElement(decl.body, "  "));
       }
       return lines;
     }

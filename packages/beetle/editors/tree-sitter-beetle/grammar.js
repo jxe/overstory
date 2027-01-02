@@ -37,7 +37,7 @@ module.exports = grammar({
     source_file: ($) => repeat(choice($._declaration, $._newline)),
 
     _declaration: ($) =>
-      choice($.import, $.view, $.rule, $.mutation, $.table, $.enum, $.re, $.element),
+      choice($.import, $.view, $.page_part, $.rule, $.mutation, $.table, $.enum, $.re, $.element),
 
     // ------------------------------------------------------------ imports
 
@@ -58,6 +58,15 @@ module.exports = grammar({
           seq(optional($.parameters), $.view_rows),
         ),
         choice(seq(":", repeat(choice($._newline, seq(choice($.view_line, $.element, $.data_record), $._newline)))), $.data_record),
+      )),
+    // What goes above and below the text of a row's own page.
+    page_part: ($) =>
+      prec.right(seq(
+        choice("header", "footer"),
+        optional($.parameters),
+        $.view_rows,
+        ":",
+        repeat(choice($._newline, seq(choice($.view_line, $.element), $._newline))),
       )),
     // `for p in Practice where …`: which rows' own pages the view draws.
     view_rows: ($) => seq("for", field("row", $.identifier), "in", field("table", $.identifier), optional(seq("where", sep1($, $._expression)))),

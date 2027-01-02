@@ -11,7 +11,7 @@
 (null) @constant.builtin
 
 [
-  "import" "from" "as" "view" "rule" "mutation" "table" "enum" "re"
+  "import" "from" "as" "view" "header" "footer" "rule" "mutation" "table" "enum" "re"
   "state" "keep" "on" "every" "if" "for" "where" "let" "new" "with"
   "desc" "asc"
 ] @keyword
