@@ -6,7 +6,7 @@ import { childEditor, validateChildren } from "./node-rows.ts";
 import type { Database } from "bun:sqlite";
 import type { ObjectStore } from "@ovst/object-store";
 import { hiddenDrafts, continueDraft, encodeNodeEntry, nodeDecision, decisionValue, readNodeEntry } from "./node-history.ts";
-import { NodeBindings, type BindingRecord, decodeCanonicalCBOR, canonicalCBORHash, encodeBase64, changedNodeObjects, executeNodeChange, nodeAuthoredOperation, hashObject, encodeCanonicalCBOR, type NodeGraphChanges, type AcceptedUpdate, type NodeUpdateRequest } from "@ovst/protocol";
+import { NodeBindings, type BindingRecord, decodeCanonicalCBOR, canonicalCBORHash, encodeBase64, changedNodeObjects, executeNodeChange, nodeAuthoredOperation, hashObject, objectDelta, encodeCanonicalCBOR, type NodeGraphChanges, type AcceptedUpdate, type NodeUpdateRequest } from "@ovst/protocol";
 import type { AcceptedUpdateStore } from "./store.ts";
 
 /** A graph on its way to being a tree's head, and how it differs from the head it replaces. */
@@ -320,19 +320,19 @@ export async function nodeTransition(db: Database, store: AcceptedUpdateStore, v
   };
 }
 
-/** One object as the object it replaces with its changed middle swapped, when that is smaller: an
- * edit in a folder of many pages changes a few dozen bytes of a long listing. */
-function delta(base: string, before: Uint8Array, after: Uint8Array) {
-  const most = Math.min(before.length, after.length);
-  let start = 0, end = 0;
-  while (start < most && before[start] === after[start]) start++;
-  while (end < most - start && before[before.length - 1 - end] === after[after.length - 1 - end]) end++;
-  // Naming the base and its two ranges costs about 200 bytes.
-  if (start + end < 200) return undefined;
-  const middle = after.subarray(start, after.length - end);
-  return { base, instructions: [
-    ...(start ? [{ copy: [0, start] }] : []),
-    ...(middle.length ? [{ insert: encodeBase64(middle) }] : []),
-    ...(end ? [{ copy: [before.length - end, end] }] : []),
-  ] };
+/** One object as what differs from the object it replaces, when that is smaller. An edit changes a
+ * few bytes of a folder's long listing, or of a page's text and the length written before it. */
+export function delta(base: string, before: Uint8Array, after: Uint8Array) {
+  // Looking for the shared parts of two files this long would hold up everyone else.
+  if (before.length > 1_000_000 || after.length > 1_000_000) return undefined;
+  // Naming the base costs about 100 bytes, and each range about 20.
+  let size = 100;
+  const instructions = objectDelta(before, after).map(part => {
+    size += 20;
+    if ("copy" in part) return { copy: [part.copy.offset, part.copy.length] as [number, number] };
+    const insert = encodeBase64(part.insert);
+    size += insert.length;
+    return { insert };
+  });
+  return size < after.length * 4 / 3 ? { base, instructions } : undefined;
 }

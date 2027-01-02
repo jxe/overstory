@@ -26,7 +26,8 @@ test("change IDs bind the basis and ordered edits, independently of how bytes ar
   expect(() => verifyNodeChangeIds(fixture.tree, modified)).toThrow("update 1");
 });
 
-import { decodeNodeUpdateRequest, hashObject, resolveNodeSupply } from "@ovst/protocol";
+import { decodeBase64, decodeNodeUpdateRequest, encodeCanonicalCBOR, hashObject, resolveNodeSupply } from "@ovst/protocol";
+import { delta } from "../../packages/overstoryd/src/updates/node-submit.ts";
 
 test("node requests validate selectors and guards before replay and decode both transfers", () => {
   for (const raw of fixture.cases) decodeNodeUpdateRequest(fixture.tree, raw, "json");
@@ -52,4 +53,15 @@ test("supply uses only reachable bases and accounts for every byte source", asyn
   await expect(resolveNodeSupply({ file, supply: [delta, { bytes }] }, reachable)).rejects.toThrow("Unreferenced");
   await expect(resolveNodeSupply({ file, supply: [delta, { bytes: bytes.slice(0, 1) }] }, reachable)).rejects.toThrow("Duplicate");
   await expect(resolveNodeSupply({ file }, reachable)).rejects.toThrow("Missing");
+});
+
+test("a long page with a few letters changed is sent as those letters", async () => {
+  const text = Array.from({ length: 2000 }, (_, i) => `Line ${i * 7919 % 1000} of a page`).join("\n");
+  const before = encodeCanonicalCBOR({ body: text }), after = encodeCanonicalCBOR({ body: `${text.slice(0, 20_000)}hello${text.slice(20_000)}` });
+  const base = hashObject(before) as `sha256:${string}`, file = hashObject(after);
+  const sent = delta(base, before, after)!;
+  expect(JSON.stringify(sent).length).toBeLessThan(1000);
+  const supply = [{ base, instructions: sent.instructions.map(i => i.insert ? { insert: decodeBase64(i.insert) } : { copy: i.copy! }) }];
+  expect(await resolveNodeSupply({ file, supply }, new Map([[base, before]]))).toEqual(new Map([[file, after]]));
+  expect(delta(base, before, encodeCanonicalCBOR({ body: "Another" }))).toBeUndefined();
 });
