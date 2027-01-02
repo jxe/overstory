@@ -97,6 +97,29 @@ describe("administrators and rules", () => {
     expect(access.canAdminister(alice, "tr_trip")).toBe(true);
   });
 
+  test("a tree goes down with the last of its administrators, and comes back with them", () => {
+    const everyone: ResourceAccessRule = { who: "everyone", allow: ["read"] };
+    const admin = (profile: string): ResourceAccessRule => ({ who: { profile }, allow: ["admin"] });
+    const turn = (profile: string, on: number) => db.run("UPDATE accounts SET enabled = ? WHERE id = ?", [on, profile]);
+    configure("tr_todos", [admin("tr_joe"), everyone]);
+    configure("tr_trip", [admin("tr_joe"), admin("tr_alice"), everyone]);
+    configure("tr_plants", [admin("tr_club"), admin("tr_joe"), everyone]);
+    configure("tr_calendar", [admin("tr_stranger"), everyone]);
+    configure("tr_root", [admin("tr_joe"), everyone]);
+    trees.set("tr_root", { ...tree("tr_root"), canonicalPath: "/" });
+    turn("tr_joe", 0);
+    expect(access.canRead(null, "tr_todos")).toBe(false);
+    expect(access.level(alice, "tr_todos")).toBeNull();
+    expect(access.visitorCanRead({ profileTree: "tr_visitor", homeHost: FAR } as VisitorAuthentication, "tr_todos")).toBe(false);
+    // Another administrator, a group, or someone who never had an account here keeps a tree up.
+    for (const id of ["tr_trip", "tr_plants", "tr_calendar", "tr_root"]) expect(access.canRead(null, id)).toBe(true);
+    turn("tr_alice", 0);
+    expect(access.canRead(null, "tr_trip")).toBe(false);
+    turn("tr_joe", 1);
+    for (const id of ["tr_todos", "tr_trip"]) expect(access.canRead(null, id)).toBe(true);
+    trees.delete("tr_root");
+  });
+
   test("a group administers through its current members, and only a group expands", () => {
     configure("tr_plants", [{ who: { profile: "tr_club" }, allow: ["admin"] }, { who: { profile: "tr_person" }, allow: ["write"] }]);
     expect(access.canAdminister(joe, "tr_plants")).toBe(true);

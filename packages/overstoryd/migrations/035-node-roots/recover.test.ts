@@ -220,6 +220,49 @@ test("an uncertain legacy publication settles under its original identity before
         const head = (await client.descriptor(added)).tree;
         expect((await scanNodePlacement(later, 1, undefined, await client.snapshot(added, head.root))).root).toBe(head.root);
       });
+      // A refused change holds up only its own folder, and only until the folder is put right.
+      {
+        await using daemon = await StorySyncDaemon.openControl({ autoSync: false, ...(await resetControl())! });
+        const before = (await client.descriptor(added)).tree.update;
+        await writeFile(join(later, "_index.md"), "# Words an older host can't read\n");
+        await writeFile(join(folder, "beside.md"), "Still syncing\n");
+        const host = converted.overstoryd, submit = host.submitNodeUpdate;
+        let asked = 0;
+        const older = async (...args: Parameters<typeof submit>) => {
+          if (args[0] !== added) return submit.apply(host, args);
+          asked++;
+          const head = host.currentUpdate(added)!;
+          return { rejected: true as const, details: { kind: "server-update" as const, completed: [], failedIndex: 0,
+            head: { tree: added, commitId: head.id, root: head.root, previous: null, acceptedAt: "", conflicted: false },
+            conflicts: [{ path: "/", reason: "Unknown word" }] } } as unknown as Awaited<ReturnType<typeof submit>>;
+        };
+        host.submitNodeUpdate = older;
+        for (let i = 0; i < 2; i++) await daemon.synchronizeNow();
+        // Asked once: nothing has changed since.
+        expect(asked).toBe(1);
+        expect((await client.descriptor(added)).tree.update).toBe(before);
+        expect((await (await fetch(origin + "/@@" + tree + "/beside", { headers: { accept: "text/markdown" } })).text())).toContain("Still syncing");
+        await writeFile(join(later, "_index.md"), "# Another try\n");
+        await daemon.synchronizeNow();
+        expect(asked).toBe(2);
+        host.submitNodeUpdate = submit;
+        await writeFile(join(later, "_index.md"), "# Words every host can read\n");
+        await daemon.synchronizeNow();
+        const fixed = (await client.descriptor(added)).tree.update;
+        expect(fixed).not.toBe(before);
+        // Once the host is updated, a restart asks again with the folder as it is.
+        host.submitNodeUpdate = older;
+        await writeFile(join(later, "_index.md"), "# Edited later\n");
+        await daemon.synchronizeNow();
+        host.submitNodeUpdate = submit;
+      }
+      {
+        await using daemon = await StorySyncDaemon.openControl({ autoSync: false, ...(await resetControl())! });
+        await rm(join(folder, "beside.md"));
+        await daemon.synchronizeNow();
+        const head = (await client.descriptor(added)).tree;
+        expect((await scanNodePlacement(later, 1, undefined, await client.snapshot(added, head.root))).root).toBe(head.root);
+      }
       // An emptied folder never empties its tree.
       const accepted = (await client.descriptor(added)).tree;
       await rm(join(later, "_index.md"));
