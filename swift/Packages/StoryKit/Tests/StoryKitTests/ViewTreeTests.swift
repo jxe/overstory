@@ -295,6 +295,7 @@ struct ViewTreeTests {
             ViewRows(try element(##"{"type":"Rows","props":{},"children":[{"type":"#group","props":{"value":{"enum":"V","name":"Public"}},"children":[{"type":"#row","props":{},"children":[{"type":"Text","props":{},"children":["a"],"key":null},"## + cell + ##"],"key":"[1]"}],"key":"enum:Public"}],"key":null}"##))
         }
         let native = try rows(#"{"type":"Count","props":{"of":[]},"children":[],"key":null}"#)
+        #expect(try rows(#"{"type":"Link","props":{"to":"@(id:G1)"},"children":["Go"],"key":null}"#).isNative)
         #expect(native.isNative && native.groups.count == 1 && native.groups[0].lines.count == 1)
         #expect(native.groups[0].value.map { ViewValue.text($0) } == "Public")
         #expect(try !rows(#"{"type":"Button","props":{},"children":["Go"],"key":null}"#).isNative)

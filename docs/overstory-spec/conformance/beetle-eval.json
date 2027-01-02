@@ -9296,6 +9296,494 @@
       ]
     },
     {
+      "path": "/games/games/schema.beetle",
+      "view": "",
+      "me": "tr_alice",
+      "tree": [
+        {
+          "type": "Rows",
+          "props": {},
+          "children": [
+            {
+              "type": "#row",
+              "props": {},
+              "children": [
+                {
+                  "type": "Bullet",
+                  "props": {
+                    "action": {
+                      "action": "do:172:17",
+                      "from": "/games/games/schema.beetle",
+                      "args": {
+                        "g": {
+                          "row": "Game",
+                          "key": "G1"
+                        }
+                      },
+                      "fills": "_"
+                    },
+                    "value": {
+                      "enum": "Status",
+                      "name": "Polished",
+                      "color": "#27815a"
+                    },
+                    "options": [
+                      {
+                        "enum": "Status",
+                        "name": "Draft",
+                        "color": "#9aa0aa"
+                      },
+                      {
+                        "enum": "Status",
+                        "name": "Playtested",
+                        "color": "#bd861a"
+                      },
+                      {
+                        "enum": "Status",
+                        "name": "Polished",
+                        "color": "#27815a"
+                      }
+                    ]
+                  },
+                  "children": [],
+                  "key": null
+                },
+                {
+                  "type": "Link",
+                  "props": {
+                    "to": "@(id:G1)"
+                  },
+                  "children": [
+                    "Chess"
+                  ],
+                  "key": null
+                },
+                {
+                  "type": "People",
+                  "props": {
+                    "value": [
+                      {
+                        "row": "Person",
+                        "key": "contact:p1"
+                      },
+                      {
+                        "row": "Person",
+                        "key": "tr_alice",
+                        "name": "Alice"
+                      }
+                    ]
+                  },
+                  "children": [],
+                  "key": null
+                }
+              ],
+              "key": "[\"G1\"]"
+            },
+            {
+              "type": "#row",
+              "props": {},
+              "children": [
+                {
+                  "type": "Bullet",
+                  "props": {
+                    "action": {
+                      "action": "do:172:17",
+                      "from": "/games/games/schema.beetle",
+                      "args": {
+                        "g": {
+                          "row": "Game",
+                          "key": "G2"
+                        }
+                      },
+                      "fills": "_"
+                    },
+                    "value": {
+                      "enum": "Status",
+                      "name": "Draft",
+                      "color": "#9aa0aa"
+                    },
+                    "options": [
+                      {
+                        "enum": "Status",
+                        "name": "Draft",
+                        "color": "#9aa0aa"
+                      },
+                      {
+                        "enum": "Status",
+                        "name": "Playtested",
+                        "color": "#bd861a"
+                      },
+                      {
+                        "enum": "Status",
+                        "name": "Polished",
+                        "color": "#27815a"
+                      }
+                    ]
+                  },
+                  "children": [],
+                  "key": null
+                },
+                {
+                  "type": "Link",
+                  "props": {
+                    "to": "@(id:G2)"
+                  },
+                  "children": [
+                    "Go"
+                  ],
+                  "key": null
+                },
+                {
+                  "type": "People",
+                  "props": {
+                    "value": []
+                  },
+                  "children": [],
+                  "key": null
+                }
+              ],
+              "key": "[\"G2\"]"
+            },
+            {
+              "type": "#row",
+              "props": {},
+              "children": [
+                {
+                  "type": "Bullet",
+                  "props": {
+                    "action": {
+                      "action": "do:172:17",
+                      "from": "/games/games/schema.beetle",
+                      "args": {
+                        "g": {
+                          "row": "Game",
+                          "key": "G3"
+                        }
+                      },
+                      "fills": "_"
+                    },
+                    "value": {
+                      "enum": "Status",
+                      "name": "Draft",
+                      "color": "#9aa0aa"
+                    },
+                    "options": [
+                      {
+                        "enum": "Status",
+                        "name": "Draft",
+                        "color": "#9aa0aa"
+                      },
+                      {
+                        "enum": "Status",
+                        "name": "Playtested",
+                        "color": "#bd861a"
+                      },
+                      {
+                        "enum": "Status",
+                        "name": "Polished",
+                        "color": "#27815a"
+                      }
+                    ]
+                  },
+                  "children": [],
+                  "key": null
+                },
+                {
+                  "type": "Link",
+                  "props": {
+                    "to": "@(id:G3)"
+                  },
+                  "children": [
+                    "Hex"
+                  ],
+                  "key": null
+                },
+                {
+                  "type": "People",
+                  "props": {
+                    "value": []
+                  },
+                  "children": [],
+                  "key": null
+                }
+              ],
+              "key": "[\"G3\"]"
+            }
+          ],
+          "key": null
+        }
+      ]
+    },
+    {
+      "path": "/rows/schema.beetle",
+      "view": "",
+      "me": "tr_alice",
+      "tree": [
+        {
+          "type": "Rows",
+          "props": {},
+          "children": [
+            {
+              "type": "#row",
+              "props": {},
+              "children": [
+                {
+                  "type": "Link",
+                  "props": {
+                    "to": "@(id:N2)"
+                  },
+                  "children": [
+                    "Diary"
+                  ],
+                  "key": null
+                },
+                {
+                  "type": "People",
+                  "props": {
+                    "value": {
+                      "row": "Person",
+                      "key": "tr_bob",
+                      "name": "Bob"
+                    }
+                  },
+                  "children": [],
+                  "key": null
+                }
+              ],
+              "key": "[\"N2\"]"
+            },
+            {
+              "type": "#row",
+              "props": {},
+              "children": [
+                {
+                  "type": "Link",
+                  "props": {
+                    "to": "@(id:N1)"
+                  },
+                  "children": [
+                    "Plan"
+                  ],
+                  "key": null
+                },
+                {
+                  "type": "People",
+                  "props": {
+                    "value": {
+                      "row": "Person",
+                      "key": "tr_alice",
+                      "name": "Alice"
+                    }
+                  },
+                  "children": [],
+                  "key": null
+                }
+              ],
+              "key": "[\"N1\"]"
+            }
+          ],
+          "key": null
+        }
+      ]
+    },
+    {
+      "path": "/supplies/data/schema.beetle",
+      "view": "",
+      "me": "tr_alice",
+      "tree": [
+        {
+          "type": "Rows",
+          "props": {},
+          "children": [
+            {
+              "type": "#row",
+              "props": {},
+              "children": [
+                {
+                  "type": "Bullet",
+                  "props": {
+                    "action": {
+                      "action": "do:59:17",
+                      "from": "/supplies/data/schema.beetle",
+                      "args": {
+                        "l": {
+                          "row": "List",
+                          "key": "L3"
+                        }
+                      },
+                      "fills": "_"
+                    },
+                    "value": {
+                      "enum": "Visibility",
+                      "name": "Public"
+                    },
+                    "options": [
+                      {
+                        "enum": "Visibility",
+                        "name": "Public"
+                      },
+                      {
+                        "enum": "Visibility",
+                        "name": "Private"
+                      }
+                    ]
+                  },
+                  "children": [],
+                  "key": null
+                },
+                {
+                  "type": "Link",
+                  "props": {
+                    "to": "@(id:L3)"
+                  },
+                  "children": [
+                    "Open"
+                  ],
+                  "key": null
+                },
+                {
+                  "type": "People",
+                  "props": {
+                    "value": {
+                      "row": "Person",
+                      "key": "tr_bob",
+                      "name": "Bob"
+                    }
+                  },
+                  "children": [],
+                  "key": null
+                }
+              ],
+              "key": "[\"L3\"]"
+            },
+            {
+              "type": "#row",
+              "props": {},
+              "children": [
+                {
+                  "type": "Bullet",
+                  "props": {
+                    "action": {
+                      "action": "do:59:17",
+                      "from": "/supplies/data/schema.beetle",
+                      "args": {
+                        "l": {
+                          "row": "List",
+                          "key": "L1"
+                        }
+                      },
+                      "fills": "_"
+                    },
+                    "value": {
+                      "enum": "Visibility",
+                      "name": "Public"
+                    },
+                    "options": [
+                      {
+                        "enum": "Visibility",
+                        "name": "Public"
+                      },
+                      {
+                        "enum": "Visibility",
+                        "name": "Private"
+                      }
+                    ]
+                  },
+                  "children": [],
+                  "key": null
+                },
+                {
+                  "type": "Link",
+                  "props": {
+                    "to": "@(id:L1)"
+                  },
+                  "children": [
+                    "Rituals"
+                  ],
+                  "key": null
+                },
+                {
+                  "type": "People",
+                  "props": {
+                    "value": {
+                      "row": "Person",
+                      "key": "tr_alice",
+                      "name": "Alice"
+                    }
+                  },
+                  "children": [],
+                  "key": null
+                }
+              ],
+              "key": "[\"L1\"]"
+            },
+            {
+              "type": "#row",
+              "props": {},
+              "children": [
+                {
+                  "type": "Bullet",
+                  "props": {
+                    "action": {
+                      "action": "do:59:17",
+                      "from": "/supplies/data/schema.beetle",
+                      "args": {
+                        "l": {
+                          "row": "List",
+                          "key": "L2"
+                        }
+                      },
+                      "fills": "_"
+                    },
+                    "value": {
+                      "enum": "Visibility",
+                      "name": "Private"
+                    },
+                    "options": [
+                      {
+                        "enum": "Visibility",
+                        "name": "Public"
+                      },
+                      {
+                        "enum": "Visibility",
+                        "name": "Private"
+                      }
+                    ]
+                  },
+                  "children": [],
+                  "key": null
+                },
+                {
+                  "type": "Link",
+                  "props": {
+                    "to": "@(id:L2)"
+                  },
+                  "children": [
+                    "Secret"
+                  ],
+                  "key": null
+                },
+                {
+                  "type": "People",
+                  "props": {
+                    "value": {
+                      "row": "Person",
+                      "key": "tr_bob",
+                      "name": "Bob"
+                    }
+                  },
+                  "children": [],
+                  "key": null
+                }
+              ],
+              "key": "[\"L2\"]"
+            }
+          ],
+          "key": null
+        }
+      ]
+    },
+    {
       "path": "/rows/schema.beetle",
       "view": "for:Slot",
       "input": {

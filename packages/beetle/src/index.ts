@@ -6,6 +6,7 @@ export * from "./ast.ts";
 export { parseView, ViewSyntaxError, COMPREHENSION_FUNCTIONS, BEETLE_LIMITS, type ParseResult } from "./parse.ts";
 export { formatView, FormatError } from "./fmt.ts";
 export { viewBlocks, pageSource, formatPage, withoutBroken, type BlockProblem, codeVersion, type ViewBlock, type PageSource } from "./blocks.ts";
+export { defaultView, withDefaultView } from "./default-view.ts";
 export { compileSchema, tablesFileOf, type SchemaResult } from "./schema.ts";
 export {
   checkView,

@@ -467,6 +467,8 @@ private struct ViewElementView: View {
             }
         case "Rows":
             ViewRowsView(rows: ViewRows(element), context: context, spacing: facts.spacing.points)
+        case "Bullet" where element.props["action"] != nil:
+            ViewPicker(element: element, context: context)
         case "Bullet":
             ViewBullet(element: element, context: context)
         case "People":
@@ -990,6 +992,8 @@ struct ViewQuietLabel<Content: View>: View {
 private struct ViewPicker: View {
     let element: ViewElement
     let context: ViewContext
+    /// A list's bullet, whose dot says its value.
+    var isDot = false
     @State private var pending = ViewPendingValue()
 
     private struct Option: Identifiable {
@@ -1032,14 +1036,19 @@ private struct ViewPicker: View {
             if element.readsAsValue {
                 let isTag = element.string("style") == "tag"
                 let value = ViewDotted(color: choice == nil ? Color(viewHex: ViewValue.color(element.props["value"])) : choice?.color, text: name)
+                let mark = ViewListDot(color: choice?.color ?? Color(viewHex: ViewValue.color(element.props["value"])))
                 if binding.isEditable {
                     let menu = Menu {
                         picker.pickerStyle(.inline).labelsHidden()
                     } label: {
                         HStack(spacing: 5) {
-                            value
-                            Image(systemName: "chevron.down").imageScale(.small).font(.caption2.weight(.semibold))
-                                .foregroundStyle(.secondary).accessibilityHidden(true)
+                            if isDot {
+                                mark
+                            } else {
+                                value
+                                Image(systemName: "chevron.down").imageScale(.small).font(.caption2.weight(.semibold))
+                                    .foregroundStyle(.secondary).accessibilityHidden(true)
+                            }
                         }
                         .transaction(value: name) { $0.animation = nil }
                     }
@@ -1047,7 +1056,9 @@ private struct ViewPicker: View {
                     .menuIndicator(.hidden)
                     .fixedSize()
                     .accessibilityLabel(name)
-                    if isTag { menu.viewTagButton() } else { menu.viewQuietButton() }
+                    if isDot { menu.buttonStyle(.plain).help(name) } else if isTag { menu.viewTagButton() } else { menu.viewQuietButton() }
+                } else if isDot {
+                    mark.help(name).accessibilityLabel(name)
                 } else if isTag {
                     value.modifier(ViewTagShape())
                 } else {
@@ -1095,7 +1106,16 @@ private struct ViewRowsView: View {
                         if rows.isNative {
                             VStack(spacing: 0) {
                                 HStack(alignment: .firstTextBaseline, spacing: 8) {
-                                    ViewItems(items: line.element.children, context: context, container: .row)
+                                    ForEach(Array(line.element.children.enumerated()), id: \.offset) { _, cell in
+                                        switch cell {
+                                        case let .element(bullet) where bullet.type == "Bullet":
+                                            ViewPicker(element: bullet, context: context, isDot: true)
+                                        case let .element(link) where link.type == "Link":
+                                            ViewListLink(element: link, context: context)
+                                        default:
+                                            ViewItems(items: [cell], context: context, container: .row)
+                                        }
+                                    }
                                     Spacer(minLength: 0)
                                 }
                                 .padding(.vertical, 5)
@@ -1111,6 +1131,38 @@ private struct ViewRowsView: View {
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
+    }
+}
+
+/// A list line's bullet, level with the middle of its words and large enough to click.
+private struct ViewListDot: View {
+    let color: Color?
+
+    var body: some View {
+        Text(verbatim: "\u{2007}").frame(width: 16)
+            .overlay { ViewDot(color: color ?? .secondary) }
+            .contentShape(.rect)
+    }
+}
+
+/// The words of a list line that open its page. They look like the line's other words until pointed at.
+private struct ViewListLink: View {
+    let element: ViewElement
+    let context: ViewContext
+    @State private var isHovered = false
+
+    var body: some View {
+        Button {
+            if let to = element.string("to") { context.host.open(to) }
+        } label: {
+            ViewIconLabel(symbol: element.symbol) { ViewItems(items: element.children, context: context, container: .row) }
+                .foregroundStyle(isHovered ? AnyShapeStyle(.tint) : AnyShapeStyle(.primary))
+                .contentShape(.rect)
+        }
+        .buttonStyle(.plain)
+        .onHover { isHovered = $0 }
+        .accessibilityAddTraits(.isLink)
+        .disabled(element.string("to") == nil)
     }
 }
 

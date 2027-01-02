@@ -1299,7 +1299,7 @@ export class Checker {
 
   /** What an attribute's value must be, by its kind. */
   private attributeKind(el: Element, a: Attribute, kind: AttributeKind, scope: Scope, ctx: Context): void {
-    const expected = el.type === "Picker" && (a.name === "value" || a.name === "initial") ? this.pickerEnums.get(el) : undefined;
+    const expected = chooses(el) && (a.name === "value" || a.name === "initial") ? this.pickerEnums.get(el) : undefined;
     if (a.value.kind === "expr" && (kind === "do" || (kind === "then" && actionLine(a.value.expr)))) {
       this.action(a.value.expr, scope, ctx);
       return;
@@ -1583,11 +1583,12 @@ export class Checker {
       return;
     }
     const fits = el.type === "Toggle" ? ty.k === "value" && ty.t === "Bool" && !ty.many
-      : el.type === "Picker" ? !isMany(ty)
+      : chooses(el) ? !isMany(ty)
         : ty.k === "null" || (ty.k === "value" && ty.t !== "Bool" && !ty.many);
     if (!fits) this.error("type-mismatch", `A ${el.type === "Text" ? "Text" : el.type} can't change ${describe(ty)}`, (name ?? value ?? action)!.span);
-    if (el.type === "Picker" && !get("options")) {
+    if (chooses(el) && !get("options")) {
       if (ty.k === "enum" && !ty.name.startsWith("#")) this.pickerEnums.set(el, ty.name);
+      else if (el.type === "Bullet") this.error("type-mismatch", "A Bullet's do gives a field of an enum type", el.typeSpan);
       else this.error("missing-attribute", "Picker needs options, unless its value is of an enum type", el.typeSpan);
     }
   }
@@ -2271,9 +2272,12 @@ function holds(e: Expr, is: (e: Expr) => boolean): boolean {
   return found;
 }
 
-/** A control: an element a reader changes, `Text` being one when it has a `do` or a form's `name`. */
+/** An element that offers values to choose among: a `Picker`, and a `Bullet` with a `do`. */
+const chooses = (el: Element): boolean => el.type === "Picker" || el.type === "Bullet";
+
+/** A control: an element a reader changes, `Text` being one when it has a `do` or a form's `name`, and `Bullet` when it has a `do`. */
 export function isControlElement(el: Element): boolean {
-  return CONTROLS.has(el.type) || (el.type === "Text" && el.attributes.some((a) => a.name === "do" || a.name === "name"));
+  return CONTROLS.has(el.type) || (el.type === "Bullet" && el.attributes.some((a) => a.name === "do")) || (el.type === "Text" && el.attributes.some((a) => a.name === "do" || a.name === "name"));
 }
 
 /** Visits `e` and every expression inside it, elements' attributes and text included. */
