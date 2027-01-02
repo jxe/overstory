@@ -165,6 +165,8 @@ struct StoryCollectionScreen<Table: View>: View {
     private struct LoadKey: Hashable {
         var generation: Int
         var providerRevision: Int
+        /// Which tree is your directory may be known only after its list is opened.
+        var directory: TreeID?
     }
 
     var body: some View {
@@ -175,7 +177,7 @@ struct StoryCollectionScreen<Table: View>: View {
             case nil: StoryDelayedProgressView()
             }
         }
-        .task(id: LoadKey(generation: workspace.generation, providerRevision: workspace.providerRevision)) {
+        .task(id: LoadKey(generation: workspace.generation, providerRevision: workspace.providerRevision, directory: workspace.directoryTreesReference?.tree)) {
             let folder = node.reference.path == "/" ? "" : node.reference.path
             let schema = WorkspaceReference(tree: node.reference.tree, path: folder + "/schema.beetle")
             for await _ in await workspace.provider.changes() {
