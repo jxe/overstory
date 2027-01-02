@@ -1276,7 +1276,9 @@ struct StoryRootView: View {
     @State private var ownTreesBusy = false
 #endif
     @State private var sidebarAccounts: [HostAccount] = []
+#if !os(macOS)
     @State private var sidebarAccountError: String?
+#endif
     @State private var accountFollowUpProfile: String?
     @State private var accountFollowUpSheet: StoryPresentedSheet?
     @State private var accountPresented = false
@@ -1962,7 +1964,13 @@ struct StoryRootView: View {
                 }
             }
             .disabled(workspace.personalDirectoryTree == nil)
+#if os(macOS)
+            // Read live: a copy kept the error of a first try made before
+            // Story Sync was connected.
+            if let error = workspace.localStorySyncOverviewError { Text(error) }
+#else
             if let sidebarAccountError { Text(sidebarAccountError) }
+#endif
             Divider()
 #if os(macOS)
             Button("Open Tree…", systemImage: "folder.badge.plus") { presentedSheet = .openLocation }
@@ -2055,7 +2063,6 @@ struct StoryRootView: View {
     private func refreshSidebarAccounts() async {
 #if os(macOS)
         await workspace.refreshLocalStorySyncOverview()
-        sidebarAccountError = workspace.localStorySyncOverviewError
 #else
         do {
             sidebarAccounts = try await workspace.accountService.accounts()
