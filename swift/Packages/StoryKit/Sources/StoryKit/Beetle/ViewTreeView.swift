@@ -376,7 +376,6 @@ private struct ViewGradually<Item: Identifiable, Content: View>: View where Item
         let next = { var next = batches; next.advance(past: ids); return next }()
         if next != batches {
             Color.clear.frame(width: 0, height: 0).accessibilityHidden(true)
-                .layoutValue(key: ViewFlowItem.self, value: ViewFlowItem(rest: items.count - count))
                 .onGeometryChange(for: Bool.self) { end in
                     guard let window = end.bounds(of: .scrollView(axis: .vertical)) else { return true }
                     return window.maxY + window.height > 0
@@ -390,6 +389,8 @@ private struct ViewGradually<Item: Identifiable, Content: View>: View where Item
                         state?.remember(next.drawn)
                     }
                 }
+                // Outermost, where the container reads it.
+                .layoutValue(key: ViewFlowItem.self, value: ViewFlowItem(rest: items.count - count))
         }
     }
 }
