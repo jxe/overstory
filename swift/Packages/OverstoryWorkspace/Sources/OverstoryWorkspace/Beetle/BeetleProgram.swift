@@ -66,10 +66,18 @@ enum BeetlePath {
     /// The table whose rows `name` draws, when it is `for:Table`.
     static func table(drawnBy name: String) -> String? { name.hasPrefix("for:") ? String(name.dropFirst(4)) : nil }
 
+    /// Whether a link starts with a scheme, `https:` or `overstory:`.
+    private static func hasScheme(_ link: String) -> Bool {
+        let bytes = link.utf8
+        func isLetter(_ byte: UInt8) -> Bool { (65...90).contains(byte) || (97...122).contains(byte) }
+        guard let end = bytes.firstIndex(where: { !(isLetter($0) || (48...57).contains($0) || $0 == 43 || $0 == 45 || $0 == 46) }) else { return false }
+        return end > bytes.startIndex && bytes[end] == 58 && isLetter(bytes[bytes.startIndex])
+    }
+
     /// A link written in the file `from`, as the file `to`, whose view is drawn, would write it.
     static func link(_ link: String, from: String, to: String) -> String {
         let here = directory(to)
-        if directory(from) == here || link.isEmpty || link.firstMatch(of: /^([A-Za-z][A-Za-z0-9+.\-]*:|[\/?#])/) != nil { return link }
+        if directory(from) == here || link.isEmpty || "/?#".contains(link.first!) || hasScheme(link) { return link }
         let end = link.firstIndex { $0 == "?" || $0 == "#" } ?? link.endIndex
         let path = String(link[..<end])
         let target = resolve(path, from: from).split(separator: "/", omittingEmptySubsequences: false).dropFirst().map(String.init)

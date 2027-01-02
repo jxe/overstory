@@ -69,6 +69,40 @@ struct RowQueueTests {
 
     private let edit = RowEdit.set(table: "Game", row: RowQueueTests.chess, field: "status", before: .string("Draft"), value: .string("Polished"), at: "2026-10-25T09:00:00.000Z")
 
+    @Test("A collection read before reads as it would from the start after its log grows")
+    func grownLog() async throws {
+        let first = try gamesTree()
+        let log = try GamesCollection.firstEntryLog()
+        let next = try ProtocolObjectCodec.object(.log(ProtocolLog(previous: log.head, rows: 2, rowsHash: GamesCollection.rowsHash, body: .changes([
+            GamesCollection.remove("go"),
+            GamesCollection.set(GamesCollection.game("chess", "Chess", "Polished")),
+            GamesCollection.set(GamesCollection.game("baduk", "Baduk", "Draft")),
+        ]))))
+        let schema = try ProtocolObjectCodec.object(.file(Data(GamesCollection.source.utf8)))
+        let games = try ProtocolObjectCodec.object(.directory([.init(name: "schema.beetle", file: schema.hash, created: 0, modified: 0)],
+            collection: ProtocolCollectionReference(modelFingerprint: GamesCollection.fingerprint, log: next.hash)))
+        let root = try ProtocolObjectCodec.object(.directory([.init(name: "games", directory: games.hash)]))
+        let grown = ProtocolSnapshot(root: root.hash, objects: ([root, games, schema, next] + log.objects).sorted { $0.hash < $1.hash })
+        let folder = WorkspaceReference(tree: Self.tree, path: "/games")
+        func open(_ snapshot: ProtocolSnapshot) async throws -> WorkingTree {
+            let tree = try await WorkingTree.inMemory(tree: Self.tree)
+            try await tree.initializeFromSystem(try SnapshotBridge.replacement(snapshot: snapshot, tree: Self.tree, update: "up_1"))
+            return tree
+        }
+        let tree = try await open(first.snapshot), provider = WorkingTreeProvider(workingTree: tree)
+        let before = try await provider.collectionRows(folder)
+        #expect(try await provider.collectionRows(folder).revision == before.revision && before.revision != nil)
+        try await tree.replaceFromSystem(try SnapshotBridge.replacement(snapshot: grown, tree: Self.tree, update: "up_2"))
+        let after = try await provider.collectionRows(folder)
+        let fresh = try await WorkingTreeProvider(workingTree: open(grown)).collectionRows(folder)
+        #expect(after.rows == fresh.rows && after.revision == fresh.revision)
+        #expect(after.revision != before.revision)
+        #expect(after.rows["Game"]?.map { $0["id"] } == [.string("baduk"), .string("chess")])
+        // Going back reads the earlier rows.
+        try await tree.replaceFromSystem(try SnapshotBridge.replacement(snapshot: first.snapshot, tree: Self.tree, update: "up_3"))
+        #expect(try await provider.collectionRows(folder).rows == before.rows)
+    }
+
     @Test("A row has a page of its own, by its name and by its key")
     func rowPage() async throws {
         try await withRoot { root in

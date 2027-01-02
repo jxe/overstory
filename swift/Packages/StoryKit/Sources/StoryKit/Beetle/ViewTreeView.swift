@@ -208,13 +208,60 @@ struct ViewItems: View {
     }
 
     var body: some View {
-        ForEach(identified) { child in
+        ViewGradually(items: identified) { child in
             switch child.item {
             case let .text(text):
                 Text(text).layoutValue(key: ViewFlowItem.self, value: ViewFlowItem(placement: container == .row ? .center : .start))
             case let .element(element):
                 ViewElementView(element: element, context: context, container: container)
             }
+        }
+    }
+}
+
+/// How many of a long list's items a frame draws: what is already drawn, and a batch more.
+struct ViewBatches: Hashable {
+    /// More than a window shows of cards, which are what takes longest to draw.
+    static let first = 16
+    static let next = 12
+
+    /// What the last frame drew, by identity.
+    private(set) var drawn: Set<String> = []
+
+    /// How many of `ids`, from the top, to draw now.
+    func count(of ids: [String]) -> Int {
+        guard ids.count > Self.first else { return ids.count }
+        var new = drawn.isEmpty ? Self.first : Self.next
+        return ids.firstIndex { id in
+            if drawn.contains(id) { return false }
+            new -= 1
+            return new < 0
+        } ?? ids.count
+    }
+
+    /// The next frame keeps what this one drew. What has gone is forgotten, as it is drawn anew
+    /// if it comes back.
+    mutating func advance(past ids: [String]) { drawn = ids.count > Self.first ? Set(ids.prefix(count(of: ids))) : [] }
+}
+
+/// A list's items, a long one's a batch a frame, so that the first of them show at once.
+private struct ViewGradually<Item: Identifiable, Content: View>: View where Item.ID == String {
+    let items: [Item]
+    @ViewBuilder let content: (Item) -> Content
+    @State private var batches = ViewBatches()
+
+    var body: some View {
+        let ids = items.map(\.id)
+        ForEach(items.prefix(batches.count(of: ids))) { content($0) }
+        // Only a list with something left to draw, or to remember, has this last item.
+        let next = { var next = batches; next.advance(past: ids); return next }()
+        if next != batches {
+            Color.clear.frame(width: 0, height: 0).accessibilityHidden(true)
+                .task(id: next) {
+                    // A frame for what is drawn to show, and for the reader's scrolling.
+                    try? await Task.sleep(for: .milliseconds(16))
+                    if !Task.isCancelled { batches = next }
+                }
         }
     }
 }
@@ -734,23 +781,28 @@ private struct ViewRowsView: View {
     let context: ViewContext
     let spacing: CGFloat
 
+    private struct Line: Identifiable {
+        var id: String
+        var element: ViewElement
+    }
+
     var body: some View {
         VStack(alignment: .leading, spacing: rows.isNative ? 0 : spacing) {
             ForEach(Array(rows.groups.enumerated()), id: \.offset) { index, group in
                 if let value = group.value {
                     ViewGroupHeading(value: value, context: context).padding(.top, index == 0 ? 0 : 12)
                 }
-                ForEach(Array(group.lines.enumerated()), id: \.offset) { _, line in
+                ViewGradually(items: group.lines.enumerated().map { Line(id: String($0), element: $1) }) { line in
                     if rows.isNative {
                         HStack(alignment: .firstTextBaseline, spacing: 8) {
-                            ViewItems(items: line.children, context: context, container: .row)
+                            ViewItems(items: line.element.children, context: context, container: .row)
                             Spacer(minLength: 0)
                         }
                         .padding(.vertical, 5)
                         Divider()
                     } else {
                         ViewRowLayout(spacing: spacing, fills: true) {
-                            ViewItems(items: line.children, context: context, container: .row)
+                            ViewItems(items: line.element.children, context: context, container: .row)
                         }
                     }
                 }

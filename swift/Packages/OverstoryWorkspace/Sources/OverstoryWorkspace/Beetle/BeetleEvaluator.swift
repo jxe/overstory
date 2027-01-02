@@ -6,7 +6,7 @@ import Foundation
 // an action a client sends.
 
 /// Who is asking, and where: what `me`, `page` and `community` mean. A view has no clock.
-public struct BeetleContext: Sendable {
+public struct BeetleContext: Sendable, Equatable {
     /// The reader's profile id, or nil for an anonymous one.
     public var me: String?
     /// The page and the community, each nil when it isn't known. A view that reads one then can't be drawn.

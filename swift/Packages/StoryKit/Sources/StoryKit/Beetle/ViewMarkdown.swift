@@ -8,6 +8,11 @@ public enum ViewMarkdown {
         var result = AttributedString()
         for (index, line) in source.split(omittingEmptySubsequences: false, whereSeparator: \.isNewline).enumerated() {
             if index > 0 { result += AttributedString("\n") }
+            // Most lines are neither, and are told by their first character.
+            guard let first = line.first(where: { !$0.isWhitespace }), "#-*+".contains(first) else {
+                result += inline(line)
+                continue
+            }
             if let heading = line.wholeMatch(of: /#{1,6}\s+(.*)/) {
                 var text = inline(heading.output.1)
                 text.font = .body.bold()

@@ -434,6 +434,59 @@ struct LocalViewsTests {
         })
     }
 
+    @Test("Reading again keeps what hasn't changed")
+    func reread() async throws {
+        var files = Self.files
+        func load(after previous: LocalViewSource?, revision: String?, name: String = "Go") async throws -> LocalViewSource {
+            let files = files
+            return try #require(try await LocalViewSource.load(path: "/app/Search.beetle", names: [""], context: BeetleContext(me: nil), previous: previous, read: { files[$0] }, rows: { _ in
+                let at = JSONValue.string("2026-11-01T00:00:00.000Z")
+                var rows = WorkspaceCollectionRows(schema: compileCollectionSchema(files["/app/schema.beetle"]!),
+                                                   rows: ["Game": [["id": .string("g"), "name": .string(name), "created": at, "modified": at]]])
+                rows.revision = revision
+                return rows
+            }))
+        }
+        let first = try await load(after: nil, revision: "1")
+        #expect(first.isChanged)
+        let same = try await load(after: first, revision: "1")
+        #expect(!same.isChanged)
+        // Rows that don't say what they are may have changed.
+        #expect(try await load(after: same, revision: nil).isChanged)
+        let renamed = try await load(after: same, revision: "2", name: "Chess")
+        #expect(renamed.isChanged)
+        #expect(try await renamed.draw("", input: [:], state: [:]).tree != same.draw("", input: [:], state: [:]).tree)
+        files["/app/Search.beetle"]! += "\nview More():\n  <Text>more</Text>\n"
+        let edited = try await load(after: renamed, revision: "2", name: "Chess")
+        #expect(edited.isChanged && edited.draws("More"))
+        // A nearer schema that wasn't there before counts as well.
+        files["/schema.beetle"] = files["/app/schema.beetle"]
+        files["/app/schema.beetle"] = nil
+        files["/app/Search.beetle"] = "view:\n  <Text>{count(Game)}</Text>\n"
+        #expect(try await LocalViewSource.load(path: "/app/Search.beetle", names: [""], context: BeetleContext(me: nil), previous: edited, read: { [files] in files[$0] }, rows: { [files] _ in
+            WorkspaceCollectionRows(schema: compileCollectionSchema(files["/schema.beetle"]!), rows: ["Game": []])
+        })?.isChanged == true)
+    }
+
+    @Test("A long list is drawn a batch at a time, and what is drawn stays")
+    func batches() {
+        let ids = (0..<50).map(String.init)
+        var batches = ViewBatches(), counts: [Int] = []
+        while counts.last != 50, counts.count < 10 {
+            counts.append(batches.count(of: ids))
+            batches.advance(past: ids)
+        }
+        #expect(counts == [16, 28, 40, 50])
+        var settled = batches
+        settled.advance(past: ids)
+        #expect(settled == batches)
+        // Another order, and one more, draw at once; a short list forgets.
+        #expect(batches.count(of: ids.reversed() + ["new"]) == 51)
+        batches.advance(past: Array(ids.prefix(3)))
+        #expect(batches.count(of: ids) == 16)
+        #expect(ViewBatches().count(of: Array(ids.prefix(16))) == 16)
+    }
+
     private func defaults(_ name: String) throws -> UserDefaults {
         let defaults = try #require(UserDefaults(suiteName: name))
         defaults.removePersistentDomain(forName: name)

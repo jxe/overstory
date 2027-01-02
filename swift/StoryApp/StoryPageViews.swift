@@ -154,14 +154,18 @@ final class StoryPageViews {
     func evaluate(_ request: LocalRequest, provider: any WorkspaceProvider) async {
         let context = BeetleContext(me: request.me, people: request.people)
         @Sendable func reference(_ path: String) -> WorkspaceReference { WorkspaceReference(tree: request.tree, path: path) }
+        var last: LocalViewSource?
         for await _ in await provider.changes() {
-            let source = try? await LocalViewSource.load(path: request.file, source: request.source, names: request.names, context: context, read: { path in
+            let read = try? await LocalViewSource.load(path: request.file, source: request.source, names: request.names, context: context, previous: last, read: { path in
                 (try? await provider.readFile(reference(path))).map { String(decoding: $0, as: UTF8.self) }
             }, rows: { try await provider.collectionRows(reference($0)) })
             guard !Task.isCancelled else { return }
             timing?.mark("read")
-            local.show(source, names: request.names, input: request.input, query: request.opened?.query, spot: request.spot, place: request.opened?.place)
-            if timing != nil, source != nil {
+            last = read
+            if read?.isChanged != false {
+                local.show(read, names: request.names, input: request.input, query: request.opened?.query, spot: request.spot, place: request.opened?.place)
+            }
+            if timing != nil, read != nil {
                 await local.drawn()
                 guard !Task.isCancelled else { return }
                 timing?.mark("evaluate")
@@ -291,6 +295,9 @@ struct StoryViewBlock: View {
                     editor(draft)
                 } else if canDraw, !views.showsSource.contains(id) {
                     drawing(names)
+                } else if !names.isEmpty, !views.showsSource.contains(id), case .confirming = workspace.launchPhase {
+                    // The host is on its way, and the source would only flash.
+                    StoryDelayedProgressView().frame(height: 24)
                 } else {
                     sourceText
                 }

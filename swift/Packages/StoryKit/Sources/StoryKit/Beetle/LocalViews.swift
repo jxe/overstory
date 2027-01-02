@@ -30,37 +30,71 @@ public struct LocalViewSource: Sendable {
     let context: BeetleContext
     /// The code version of each file whose mutations its views call.
     let versions: [String: String]
+    /// Whether it draws anything other than the source it was read after.
+    public let isChanged: Bool
+    private let path: String
+    private let files: BeetleFiles
+    private let absent: Set<String>
+    /// What each schema's rows were read as, where that says whether they have changed.
+    private let revisions: [String: String]
 
     /// Reads what `names` in the file at `path` need, or nil when they all need what Story can't
     /// evaluate yet. `source` is the file's own text when it isn't read from the tree.
+    ///
+    /// What hasn't changed since `previous` is kept from it: most of a tree's changes are to other pages.
     @concurrent
     public static func load(
-        path: String, source: String? = nil, names: [String], context: BeetleContext,
+        path: String, source: String? = nil, names: [String], context: BeetleContext, previous: LocalViewSource? = nil,
         read: @Sendable (_ path: String) async -> String?,
         rows: @Sendable (_ folder: String) async throws -> WorkspaceCollectionRows
     ) async throws -> LocalViewSource? {
+        let previous = previous?.path == path ? previous : nil
         var files: BeetleFiles = [:], absent = Set<String>()
         files[path] = source
-        while true {
-            let missing = try BeetleViews.missing(path: path, files: files, absent: absent)
-            if missing.isEmpty { break }
-            for path in missing {
-                if let text = await read(path) { files[path] = text } else { absent.insert(path) }
-            }
+        func add(_ path: String) async {
+            guard files[path] == nil, !absent.contains(path) else { return }
+            if let text = await read(path) { files[path] = text } else { absent.insert(path) }
         }
-        let views = try BeetleViews(path: path, files: files)
+        if let previous { for path in previous.absent.union(previous.files.keys) { await add(path) } }
+        let isSameCode = previous.map { $0.files == files && $0.absent == absent } ?? false
+        let views: BeetleViews, versions: [String: String]
+        if isSameCode, let previous {
+            (views, versions) = (previous.views, previous.versions)
+        } else {
+            if previous != nil {
+                // Files it no longer uses are left out.
+                files = [:]
+                files[path] = source
+                absent = []
+            }
+            while true {
+                let missing = try BeetleViews.missing(path: path, files: files, absent: absent)
+                if missing.isEmpty { break }
+                for path in missing { await add(path) }
+            }
+            views = try BeetleViews(path: path, files: files)
+            var found: [String: String] = [:]
+            for file in files.keys {
+                guard let text = try views.versionText(of: file) else { continue }
+                found[file] = "sha256:" + SHA256.hash(data: Data(text.utf8)).map { String(format: "%02x", $0) }.joined()
+            }
+            versions = found
+        }
         guard names.contains(where: { draws($0, views) }) else { return nil }
-        var tables: [String: SchemaRowsByTable] = [:]
+        var tables: [String: SchemaRowsByTable] = [:], revisions: [String: String] = [:]
+        var isChanged = !isSameCode || previous?.context != context
         for schema in views.schemas {
             let folder = String(schema.dropLast("/schema.beetle".count))
-            tables[schema] = try beetleRows(await rows(folder.isEmpty ? "/" : folder))
+            let collection = try await rows(folder.isEmpty ? "/" : folder)
+            revisions[schema] = collection.revision
+            if let revision = collection.revision, let previous, previous.revisions[schema] == revision, let kept = previous.rows[schema] {
+                tables[schema] = kept
+            } else {
+                tables[schema] = try beetleRows(collection)
+                isChanged = true
+            }
         }
-        var versions: [String: String] = [:]
-        for file in files.keys {
-            guard let text = try views.versionText(of: file) else { continue }
-            versions[file] = "sha256:" + SHA256.hash(data: Data(text.utf8)).map { String(format: "%02x", $0) }.joined()
-        }
-        return LocalViewSource(views: views, rows: tables, context: context, versions: versions)
+        return LocalViewSource(views: views, rows: tables, context: context, versions: versions, isChanged: isChanged, path: path, files: files, absent: absent, revisions: revisions)
     }
 
     /// Whether this device can draw the view, rather than show the host's drawing.
