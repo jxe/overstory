@@ -387,6 +387,9 @@ final class StoryWorkspaceState {
     /// Trees that are yours to keep: your profile, your account's
     /// configuration, and the groups you run, named for people.
     private(set) var specialTrees: [PickerTree] = []
+    /// What the community at each of your hosts is called, and the host of your first account.
+    private var communityNames: [String: String] = [:]
+    private var usualHost: String?
     /// Other trees by latest visit, from the directory.
     private(set) var recentTrees: [PickerTree] = []
     /// What the trees' hosts said about them, kept between launches.
@@ -4542,7 +4545,9 @@ extension StoryWorkspaceState {
     func refreshSpecialTrees(accounts: [HostAccount], described: [String: ProtocolAccountDescriptor] = [:]) async {
         var special: [PickerTree] = []
         var trees: [DirectoryTree] = []
-        for account in accounts where account.credentialAvailable {
+        var communities: [String: String] = [:]
+        let connected = accounts.filter(\.credentialAvailable)
+        for account in connected {
             var descriptor = described[account.configurationTree]
             if descriptor == nil, let client = try? await accountService.client(for: account) { descriptor = try? await client.account().account }
             guard let descriptor else { continue }
@@ -4552,17 +4557,20 @@ extension StoryWorkspaceState {
             let name = { (tree: String) in self.directory.first { $0.id == tree }?.entry.displayName }
             func add(_ tree: DirectoryTree, _ title: String, _ subtitle: String?) {
                 guard !special.contains(where: { $0.id == tree.id }) else { return }
-                special.append(PickerTree(id: tree.id, title: title, subtitle: subtitle))
+                special.append(PickerTree(id: tree.id, title: title, subtitle: subtitle, owner: tree.owner, kind: tree.kind))
                 var tree = tree
                 if tree.title == nil { tree.title = title }
                 trees.append(tree)
             }
-            let place = [you, host].compactMap { $0 }.joined(separator: " · ")
+            if let host, let name = name(community) { communities[host] = name }
+            // Which account, when there are several.
+            let place = connected.count > 1 ? [you, host].compactMap { $0 }.joined(separator: " · ") : nil
+            func hint(_ text: String) -> String { [text, connected.count > 1 ? host : nil].compactMap { $0 }.joined(separator: " · ") }
             let profile = descriptor.profileTree
             if let profile {
                 add(DirectoryTree(id: profile, title: name(profile), path: account.handle.map { "/~\($0)" }, host: host, owner: profile,
                                   kind: .profile, named: name(profile) != nil),
-                    name(profile).map { "You (\($0))" } ?? "You", place)
+                    name(profile) ?? "You", hint("Your profile"))
             }
             add(DirectoryTree(id: descriptor.configuration.id, title: you.map { "Account Settings (\($0))" }, host: host, owner: profile, kind: .settings),
                 "Account Settings", place)
@@ -4570,10 +4578,12 @@ extension StoryWorkspaceState {
                 let title = name(group.id) ?? group.canonicalPath?.split(separator: "/").last.map(String.init) ?? group.id
                 add(DirectoryTree(id: group.id, title: title, path: group.canonicalPath, host: host, owner: group.id,
                                   kind: group.id == community ? .community : .group, named: name(group.id) != nil),
-                    title, group.id == community ? "Community you run" : "Group you run")
+                    title, hint(group.id == community ? "Community you run" : "Group you run"))
             }
         }
         specialTrees = special
+        communityNames = communities
+        usualHost = connected.first?.origin?.host()
         // Trees placed on this device are yours too, opened or not.
         var placed: [DirectoryTree] = []
 #if os(macOS)
@@ -4612,11 +4622,28 @@ extension StoryWorkspaceState {
         recentTrees = latest.filter { !skip.contains($0.key) && !treeChecks.isMissing($0.key) }.sorted { $0.value > $1.value }.prefix(Self.recentTreeCount).map { tree, _ in
             let host = rows[tree]?["host"]?.stringValue
             let title = rows[tree]?["title"]?.stringValue.flatMap { $0.isEmpty ? nil : $0 } ?? host ?? tree
-            return PickerTree(id: tree, title: title, subtitle: host)
+            let owner = rows[tree]?["owner"]?.stringValue, kind = rows[tree]?["kind"]?.stringValue.flatMap(DirectoryTreeKind.init) ?? .tree
+            return PickerTree(id: tree, title: title, subtitle: pickerHint(tree, owner: owner, kind: kind, host: host), owner: owner, kind: kind)
         }
         // Those left out are asked about too, so that one that is back is listed again.
         let asked = recentTrees.map(\.id) + latest.keys.filter(treeChecks.isMissing)
         checkRecentTrees(asked.compactMap { tree in rows[tree]?["host"]?.stringValue.map { (tree, $0) } })
+    }
+
+    /// Whose a tree is, and its host unless that is your usual one.
+    private func pickerHint(_ tree: String, owner: String?, kind: DirectoryTreeKind, host: String?) -> String? {
+        let whose: String? = switch kind {
+        case .profile: "Profile"
+        case .group: "Group"
+        case .community: "Community"
+        case .settings: "Settings"
+        case .tree: if let owner {
+            specialTrees.contains { $0.id == owner && $0.kind == .profile } ? "You" : personName(owner)
+        } else { host.flatMap { communityNames[$0] } }
+        }
+        let place = host == usualHost && whose != nil ? nil : host
+        let hint = [whose, place].compactMap { $0 }.joined(separator: " · ")
+        return hint.isEmpty ? nil : hint
     }
 
 #if os(iOS)
@@ -4714,6 +4741,9 @@ struct PickerTree: Identifiable, Hashable, Sendable {
     let id: String
     let title: String
     let subtitle: String?
+    /// Whose it is, by profile; a profile or group is its own.
+    var owner: String?
+    var kind = DirectoryTreeKind.tree
 }
 
 // MARK: Moving a page to another tree (Sharing 003)

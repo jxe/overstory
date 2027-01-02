@@ -1878,6 +1878,9 @@ struct StoryRootView: View {
 #endif
     }
 
+    /// The picker's portraits, by profile.
+    @State private var pickerPortraits: [String: Image] = [:]
+
     private struct SidebarTree: Identifiable {
         let id: String
         let title: String
@@ -1920,7 +1923,7 @@ struct StoryRootView: View {
     private var currentSidebarTreeTitle: String {
         let tree = model.currentReference.tree.rawValue
         if let title = (workspace.specialTrees + workspace.recentTrees).first(where: { $0.id == tree })?.title { return title }
-        if tree == workspace.personalDirectoryTree?.tree.id { return "People & Trees" }
+        if tree == workspace.personalDirectoryTree?.tree.id { return "People" }
         if let title = workspace.directoryTreeTitles[tree] { return title }
         if let title = sidebarTrees.first(where: { $0.id == tree })?.title { return title }
         return workspace.currentTreeCanonicalPath ?? tree
@@ -1944,26 +1947,11 @@ struct StoryRootView: View {
     private var sidebarTreePicker: some View {
         let current = model.currentReference.tree.rawValue
         return Menu {
-            let recent = pickerRecentTrees
-            if !recent.isEmpty {
-                Section("Recent") {
-                    ForEach(recent) { tree in pickerButton(tree, current: current) }
-                }
-            }
-            if !workspace.specialTrees.isEmpty {
-                Section("Special") {
-                    ForEach(workspace.specialTrees) { tree in pickerButton(tree, current: current) }
-                }
-            }
-            Section {
-                Button { showPeoplePanel() } label: {
-                    if current == workspace.personalDirectoryTree?.tree.id {
-                        Label("People & Trees…", systemImage: "checkmark")
-                    } else {
-                        Text("People & Trees…")
-                    }
-                }
-            }
+            let special = workspace.specialTrees
+            Section { ForEach(pickerRecentTrees) { tree in pickerButton(tree, current: current) } }
+            Section { ForEach(special.filter { $0.kind != .settings }) { tree in pickerButton(tree, current: current) } }
+            Divider()
+            Toggle("All People & Trees", isOn: Binding(get: { current == workspace.personalDirectoryTree?.tree.id }, set: { _ in showPeoplePanel() }))
             .disabled(workspace.personalDirectoryTree == nil)
 #if os(macOS)
             switch workspace.storySyncNotice {
@@ -1976,15 +1964,15 @@ struct StoryRootView: View {
 #else
             if let sidebarAccountError { Text(sidebarAccountError) }
 #endif
-            Divider()
 #if os(macOS)
-            Button("Open Tree…", systemImage: "folder.badge.plus") { presentedSheet = .openLocation }
+            Button("Open Tree…") { presentedSheet = .openLocation }
 #else
-            Button("Add Tree…", systemImage: "folder.badge.plus") {
+            Button("Add Tree…") {
                 closeIOSSidebar()
                 placementPresented = true
             }
 #endif
+            ForEach(special.filter { $0.kind == .settings }) { tree in pickerButton(tree, current: current) }
         } label: {
 #if os(macOS)
             // Sized and highlighted like the sidebar toggle beside it. The
@@ -2025,6 +2013,7 @@ struct StoryRootView: View {
         .menuStyle(.button)
         .menuIndicator(.hidden)
         .buttonStyle(.plain)
+        .task(id: pickerPeople) { await loadPickerPortraits() }
 #if os(macOS)
         .frame(maxWidth: .infinity, alignment: .leading)
         // Its own tooltip, not the sidebar toggle's beside it.
@@ -2052,9 +2041,36 @@ struct StoryRootView: View {
         return trees
     }
 
-    /// A tree in the picker: its human name, a hint beneath, and a check when open.
+    /// Whose portraits the picker shows: a tree's owner's, unless its title starts with an emoji.
+    private var pickerPeople: [DirectoryPerson] {
+        let owners = Set((pickerRecentTrees + workspace.specialTrees).compactMap(\.owner))
+        return workspace.directory.filter { owners.contains($0.id) }
+    }
+
+    /// A menu draws only images it is given, so they are made before it opens.
+    private func loadPickerPortraits() async {
+        for person in pickerPeople {
+            var photo: CGImage?
+            if let avatar = person.entry.avatar, let data = try? await AvatarCache().data(for: avatar, fetch: { try await workspace.avatarData(for: person) }) {
+                photo = StoryAvatarImage.thumbnail(data, maxPixelSize: 96)
+            }
+            guard !Task.isCancelled else { return }
+            pickerPortraits[person.id] = StoryMenuPicture.image(StoryMenuPicture.Portrait(
+                photo: photo, initials: person.initials, tint: StoryAvatarView.tint(for: person.id)))
+        }
+    }
+
+    private func pickerPicture(_ tree: PickerTree) -> Image? {
+        if tree.kind == .settings { return nil }
+        if let emoji = storySidebarTitleParts(tree.title).emoji {
+            return StoryMenuPicture.image(Text(emoji).font(.system(size: 15)).frame(width: StoryMenuPicture.size, height: StoryMenuPicture.size))
+        }
+        return tree.owner.flatMap { pickerPortraits[$0] } ?? Image(systemName: tree.kind == .tree ? "folder" : "person.2")
+    }
+
+    /// A tree in the picker: its picture and name, whose it is beneath, and a check when open.
     private func pickerButton(_ tree: PickerTree, current: String) -> some View {
-        Button {
+        Toggle(isOn: Binding(get: { tree.id == current }, set: { _ in
 #if os(iOS)
             closeIOSSidebar()
 #endif
@@ -2063,9 +2079,9 @@ struct StoryRootView: View {
                 do { try await workspace.openNestedTree(TreeID(rawValue: tree.id)) }
                 catch { workspace.errorMessage = error.localizedDescription }
             }
-        } label: {
-            if tree.id == current { Image(systemName: "checkmark") }
-            Text(tree.title)
+        })) {
+            if let picture = pickerPicture(tree) { picture }
+            Text(storySidebarTitleParts(tree.title).text)
             if let subtitle = tree.subtitle { Text(subtitle) }
         }
     }
