@@ -39,7 +39,7 @@ struct ViewTreeTests {
         // What a menu hides doesn't name the page, and a list with one isn't the client's own list.
         let heading = #"{"type":"Text","props":{"style":"heading"},"children":["Hidden"],"key":null}"#
         #expect([ViewTreeItem.element(try menu(heading))].heading == nil)
-        #expect(try !ViewRows(element(inside("Rows", inside("#row", inside("Menu", button))))).isNative)
+        #expect(try ViewRows(element(inside("Rows", inside("#row", inside("Menu", button))))).isNative)
     }
 
     @Test("A page's title is its first heading that isn't a card's or a menu's")
@@ -301,6 +301,8 @@ struct ViewTreeTests {
         #expect(native.groups[0].value.map { ViewValue.text($0) } == "Public")
         #expect(try !rows(#"{"type":"Button","props":{},"children":["Go"],"key":null}"#).isNative)
         #expect(try !rows(#""loose text""#).isNative)
+        #expect(try rows(#"{"type":"Image","props":{"person":{"row":"Person","key":"tr_a"}},"children":[],"key":null}"#).isNative)
+        #expect(try !rows(#"{"type":"Image","props":{"src":"a.png"},"children":[],"key":null}"#).isNative)
         #expect(ViewRows(ViewElement(type: "Rows")).groups == [ViewRows.Group(value: nil, lines: [])])
     }
 

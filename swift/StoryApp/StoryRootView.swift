@@ -3439,7 +3439,7 @@ struct StoryRootView: View {
                 StoryCollectionScreen(node: node, place: model.viewPlace(at: location), workspace: workspace, titled: { title in
                     if let title { model.viewTitle = (node.location, title) }
                 }, open: { destination in Task { await model.navigate(to: destination) } }) {
-                    WorkspaceSurfaceView(node: node, workspace: workspace, open: { destination in Task { await model.navigate(to: destination) } })
+                    WorkspaceSurfaceView(node: node, workspace: workspace)
                 }
                 .id(node.location)
             } else if case let .row(row) = node.surface {
@@ -3455,7 +3455,7 @@ struct StoryRootView: View {
                 }) { destination in Task { await model.navigate(to: destination) } }
                     .id(node.location)
             } else {
-                WorkspaceSurfaceView(node: node, workspace: workspace, open: { destination in Task { await model.navigate(to: destination) } })
+                WorkspaceSurfaceView(node: node, workspace: workspace)
             }
         } else if location == model.currentLocation, let message = model.errorMessage {
             ContentUnavailableView("Unable to open", systemImage: "exclamationmark.triangle", description: Text(message))
@@ -6309,7 +6309,6 @@ private struct PairingQRScanner: UIViewControllerRepresentable {
 private struct WorkspaceSurfaceView: View {
     let node: WorkspaceNode
     let workspace: StoryWorkspaceState
-    let open: @MainActor (WorkspaceReference) -> Void
 
     var body: some View {
         ScrollView {
@@ -6334,11 +6333,7 @@ private struct WorkspaceSurfaceView: View {
                     }
                     if let mediaType { LabeledContent("Type", value: mediaType) }
                 case .collection:
-                    if node.reference.tree == workspace.directoryTreesReference?.tree {
-                        StoryDirectoryList(node: node, workspace: workspace, open: open)
-                    } else {
-                        StoryBeetleSourceView(node: node, workspace: workspace)
-                    }
+                    StoryBeetleSourceView(node: node, workspace: workspace)
                 case let .row(row):
                     StoryRowFields(row: row)
                 case let .placeholder(message):

@@ -111,24 +111,3 @@ extension WorkspaceCollectionRows {
             && !text.contains { "/\\\0".contains($0) } && !text.hasPrefix("~row-") && !text.lowercased().hasSuffix(".md")
     }
 }
-
-/// What a row of a collection's plain table opens.
-public enum CollectionRowTarget: Hashable, Sendable {
-    case tree(String)
-    case profile(String)
-
-    /// A row keyed by a tree's id opens that tree, and otherwise its first Person's profile.
-    /// Someone with no profile, `contact:…`, has nothing to open.
-    public init?(_ row: SchemaRow, in table: SchemaTable, fields: [SchemaResolvedField], people: Set<String> = ["Person"]) {
-        func tree(_ column: String?) -> String? {
-            column.flatMap { row[$0]?.stringValue }.flatMap { $0.hasPrefix("tr_") ? $0 : nil }
-        }
-        if table.primaryKey.count == 1, let id = tree(table.primaryKey.first) {
-            self = .tree(id)
-        } else if let id = fields.first(where: { $0.arity != .many && people.contains($0.type) && tree($0.column ?? $0.name) != nil }).flatMap({ tree($0.column ?? $0.name) }) {
-            self = .profile(id)
-        } else {
-            return nil
-        }
-    }
-}

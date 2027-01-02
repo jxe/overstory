@@ -69,7 +69,7 @@ public struct ViewRows: Equatable, Sendable {
         public var lines: [ViewElement]
     }
 
-    public static let nativeCells: Set<String> = ["Bullet", "Text", "Link", "People", "Count", "Date", "Markdown"]
+    public static let nativeCells: Set<String> = ["Bullet", "Text", "Link", "People", "Count", "Date", "Markdown", "Image", "Menu"]
 
     public var groups: [Group]
     public var isNative: Bool
@@ -88,6 +88,8 @@ public struct ViewRows: Equatable, Sendable {
                 line.children.allSatisfy { cell in
                     guard case let .element(cell) = cell else { return false }
                     return Self.nativeCells.contains(cell.type) && !cell.flag("editable")
+                        // A portrait fits in a line; a picture doesn't.
+                        && (cell.type != "Image" || cell.props["person"] != nil)
                 }
             }
         }

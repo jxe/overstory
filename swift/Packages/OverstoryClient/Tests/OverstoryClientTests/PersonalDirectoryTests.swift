@@ -111,40 +111,38 @@ struct PersonalDirectoryTests {
         }
     }
 
-    @Test("A tree leaves the list with its visits and placements, and can be put back as it was")
-    func removal() async throws {
-        try await withSeedTree { provider, tree in
-            let trees = try await provider.collectionRows(WorkspaceReference(tree: tree, path: PersonalDirectory.trees))
-            let at = Date(timeIntervalSince1970: 1_800_000_000)
-            let notes = DirectoryTree(id: "tr_notes", title: "Notes", host: "arb.example"), child = DirectoryTree(id: "tr_child", title: "Child")
-            let rows = try applyRowEdits(trees.schema, trees.rows, [
-                .directory(notes, parent: nil, at: at), .directory(child, parent: "tr_notes", at: at),
-                .directory(DirectoryVisit(tree: notes, path: "/", at: at), device: "Mac"), .directory(DirectoryVisit(tree: notes, path: "/a", at: at), device: "iPhone"),
-                .directory(DirectoryVisit(tree: child, path: "/", at: at), device: "Mac"),
-                .directoryPlacement(tree: "tr_notes", device: "Mac", at: at)
-            ])
-            let edits = PersonalDirectory.removal(of: "tr_notes", from: rows, at: at)
-            let after = try applyRowEdits(trees.schema, rows, edits.remove)
-            #expect(after["Tree"]?.map { $0["id"] } == [.string("tr_child")] && after["Tree"]?.first?["parent"] == nil)
-            #expect(after["Visit"]?.map { $0["tree"] } == [.string("tr_child")] && after["Placement"]?.isEmpty == true)
-            // No step leaves a row naming a tree that isn't there.
-            var step = rows
-            for edit in edits.remove {
-                step = try applyRowEdits(trees.schema, step, [edit])
-                let ids = Set(step["Tree"]?.compactMap { $0["id"]?.stringValue } ?? [])
-                let named = (step["Visit"] ?? []).map { $0["tree"] } + (step["Placement"] ?? []).map { $0["tree"] } + (step["Tree"] ?? []).compactMap { $0["parent"] }
-                let names = named.compactMap { $0?.stringValue }
-                #expect(names.count == named.count && ids.isSuperset(of: names))
+    @Test("A directory made before its schemas had views gets them, with its rows kept, and one changed by hand doesn't")
+    func views() throws {
+        let seed = try PersonalDirectory.seed(nodes: true), bytes = Dictionary(uniqueKeysWithValues: seed.objects.map { ($0.hash, $0.bytes) })
+        func read(_ hash: String?) throws -> Data { try #require(hash.flatMap { bytes[$0] }) }
+        let root = try NodeObjectCodec.decodeRoot(read(seed.root)), current = try NodeObjectCodec.decodeDirectory(read(root.children))
+        let rows = ProtocolObjectCodec.hash(Data("rows".utf8))
+        func directory(_ edit: (String) -> String) throws -> [String: ProtocolEntry] {
+            try current.mapValues { entry in
+                guard case var .node(node) = entry else { return entry }
+                node.schema = ProtocolObjectCodec.hash(Data(edit(String(decoding: try read(node.schema), as: UTF8.self)).utf8))
+                node.children = rows
+                return .node(node)
             }
-            let back = try applyRowEdits(trees.schema, after, edits.restore)
-            for model in ["Tree", "Visit", "Placement"] {
-                let set = { (rows: [String: [SchemaRow]]) in Set((rows[model] ?? []).map(JSONValue.object)) }
-                #expect(set(back) == set(rows))
-            }
-            #expect(PersonalDirectory.removal(of: "tr_other", from: rows).remove.isEmpty)
-            #expect(PersonalDirectory.placedElsewhere(rows["Placement"] ?? [], than: "iPhone") == ["tr_notes"])
-            #expect(PersonalDirectory.placedElsewhere(rows["Placement"] ?? [], than: "Mac").isEmpty)
         }
+        /// The schema as it was: its tables alone.
+        func tables(_ text: String) -> String {
+            let end = ["\n// What you call", "\n// Takes a tree off"].compactMap { text.range(of: $0)?.lowerBound }.first ?? text.endIndex
+            return String(text[..<end])
+        }
+        let old = try directory(tables)
+        let given = try #require(try PersonalDirectory.withViews(root, children: old, at: .now))
+        let supplied = Dictionary(given.objects.map { ($0.hash, $0.bytes) }, uniquingKeysWith: { first, _ in first })
+        let newRoot = try NodeObjectCodec.decodeRoot(try #require(supplied[given.root]))
+        let listing = try #require(newRoot.children)
+        let children = try NodeObjectCodec.decodeDirectory(try #require(supplied[listing]))
+        for name in ["people", "trees"] {
+            guard case let .node(node)? = children[name], case let .node(seeded)? = current[name] else { Issue.record("No \(name)"); continue }
+            #expect(node.schema == seeded.schema && node.children == rows)
+        }
+        #expect(children["_version"] == old["_version"] && children.count == old.count)
+        #expect(try PersonalDirectory.withViews(root, children: children, at: .now) == nil)
+        #expect(try PersonalDirectory.withViews(root, children: directory { tables($0) + "// Mine\n" }, at: .now) == nil)
     }
 
     @Test("Only a host's own 404 says a tree is gone, and it is asked again after a day")
@@ -166,26 +164,5 @@ struct PersonalDirectoryTests {
         #expect(checks.isMissing("tr_a") && checks.isDue("tr_a", at: at + 90_000))
         checks.note("tr_a", .here, at: at + 90_000)
         #expect(!checks.isMissing("tr_a"))
-    }
-
-    @Test("A Trees row opens its tree, and a People row the person's profile")
-    func rowTargets() async throws {
-        try await withSeedTree { provider, tree in
-            func target(_ path: String, _ model: String, _ row: SchemaRow) async throws -> CollectionRowTarget? {
-                let schema = try await provider.collectionRows(WorkspaceReference(tree: tree, path: path)).schema
-                let table = try #require(try schemaLayout(schema, store: .files).first { $0.ends == nil && $0.stores == model })
-                return CollectionRowTarget(row, in: table, fields: try #require(schema.models.first { $0.name == model }).fields)
-            }
-            let t1 = try await target(PersonalDirectory.trees, "Tree", ["id": .string("tr_notes"), "owner": .string("tr_ada")])
-            #expect(t1 == .tree("tr_notes"))
-            let t2 = try await target(PersonalDirectory.people, "Tie", ["id": .string("Group-tr_ada-tr_club"), "person": .string("tr_ada"), "group": .string("tr_club")])
-            #expect(t2 == .profile("tr_ada"))
-            let t3 = try await target(PersonalDirectory.people, "Contact", ["id": .string("c1"), "name": .string("Ada"), "profile": .string("tr_ada")])
-            #expect(t3 == .profile("tr_ada"))
-            let t4 = try await target(PersonalDirectory.people, "Contact", ["id": .string("c1"), "name": .string("Grace")])
-            #expect(t4 == nil)
-            let t5 = try await target(PersonalDirectory.people, "Tie", ["id": .string("Invited-contact:c1"), "person": .string("contact:c1")])
-            #expect(t5 == nil)
-        }
     }
 }

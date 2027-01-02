@@ -40,6 +40,49 @@ public enum PersonalDirectory {
         return try NodeObjectCodec.decodeDirectory(try await client.object(tree: tree.id, hash: hash))
     }
 
+    /// The schemas Story gave People and Trees before they had views. Their tables are the seed's.
+    static let schemasWithoutViews: Set<String> = [
+        "sha256:7bdab0cb0d6657eec799fb3f2a9ed5c068173b5dc621766212f5ee086cda3ed9",
+        "sha256:c21c65b84a3b715e1b0fd49508bf147c5e2ace05f0d6fe58f30c02a5de0d0a4a",
+        "sha256:5b93adb4789288383b59267892b809f00f02488a1853e162176729a5582676bf",
+        "sha256:b367084291498aac1924d0bca9adb5c3fac6d6dfa138951d074d75daea4de2f4",
+        "sha256:e312f48bb7b7dc2a165043f88f66623e8fdc4071aebda4f9959fd5f242821573",
+        "sha256:e4a09e3d7964f76c78595308f9bb5f816922d50076b0703520a9601581a0b4c9",
+    ]
+
+    /// The directory with the seed's schemas in place of its own, keeping its rows, and the objects
+    /// that are new. Nil when it has none of `schemasWithoutViews`, such as one the person has changed.
+    static func withViews(_ root: ProtocolNode, children: [String: ProtocolEntry], at: Date) throws -> ProtocolSnapshot? {
+        let seed = try seed(nodes: true)
+        let bytes = Dictionary(uniqueKeysWithValues: seed.objects.map { ($0.hash, $0.bytes) })
+        guard let hash = try bytes[seed.root].map(NodeObjectCodec.decodeRoot)?.children, let directory = bytes[hash] else { return nil }
+        let current = try NodeObjectCodec.decodeDirectory(directory), time = Int(at.timeIntervalSince1970 * 1000)
+        var root = root, children = children, objects: [ProtocolObjectEnvelope] = []
+        func put(_ data: Data) -> String {
+            let hash = ProtocolObjectCodec.hash(data)
+            objects.append(.init(hash: hash, bytes: data))
+            return hash
+        }
+        for (name, entry) in current {
+            guard case let .node(new) = entry, let schema = new.schema, let text = bytes[schema],
+                  case var .node(node)? = children[name], let old = node.schema, schemasWithoutViews.contains(old) else { continue }
+            node.schema = put(text)
+            node.meta.modified = time
+            children[name] = .node(node)
+        }
+        guard !objects.isEmpty else { return nil }
+        root.children = put(try NodeObjectCodec.encodeDirectory(children))
+        return ProtocolSnapshot(root: put(try NodeObjectCodec.encodeRoot(root)), objects: objects)
+    }
+
+    /// The update that puts `snapshot` in place of a tree whose head is still `head`.
+    fileprivate static func replacement(_ snapshot: ProtocolSnapshot, head: String) -> [String: ProtocolReadValue] {
+        let supply = snapshot.objects.map { ProtocolReadValue.object(["bytes": .string($0.bytes.base64EncodedString())]) }
+        return ["authoredAt": .string(ProtocolEntryTime.now()), "onlyIfHeadIs": .string(head),
+                "operations": .array([.object(["kind": .string("replace"), "at": .object([:]),
+                    "value": .object(["node": .string(snapshot.root), "supply": .array(supply)])])])]
+    }
+
     /// The directory under the profile at `/~handle`, or nil when there is
     /// none and `create` is false. Creating declares a tree only its profile
     /// administers, mounts it, and activates it with `seed()`; a device that
@@ -231,41 +274,6 @@ extension RowEdit {
     }
 }
 
-extension PersonalDirectory {
-    /// What takes a tree off the list, and what puts it back: its `Tree` row with the `Visit` and
-    /// `Placement` rows that name it, in an order that never leaves a row naming a missing one.
-    /// Trees mounted in it stay, no longer saying so. `rows` has the Trees collection's, by model.
-    public static func removal(of tree: String, from rows: [String: [SchemaRow]], at: Date = .now) -> (remove: [RowEdit], restore: [RowEdit]) {
-        guard let row = rows["Tree"]?.first(where: { $0["id"] == .string(tree) }) else { return ([], []) }
-        let time = ProtocolSourceOperation.rowTime(at)
-        let children = (rows["Tree"] ?? []).compactMap { child -> String? in
-            guard child["parent"] == .string(tree), let id = child["id"]?.stringValue, id != tree else { return nil }
-            return id
-        }
-        func parent(_ child: String, _ before: JSONValue, _ value: JSONValue) -> RowEdit {
-            .set(table: "Tree", row: RowEdit.rowKey(child), field: "parent", before: before, value: value, at: time)
-        }
-        let named = ["Visit", "Placement"].flatMap { model in
-            (rows[model] ?? []).compactMap { row in
-                row["tree"] == .string(tree) ? row["id"]?.stringValue.map { (model: model, id: $0, row: row) } : nil
-            }
-        }
-        func create(_ model: String, _ id: String, _ row: SchemaRow) -> RowEdit {
-            .create(table: model, row: RowEdit.rowKey(id), values: row.filter { !["created", "modified"].contains($0.key) && $0.value != .null }, at: time)
-        }
-        return (children.map { parent($0, .string(tree), .null) }
-                    + named.map { .delete(table: $0.model, row: RowEdit.rowKey($0.id)) }
-                    + [.delete(table: "Tree", row: RowEdit.rowKey(tree))],
-                [create("Tree", tree, row)] + named.map { create($0.model, $0.id, $0.row) }
-                    + children.map { parent($0, .null, .string(tree)) })
-    }
-
-    /// The trees some other device has placed: it lists them again.
-    static func placedElsewhere(_ placements: [SchemaRow], than device: String?) -> Set<String> {
-        Set(placements.compactMap { $0["device"]?.stringValue == device ? nil : $0["tree"]?.stringValue })
-    }
-}
-
 /// Which trees their own host says it doesn't have, asked at most once a day.
 public struct DirectoryTreeChecks: Codable, Sendable, Equatable {
     public enum Answer: Sendable, Equatable {
@@ -309,6 +317,7 @@ public actor PersonalDirectoryKeeper {
     private let stateRoot: URL
     private let device: String?
     private let mayCreate: Bool
+    private let givesViews: Bool
     private var opened: (tree: ProtocolTreeDescriptor, coordinator: UpdateCoordinator, provider: WorkingTreeProvider)?
     private var watch: Task<Void, Never>?
     private var waiting: [(collection: String, edit: RowEdit)] = []
@@ -317,9 +326,10 @@ public actor PersonalDirectoryKeeper {
     public static let visitSpacing: TimeInterval = 3600
 
     /// `stateRoot` holds the replica and its sync state. `device` is this
-    /// device's label for the rows it writes.
-    public init(client: ProtocolClient, handle: String, stateRoot: URL, device: String?, mayCreate: Bool) {
-        self.client = client; self.handle = handle; self.stateRoot = stateRoot; self.device = device; self.mayCreate = mayCreate
+    /// device's label for the rows it writes. `givesViews` has an existing directory, made before its
+    /// schemas had views, get them on opening.
+    public init(client: ProtocolClient, handle: String, stateRoot: URL, device: String?, mayCreate: Bool, givesViews: Bool = false) {
+        self.client = client; self.handle = handle; self.stateRoot = stateRoot; self.device = device; self.mayCreate = mayCreate; self.givesViews = givesViews
     }
 
     public var tree: ProtocolTreeDescriptor? { opened?.tree }
@@ -333,6 +343,7 @@ public actor PersonalDirectoryKeeper {
         if try await seedVersion(of: tree) < PersonalDirectorySeed.version, mayCreate {
             tree = try await replaceWithSeed(tree)
         }
+        if givesViews, mayCreate { tree = try await giveViews(tree) }
         // A Replica keyed by the directory and its seed: a new directory,
         // another one than before, or one replaced from a newer seed starts
         // afresh, setting aside rows queued for the old one.
@@ -394,18 +405,22 @@ public actor PersonalDirectoryKeeper {
     private func replaceWithSeed(_ tree: ProtocolTreeDescriptor) async throws -> ProtocolTreeDescriptor {
         if tree.usesNodeRoots {
             let seed = try PersonalDirectory.seed(nodes: true)
-            let supply = seed.objects.map { ProtocolReadValue.object(["bytes": .string($0.bytes.base64EncodedString())]) }
-            _ = try await client.submitNodeUpdates(tree: tree.id, base: tree.update, updates: [[
-                "authoredAt": .string(ProtocolEntryTime.now()), "onlyIfHeadIs": .string(tree.update),
-                "operations": .array([.object(["kind": .string("replace"), "at": .object([:]),
-                    "value": .object(["node": .string(seed.root), "supply": .array(supply)])])])
-            ]])
+            _ = try await client.submitNodeUpdates(tree: tree.id, base: tree.update, updates: [PersonalDirectory.replacement(seed, head: tree.update)])
             return try await client.descriptor(tree: tree.id).tree
         }
         let prepared = try await client.prepareUpdate(tree: tree.id, base: ProtocolUpdateBase(root: tree.root, update: tree.update),
             // The seed's entries keep their own (earlier) times; a snapshot update may.
             snapshot: try PersonalDirectory.seed(), at: ProtocolEntryTime.now(), ifCurrent: tree.update)
         _ = try await client.submitUpdate(prepared)
+        return try await client.descriptor(tree: tree.id).tree
+    }
+
+    /// Give a directory whose schemas have no views the seed's, leaving every row as it is.
+    private func giveViews(_ tree: ProtocolTreeDescriptor) async throws -> ProtocolTreeDescriptor {
+        guard tree.usesNodeRoots, tree.access == "write" else { return tree }
+        let root = try NodeObjectCodec.decodeRoot(try await client.object(tree: tree.id, hash: tree.root))
+        guard let snapshot = try PersonalDirectory.withViews(root, children: try await PersonalDirectory.nodeEntries(client, tree: tree), at: .now) else { return tree }
+        _ = try await client.submitNodeUpdates(tree: tree.id, base: tree.update, updates: [PersonalDirectory.replacement(snapshot, head: tree.update)])
         return try await client.descriptor(tree: tree.id).tree
     }
 
@@ -421,10 +436,12 @@ public actor PersonalDirectoryKeeper {
 
     /// Record arriving at pages; each page opened at most once an hour on this device.
     public func record(_ visits: [DirectoryVisit]) async {
+        // A tree taken off the list starts over: opening it lists it again.
+        let listed = Set(await rows(PersonalDirectory.trees, model: "Tree").compactMap { $0["id"]?.stringValue }).union(waitingIDs("Tree"))
         await note(visits.map(\.tree), at: .now)
         for visit in visits {
             let key = visit.tree.id + "\0" + visit.path
-            if visit.arrival == .opened, let last = lastVisit[key], abs(visit.at.timeIntervalSince(last)) < Self.visitSpacing { continue }
+            if visit.arrival == .opened, listed.contains(visit.tree.id), let last = lastVisit[key], abs(visit.at.timeIntervalSince(last)) < Self.visitSpacing { continue }
             lastVisit[key] = visit.at
             waiting.append((PersonalDirectory.trees, .directory(visit, device: device)))
         }
@@ -448,33 +465,6 @@ public actor PersonalDirectoryKeeper {
             waiting.append((PersonalDirectory.trees, .directoryPlacement(tree: tree.id, device: device)))
         }
         await flush()
-    }
-
-    /// Take `tree` off the list, and return what `restore` puts it back with. Visiting it adds it again.
-    public func remove(tree: String) async throws -> [RowEdit] {
-        guard let opened else { throw WorkspaceProviderError.invalidAction("Story isn’t connected to your directory.") }
-        await flush()
-        let reference = WorkspaceReference(tree: TreeID(rawValue: opened.tree.id), path: PersonalDirectory.trees)
-        let edits = PersonalDirectory.removal(of: tree, from: try await opened.provider.collectionRows(reference).rows)
-        try await opened.provider.appendRowEdits(edits.remove, to: reference)
-        lastVisit = lastVisit.filter { !$0.key.hasPrefix(tree + "\0") }
-        // The host answers soon, or is offline and has the edits later.
-        for _ in 0..<30 {
-            if await opened.coordinator.pendingRowEdits(collection: PersonalDirectory.trees).isEmpty { break }
-            try? await Task.sleep(for: .milliseconds(100))
-        }
-        if let refusal = await opened.coordinator.refusedRowEdits() { throw WorkspaceProviderError.invalidAction(refusal) }
-        return edits.restore
-    }
-
-    public func restore(_ edits: [RowEdit]) async {
-        waiting += edits.map { (PersonalDirectory.trees, $0) }
-        await flush()
-    }
-
-    /// The trees other devices have placed.
-    public func placedElsewhere() async -> Set<String> {
-        PersonalDirectory.placedElsewhere(await rows(PersonalDirectory.trees, model: "Placement"), than: device)
     }
 
     /// Queue a `Tree` row for each tree not yet in the directory, and fill

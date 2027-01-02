@@ -178,7 +178,7 @@ extension WorkspaceReference {
 }
 
 /// A collection folder: what its schema's unnamed view draws, or the list written from its tables when
-/// it declares none. `undrawn` stands in where neither can, and for your own lists of people and trees.
+/// it declares none. `undrawn` stands in where neither can.
 struct StoryCollectionScreen<Undrawn: View>: View {
     let node: WorkspaceNode
     let place: StoryViewPlace?
@@ -191,8 +191,6 @@ struct StoryCollectionScreen<Undrawn: View>: View {
     private struct LoadKey: Hashable {
         var generation: Int
         var providerRevision: Int
-        /// Which tree is your directory may be known only after its list is opened.
-        var directory: TreeID?
     }
 
     var body: some View {
@@ -203,13 +201,12 @@ struct StoryCollectionScreen<Undrawn: View>: View {
             case nil: StoryDelayedProgressView()
             }
         }
-        .task(id: LoadKey(generation: workspace.generation, providerRevision: workspace.providerRevision, directory: workspace.directoryTreesReference?.tree)) {
+        .task(id: LoadKey(generation: workspace.generation, providerRevision: workspace.providerRevision)) {
             let schema = node.reference.schema
             for await _ in await workspace.provider.changes() {
                 let source = (try? await workspace.provider.readFile(schema)).map { String(decoding: $0, as: UTF8.self) }
                 guard !Task.isCancelled else { return }
-                let isDirectory = node.reference.tree == workspace.directoryTreesReference?.tree
-                let found = source.map { PageViewBlocks.hasUnnamedView($0) || (!isDirectory && BeetleViews.hasDefault($0)) } ?? false
+                let found = source.map { PageViewBlocks.hasUnnamedView($0) || BeetleViews.hasDefault($0) } ?? false
                 if hasView != found { hasView = found }
                 try? await Task.sleep(for: .milliseconds(200))
             }
