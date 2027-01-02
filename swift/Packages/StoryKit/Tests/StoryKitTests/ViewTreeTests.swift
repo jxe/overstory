@@ -130,6 +130,8 @@ struct ViewTreeTests {
         // A count is spoken after its symbol, and titles no panel.
         let count = try element(#"{"type":"Menu","props":{"label":"2","icon":"bookmark","on":true},"children":["Lists"],"key":null}"#)
         #expect(count.spokenWithSymbol.hasSuffix(", 2") && count.panelTitle == nil)
+        let number = try element(#"{"type":"Menu","props":{"label":2,"icon":"bookmark","on":true},"children":["Lists"],"key":null}"#)
+        #expect(number.isQuietMenu && number.menuName == "2" && number.spokenWithSymbol == count.spokenWithSymbol)
         #expect(try element(#"{"type":"Menu","props":{"label":"Add to list"},"children":[],"key":null}"#).panelTitle == "Add to list")
         // The words stay quiet on a system without the symbol.
         #expect(try menu(#""label":"Add to list","icon":"no.such.icon""#))
@@ -143,6 +145,24 @@ struct ViewTreeTests {
         #expect(ViewValue.color(.object(["enum": .string("Status"), "name": .string("Draft"), "color": .string("#9aa0aa")])) == "#9aa0aa")
         #expect(ViewValue.color(.object(["enum": .string("Status"), "name": .string("Draft"), "color": .null])) == nil)
         #expect(ViewValue.color(.string("#9aa0aa")) == nil)
+    }
+
+    @Test("Words that are only a number are a count")
+    func counts() throws {
+        func toggle(_ words: String) throws -> ViewElement { try element(#"{"type":"Toggle","props":{"icon":"hand.thumbsup"},"children":[\#(words)],"key":null}"#) }
+        func menu(_ label: String) throws -> Int? { try element(#"{"type":"Menu","props":{"label":\#(label),"icon":"bookmark"},"children":["Lists"],"key":null}"#).count }
+        #expect(try toggle(#""12""#).count == 12)
+        #expect(try toggle(#"" 3 ""#).count == 3)
+        #expect(try toggle(#""12 likes""#).count == nil)
+        #expect(try toggle("").count == nil)
+        // A zero isn't drawn, and is still spoken.
+        #expect(try toggle(#""0""#).count == 0)
+        #expect(try toggle(#""0""#).spokenWithSymbol.hasSuffix(", 0"))
+        #expect(try menu("2") == 2)
+        #expect(try menu(#""2""#) == 2)
+        #expect(try menu(#""Add to list""#) == nil)
+        #expect(try menu(#""Add 2""#) == nil)
+        #expect(try menu("2.5") == nil)
     }
 
     @Test("A host's tree answer decodes, text and elements alike")

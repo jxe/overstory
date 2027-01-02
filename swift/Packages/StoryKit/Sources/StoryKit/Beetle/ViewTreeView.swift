@@ -402,7 +402,7 @@ private struct ViewElementView: View {
         content(facts, fillsWidth: fillsWidth)
             .frame(maxWidth: fillsWidth ? .infinity : nil, maxHeight: fillsHeight ? .infinity : nil, alignment: .topLeading)
             .padding(facts.padding.points)
-            .modifier(ViewRoleModifier(role: facts.role, isPageTitle: element.isPageTitle))
+            .modifier(ViewRoleModifier(role: facts.role == .tag && element.drawsOwnTag ? nil : facts.role, isPageTitle: element.isPageTitle))
             .modifier(ViewWidthModifier(minimum: facts.minWidth.map { $0 * em }, maximum: facts.maxWidth.map { $0 * em }))
             .layoutValue(key: ViewFlowItem.self, value: ViewFlowItem(grow: facts.grow, placement: container == .root ? .start : facts.placement))
     }
@@ -420,15 +420,19 @@ private struct ViewElementView: View {
             let lines: Int? = if case let .number(count)? = element.props["lines"], count >= 1, count < 10_000 { Int(count) } else { nil }
             context.host.markdown(element.string("source") ?? "", lines)
         case "Link":
-            Button {
+            let link = Button {
                 if let to = element.string("to") { context.host.open(to) }
             } label: {
                 ViewIconLabel(symbol: element.symbol) { children(facts, fills: fillsWidth) }
             }
-            .buttonStyle(.plain)
             .foregroundStyle(.tint)
             .accessibilityAddTraits(.isLink)
             .disabled(element.string("to") == nil)
+            if facts.role == .tag {
+                link.viewTagButton()
+            } else {
+                link.buttonStyle(.plain)
+            }
         case "Image":
             if let person = ViewValue.person(element.props["person"]) {
                 context.host.portrait(person)
@@ -514,16 +518,72 @@ private struct ViewRoleModifier: ViewModifier {
             content.foregroundStyle(.secondary)
         case .card:
             content
-                .padding(12)
-                .background(.quaternary.opacity(0.35), in: RoundedRectangle(cornerRadius: 10))
-                .overlay { RoundedRectangle(cornerRadius: 10).strokeBorder(.quaternary) }
+                .padding(16)
+                .background(ViewGray.card, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
         case .tag:
-            content
-                .font(.caption)
-                .padding(.horizontal, 7)
-                .padding(.vertical, 2)
-                .background(.quaternary.opacity(0.6), in: Capsule())
+            content.modifier(ViewTagShape())
         }
+    }
+}
+
+/// The grays of a page's code, so what a view draws on a page matches it: Quagmire's
+/// `EditorTheme.codeBackground`, whole behind inline code and halved behind a code block.
+private enum ViewGray {
+    static let tag = Color(ViewGray.codeBackground)
+    static let card = tag.opacity(0.5)
+
+    #if os(macOS)
+    private static let codeBackground = NSColor(name: nil) {
+        $0.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua ? NSColor(white: 1, alpha: 0.08) : NSColor(srgbRed: 135 / 255, green: 131 / 255, blue: 120 / 255, alpha: 0.15)
+    }
+    #else
+    private static let codeBackground = UIColor {
+        $0.userInterfaceStyle == .dark ? UIColor(white: 1, alpha: 0.08) : UIColor(red: 135 / 255, green: 131 / 255, blue: 120 / 255, alpha: 0.15)
+    }
+    #endif
+}
+
+/// A little smaller than the text around it: 13 points on the Mac and on iPhone.
+private enum ViewSmallText {
+    #if os(macOS)
+    static let font = Font.body
+    #else
+    static let font = Font.footnote
+    #endif
+}
+
+/// The look of a tag.
+private struct ViewTagShape: ViewModifier {
+    var isLit = false
+
+    func body(content: Content) -> some View {
+        content
+            .font(ViewSmallText.font)
+            .padding(.horizontal, 8)
+            .padding(.vertical, 2)
+            .background(ViewGray.tag, in: Capsule())
+            .background(ViewGray.tag.opacity(isLit ? 1 : 0), in: Capsule())
+    }
+}
+
+/// A tag that is a link or a picker: all of it takes the click, and it darkens under the pointer.
+private struct ViewTagButtonStyle: ButtonStyle {
+    @State private var isHovered = false
+    @Environment(\.isEnabled) private var isEnabled
+
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .modifier(ViewTagShape(isLit: isEnabled && (isHovered || configuration.isPressed)))
+            .onHover { isHovered = $0 }
+            .padding(.vertical, ViewQuietButtonStyle.reach)
+            .contentShape(.rect)
+    }
+}
+
+private extension View {
+    /// Draws a button or menu as a tag, taking only the tag's room in a row.
+    func viewTagButton() -> some View {
+        buttonStyle(ViewTagButtonStyle()).padding(.vertical, -ViewQuietButtonStyle.reach)
     }
 }
 
@@ -792,7 +852,7 @@ private struct ViewToggle: View {
             })) {
                 let words = ViewItems(items: element.children, context: context, container: .row)
                 if let symbol = element.symbol {
-                    ViewLitLabel(symbol: symbol, isOn: isOn) { HStack(spacing: 6) { words } }
+                    ViewLitLabel(symbol: symbol, isOn: isOn, count: element.count) { HStack(spacing: 6) { words } }
                         .accessibilityLabel(element.spokenWithSymbol)
                 } else {
                     words
@@ -813,8 +873,7 @@ private struct ViewToggleShape: ViewModifier {
 
     func body(content: Content) -> some View {
         if isButton {
-            // With no border, its count needs more room from what follows than a row leaves.
-            content.toggleStyle(.button).viewQuietButton().padding(.trailing, 6)
+            content.toggleStyle(.button).viewQuietButton().padding(.trailing, ViewQuietButtonStyle.roomAfterCount)
         } else {
             content
         }
@@ -824,6 +883,9 @@ private struct ViewToggleShape: ViewModifier {
 /// A button with no border: a `Toggle` or a `Menu` with an icon, and a `Picker` that reads as its value.
 struct ViewQuietButtonStyle: ButtonStyle {
     @Environment(\.isEnabled) private var isEnabled
+
+    /// With no border, a count needs more room from what follows than a row leaves.
+    static let roomAfterCount: CGFloat = 6
 
     /// What a finger needs beyond a line of text, above and below it. A system menu opens only from
     /// inside its label's own size, so the label takes this and `viewQuietButton` gives it back.
@@ -855,21 +917,33 @@ extension View {
 struct ViewLitLabel<Title: View>: View {
     let symbol: String
     let isOn: Bool
+    /// The number its words are, when they are only that.
+    let count: Int?
     @ViewBuilder let title: Title
     @Environment(\.isEnabled) private var isEnabled
     @State private var isHovered = false
+    /// As wide as the widest usual symbol, so the words of one under another start together.
+    @ScaledMetric(relativeTo: .body) private var iconWidth: CGFloat = 20
 
     var body: some View {
         let quiet = ViewQuiet.style(isHovered: isHovered && isEnabled)
-        Label { title.monospacedDigit().foregroundStyle(quiet) } icon: {
+        Label {
+            if let count {
+                // A zero says nothing, but keeps its room for the one that follows it.
+                title.font(ViewSmallText.font).monospacedDigit().foregroundStyle(isOn ? AnyShapeStyle(.tint) : quiet).opacity(count == 0 ? 0 : 1)
+            } else {
+                title.foregroundStyle(quiet)
+            }
+        } icon: {
             // Both are measured, so nothing beside it moves when one takes the other's place.
             ZStack {
                 Image(systemName: symbol).symbolVariant(.fill).opacity(isOn ? 1 : 0).foregroundStyle(.tint)
                 Image(systemName: symbol).opacity(isOn ? 0 : 1).foregroundStyle(quiet)
             }
+            .frame(minWidth: iconWidth)
             .accessibilityHidden(true)
         }
-        .labelStyle(ViewIconLabelStyle())
+        .labelStyle(ViewIconLabelStyle(isCount: count != nil))
         .onHover { isHovered = $0 }
     }
 }
@@ -933,9 +1007,10 @@ private struct ViewPicker: View {
                 ViewItems(items: element.children, context: context, container: .row)
             }
             if element.readsAsValue {
+                let isTag = element.string("style") == "tag"
                 let value = ViewDotted(color: choice == nil ? Color(viewHex: ViewValue.color(element.props["value"])) : choice?.color, text: name)
                 if binding.isEditable {
-                    Menu {
+                    let menu = Menu {
                         picker.pickerStyle(.inline).labelsHidden()
                     } label: {
                         HStack(spacing: 5) {
@@ -948,8 +1023,10 @@ private struct ViewPicker: View {
                     .menuStyle(.button)
                     .menuIndicator(.hidden)
                     .fixedSize()
-                    .viewQuietButton()
                     .accessibilityLabel(name)
+                    if isTag { menu.viewTagButton() } else { menu.viewQuietButton() }
+                } else if isTag {
+                    value.modifier(ViewTagShape())
                 } else {
                     value
                 }

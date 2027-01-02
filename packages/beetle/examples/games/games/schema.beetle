@@ -28,32 +28,36 @@ enum Status:
 // One game: who wrote it, how it is played, and the lists it is on, with a menu that puts it on others.
 view for g in Game:
   <Column spacing="large">
-    <Text style="heading">{g.name}</Text>
-    <Authors g={g} />
-    <Row>
-      <GameLike g={g} />
-      <Menu label="{count(g.lists)}" icon="bookmark" on={count(g.lists) > 0}>
-        <Toggle do={g in l.games = _}
-          for={l in List}
+    <Column>
+      <Text style="heading">{g.name}</Text>
+      <Authors g={g} />
+      <Row>
+        <GameLike g={g} />
+        <Picker style="tag" do={g.status = _} />
+      </Row>
+
+      // Above the description, which can be long.
+      <Row>
+        <Menu
+          label={count(g.lists) > 0 ? count(g.lists) : "Add to list"}
+          icon="bookmark"
+          on={count(g.lists) > 0}>
+          <Toggle do={g in l.games = _}
+            for={l in List}
+            orderBy={l.name}
+          >
+            {l.name}
+          </Toggle>
+          <NewList g={g} />
+        </Menu>
+        <Link style="tag" to={l}
+          for={l in g.lists}
           orderBy={l.name}
         >
           {l.name}
-        </Toggle>
-        <NewList g={g} />
-      </Menu>
-      <Picker do={g.status = _} />
-    </Row>
-
-    // Above the description, which can be long.
-    <Row if={count(g.lists) > 0}>
-      <Text style="secondary">On</Text>
-      <Link to={l}
-        for={l in g.lists}
-        orderBy={l.name}
-      >
-        {l.name}
-      </Link>
-    </Row>
+        </Link>
+      </Row>
+    </Column>
 
     <Markdown source={g.description} />
   </Column>
@@ -61,8 +65,10 @@ view for g in Game:
 // One list: its games in the list's own order.
 view for l in List:
   <Column spacing="large">
-    <Text style="heading" do={renameList(l, name: _)} />
-    <ListLike l={l} />
+    <Column>
+      <Text style="heading" do={renameList(l, name: _)} />
+      <ListLike l={l} />
+    </Column>
     <Row>
       <Column
         for={g in l.games}
@@ -79,11 +85,13 @@ view for l in List:
 // One person: their games, and the lists those are on.
 view for p in Person:
   <Column spacing="large">
-    <Row>
-      <Image person={p} />
-      <Text style="heading">{p.name}</Text>
-    </Row>
-    <Link to={p.profile} if={p.profile != null}>Profile</Link>
+    <Column>
+      <Row>
+        <Image person={p} />
+        <Text style="heading">{p.name}</Text>
+      </Row>
+      <Link to={p.profile} if={p.profile != null}>Profile</Link>
+    </Column>
     <Row>
       <GameCard g={g}
         for={g in p.games}

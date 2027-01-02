@@ -55,8 +55,17 @@ extension ViewElement {
     /// Whether a `Menu` has no border and is quieter than the text around it, as one with an icon is.
     var isQuietMenu: Bool { !isMoreMenu && !(string("icon") ?? "").isEmpty }
 
+    /// The number a `Toggle`'s or `Menu`'s words are, when they are nothing else.
+    var count: Int? {
+        let words = type == "Menu" ? menuName : text.trimmingCharacters(in: .whitespacesAndNewlines)
+        return words.allSatisfy(\.isNumber) ? Int(words) : nil
+    }
+
     /// What a `Menu`'s panel is titled where it has a bar of its own. A count says nothing there.
     var panelTitle: String? { menuName.contains(where: \.isLetter) ? menuName : nil }
+
+    /// Whether it draws the tag it is styled as, since all of that tag takes the click.
+    var drawsOwnTag: Bool { type == "Link" || (type == "Picker" && readsAsValue) }
 
     /// Whether a `Picker` has nothing between its tags, and so reads as its value.
     var readsAsValue: Bool {
@@ -91,7 +100,7 @@ struct ViewMenu: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
             button
-                .modifier(ViewMenuButtonStyle(isMore: element.isMoreMenu, isQuiet: element.isQuietMenu))
+                .modifier(ViewMenuButtonStyle(isMore: element.isMoreMenu, isQuiet: element.isQuietMenu, isCount: element.count != nil))
                 .accessibilityLabel(element.isQuietMenu ? element.spokenWithSymbol : element.menuName)
                 .accessibilityAddTraits(element.isQuietMenu && element.flag("on") ? .isSelected : [])
                 .opacity(run.isRunning ? 0.4 : 1)
@@ -114,7 +123,7 @@ struct ViewMenu: View {
             }
         } else if element.isQuietMenu {
             if let symbol = element.symbol {
-                opener { ViewLitLabel(symbol: symbol, isOn: element.flag("on")) { Text(title) } }
+                opener { ViewLitLabel(symbol: symbol, isOn: element.flag("on"), count: element.count) { Text(title) } }
             } else {
                 opener { ViewQuietLabel { Text(title) } }
             }
@@ -183,6 +192,7 @@ struct ViewMenu: View {
 private struct ViewMenuButtonStyle: ViewModifier {
     let isMore: Bool
     let isQuiet: Bool
+    let isCount: Bool
 
     func body(content: Content) -> some View {
         if isMore {
@@ -193,7 +203,7 @@ private struct ViewMenuButtonStyle: ViewModifier {
             content.buttonStyle(.borderless).tint(.secondary)
             #endif
         } else if isQuiet {
-            content.viewQuietButton()
+            content.viewQuietButton().padding(.trailing, isCount ? ViewQuietButtonStyle.roomAfterCount : 0)
         } else {
             content.buttonStyle(.bordered)
         }
@@ -217,8 +227,11 @@ struct ViewIconLabel<Title: View>: View {
 /// An icon on the words' baseline, at their size. A tall symbol reaches past the line instead of
 /// making it taller, so buttons beside each other have one height.
 struct ViewIconLabelStyle: LabelStyle {
+    /// A count sits closer to its symbol than words do.
+    var isCount = false
+
     func makeBody(configuration: Configuration) -> some View {
-        HStack(alignment: .firstTextBaseline, spacing: 6) {
+        HStack(alignment: isCount ? .center : .firstTextBaseline, spacing: isCount ? 3 : 6) {
             configuration.icon.padding(.vertical, -3)
             configuration.title
         }
