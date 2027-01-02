@@ -249,7 +249,7 @@ struct BeetleTests {
 
         table Shelf:
           name: Text
-          guides: Guide[] (inverse Guide.shelves[])
+          guides: ordered Guide[] (inverse Guide.shelves[])
 
         enum Status:
           Draft
@@ -314,7 +314,9 @@ struct BeetleTests {
         #expect(try after(before, 4, .string(" One "))?.rows[path]?["Guide"]?.contains { $0["name"] == .string("One") } == true)
         let tagged = try #require(try after(before, 5, .bool(true)))
         #expect(try shown(tagged.rows, 5) == .bool(true))
-        #expect(try after(tagged.rows, 5, .bool(false))?.rows == before)
+        // An emptied list may be written or left out.
+        let untagged = try #require(try after(tagged.rows, 5, .bool(false)))
+        #expect(try untagged.isChanged && shown(untagged.rows, 5) == .bool(false))
         // What takes more than a line, or removes a row, waits for the host.
         #expect(try after(before, 7) == nil)
         #expect(try after(before, 8, .string("x")) == nil)
