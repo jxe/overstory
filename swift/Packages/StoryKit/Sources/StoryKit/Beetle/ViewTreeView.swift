@@ -1090,6 +1090,7 @@ private struct ViewRowsView: View {
     let spacing: CGFloat
 
     private struct Line: Identifiable {
+        /// Its row's key, so that what a control shows, such as an error, stays with its row in a search.
         var id: String
         var element: ViewElement
     }
@@ -1101,7 +1102,7 @@ private struct ViewRowsView: View {
                     ViewGroupHeading(value: value, context: context).padding(.top, index == 0 ? 0 : 12)
                 }
                 ViewColumnLayout(spacing: rows.isNative ? 0 : spacing, fills: true) {
-                    ViewGradually(items: group.lines.enumerated().map { Line(id: String($0), element: $1) }, state: context.host.state) { line in
+                    ViewGradually(items: group.lines.enumerated().map { Line(id: $1.key ?? "# \($0)", element: $1) }, state: context.host.state) { line in
                         if rows.isNative {
                             VStack(alignment: .leading, spacing: 0) {
                                 HStack(alignment: .firstTextBaseline, spacing: 8) {

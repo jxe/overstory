@@ -286,6 +286,7 @@ try bench("A game's page", path: schemaPath, name: "for:Game", input: ["for": .s
 try bench("Games home, popular games", path: pages[0], name: "#3")
 try bench("All games", path: pages[1], name: "#1")
 try bench("Authors", path: pages[3], name: "#1")
+try bench("The games folder, a list written from its schema", path: schemaPath, name: "")
 
 if profiled == nil {
     print("\nSource")
