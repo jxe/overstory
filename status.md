@@ -103,7 +103,7 @@ heading of a view that is a page is drawn as the page's title.
 
 `panel for g in Game:` and `footer for g in Game:` go above and below the text of a row's own page, whose
 title and text are the row's `as title` and `as body` fields ([Panels and footers](docs/overstory-spec/2.1-beetle.md#panels-and-footers)).
-The evaluator answers one `#page` element, which the host's pages draw.
+The evaluator answers one `#page` element. The host's pages draw it, and Story opens it in the page editor: title and text are edited in place, edits to different lines merge, and one that isn't stored is kept and shown with its reason.
 
 `table Person:` with `...` gives people fields that belong to one tree ([Fields on Person](docs/overstory-spec/2.1-beetle.md#fields-on-person)).
 They are rows of a table named `People`, keyed by profile id and made when first written. Known gap: when someone with a
