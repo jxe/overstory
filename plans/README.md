@@ -186,6 +186,11 @@ element draws with (`fill`, `distort`, `effect`), fed by Beetle values. With App
 (devices of your account, present or webhook) also handle data events: feeding data in,
 acting on changes, computing derived fields. Code never runs in the host. After Agents 005.
 
+**[Apps 021: write Markdown inside a view](later/apps-021-write-markdown-inside-a-view.md).**
+`<Markdown do={g.notes = _} />`, with Story's editor working anywhere in a view, several to a page.
+The language and host half was built and taken out again; what is left is mostly focus and
+scrolling in Quagmire. After `header for`.
+
 **[Apps 010: activation and lending](later/apps-010-activation-and-lending.md).**
 Beetle views and mutations run on the host as an activated app under an execution token with
 lenders, not as their caller; author and user authority declared together (from Apps 006,
