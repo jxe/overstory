@@ -609,8 +609,7 @@ private struct ViewToggle: View {
             })) {
                 let words = ViewItems(items: element.children, context: context, container: .row)
                 if let symbol = element.symbol {
-                    ViewIconLabel(symbol: symbol) { HStack(spacing: 6) { words } }
-                        .symbolVariant(pending ?? shown ? .fill : .none)
+                    ViewToggleLabel(symbol: symbol, isOn: pending ?? shown) { HStack(spacing: 6) { words } }
                         .accessibilityLabel(element.spokenWithSymbol)
                 } else {
                     words
@@ -623,12 +622,52 @@ private struct ViewToggle: View {
     }
 }
 
-/// A toggle with an icon is a button that stays lit while it is on (Beetle, "Icons").
+/// A toggle with an icon is a button whose symbol is filled while it is on (Beetle, "Icons"), with
+/// no border, as the heart in Photos.
 private struct ViewToggleShape: ViewModifier {
     let isButton: Bool
 
     func body(content: Content) -> some View {
-        if isButton { content.toggleStyle(.button).buttonStyle(.bordered) } else { content }
+        if isButton { content.toggleStyle(.button).buttonStyle(ViewToggleButtonStyle()) } else { content }
+    }
+}
+
+private struct ViewToggleButtonStyle: ButtonStyle {
+    @Environment(\.isEnabled) private var isEnabled
+
+    /// What a finger needs. It reaches past the button, which takes only its own room in a row.
+    #if os(iOS)
+    private static let target: CGFloat = 44
+    #else
+    private static let target: CGFloat = 24
+    #endif
+
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .opacity(configuration.isPressed || !isEnabled ? 0.5 : 1)
+            .background { Color.clear.frame(minWidth: Self.target, minHeight: Self.target).contentShape(Rectangle()) }
+    }
+}
+
+private struct ViewToggleLabel<Title: View>: View {
+    let symbol: String
+    let isOn: Bool
+    @ViewBuilder let title: Title
+    @Environment(\.isEnabled) private var isEnabled
+    @State private var isHovered = false
+
+    var body: some View {
+        let quiet = AnyShapeStyle(isHovered && isEnabled ? .primary : .secondary)
+        Label { title.foregroundStyle(quiet) } icon: {
+            // Both are measured, so nothing beside it moves when one takes the other's place.
+            ZStack {
+                Image(systemName: symbol).symbolVariant(.fill).opacity(isOn ? 1 : 0).foregroundStyle(.tint)
+                Image(systemName: symbol).opacity(isOn ? 0 : 1).foregroundStyle(quiet)
+            }
+            .accessibilityHidden(true)
+        }
+        .labelStyle(ViewIconLabelStyle())
+        .onHover { isHovered = $0 }
     }
 }
 

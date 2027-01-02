@@ -193,7 +193,7 @@ struct ViewIconLabel<Title: View>: View {
 
 /// An icon on the words' baseline, at their size. A tall symbol reaches past the line instead of
 /// making it taller, so buttons beside each other have one height.
-private struct ViewIconLabelStyle: LabelStyle {
+struct ViewIconLabelStyle: LabelStyle {
     func makeBody(configuration: Configuration) -> some View {
         HStack(alignment: .firstTextBaseline, spacing: 6) {
             configuration.icon.padding(.vertical, -3)
