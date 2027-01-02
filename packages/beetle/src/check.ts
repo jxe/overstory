@@ -3,11 +3,12 @@
 // reports source spans. For each view it produces the plan (plan.ts), and for each
 // mutation the rows it can write.
 
-import { IMPLICIT_FIELDS, VALUE_TYPES, type CheckResult as TablesResult, type ResolvedModel } from "./tables/index.ts";
+import { IMPLICIT_FIELDS, VALUE_TYPES, type CheckResult as TablesResult, type ResolvedModel, PROFILE_FIELDS } from "./tables/index.ts";
 import type {
   Arg, Attribute, Binding, DataRecord, Declaration, Diagnostic, Element, ErrorCode, Expr, Line, LineBody, MutationDecl, Param,
   RuleDecl, Span, TextPart, TypeRef, ViewDecl, ViewFile,
 } from "./ast.ts";
+import { addsTo } from "./ast.ts";
 import { asked, parseView } from "./parse.ts";
 import { actionLine, BLANK, isBlank, replaced } from "./facts.ts";
 import { pageSource, type PageSource } from "./blocks.ts";
@@ -63,6 +64,8 @@ export interface FieldInfo {
   arity: "one" | "optional" | "many";
   ordered: boolean;
   implicit: boolean;
+  /** A field of `Person` this schema adds, kept in its own tree. */
+  own?: boolean;
   /** For either end of an n:m connection: the connection's model, which has its own fields. */
   connection?: string;
 }
@@ -91,9 +94,16 @@ const implicitFields = (): Map<string, FieldInfo> =>
   new Map(IMPLICIT_FIELDS.map((name) => [name, { name, type: name === "id" ? "Text" : "Date", arity: "one", ordered: false, implicit: true }]));
 
 function modelsOf(path: string, result: TablesResult, defaults: Record<string, Record<string, Expr>>): ModelInfo[] {
+  // A row of its own fields of a person is the person.
+  const people = result.models.find((m) => m.people)?.name;
+  const isPerson = (name: string) => name === "Person" || name === people;
   const models: ModelInfo[] = [];
   const person: ModelInfo = { name: "Person", kind: "person", key: ["id"], fields: new Map(), defaults: new Set(), ends: [], values: [], schema: path };
   for (const m of result.models as ResolvedModel[]) {
+    if (m.people) {
+      for (const f of m.fields) person.fields.set(f.name, { name: f.name, type: f.type, arity: f.arity, ordered: f.ordered, implicit: false, own: true });
+      continue;
+    }
     if (m.name === "Person") {
       for (const f of m.fields) person.fields.set(f.name, { name: f.name, type: f.type, arity: f.arity, ordered: f.ordered, implicit: false });
       continue;
@@ -114,14 +124,14 @@ function modelsOf(path: string, result: TablesResult, defaults: Record<string, R
   // Connections give Person fields even when the schema doesn't list Person as a table.
   for (const c of result.connections) {
     for (const [end, other] of [[c.a, c.b], [c.b, c.a]] as const) {
-      if (end.model === "Person" && !person.fields.has(end.field)) {
+      if (isPerson(end.model) && !person.fields.has(end.field)) {
         person.fields.set(end.field, { name: end.field, type: other.model, arity: end.arity, ordered: end.ordered, implicit: false });
       }
     }
     if (c.a.arity !== "many" || c.b.arity !== "many") continue;
     const name = `${c.a.model}.${c.a.field}`;
     for (const end of [c.a, c.b]) {
-      const field = (end.model === "Person" ? person : models.find((m) => m.name === end.model))?.fields.get(end.field);
+      const field = (isPerson(end.model) ? person : models.find((m) => m.name === end.model))?.fields.get(end.field);
       if (field) field.connection = name;
     }
     models.push({
@@ -130,6 +140,7 @@ function modelsOf(path: string, result: TablesResult, defaults: Record<string, R
       defaults: new Set(Object.keys(defaults[name] ?? {})),
     });
   }
+  if (people) for (const m of [...models, person]) for (const f of m.fields.values()) if (f.type === people) f.type = "Person";
   return [...models, person];
 }
 
@@ -486,7 +497,8 @@ export class Checker {
       return;
     }
     if (!this.uses.includes(path)) this.uses.push(path);
-    const { tables, diagnostics, defaults } = tablesFileOf(parseView(text).file, true);
+    const { file } = parseView(text);
+    const { tables, diagnostics, defaults } = tablesFileOf(file, true);
     const result = checkSchemaTables(tables);
     this.schemas.set(path, { result, defaults });
     const problems = [...diagnostics, ...result.diagnostics];
@@ -639,6 +651,8 @@ export class Checker {
           if (!isType(m.type)) this.error("unknown-type", `${m.type} is neither a value type nor a table`, m.span);
           if (m.default) this.defaultValue(m.default, m.type);
           if (m.link) this.error("state-connection", `A state table refers to rows with a plain field (${m.name}: ${m.type}), not a connection`, m.span);
+        } else if (m.kind === "more") {
+          this.error("table-addition", `\`...\` adds to one of a schema's tables or enums; declare ${decl.name} in one block`, m.span);
         } else if (m.kind === "seed") {
           this.error("state-seed", "A state table has no seed rows", m.span);
         }
@@ -1908,7 +1922,17 @@ export class Checker {
     const value = this.valueOf(line.value, scope, ctx, known && known.arity !== "many" ? this.fieldType(known, false) : undefined);
     if (object.k === "any") return;
     const model = object.k === "row" && !object.model.startsWith("#") ? this.models.get(object.model) : undefined;
-    if (!model || isMany(object) || !["data", "state", "connection"].includes(model.kind)) {
+    if (model?.kind === "person" && !isMany(object)) {
+      const own = model.fields.get(target.name);
+      if (own && !own.own) {
+        this.error("not-writable", `${target.name} of a person is where other rows refer to them; change those rows${own.connection ? `, or write \`… in ${pathText(target)}\`` : ""}`, target.nameSpan);
+        return;
+      }
+      if (!own && (PROFILE_FIELDS as readonly string[]).includes(target.name)) {
+        this.error("not-writable", `A person's ${target.name} comes from their profile`, target.nameSpan);
+        return;
+      }
+    } else if (!model || isMany(object) || !["data", "state", "connection"].includes(model.kind)) {
       this.error("not-a-row", `A field line sets a field of one row, and this is ${describe(object)}`, target.object.span);
       return;
     }
@@ -2141,7 +2165,7 @@ export class Checker {
       else if (decl.kind === "rule") declare(decl.name, "rule", decl.nameSpan);
       else if (decl.kind === "mutation") declare(decl.name, "mutation", decl.nameSpan);
       else if (decl.kind === "table" || decl.kind === "enum") {
-        if (names.get(decl.name) === "table" && this.isSchema) continue; // written again to add to it
+        if (this.isSchema && (addsTo(decl) || names.get(decl.name) === "table")) continue; // reported by the table checker
         declare(decl.name, "table", decl.nameSpan);
       }
     }
@@ -2154,7 +2178,7 @@ export class Checker {
             const { table, tableSpan, where } = decl.rows;
             const model = this.models.get(table);
             if (!this.isSchema) this.error("rows-view", "view for goes in the schema.beetle that declares the table", decl.nameSpan);
-            else if (model && (model.kind !== "data" || model.schema !== this.source.path)) this.error("rows-view", `view for draws the rows of a table this schema declares, and ${table} isn't one`, tableSpan);
+            else if (model && ((model.kind !== "data" && model.kind !== "person") || model.schema !== this.source.path)) this.error("rows-view", `view for draws the rows of a table this schema declares, or Person, and ${table} isn't one`, tableSpan);
             if (everyRow.has(table)) this.error("rows-view", `This is never drawn: an earlier view for ${table} has no where, and draws every row`, decl.nameSpan);
             if (!where.length) everyRow.add(table);
           }

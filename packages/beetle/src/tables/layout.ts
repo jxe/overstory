@@ -82,6 +82,8 @@ export interface Table {
   name: string;
   /** The model this table stores, or the connection a join table stores (`Game.authors`). */
   stores: string;
+  /** Holds a schema's own fields of `Person`: its rows are people, by profile id. */
+  people?: boolean;
   columns: Column[];
   primaryKey: string[];
   uniques: string[][];
@@ -135,7 +137,7 @@ export function layoutOf(result: CheckResult, options: LayoutOptions = {}): Tabl
   const keyColumns = (model: ResolvedModel, seen: string[] = []): Column[] => {
     if (seen.includes(model.name)) throw new LayoutError(`${[...seen, model.name].join(" → ")} key each other`);
     return model.key.flatMap((k) => {
-      if (k === "id") return [{ name: "id", type: "text", array: false, nullable: false } satisfies Column];
+      if (k === "id") return [{ name: "id", type: "text", array: false, nullable: false, ...(model.people ? { profile: true } : {}) } satisfies Column];
       const field = model.fields.find((f) => f.name === k)!;
       if (VALUE_COLUMN[field.type]) return [{ name: columnName(field), type: VALUE_COLUMN[field.type]!, array: false, nullable: false }];
       return referenceColumns(field.type, columnName(field), false, [...seen, model.name]);
@@ -166,6 +168,7 @@ export function layoutOf(result: CheckResult, options: LayoutOptions = {}): Tabl
     const table: Table = {
       name: tableName(model.name),
       stores: model.name,
+      ...(model.people ? { people: true } : {}),
       columns: [...key],
       primaryKey: key.map((c) => c.name),
       uniques: [],
@@ -313,7 +316,8 @@ export function layoutOf(result: CheckResult, options: LayoutOptions = {}): Tabl
 
   /** What `end`'s rows are called in a connection's join table: their table's name, or the other end's field when both are one table. */
   function sideName(end: ResolvedEnd, other: ResolvedEnd, connection: CheckResult["connections"][number]): string {
-    return end === connection.b && end.model === other.model ? other.field : lowerFirst(end.model);
+    const named = (model: string) => (models.get(model)?.people ? "Person" : model);
+    return end === connection.b && named(end.model) === named(other.model) ? other.field : lowerFirst(named(end.model));
   }
 
   function joinTable(connection: CheckResult["connections"][number], join: CheckResult["connections"][number]["join"]): Table {

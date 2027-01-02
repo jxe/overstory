@@ -294,7 +294,7 @@ export type TableMember = MemberBase & (
   | { kind: "value"; name: string; quoted: boolean; values?: Extract<Expr, { kind: "record" }>; attrs: SchemaAttribute[] }
   | { kind: "seed"; rows: TableMember[] }
   /**
-   * In a table written again, or a `re` block: a field or value named again, with attributes. `own` is a connection's
+   * In a block that starts with `...`, or a `re` block: a field or value named again, with attributes. `own` is a connection's
    * own field (`editors.since`), `join` its join table's names and `array` the column that
    * holds its member keys instead of one.
    */
@@ -303,14 +303,23 @@ export type TableMember = MemberBase & (
       join?: { table: string; columns: { field: string; column: string }[] };
       array?: string;
     }
+  /** `...`, the first line of a block that adds to a table or enum declared elsewhere in the file. */
+  | { kind: "more" }
   | { kind: "comment"; text: string }
 );
+
+/** Whether a table or enum block starts with `...`, and so adds to one declared elsewhere. */
+export function addsTo(decl: { members: TableMember[] }): boolean {
+  return decl.members.some((m) => m.kind === "more");
+}
 
 export interface TableDecl {
   storage?: SchemaAttribute;
   kind: "table";
   /** `table`, `main table`, `my table` or `session table`. */
   tableKind: "data" | "main" | "connection" | "my" | "session";
+  /** The fields `table Person: ...` blocks add, gathered by the checker; not written in a file. */
+  people?: boolean;
   name: string;
   nameSpan: Span;
   key?: { name: string; span: Span }[];

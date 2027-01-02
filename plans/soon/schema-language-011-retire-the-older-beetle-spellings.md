@@ -17,7 +17,7 @@ other live schema needs Joe's go-ahead.
 ## 1. Convert the stored schemas
 
 The older forms are `<->`, `connection table`, `@table`, `@column`, `@index`, `@stored`, `as array`
-after a connection, `re Name:` for a table written again, a data view whose attributes follow its record, and a data view's header
+after a connection, `re Name:` for a `table` or `enum` block that starts with `...`, a data view whose attributes follow its record, and a data view's header
 without a colon. `~views` is older still: a view in the schema replaces it.
 
 Views and mutations have older forms too, since facts and expressions became one language

@@ -1,6 +1,6 @@
 // expect: reserved-model
 // expect: reserved-model
-// expect: duplicate-field
+// expect: duplicate-model
 table Person:
   name: Text
 

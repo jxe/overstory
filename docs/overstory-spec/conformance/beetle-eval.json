@@ -24,7 +24,7 @@
     "/games/all-games.md": "# All games\n\n```view\nfrom games/schema.beetle import GameCard, Game\n\n// Search by name, pick a status, and sort.\nview():\n  state q = \"\"\n  state status = \"All\"\n  keep sortBy = \"name\"\n\n  <Column>\n    <Row>\n      <TextField do={q = _} placeholder=\"Search\" />\n      <Picker do={status = _} options={[\"All\", \"Draft\", \"Playtested\", \"Polished\"]}>Status</Picker>\n      <Picker do={sortBy = _} options={[\"name\", \"likes\"]}>Sort by</Picker>\n    </Row>\n    <Row>\n      <GameCard g={g}\n        for={g in Game}\n        where={q = \"\" or lower(q) in lower(g.name), status = \"All\" or g.status = status}\n        orderBy={sortBy = \"likes\" ? count(g.likes) : 0 desc, g.name}\n        else={<Text style=\"secondary\">No games match.</Text>}\n      />\n    </Row>\n  </Column>\n```\n",
     "/games/all-lists.md": "# All lists\n\n```view\nfrom games/schema.beetle import NewList, ListCard, List\n\n// The newest first, so one just made is at the top.\n<Column>\n  <NewList g={null} />\n  <Row>\n    <ListCard l={l}\n      for={l in List}\n      orderBy={l.created desc, l.name}\n      else={<Text style=\"secondary\">No lists yet.</Text>}\n    />\n  </Row>\n</Column>\n```\n",
     "/games/authors.md": "# Authors\n\n```view\nfrom games/schema.beetle import Avatar, GameCard, ListCard, Game, List\n\n// Everyone with a game, or at `authors?person=…` one person's games and the lists those are on.\nview(person: Person?):\n  <Column spacing=\"large\">\n    <Column if={person = null}>\n      <Avatar person={a}\n        for={a in Person}\n        where={count(a.games) > 0}\n        orderBy={a.name}\n      />\n    </Column>\n\n    <Column spacing=\"large\" if={person != null}>\n      <Text style=\"heading\">{person.name}</Text>\n      <Link to={person}>Profile</Link>\n      <Row>\n        <GameCard g={g}\n          for={g in person.games}\n          orderBy={g.name}\n          else={<Text style=\"secondary\">No games yet.</Text>}\n        />\n      </Row>\n    </Column>\n\n    <Column if={person != null, count(l in List where person in l.games.authors) > 0}>\n      <Text style=\"heading\">Lists featuring their games</Text>\n      <Row>\n        <ListCard l={l}\n          for={l in List}\n          where={person in l.games.authors}\n          orderBy={l.name}\n        />\n      </Row>\n    </Column>\n  </Column>\n```\n",
-    "/games/games/schema.beetle": "// ~/src/supplies-remake: games, their authors, and lists of games, in\n// layered USL (plan 003). Authors are Story accounts, so there is no Person\n// model to declare. Who may edit a game is access policy now\n// (`who: {property: authors}` in access.yaml), not schema.\n\n// as array: in data files, authors and games are arrays on Game and List rows\n// rather than files of their own. A storage default; a placement may choose otherwise.\n\nmain table Game:\n  name:        Text as title and path\n  status:      Status (inverse Status.games[])  // stored as \"Draft\"\n  description: Markdown?\n  tags:        Text[]  // values, stored on the row\n  authors:     unordered Person[] (inverse Person.games[])\n  likes:       unordered Person[] (inverse Person.likedGames[])\n\ntable List:\n  name:  Text as title and path\n  games: ordered Game[] (inverse Game.lists[])\n  likes: unordered Person[] (inverse Person.likedLists[])\n\nenum Status:\n  color: Text\n  Draft      { color: \"#9aa0aa\" }\n  Playtested { color: \"#bd861a\" }\n  Polished   { color: \"#27815a\" }\n\ntable Game:\n  ~views([{ label: \"By game\", line: [status ~bullet, name, authors, description], sort: modified }, { label: \"By author\", group: authors }, { label: \"By list\", group: lists, sort: modified }])\n\n// One game: who wrote it, how it is played, and the lists it is on, with a menu that puts it on others.\nview for g in Game:\n  <Column spacing=\"large\">\n    <Text style=\"heading\">{g.name}</Text>\n    <Authors g={g} />\n    <Row>\n      <GameLike g={g} />\n      <Bullet value={g.status} />\n      <Menu label=\"Add to list\" icon=\"text.badge.plus\">\n        <Toggle do={g in l.games = _}\n          for={l in List}\n          orderBy={l.name}\n        >\n          {l.name}\n        </Toggle>\n        <NewList g={g} />\n      </Menu>\n    </Row>\n\n    // Above the description, which can be long.\n    <Row if={count(g.lists) > 0}>\n      <Text style=\"secondary\">On</Text>\n      <Link to={l}\n        for={l in g.lists}\n        orderBy={l.name}\n      >\n        {l.name}\n      </Link>\n    </Row>\n\n    <Markdown source={g.description} />\n  </Column>\n\n// One list: its games in the list's own order.\nview for l in List:\n  <Column spacing=\"large\">\n    <Text style=\"heading\" do={renameList(l, name: _)} />\n    <ListLike l={l} />\n    <Row>\n      <Column\n        for={g in l.games}\n        else={<Text style=\"secondary\">No games yet. Add one from the game's own page.</Text>}\n      >\n        <GameCard g={g} />\n        <Menu label=\"…\">\n          <Button icon=\"minus.circle\" do={not g in l.games}>Remove from list</Button>\n        </Menu>\n      </Column>\n    </Row>\n  </Column>\n\n// Cards, and the people beside them.\nview GameCard(g: Game):\n  <Column top style=\"card\" minWidth=\"20em\" maxWidth=\"20em\">\n    <Link style=\"heading\" to={g}>{g.name}</Link>\n    <Authors g={g} />\n    <Markdown source={g.description} lines={6} />\n    <Row>\n      <GameLike g={g} />\n      <Bullet value={g.status} />\n    </Row>\n  </Column>\n\nview ListCard(l: List):\n  <Column top style=\"card\" minWidth=\"20em\" maxWidth=\"20em\">\n    <Link style=\"heading\" to={l}>{l.name}</Link>\n    <Text style=\"secondary\">{count(l.games)} {count(l.games) = 1 ? \"game\" : \"games\"}</Text>\n    <ListLike l={l} />\n  </Column>\n\n// A field that makes a list: holding `g` from its page, empty and then shown among all lists elsewhere.\nview NewList(g: Game?):\n  <Column>\n    <Form do={createList(game: g)} if={g != null}>\n      <Row>\n        <TextField name=\"name\" placeholder=\"New list with this game\" />\n        <Button>Create list</Button>\n      </Row>\n    </Form>\n    <Form do={createList()} then=\"../all-lists.md\" if={g = null}>\n      <Row>\n        <TextField name=\"name\" placeholder=\"New list\" />\n        <Button>Create list</Button>\n      </Row>\n    </Form>\n  </Column>\n\nview Authors(g: Game):\n  <Row if={count(g.authors) > 0}>\n    <Text style=\"secondary\">by</Text>\n    <Avatar person={a}\n      for={a in g.authors}\n      orderBy={a.name}\n    />\n  </Row>\n\nview Avatar(person: Person):\n  <Link to=\"../authors.md?person={person.id}\">\n    <Row spacing=\"small\">\n      <Image person={person} />\n      <Text>{person.name}</Text>\n    </Row>\n  </Link>\n\nview GameLike(g: Game):\n  <Toggle icon=\"hand.thumbsup\" do={likeGame(g, liked: _)}>{count(g.likes)}</Toggle>\n\nview ListLike(l: List):\n  <Toggle icon=\"hand.thumbsup\" do={likeList(l, liked: _)}>{count(l.likes)}</Toggle>\n\n// Lists. Anyone who may write in this folder may change any of them.\nmutation createList(name: Text, game: Game?):\n  if me = null:\n    unauthorized \"Sign in to make a list\"\n  if name = \"\":\n    invalid \"Give the list a name\"\n  let l = new List(name: name)\n  if game != null:\n    game in l.games\n\nmutation renameList(l: List, name: Text):\n  if me = null:\n    unauthorized \"Sign in to rename a list\"\n  if name = \"\":\n    invalid \"Give the list a name\"\n  l.name = name\n\n// Likes. Games themselves are edited in the folder's `Game.jsonl`.\nmutation likeGame(g: Game, liked: Bool):\n  if me = null:\n    unauthorized \"Sign in to like a game\"\n  me in g.likes = liked\n\nmutation likeList(l: List, liked: Bool):\n  if me = null:\n    unauthorized \"Sign in to like a list\"\n  me in l.likes = liked\n",
+    "/games/games/schema.beetle": "// ~/src/supplies-remake: games, their authors, and lists of games, in\n// layered USL (plan 003). Authors are Story accounts, so there is no Person\n// model to declare. Who may edit a game is access policy now\n// (`who: {property: authors}` in access.yaml), not schema.\n\n// as array: in data files, authors and games are arrays on Game and List rows\n// rather than files of their own. A storage default; a placement may choose otherwise.\n\nmain table Game:\n  name:        Text as title and path\n  status:      Status (inverse Status.games[])  // stored as \"Draft\"\n  description: Markdown?\n  tags:        Text[]  // values, stored on the row\n  authors:     unordered Person[] (inverse Person.games[])\n  likes:       unordered Person[] (inverse Person.likedGames[])\n\ntable List:\n  name:  Text as title and path\n  games: ordered Game[] (inverse Game.lists[])\n  likes: unordered Person[] (inverse Person.likedLists[])\n\nenum Status:\n  color: Text\n  Draft      { color: \"#9aa0aa\" }\n  Playtested { color: \"#bd861a\" }\n  Polished   { color: \"#27815a\" }\n\ntable Game:\n  ...\n  ~views([{ label: \"By game\", line: [status ~bullet, name, authors, description], sort: modified }, { label: \"By author\", group: authors }, { label: \"By list\", group: lists, sort: modified }])\n\n// One game: who wrote it, how it is played, and the lists it is on, with a menu that puts it on others.\nview for g in Game:\n  <Column spacing=\"large\">\n    <Text style=\"heading\">{g.name}</Text>\n    <Authors g={g} />\n    <Row>\n      <GameLike g={g} />\n      <Bullet value={g.status} />\n      <Menu label=\"Add to list\" icon=\"text.badge.plus\">\n        <Toggle do={g in l.games = _}\n          for={l in List}\n          orderBy={l.name}\n        >\n          {l.name}\n        </Toggle>\n        <NewList g={g} />\n      </Menu>\n    </Row>\n\n    // Above the description, which can be long.\n    <Row if={count(g.lists) > 0}>\n      <Text style=\"secondary\">On</Text>\n      <Link to={l}\n        for={l in g.lists}\n        orderBy={l.name}\n      >\n        {l.name}\n      </Link>\n    </Row>\n\n    <Markdown source={g.description} />\n  </Column>\n\n// One list: its games in the list's own order.\nview for l in List:\n  <Column spacing=\"large\">\n    <Text style=\"heading\" do={renameList(l, name: _)} />\n    <ListLike l={l} />\n    <Row>\n      <Column\n        for={g in l.games}\n        else={<Text style=\"secondary\">No games yet. Add one from the game's own page.</Text>}\n      >\n        <GameCard g={g} />\n        <Menu label=\"…\">\n          <Button icon=\"minus.circle\" do={not g in l.games}>Remove from list</Button>\n        </Menu>\n      </Column>\n    </Row>\n  </Column>\n\n// Cards, and the people beside them.\nview GameCard(g: Game):\n  <Column top style=\"card\" minWidth=\"20em\" maxWidth=\"20em\">\n    <Link style=\"heading\" to={g}>{g.name}</Link>\n    <Authors g={g} />\n    <Markdown source={g.description} lines={6} />\n    <Row>\n      <GameLike g={g} />\n      <Bullet value={g.status} />\n    </Row>\n  </Column>\n\nview ListCard(l: List):\n  <Column top style=\"card\" minWidth=\"20em\" maxWidth=\"20em\">\n    <Link style=\"heading\" to={l}>{l.name}</Link>\n    <Text style=\"secondary\">{count(l.games)} {count(l.games) = 1 ? \"game\" : \"games\"}</Text>\n    <ListLike l={l} />\n  </Column>\n\n// A field that makes a list: holding `g` from its page, empty and then shown among all lists elsewhere.\nview NewList(g: Game?):\n  <Column>\n    <Form do={createList(game: g)} if={g != null}>\n      <Row>\n        <TextField name=\"name\" placeholder=\"New list with this game\" />\n        <Button>Create list</Button>\n      </Row>\n    </Form>\n    <Form do={createList()} then=\"../all-lists.md\" if={g = null}>\n      <Row>\n        <TextField name=\"name\" placeholder=\"New list\" />\n        <Button>Create list</Button>\n      </Row>\n    </Form>\n  </Column>\n\nview Authors(g: Game):\n  <Row if={count(g.authors) > 0}>\n    <Text style=\"secondary\">by</Text>\n    <Avatar person={a}\n      for={a in g.authors}\n      orderBy={a.name}\n    />\n  </Row>\n\nview Avatar(person: Person):\n  <Link to=\"../authors.md?person={person.id}\">\n    <Row spacing=\"small\">\n      <Image person={person} />\n      <Text>{person.name}</Text>\n    </Row>\n  </Link>\n\nview GameLike(g: Game):\n  <Toggle icon=\"hand.thumbsup\" do={likeGame(g, liked: _)}>{count(g.likes)}</Toggle>\n\nview ListLike(l: List):\n  <Toggle icon=\"hand.thumbsup\" do={likeList(l, liked: _)}>{count(l.likes)}</Toggle>\n\n// Lists. Anyone who may write in this folder may change any of them.\nmutation createList(name: Text, game: Game?):\n  if me = null:\n    unauthorized \"Sign in to make a list\"\n  if name = \"\":\n    invalid \"Give the list a name\"\n  let l = new List(name: name)\n  if game != null:\n    game in l.games\n\nmutation renameList(l: List, name: Text):\n  if me = null:\n    unauthorized \"Sign in to rename a list\"\n  if name = \"\":\n    invalid \"Give the list a name\"\n  l.name = name\n\n// Likes. Games themselves are edited in the folder's `Game.jsonl`.\nmutation likeGame(g: Game, liked: Bool):\n  if me = null:\n    unauthorized \"Sign in to like a game\"\n  me in g.likes = liked\n\nmutation likeList(l: List, liked: Bool):\n  if me = null:\n    unauthorized \"Sign in to like a list\"\n  me in l.likes = liked\n",
     "/invalid/cycle.beetle": "// expect: use-cycle\nimport uses.beetle\n",
     "/invalid/data.beetle": "// Data views that don't check.\nimport ../supplies/data/schema.beetle\n\nview Bad(id):\n  {\n    // expect: data-entry-key\n    name\n    lists: [\n      for={l in List}\n      where={l.id = id}\n      {\n        // expect: unknown-field\n        colour\n        // expect: not-a-relationship\n        name: { size }\n        // expect: duplicate-key\n        colour: 1\n        // expect: to-many-path\n        tags: { name }\n        // expect: to-many-path\n        people: l.contributors { name }\n        // expect: not-a-relationship\n        size: count(l.items) { name }\n        // expect: unknown-name\n        other: nobody { name }\n      }\n    ]\n    // expect: not-data\n    go: <Text>x</Text>\n    few: [\n      for={p in Practice}\n      // expect: limit\n      limit={\"ten\"}\n      { name }\n    ]\n    one: [\n      for={p in Practice}\n      // expect: unknown-attribute\n      key={1}\n      { a: 1 }\n    ]\n    two: [\n      // expect: where-without-for\n      where={id = \"\"}\n      { a: 1 }\n    ]\n    // expect: data-entry-key\n    three: { a: 1 }\n  }\n",
     "/invalid/elements.beetle": "// Drawing views, limits, conditions and state.\nimport ../supplies/data/schema.beetle\nimport ../supplies/parts/cards.beetle\nimport ../supplies/mutations.beetle\n\nview():\n  state q = \"\"\n\n  <Column>\n    // expect: missing-attribute\n    <PracticeCard />\n    // expect: unknown-attribute\n    <Avatar person={me} size={3} />\n    // expect: type-mismatch\n    <PracticeCard p={l} for={l in List} />\n    // expect: limit-reads-state\n    <PracticeCard p={p}\n      for={p in Practice}\n      where={q in p.name}\n      limit={10}\n    />\n    // expect: not-a-condition\n    <Text\n      for={p in Practice}\n      where={p.name}\n    >\n      {p.name}\n    </Text>\n    // expect: not-a-collection\n    <Text\n      for={l in List}\n      where={me in l.owner}\n    >\n      {l.name}\n    </Text>\n    // expect: set-comparison\n    <Text\n      for={p in Practice}\n      where={p.authors = me}\n    >\n      {p.name}\n    </Text>\n    // expect: where-without-for\n    <Text where={q = \"\"}>Type to search</Text>\n    // expect: if-with-for\n    <Text\n      for={l in List}\n      if={q = \"\"}\n    >\n      {l.name}\n    </Text>\n    // expect: group-without-for\n    <Rows group={q} />\n    // expect: set-target\n    <Button do={p = 1}>Go</Button>\n    // expect: not-an-action\n    <Button do={q}>Go</Button>\n    // expect: blank\n    <Button do={q = _}>Go</Button>\n    // expect: reads-itself\n    <Button do={q = q + \"!\"}>Go</Button>\n    // expect: no-before\n    <Text>{^q}</Text>\n    // expect: missing-attribute\n    <Menu />\n    // expect: else-element\n    <Text else=\"none\">x</Text>\n    // expect: unknown-element\n    <Card />\n    // expect: unknown-attribute\n    <Column title=\"Practices\" />\n    // expect: unknown-attribute\n    <Text spacing=\"small\">x</Text>\n    // expect: attribute-value\n    <Column padding=\"huge\" />\n    // expect: attribute-value\n    <Column maxWidth=\"40px\" />\n    // expect: unknown-attribute\n    <Text top>x</Text>\n    // expect: missing-attribute\n    <Image />\n    // expect: missing-attribute\n    <Button>Go</Button>\n    // expect: unexpected-children\n    <Text>\n      <Row />\n    </Text>\n    // expect: type-mismatch\n    <Count of=\"three\" />\n  </Column>\n\n// Controls and forms.\nview Controls(l: List):\n  state q = \"\"\n\n  <Column>\n    // expect: type-mismatch\n    <Toggle do={renameList(l, name: _)}>Name</Toggle>\n    // expect: arguments\n    <TextField value={l.about} do={renameList(l, name: \"x\", about: _)} />\n    // expect: control-action\n    <TextField do={renameList(l, name: \"x\")} />\n    // expect: missing-argument\n    <TextField value={l.name} do={renameList(name: _)} />\n    // expect: blank\n    <TextField value={l.name} do={renameList(_, name: _)} />\n    // expect: control-action\n    <TextField do={l.name = trim(_)} />\n    // expect: control-action\n    <Toggle do={not me in l.contributors}>Contributor</Toggle>\n    // expect: control-binding\n    <TextField value={q} do={q = _} />\n    // expect: control-binding\n    <TextField value={l.name} name=\"name\" />\n    // expect: missing-attribute\n    <Picker do={l.name = _} />\n    // expect: reads-itself\n    <Button do={me in l.contributors = (not me in l.contributors)}>Join</Button>\n    // expect: missing-attribute\n    <TextField placeholder=\"Search\" />\n    // expect: form-action\n    <Form do={q = \"\"} />\n    // expect: missing-argument\n    <Form do={renameList(l: l)} />\n\n    <Form do={renameList(l: l)}>\n      <TextField name=\"name\" initial={l.name} />\n      // expect: arguments\n      <TextField name=\"title\" />\n      // expect: arguments\n      <TextField name=\"l\" />\n      <Button>Rename</Button>\n      // expect: nested-form\n      <Form do={renameList(l: l, name: q)} />\n    </Form>\n\n    // Nothing wrong here: each shows what makes its fact so, and an enum's values are a Picker's options.\n    <Text do={renameList(l, name: _)} />\n    <TextField do={renameList(l, name: trim(_))} />\n    <TextField do={l.name = _} />\n    <Toggle do={me in l.contributors = _}>Contributor</Toggle>\n    <Button do={me in l.contributors = (not me in ^l.contributors)}>Join or leave</Button>\n    <Picker do={setListSharing(l, visibility: _, openToEdits: l.openToEdits)} />\n    <Menu label=\"…\" icon=\"ellipsis\">\n      <Button icon=\"trash\" do={not l}>Delete</Button>\n      // expect: missing-attribute\n      <Button icon=\"trash\" do={not l} />\n    </Menu>\n  </Column>\n\n// expect: rows-view\nview for p in Practice:\n  <Text>{p.name}</Text>\n",
@@ -53,7 +53,8 @@
     "/supplies/expressions.beetle": "import data/schema.beetle\n\nenum Mood:\n  Calm\n  \"Very loud\"\n\nview Values(l: List, n: Int?, day: Date?, moods: Mood[]):\n  {\n    order: 1 + 2 * 3 - 4 / 2\n    chained: 1 - 2 - 3\n    negative: -n\n    divided: 1 / 0\n    decimals: 0.1 + 0.2\n    logic: not false and n == null or false\n    choice: n == null ? \"none\" : n > 2 ? \"many\" : \"few\"\n    coalesced: l.about ?? \"nothing\"\n    nulls: [null == null, null != 1, null < 1, n >= 3, not null]\n    compared: [\"a\" < \"b\", \"B\" < \"a\", \"é\" > \"z\", 2 >= 2, true > false, \"1\" == 1]\n    joined: \"a\" + 1 + true + null\n    inside: [\"b\" in \"abc\", \"\" in \"abc\", \"B\" in \"abc\", 2 in [1, 2], 3 ∉ [1, 2], [1, 2] excludes 2]\n    lists: [[1, 2] + [2, 3], [1, 2] + 4, [1, 2, 3] - [2], [1, 2] - 1]\n    texts: [lower(\"ÀB\"), upper(\"straße\"), trim(\"  a b \"), length(\"👍🏽é\"), length([1, 2])]\n    escaped: \"a\\\"b\\\\c\\n\\{d}\"\n    days: [day + 1d, day - 36h, day + 1ms]\n    between: [day - \"2026-11-01\", \"2026-11-11T12:00:00Z\" - day, l.created - \"2026-10-31\"]\n    notDates: [\"List 1\" + 2, \"List 1\" - 2, \"2026-02-30\" + 1d]\n    zones: [\"2026-11-01T10:00:00+02:00\" + 0s, \"2026-11-01T10:00\" + 0s]\n    record: [{ b: 1, a: [l, l.visibility], c: null }]\n    who: [me, me.name, me.handle, community, page.title]\n    row: [l, l == \"L1\", l.visibility == Public, l.visibility, l.visibility.name]\n    enums: [moods, Calm, Calm in moods, Visibility]\n    counts: [count(l.items), count(List), count(x in l.items where \"Say\" in x.about), exists(x in List where x.owner == me)]\n    totals: [sum([1, 2.5, null]), min(List.name), max(List.name), min([]), max([3, null, 9])]\n    reached: [l.items.name, l.items.authors.name, List.owner, l.tags.practices.name]\n    people: [Person, count(Person), me.ownedLists.name, me.practices.name]\n    pairs: [for={(p, r) in l.reactions} { who: p.name, with: r.emoji }]\n    counted: count((p, r) in l.reactions where r.emoji == \"👍\")\n  }\n",
     "/supplies/more.beetle": "import data/schema.beetle\n\nmutation clash(l: List, m: List):\n  l.name = \"One\"\n  m.name = \"Two\"\n\nmutation renameAll(owner: Person, prefix: Text):\n  for l in List where l.owner == owner:\n    l.name = prefix + l.name\n\nmutation existsAndNot(l: List, p: Practice):\n  l.items(p)\n  not l.items(p)\n\nview SameOwner():\n  {\n    lists: [for={l in List} orderBy={l.name} {\n      name\n      others: [for={o in List} where={o.owner == l.owner and o.id != l.id} orderBy={o.name} limit={1} { name }]\n    }]\n  }\n\nrule mine(l: List):\n  l.owner == me\nrule mine(l: List):\n  me in l.contributors\n\nview Conditions(who: Person, since: Text, names: Text[], minimum: Int):\n  {\n    equal: [for={l in List} where={l.owner == who} { name }]\n    notEqual: [for={l in List} where={l.owner != who} { name }]\n    enumValue: [for={l in List} where={l.visibility == Public and not l.openToEdits} { name }]\n    either: [for={l in List} where={l.name == \"Open\" or l.kind == Tagged} { name }]\n    dates: [for={l in List} where={l.modified > since} { name }]\n    inList: [for={l in List} where={l.name in names} { name }]\n    notInList: [for={l in List} where={l.name ∉ names} { name }]\n    joined: [for={l in List} where={l.name + \"!\" == \"Open!\"} { name }]\n    lengths: [for={l in List} where={length(l.name) >= minimum} { name }]\n    fallbackValue: [for={l in List} where={(l.about ?? \"none\") == \"none\"} { name }]\n    through: [for={p in Practice} where={who in p.authors} { name }]\n    chain: [for={l in List} where={who in l.items.authors} { name }]\n    rule: [for={l in List} where={mine(l)} { name }]\n    flag: [for={l in List} where={l.openToEdits} { name }]\n    text: [for={l in List} where={l.about != null} { name }]\n    signedIn: [for={l in List} where={me != null} { name }]\n    arithmetic: [for={p in Practice} where={length(p.name) * 2 - 1 > 10} { name }]\n    firstOpen: [for={l in List} where={l.visibility == Public} orderBy={l.name} limit={1} { name }]\n  }\n\nview Shapes():\n  {\n    lists: [for={l in List} orderBy={l.name} {\n      title: name\n      by: l.owner { name }\n      kind: { name }\n      firstTag: if={count(l.tags) > 0} { count: count(l.tags), name: l.name }\n      tags: [for={t in l.tags} { name, of: list { name }, curator: list.owner { handle } }]\n    }]\n  }\n\nview Owners():\n  <Column for={l in List} orderBy={l.name}>\n    <Text for={o in List} where={o.owner == l.owner, o != l}>{o.name} {count(o.items)}</Text>\n  </Column>\n\nmutation retitle(l: List, name: Text):\n  l.name = name\nmutation share(l: List, visibility: Visibility):\n  l.visibility = visibility\nmutation tagAll(l: List, tags: Tag[], since: Date?):\n  l.openToEdits = true\n\nview NameField():\n  <TextField name=\"name\" />\n\nview Controls(l: List):\n  <Column>\n    <Text editable value={l.name} action={retitle(l)} />\n    <Picker value={l.visibility} action={share(l)} />\n    <Form action={share(l: l)}>\n      <Picker name=\"visibility\" initial={Private}>Who sees it</Picker>\n      <Button>Save</Button>\n    </Form>\n    <Form action={retitle(l: l)}>\n      <NameField />\n    </Form>\n    <Count of={l.items} />\n    <Bullet value={l.owner} />\n  </Column>\n",
     "/supplies/state.beetle": "// State in the address: each kind of value, and a view drawn inside, whose state isn't there.\nfrom data/schema.beetle import List, Visibility\n\nview Inner():\n  state q = \"inner\"\n\n  <Text>{q}</Text>\n\nview():\n  state q = \"\"\n  state open = false\n  state size = 2\n  state visibility: Visibility?\n  state shown: Visibility = Public\n  state l: List?\n  state person: Person?\n  state day: Date?\n  keep sortBy = \"name\"\n\n  <Column>\n    <TextField do={q = _} />\n    <Toggle do={open = _}>Open</Toggle>\n    <Picker do={visibility = _}>Visibility</Picker>\n    <Text>{size + 1} {shown} {l.name} {person.name} {day} {sortBy}</Text>\n    <Inner />\n  </Column>\n",
-    "/rows/schema.beetle": "// Rows' own pages: the first view for a table that matches draws the row.\nmain table Note:\n  name:   Text as title and path\n  shared: Bool = false\n  owner:  Person (inverse Person.notes[])\n\ntable Slot (day, hour):\n  day:  Text\n  hour: Int\n  note: Note (inverse Note.slots[])\n\nrule mine(n: Note):\n  n.owner = me\n\nview(tab) for n in Note where mine(n), tab = \"log\":\n  <Text>Your log of {n.name}</Text>\n\nview(tab) for n in Note where n.shared:\n  <Column>\n    <Text style=\"heading\">{n.name}</Text>\n    <Link to={n.owner}>{n.owner.name}</Link>\n    <Link to={s} for={s in n.slots}>{s.day}</Link>\n    <Text>{tab ?? \"no tab\"}</Text>\n  </Column>\n\nview for s in Slot:\n  <Link to={s.note}>{s.hour}</Link>\n"
+    "/rows/schema.beetle": "// Rows' own pages: the first view for a table that matches draws the row.\nmain table Note:\n  name:   Text as title and path\n  shared: Bool = false\n  owner:  Person (inverse Person.notes[])\n\ntable Slot (day, hour):\n  day:  Text\n  hour: Int\n  note: Note (inverse Note.slots[])\n\nrule mine(n: Note):\n  n.owner = me\n\nview(tab) for n in Note where mine(n), tab = \"log\":\n  <Text>Your log of {n.name}</Text>\n\nview(tab) for n in Note where n.shared:\n  <Column>\n    <Text style=\"heading\">{n.name}</Text>\n    <Link to={n.owner}>{n.owner.name}</Link>\n    <Link to={s} for={s in n.slots}>{s.day}</Link>\n    <Text>{tab ?? \"no tab\"}</Text>\n  </Column>\n\nview for s in Slot:\n  <Link to={s.note}>{s.hour}</Link>\n",
+    "/people/schema.beetle": "// Fields a schema gives Person, kept in its own tree, and people's own pages.\nmain table Team:\n  name:    Text\n  lead:    Person (inverse Person.leads[])\n\nenum Role:\n  Member\n  Editor\n\ntable Person:\n  ...\n  nickname:  Text?\n  role:     Role (inverse Role.people[]) = Member\n  languages: Text[]\n  team:     Team? (inverse Team.members[])\n  starred:  unordered Team[] (inverse Team.fans[])\n  follows:  unordered Person[] (inverse Person.followers[])\n\nmutation setNickname(p: Person, name: Text):\n  p.nickname = name\n\nmutation join(p: Person, t: Team):\n  p.team = t\n  p.role = Editor\n\nmutation speak(p: Person, language: Text):\n  language in p.languages\n\nmutation star(p: Person, t: Team, on: Bool):\n  p in t.fans = on\n\nmutation follow(p: Person):\n  p in me.follows\n\nview for p in Person where p.role = Editor:\n  <Column>\n    <Text style=\"heading\">{p.nickname ?? p.name}</Text>\n    <Link to={p.team}>{p.team.name}</Link>\n    <Link to={f} for={f in p.followers}>{f.name}</Link>\n    <Text for={t in p.starred}>{t.name}</Text>\n    <TextField do={p.nickname = _} />\n  </Column>\n\nview for p in Person:\n  <Text>{p.name} is a {p.role}, {count(p.languages)} languages, leads {count(p.leads)}</Text>\n\nview():\n  <Column>\n    <Row for={t in Team}>\n      <Link to={t}>{t.name}</Link>\n      <Link to={t.lead}>{t.lead.name}</Link>\n      <Link to={p} for={p in t.members} where={p.role = Editor}>{p.nickname ?? p.name}</Link>\n      <Text>{count(t.fans)} fans</Text>\n      <Text if={me in t.fans}>You too</Text>\n    </Row>\n    <Text for={p in Person} where={p.role = Member}>{p.name}</Text>\n  </Column>\n"
   },
   "rows": {
     "/supplies/data/schema.beetle": {
@@ -292,6 +293,69 @@
           "day": "Mon",
           "hour": 9,
           "note": "N1",
+          "created": "2026-11-01T00:00:00.000Z",
+          "modified": "2026-11-01T00:00:00.000Z"
+        }
+      ]
+    },
+    "/people/schema.beetle": {
+      "Team": [
+        {
+          "id": "T1",
+          "name": "Red",
+          "lead": "tr_cara",
+          "created": "2026-11-01T00:00:00.000Z",
+          "modified": "2026-11-01T00:00:00.000Z"
+        },
+        {
+          "id": "T2",
+          "name": "Blue",
+          "lead": "tr_alice",
+          "created": "2026-11-01T00:00:00.000Z",
+          "modified": "2026-11-01T00:00:00.000Z"
+        }
+      ],
+      "People": [
+        {
+          "id": "tr_alice",
+          "nickname": "Ali",
+          "role": "Editor",
+          "languages": [
+            "en",
+            "fr"
+          ],
+          "team": "T1",
+          "created": "2026-11-01T00:00:00.000Z",
+          "modified": "2026-11-01T00:00:00.000Z"
+        },
+        {
+          "id": "tr_bob",
+          "nickname": null,
+          "role": "Member",
+          "languages": [],
+          "team": "T1",
+          "created": "2026-11-01T00:00:00.000Z",
+          "modified": "2026-11-01T00:00:00.000Z"
+        }
+      ],
+      "People_starred": [
+        {
+          "person": "tr_alice",
+          "team": "T2",
+          "created": "2026-11-01T00:00:00.000Z",
+          "modified": "2026-11-01T00:00:00.000Z"
+        },
+        {
+          "person": "tr_bob",
+          "team": "T2",
+          "created": "2026-11-01T00:00:00.000Z",
+          "modified": "2026-11-01T00:00:00.000Z"
+        }
+      ],
+      "People_follows": [
+        {
+          "person": "tr_bob",
+          "follows": "tr_alice",
           "created": "2026-11-01T00:00:00.000Z",
           "modified": "2026-11-01T00:00:00.000Z"
         }
@@ -7777,7 +7841,7 @@
                       "type": "Toggle",
                       "props": {
                         "action": {
-                          "action": "do:40:21",
+                          "action": "do:41:21",
                           "from": "/games/games/schema.beetle",
                           "args": {
                             "g": {
@@ -7966,7 +8030,7 @@
                       "type": "Toggle",
                       "props": {
                         "action": {
-                          "action": "do:40:21",
+                          "action": "do:41:21",
                           "from": "/games/games/schema.beetle",
                           "args": {
                             "g": {
@@ -8203,7 +8267,7 @@
                           "props": {
                             "icon": "minus.circle",
                             "action": {
-                              "action": "do:76:43",
+                              "action": "do:77:43",
                               "from": "/games/games/schema.beetle",
                               "args": {
                                 "g": {
@@ -8406,7 +8470,7 @@
                           "props": {
                             "icon": "minus.circle",
                             "action": {
-                              "action": "do:76:43",
+                              "action": "do:77:43",
                               "from": "/games/games/schema.beetle",
                               "args": {
                                 "g": {
@@ -8545,6 +8609,234 @@
         "for": "[[\"id\",\"N2\"]]"
       },
       "error": "no-view"
+    },
+    {
+      "path": "/people/schema.beetle",
+      "view": "",
+      "me": "tr_bob",
+      "tree": [
+        {
+          "type": "Column",
+          "props": {},
+          "children": [
+            {
+              "type": "Row",
+              "props": {},
+              "children": [
+                {
+                  "type": "Link",
+                  "props": {
+                    "to": "@(id:T1)"
+                  },
+                  "children": [
+                    "Red"
+                  ],
+                  "key": null
+                },
+                {
+                  "type": "Link",
+                  "props": {
+                    "to": "overstory://tr_cara"
+                  },
+                  "children": [
+                    "Cara"
+                  ],
+                  "key": null
+                },
+                {
+                  "type": "Link",
+                  "props": {
+                    "to": "overstory://tr_alice"
+                  },
+                  "children": [
+                    "Ali"
+                  ],
+                  "key": "[\"tr_alice\"]"
+                },
+                {
+                  "type": "Text",
+                  "props": {},
+                  "children": [
+                    "0 fans"
+                  ],
+                  "key": null
+                }
+              ],
+              "key": "[\"T1\"]"
+            },
+            {
+              "type": "Row",
+              "props": {},
+              "children": [
+                {
+                  "type": "Link",
+                  "props": {
+                    "to": "@(id:T2)"
+                  },
+                  "children": [
+                    "Blue"
+                  ],
+                  "key": null
+                },
+                {
+                  "type": "Link",
+                  "props": {
+                    "to": "overstory://tr_alice"
+                  },
+                  "children": [
+                    "Alice"
+                  ],
+                  "key": null
+                },
+                {
+                  "type": "Text",
+                  "props": {},
+                  "children": [
+                    "2 fans"
+                  ],
+                  "key": null
+                },
+                {
+                  "type": "Text",
+                  "props": {},
+                  "children": [
+                    "You too"
+                  ],
+                  "key": null
+                }
+              ],
+              "key": "[\"T2\"]"
+            },
+            {
+              "type": "Text",
+              "props": {},
+              "children": [
+                "Bob"
+              ],
+              "key": "[\"tr_bob\"]"
+            },
+            {
+              "type": "Text",
+              "props": {},
+              "children": [
+                "Cara"
+              ],
+              "key": "[\"tr_cara\"]"
+            }
+          ],
+          "key": null
+        }
+      ]
+    },
+    {
+      "path": "/people/schema.beetle",
+      "view": "for:Person",
+      "me": "tr_alice",
+      "input": {
+        "for": "[[\"id\",\"tr_alice\"]]"
+      },
+      "tree": [
+        {
+          "type": "Column",
+          "props": {},
+          "children": [
+            {
+              "type": "Text",
+              "props": {
+                "style": "heading"
+              },
+              "children": [
+                "Ali"
+              ],
+              "key": null
+            },
+            {
+              "type": "Link",
+              "props": {
+                "to": "@(id:T1)"
+              },
+              "children": [
+                "Red"
+              ],
+              "key": null
+            },
+            {
+              "type": "Link",
+              "props": {
+                "to": "overstory://tr_bob"
+              },
+              "children": [
+                "Bob"
+              ],
+              "key": "[\"tr_bob\"]"
+            },
+            {
+              "type": "Text",
+              "props": {},
+              "children": [
+                "Blue"
+              ],
+              "key": "[\"T2\"]"
+            },
+            {
+              "type": "TextField",
+              "props": {
+                "action": {
+                  "action": "do:41:20",
+                  "from": "/people/schema.beetle",
+                  "args": {
+                    "p": {
+                      "row": "Person",
+                      "key": "tr_alice"
+                    }
+                  },
+                  "fills": "_"
+                },
+                "value": "Ali"
+              },
+              "children": [],
+              "key": null
+            }
+          ],
+          "key": null
+        }
+      ]
+    },
+    {
+      "path": "/people/schema.beetle",
+      "view": "for:Person",
+      "me": "tr_alice",
+      "input": {
+        "for": "[[\"id\",\"tr_bob\"]]"
+      },
+      "tree": [
+        {
+          "type": "Text",
+          "props": {},
+          "children": [
+            "Bob is a Member, 0 languages, leads 0"
+          ],
+          "key": null
+        }
+      ]
+    },
+    {
+      "path": "/people/schema.beetle",
+      "view": "for:Person",
+      "me": "tr_alice",
+      "input": {
+        "for": "[[\"id\",\"tr_cara\"]]"
+      },
+      "tree": [
+        {
+          "type": "Text",
+          "props": {},
+          "children": [
+            "Cara is a Member, 0 languages, leads 1"
+          ],
+          "key": null
+        }
+      ]
     },
     {
       "path": "/rows/schema.beetle",

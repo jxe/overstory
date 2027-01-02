@@ -101,11 +101,14 @@ export class StoreSchema {
   readonly byName = new Map<string, Table>();
   /** Enum values by enum name, in schema order. */
   readonly enums = new Map<string, EnumValue[]>();
+  /** The table that holds the schema's own fields of `Person`, if it gives any. */
+  readonly people: Table | undefined;
   private readonly relationshipsBy = new Map<string, Relationship>();
 
   constructor(readonly result: CheckResult) {
     this.layout = layoutOf(result, { store: "host" });
     this.relationships = relationshipsOf(result, this.layout);
+    this.people = this.layout.find((t) => t.people);
     for (const t of this.layout) {
       this.byModel.set(t.stores, t);
       this.byName.set(t.name, t);
@@ -146,6 +149,11 @@ export class StoreSchema {
     if (relationship) return { kind: "relationship", relationship };
     if (field === "created" || field === "modified" || field === "id") return { kind: "column", column: field };
     return { kind: "none" };
+  }
+
+  /** Whether `field` is one the schema itself gives `Person`. */
+  ownOfPerson(field: string): boolean {
+    return this.people !== undefined && (this.result.models.find((m) => m.people)?.fields.some((f) => f.name === field) ?? false);
   }
 
   /** For a many relationship, the column that orders its members, if its end is `ordered`. */
@@ -240,6 +248,12 @@ export class Store {
 
   private allPeople(): Row[] {
     return [...this.peopleNamed()].map((id) => this.person(id)).sort(compareRows);
+  }
+
+  /** The row of the schema's own fields of a person, or undefined when they have been given none. */
+  ownRow(id: string): Row | undefined {
+    const table = this.schema.people;
+    return table ? this.match(table.name, ["id"], [id])[0] : undefined;
   }
 
   /** The profile ids any row names. */

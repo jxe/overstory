@@ -21,4 +21,5 @@ enum Assessment:
   "Not recorded"  { color: "#9aa0aa" }
 
 table Excellence:
+  ...
   ~views([{ label: "By project", line: [name, leads ~label("lead"), assessment ~bullet, projects ~summary ~label("project")], group: projects }, { label: "By lead", group: leads }, { label: "By assessment", group: assessment }])

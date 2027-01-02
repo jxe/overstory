@@ -94,6 +94,8 @@ export interface ModelDecl {
   kind: "model";
   form: "model" | "enum";
   name: string;
+  /** Holds a schema's own fields of `Person`, a row for each person by profile id. */
+  people?: boolean;
   /** Where `main` was written, if it was. */
   main: Position | null;
   /** The header key, `(list, id)`, if there is one. */

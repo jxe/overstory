@@ -325,6 +325,9 @@ function memberLines(members: TableMember[], indent: string): string[] {
         if (m.fields) lines.push(...memberLines(m.fields, indent + "  "));
         return;
       }
+      case "more":
+        lines.push(...withComments([indent + "..."], m.comments, indent));
+        return;
       case "attribute":
         lines.push(...withComments([indent + (m.indexLine ? "index " + m.attr.args!.map(expr).join(", ") : schemaAttribute(m.attr))], m.comments, indent));
         return;
@@ -428,7 +431,7 @@ function ruleLines(body: RuleLine[]): string[] {
 
 const TABLE_WORDS = { data: "table", main: "main table", connection: "connection table", my: "my table", session: "session table" } as const;
 
-/** `enums` names the file's enums: an older `re` block is written as `enum` for one, and as `table` for anything else. */
+/** `enums` names the file's enums: an older `re` block becomes one that starts with `...`, an `enum` for these and a `table` for anything else. */
 function declarationLines(entry: DeclarationEntry, enums: ReadonlySet<string>): string[] {
   const decl: Declaration = entry.decl;
   const trailing = entry.trailing !== undefined ? "  " + comment(entry.trailing) : "";
@@ -472,7 +475,7 @@ function declarationLines(entry: DeclarationEntry, enums: ReadonlySet<string>): 
     }
     case "enum":
     case "re":
-      return [`${decl.kind === "re" && !enums.has(decl.name) ? "table" : "enum"} ${decl.name}${decl.kind === "re" && decl.storage ? " " + schemaAttribute(decl.storage) : ""}:${trailing}`, ...memberLines(decl.members, "  ")];
+      return [`${decl.kind === "re" && !enums.has(decl.name) ? "table" : "enum"} ${decl.name}${decl.kind === "re" && decl.storage ? " " + schemaAttribute(decl.storage) : ""}:${trailing}`, ...(decl.kind === "re" ? ["  ..."] : []), ...memberLines(decl.members, "  ")];
   }
 }
 
