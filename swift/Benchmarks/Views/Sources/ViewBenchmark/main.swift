@@ -187,10 +187,18 @@ if let problem = collection.schema.diagnostics.first { fatalError("\(problem)") 
 measure("rows as views read them") { _ = try! beetleRows(collection) }
 let tables = try beetleRows(collection)
 
-// Made anew for each drawing, as the app does.
-var host: ViewTreeHost { ViewTreeHost(run: { _ in }, open: { _ in }, markdown: { source, lines in Asked.add("markdown \(source)"); return AnyView(Text(ViewMarkdown.text(source)).lineLimit(lines)) },
-                        image: { source, _ in Asked.add("image \(source)"); return AnyView(Color.clear.frame(width: 20, height: 20)) },
-                        portrait: { person in Asked.add("portrait \(person)"); return AnyView(Circle().frame(width: 20, height: 20)) }, personName: { _ in nil }) }
+// Made anew for each drawing, as the app does. Its functions hold something new too: to SwiftUI,
+// functions that hold nothing are the same each time.
+var host: ViewTreeHost {
+    let drawing = NSObject()
+    func asked(_ name: String) { withExtendedLifetime(drawing) { Asked.add(name) } }
+    return ViewTreeHost(
+        run: { _ in withExtendedLifetime(drawing) {} }, open: { _ in withExtendedLifetime(drawing) {} },
+        markdown: { source, lines in asked("markdown \(source)"); return AnyView(Text(ViewMarkdown.text(source)).lineLimit(lines)) },
+        image: { source, _ in asked("image \(source)"); return AnyView(Color.clear.frame(width: 20, height: 20)) },
+        portrait: { person in asked("portrait \(person)"); return AnyView(Circle().frame(width: 20, height: 20)) },
+        personName: { _ in nil })
+}
 _ = NSApplication.shared
 setvbuf(stdout, nil, _IOLBF, 0)
 
@@ -246,6 +254,17 @@ func bench(_ label: String, path: String, name: String, input: [String: JSONValu
         view.layoutSubtreeIfNeeded()
         view.displayIfNeeded()
     }
+    // As in the app, where the reader has seen the list before liking something in it.
+    _ = drawAll(view, tree, after: tree) { view.rootView = show(tree) }
+    var likes: [(total: Double, stall: Double)] = [], asked = 0
+    for turn in 0..<10 {
+        let calls = Asked.calls
+        likes.append(drawAll(view, tree, after: tree) { view.rootView = show(turn.isMultiple(of: 2) ? next : tree) })
+        asked = max(asked, Asked.calls - calls)
+    }
+    report("  a like, what is near drawn before", likes.map(\.total))
+    report("    longest the main thread was held", likes.map(\.stall))
+    print("    at most \(asked) texts and images drawn again")
     if longestList(tree) > 100 {
         print("  one character typed in search, all drawn before")
         _ = drawAll(view, tree, after: tree) { view.rootView = show(tree) }
