@@ -15,6 +15,8 @@ from urllib.parse import urlsplit
 from pypdf import PdfReader
 
 ROOT = Path(__file__).resolve().parent
+# The LaTeX command for each heading level.
+COMMANDS = ["section", "subsection", "subsubsection", "paragraph"]
 
 
 def nodes(value):
@@ -28,6 +30,7 @@ def nodes(value):
 
 def assemble(files):
     targets = {}
+    anchors = {}
     headings = set()
     documents = []
     counts = []
@@ -37,15 +40,32 @@ def assemble(files):
         documents.append((path, doc))
         chapter = re.sub(r"^\d+(?:\.\d+)*-", "", path.stem)
         seen = set()
-        for block in doc["blocks"]:
+        aliases = {}
+        for block, following in zip(doc["blocks"], doc["blocks"][1:] + [{"t": None}]):
             if block["t"] != "Header":
+                # An <a id="…"> names the heading right after it, or else its own place.
+                for node in nodes(block):
+                    anchor = node.get("t") == "RawInline" and re.fullmatch(
+                        r'<a id="([^"]+)">', node["c"][1])
+                    if not anchor:
+                        continue
+                    if following["t"] == "Header":
+                        aliases[anchor[1]] = following
+                    else:
+                        dest = chapter + "--" + anchor[1]
+                        if dest in headings or anchor[1] in seen:
+                            raise ValueError(f"duplicate target {dest}")
+                        seen.add(anchor[1])
+                        headings.add(dest)
+                        anchors[path.name, anchor[1]] = (dest, ".".join(map(str, counts)))
+                        node.update(t="Span", c=[[dest, [], []], []])
                 continue
             depth, attr, content = block["c"]
             fragment = attr[0]
             # Reject Pandoc's order-dependent suffix for a repeated heading.
             if re.search(r"-\d+$", fragment) and fragment.rsplit("-", 1)[0] in seen:
                 raise ValueError(f"{path.name}: ambiguous heading {fragment}")
-            if (depth == 1 and seen) or depth > min(3, len(counts) + 1):
+            if (depth == 1 and seen) or depth > min(len(COMMANDS), len(counts) + 1):
                 raise ValueError(f"{path.name}: unexpected heading level {depth}")
             if not seen and depth != 1:
                 raise ValueError(f"{path.name}: missing chapter heading")
@@ -65,6 +85,9 @@ def assemble(files):
                 targets[path.name, ""] = (dest, number)
         if not seen:
             raise ValueError(f"{path}: missing chapter")
+        for name, heading in aliases.items():
+            dest = heading["c"][1][0]
+            anchors[path.name, name] = next(t for t in targets.values() if t[0] == dest)
     refs = Counter()
     blocks = []
     for path, doc in documents:
@@ -78,9 +101,9 @@ def assemble(files):
             file = (path.parent / url.path).resolve() if url.path else path
             if file in files:
                 key = (file.name, url.fragment)
-                if key not in targets:
+                if key not in targets and key not in anchors:
                     raise ValueError(f"{path.name}: missing target {target[0]}")
-                dest, number = targets[key]
+                dest, number = targets.get(key) or anchors[key]
                 target[0] = "#" + dest
                 label.extend([{"t": "Space"}, {"t": "Str", "c": "§" + number}])
                 refs[dest] += 1
@@ -95,7 +118,7 @@ def assemble(files):
         for block in doc["blocks"]:
             if block["t"] == "Header":
                 depth, attr, _ = block["c"]
-                command = "sub" * (depth - 1) + "section"
+                command = COMMANDS[depth - 1]
                 blocks.append({"t": "RawBlock", "c": ["latex",
                     rf"\renewcommand{{\theH{command}}}{{{attr[0]}}}"]})
             blocks.append(block)
@@ -133,7 +156,7 @@ def verify(pdf, sections, refs):
                     links[target] += 1
     expected_contents = []
     for (dest, number), bookmark in zip(sections, outline):
-        pdf_id = "sub" * number.count(".") + "section." + dest
+        pdf_id = COMMANDS[number.count(".")] + "." + dest
         expected_contents.append(pdf_id)
         location = names[pdf_id]
         if (bookmark.title.split()[0] != number or
@@ -161,7 +184,7 @@ def build(files, output):
 """)
         pdf = tmp / "book.pdf"
         subprocess.run(["pandoc", "-f", "json", "--pdf-engine=tectonic", "--toc",
-                        "-V", "hyperrefoptions=bookmarksnumbered=true", "--number-sections", "--toc-depth=3", "-M", "title=Overstory specification",
+                        "-V", "hyperrefoptions=bookmarksnumbered=true", "--number-sections", f"--toc-depth={len(COMMANDS)}", "-M", "title=Overstory specification",
                         "-V", "monofont=Menlo", "--syntax-highlighting=none", "-V", "geometry:margin=0.8in", "-V", "colorlinks=true",
                         "--include-in-header", header, "-o", pdf],
                        input=json.dumps(doc).encode(), check=True)
