@@ -350,6 +350,20 @@ final class StoryWorkspaceState {
     }
     private(set) var localStorySyncOverviewIsRefreshing = false
     private(set) var localStorySyncOverviewError: String?
+    /// Why the last attempt to connect to Story Sync failed; nil while none has.
+    private(set) var storySyncConnectionError: String?
+
+    /// What the tree menu says about Story Sync when it can't list the trees.
+    enum StorySyncNotice: Equatable { case connecting, failed(String) }
+    var storySyncNotice: StorySyncNotice? {
+        if storySyncProcessKind == nil { return storySyncConnectionError.map { .failed($0) } ?? .connecting }
+        return localStorySyncOverviewError.map { .failed($0) }
+    }
+
+    func retryStorySync() async {
+        guard (try? await ensureStorySync()) != nil else { return }
+        await refreshLocalStorySyncOverview()
+    }
     private(set) var localHostDevicesByConfigurationTree: [String: [LocalStorySyncDevicePresentation]] = [:]
 #endif
     private var navigationLocators: [TreeID: String] = [:]
@@ -1474,14 +1488,18 @@ final class StoryWorkspaceState {
             let runtime = try await supervisor.start(preferredPort: preferredPort)
             storySyncClient = runtime.client
             storySyncProcessKind = runtime.attachedToExistingProcess ? .external : .supervised
+            storySyncConnectionError = nil
 #if os(macOS)
             if checkedStorySyncInstance != runtime.status.instanceID {
                 checkedStorySyncInstance = runtime.status.instanceID
                 Task { await checkStorySyncIsCurrent() }
             }
+            // What asked before there was a connection got nothing.
+            if localStorySyncOverview == nil { Task { await refreshLocalStorySyncOverview() } }
 #endif
             return runtime
         } catch {
+            storySyncConnectionError = error.localizedDescription
             await supervisor.stop()
             self.supervisor = nil
             storySyncClient = nil

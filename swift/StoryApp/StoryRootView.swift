@@ -1965,9 +1965,13 @@ struct StoryRootView: View {
             }
             .disabled(workspace.personalDirectoryTree == nil)
 #if os(macOS)
-            // Read live: a copy kept the error of a first try made before
-            // Story Sync was connected.
-            if let error = workspace.localStorySyncOverviewError { Text(error) }
+            switch workspace.storySyncNotice {
+            case .connecting: Text("Connecting to Story Sync…")
+            case let .failed(message):
+                Text(message)
+                Button("Try Again") { Task { await workspace.retryStorySync() } }
+            case nil: EmptyView()
+            }
 #else
             if let sidebarAccountError { Text(sidebarAccountError) }
 #endif
