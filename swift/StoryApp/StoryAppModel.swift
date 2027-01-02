@@ -339,6 +339,7 @@ final class StoryWorkspaceState {
     /// A refresh waiting out `overviewEventCoalescing`; events arriving
     /// meanwhile share it.
     private var overviewEventRefreshTask: Task<Void, Never>?
+    private var overviewEventNamesPeople = false
     private static let overviewEventCoalescing: Duration = .milliseconds(150)
     private(set) var localStorySyncOverview: LocalStorySyncOverview? {
         didSet {
@@ -2017,7 +2018,8 @@ final class StoryWorkspaceState {
         await supervisor?.logs() ?? "No Story Sync process is connected."
     }
 
-    func refreshLocalStorySyncOverview() async {
+    /// `people` also asks the hosts who is there, which a tree's own sync says nothing about.
+    func refreshLocalStorySyncOverview(people: Bool = true) async {
         if let overviewRefreshTask {
             await overviewRefreshTask.value
             return
@@ -2039,7 +2041,7 @@ final class StoryWorkspaceState {
                 self.localStorySyncOverview = overview
                 self.localStorySyncOverviewError = nil
                 self.startLocalOverviewWatch(after: overview.observedThrough)
-                await self.refreshDirectory()
+                if people { await self.refreshDirectory() }
             } catch is CancellationError {
                 return
             } catch {
@@ -2103,7 +2105,8 @@ final class StoryWorkspaceState {
                         origin: event.change.origin,
                         configurationTree: self?.localStorySyncOverview?.configurationTree
                     ) else { continue }
-                    self?.scheduleLocalOverviewRefresh()
+                    self?.scheduleLocalOverviewRefresh(people: event.change.origin != "sync"
+                        || event.tree == "system" || event.tree == self?.localStorySyncOverview?.configurationTree)
                 }
             } catch is CancellationError {
                 return
@@ -2121,7 +2124,8 @@ final class StoryWorkspaceState {
         }
     }
 
-    private func scheduleLocalOverviewRefresh() {
+    private func scheduleLocalOverviewRefresh(people: Bool) {
+        if people { overviewEventNamesPeople = true }
         guard overviewEventRefreshTask == nil else { return }
         overviewEventRefreshTask = Task { @MainActor [weak self] in
             do { try await Task.sleep(for: Self.overviewEventCoalescing) } catch { return }
@@ -2134,7 +2138,9 @@ final class StoryWorkspaceState {
                 guard !Task.isCancelled else { return }
             }
             self.overviewEventRefreshTask = nil
-            await self.refreshLocalStorySyncOverview()
+            let people = self.overviewEventNamesPeople
+            self.overviewEventNamesPeople = false
+            await self.refreshLocalStorySyncOverview(people: people)
         }
     }
 #endif
@@ -2505,7 +2511,7 @@ final class StoryWorkspaceState {
         if let review = conflictReview,
            syncPresentation.acceptedConflicted == true || review.hasEntries,
            acceptedChanged || review.pending {
-            review.scheduleRefresh()
+            review.scheduleRefresh(soon: review.pending || previous.acceptedConflicted != syncPresentation.acceptedConflicted)
         }
     }
 

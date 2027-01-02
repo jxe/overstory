@@ -45,6 +45,7 @@ final class StoryConflictReviewModel {
     private var selectionGeneration = 0
     private var saveTask: Task<Void, Never>?
     private var refreshTask: Task<Void, Never>?
+    private var laterRefresh: Task<Void, Never>?
     private var failedSave = false
     private(set) var saving = false
     private var saveGeneration = 0
@@ -85,7 +86,22 @@ final class StoryConflictReviewModel {
         } catch { message = error.localizedDescription }
     }
 
-    func scheduleRefresh() {
+    /// The whole list of open choices is read again each time, so while only
+    /// the page's text moves and nobody is reviewing, once every few seconds
+    /// is enough. Submitting a choice always reads the list afresh.
+    func scheduleRefresh(soon: Bool) {
+        if !soon && !expanded {
+            guard laterRefresh == nil else { return }
+            laterRefresh = Task { [weak self] in
+                try? await Task.sleep(for: .seconds(5))
+                guard let self, !Task.isCancelled else { return }
+                laterRefresh = nil
+                await refresh()
+            }
+            return
+        }
+        laterRefresh?.cancel()
+        laterRefresh = nil
         refreshTask?.cancel()
         refreshTask = Task { [weak self] in
             do { try await Task.sleep(for: .milliseconds(250)) } catch { return }
