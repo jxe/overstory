@@ -314,8 +314,7 @@ struct StoryViewBlock: View {
     var body: some View {
         let names = views.names[id] ?? []
         let canDraw = !names.isEmpty && workspace.viewsClient(for: reference) != nil
-        // The host is on its way, and the source would only flash.
-        let isWaiting = if !canDraw, !names.isEmpty, case .confirming = workspace.launchPhase { true } else { false }
+        let isWaiting = !canDraw && !names.isEmpty && isConfirming
         let mode: Mode = views.drafts[id] != nil ? .edit : (canDraw || isWaiting) && !views.showsSource.contains(id) ? .view : .source
         HStack(alignment: .top, spacing: 8) {
             Group {
@@ -334,6 +333,9 @@ struct StoryViewBlock: View {
         .foregroundStyle(StoryStyle.editorTheme.foreground)
         .padding(.vertical, 4)
     }
+
+    /// The host is on its way, and the source would only flash.
+    private var isConfirming: Bool { if case .confirming = workspace.launchPhase { true } else { false } }
 
     private func menu(_ mode: Mode, canDraw: Bool) -> some View {
         let modes = Mode.allCases.filter { $0 == mode || ($0 == .view ? canDraw : $0 == .source || !readOnly) }
