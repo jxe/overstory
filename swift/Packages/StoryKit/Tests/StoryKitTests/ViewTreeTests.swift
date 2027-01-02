@@ -839,7 +839,7 @@ struct LocalViewsTests {
     }
 
     @Test("A panel and a footer each have a state of their own, in the page's address")
-    func introAndFooterState() async throws {
+    func panelAndFooterState() async throws {
         let schema = """
         main table Game:
           name: Text as title
@@ -864,7 +864,7 @@ struct LocalViewsTests {
             read: { $0 == "/app/schema.beetle" ? schema : nil }, rows: { _ in
                 WorkspaceCollectionRows(schema: compileCollectionSchema(schema), rows: ["Game": [["id": .string("g"), "name": .string("Go"), "created": at, "modified": at]]])
             }))
-        let defaults = try defaults("LocalViewsTests.introAndFooterState")
+        let defaults = try defaults("LocalViewsTests.panelAndFooterState")
         func opened(_ query: String?) -> LocalViews {
             let views = LocalViews(defaults: defaults)
             views.show(source, names: ["for:Game"], input: ViewAddress(query: query).input.merging(["for": [#"[["id","g"]]"#]]) { $1 }, query: query, spot: "g", place: UUID())
