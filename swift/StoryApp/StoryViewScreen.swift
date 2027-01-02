@@ -80,7 +80,7 @@ struct StoryViewScreen: View {
 
     private var sourceButton: some View {
         let name = showsSource ? "Show View" : row != nil ? "Show Fields" : isCollection ? "Show Table" : "Show Source"
-        return Button(name, systemImage: showsSource ? "rectangle.on.rectangle" : row != nil ? "list.bullet.rectangle" : isCollection ? "tablecells" : "chevron.left.forwardslash.chevron.right") {
+        return Button(name, systemImage: showsSource ? "eye" : row != nil ? "list.bullet.rectangle" : isCollection ? "tablecells" : "chevron.left.forwardslash.chevron.right") {
             showsSource.toggle()
         }
         .labelStyle(.iconOnly)
