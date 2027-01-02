@@ -1,0 +1,26 @@
+// State in the address: each kind of value, and a view drawn inside, whose state isn't there.
+from data/schema.beetle import List, Visibility
+
+view Inner():
+  state q = "inner"
+
+  <Text>{q}</Text>
+
+view():
+  state q = ""
+  state open = false
+  state size = 2
+  state visibility: Visibility?
+  state shown: Visibility = Public
+  state l: List?
+  state person: Person?
+  state day: Date?
+  keep sortBy = "name"
+
+  <Column>
+    <TextField do={q = _} />
+    <Toggle do={open = _}>Open</Toggle>
+    <Picker do={visibility = _}>Visibility</Picker>
+    <Text>{size + 1} {shown} {l.name} {person.name} {day} {sortBy}</Text>
+    <Inner />
+  </Column>

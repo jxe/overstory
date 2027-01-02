@@ -132,7 +132,7 @@ export interface Param {
 }
 
 export type ViewLine = (
-  | { kind: "state" | "keep"; name: string; nameSpan: Span; value: Expr; span: Span }
+  | { kind: "state" | "keep"; name: string; nameSpan: Span; type?: TypeRef; value: Expr; span: Span }
   | { kind: "on"; event: string; detail?: string; action: Expr; span: Span }
   | { kind: "every"; text: string; milliseconds: number; action: Expr; span: Span }
 ) & {

@@ -175,7 +175,7 @@ export interface CheckedView {
   /** Empty for a `.beetle` file's unnamed view; `#n` for a page's n-th unnamed view. */
   name: string;
   params: CheckedParam[];
-  state: { name: string; kind: "state" | "keep" }[];
+  state: { name: string; kind: "state" | "keep"; type?: string }[];
   events: string[];
   plan: ElementPlan | null;
   /** A data view's plan, in place of `plan`. */
@@ -1609,9 +1609,12 @@ export class Checker {
         continue;
       }
       if (scope.get(line.name)) this.error("duplicate-name", `${line.name} is already declared in this view`, line.nameSpan);
-      const ty = this.typeOf(line.value, scope, { mutation: false, action: false });
-      scope.set(line.name, { ty: { ...ty, many: false } as Ty, kind: line.kind });
-      state.push({ name: line.name, kind: line.kind });
+      if (line.type?.arity === "many") this.error("type-mismatch", `${line.name} holds one value`, line.type.span);
+      const declared = line.type ? this.typeOfRef(line.type) : undefined;
+      const ty = this.valueOf(line.value, scope, { mutation: false, action: false }, declared);
+      if (declared) this.compatible(declared, ty, line.value);
+      scope.set(line.name, { ty: { ...(declared ?? ty), many: false } as Ty, kind: line.kind });
+      state.push({ name: line.name, kind: line.kind, ...(line.type ? { type: line.type.name } : {}) });
     }
     if (decl.body) this.checkElement(decl.body, scope, false, { drawnElsewhere: decl.name !== null });
     return {

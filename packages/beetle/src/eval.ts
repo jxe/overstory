@@ -9,7 +9,7 @@
 // doesn't, and a path through null is null (§3.4).
 
 import { encodeStableKey } from "@ovst/protocol";
-import type { Attribute, Binding, Child, DataRecord, Element, Expr, OrderTerm, Param, TextPart, ViewDecl } from "./ast.ts";
+import type { Attribute, Binding, Child, DataRecord, Element, Expr, OrderTerm, Param, TextPart, ViewDecl, ViewLine } from "./ast.ts";
 import { boundNames, ruleCondition } from "./plan.ts";
 import { translateWhere, type LeafValue } from "./sql.ts";
 import { bindingShape, comprehensionShape, ReadShape, viewShapes, type ViewShapes } from "./shape.ts";
@@ -614,7 +614,7 @@ export class Evaluator {
     if (decl.data) throw new BeetleError("invalid", `${name} is a data view`);
     return this.withShapes(viewShapes(this.checker, decl), () => {
       this.readAhead(decl, input, this.shapes!);
-      return this.drawView(decl, this.bind(decl.params, input, new Map(), this.shapes!.params));
+      return this.drawView(decl, this.bind(decl.params, input, new Map(), this.shapes!.params), input);
     });
   }
 
@@ -631,7 +631,7 @@ export class Evaluator {
       const at = { ...given, [decl.rows!.name]: row };
       const drawn = this.withShapes(viewShapes(this.checker, decl), () => {
         const env = this.bind(decl.params, at, new Map(), this.shapes!.params);
-        return decl.rows!.where.every((c) => truthy(this.expr(c, env))) ? this.drawView(decl, env) : null;
+        return decl.rows!.where.every((c) => truthy(this.expr(c, env))) ? this.drawView(decl, env, given) : null;
       });
       if (drawn) return drawn;
     }
@@ -720,18 +720,40 @@ export class Evaluator {
     return this.checker.views.get(name)?.decl;
   }
 
-  /** A view's body with its state at its initial values. */
-  drawView(decl: ViewDecl, env: Env): ViewNode[] {
+  /**
+   * A view's body with its state at its first values, or for the view a page shows, at those
+   * `address` gives (spec 2.1, "State").
+   */
+  drawView(decl: ViewDecl, env: Env, address?: unknown): ViewNode[] {
     if (this.depth > 32) throw new BeetleError("invalid", "Views draw each other too deeply");
     this.depth++;
     try {
-      for (const line of decl.lines) if (line.kind === "state" || line.kind === "keep") env.set(line.name, this.expr(line.value, env));
+      const given = (address && typeof address === "object" && !Array.isArray(address) ? address : {}) as Record<string, unknown>;
+      for (const line of decl.lines) {
+        if (line.kind !== "state" && line.kind !== "keep") continue;
+        const first = this.expr(line.value, env);
+        env.set(line.name, line.kind === "state" && Object.hasOwn(given, line.name) ? this.stateFrom(given[line.name], line, first) : first);
+      }
       if (!decl.body) return [];
       const out: ViewNode[] = [];
       this.element(decl.body, env, out);
       return out;
     } finally {
       this.depth--;
+    }
+  }
+
+  /** The value of a `state` an address gives, or its first value when the address has one it can't take. */
+  private stateFrom(raw: unknown, line: ViewLine & { kind: "state" | "keep" }, first: Value): Value {
+    if (raw === "" && line.type?.arity === "optional") return null;
+    const type = line.type?.name ?? (first instanceof Row ? first.model : first instanceof EnumValue ? first.enumName
+      : typeof first === "boolean" ? "Bool" : typeof first === "number" ? "Number" : Array.isArray(first) ? null : "Text");
+    if (!type || raw === null || Array.isArray(raw)) return first;
+    try {
+      return this.one(line.name, type, raw, this.shapes?.params.get(line.name));
+    } catch (error) {
+      if (error instanceof BeetleError) return first;
+      throw error;
     }
   }
 

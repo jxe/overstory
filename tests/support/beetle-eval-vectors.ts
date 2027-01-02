@@ -97,6 +97,11 @@ const CASES: Case[] = [
   { path: "/supplies/drawing.beetle", view: "Inputs" },
   ...[{ i: 1.5 }, { n: "x" }, { b: 1 }, { d: "2026-13-01" }, { t: 4 }, { l: "no" }, { v: "Some" }, { many: "L1" }].map((input): Case => ({ path: "/supplies/drawing.beetle", view: "Inputs", input })),
   { path: "/supplies/drawing.beetle", view: "Nothing" },
+  ...[
+    {},
+    { q: "slow", open: "true", size: "4", visibility: "Private", shown: "Private", l: "L1", person: BOB, day: "2026-01-02", sortBy: "likes" },
+    { q: ["a", "b"], open: "maybe", size: "x", visibility: "Some", shown: "", l: "gone", person: "", day: "someday", other: "1" },
+  ].map((input): Case => ({ path: "/supplies/state.beetle", view: "", input })),
   { path: "/supplies/Notes.md", view: "#1", me: ALICE },
   { path: "/supplies/Notes.md", view: "#2", input: { who: BOB } },
   { path: "/supplies/Notes.md", view: "Shared" },

@@ -561,7 +561,7 @@ export class BeetleHost implements AsyncDisposable {
       const drawn: unknown[] = [];
       for (const { decl } of parseView(text).file.declarations) {
         if (decl.kind === "element" || (decl.kind === "view" && decl.name === null)) drawn.push(...ev.view(`#${++n}`, input));
-        else if (decl.kind === "view" && decl.name && !decl.params.length && !ev.declaredView(decl.name)?.data) drawn.push(...ev.view(decl.name, {}));
+        else if (decl.kind === "view" && decl.name && !decl.params.length && !ev.declaredView(decl.name)?.data) drawn.push(...ev.view(decl.name, input));
       }
       views.push(drawn.length ? drawn : undefined);
     }

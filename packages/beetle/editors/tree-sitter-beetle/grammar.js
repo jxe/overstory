@@ -68,7 +68,7 @@ module.exports = grammar({
 
     view_line: ($) =>
       choice(
-        seq(choice("state", "keep"), field("name", $.identifier), "=", $._expression),
+        seq(choice("state", "keep"), field("name", $.identifier), choice(seq("=", $._expression), seq(":", field("type", $.type), optional(seq("=", $._expression))))),
         seq("on", field("event", $.identifier), optional($.string), $.arrow, $._expression),
         seq("every", $.duration, $.arrow, $._expression),
       ),

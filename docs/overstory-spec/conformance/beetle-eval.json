@@ -52,6 +52,7 @@
     "/supplies/drawing.beetle": "from data/schema.beetle import List as L, Practice\nfrom more.beetle import mine, retitle as rename\nimport parts/cards.beetle\n\nview Named(l: L, on: Bool?):\n  state open = on ?? true\n  keep size = count(l.items)\n\n  <Column key={l.id} stretch grow={2}>\n    Some text   over\n    two lines, {l.name}{size} and \\{braces}\n    // a comment between\n    more <Text>inline</Text> after\n    // a comment before\n\n    <Toggle value={open}>Open</Toggle>\n    <Button action={set(open, not open)} if={open}>Close</Button>\n    <Text if={not open} fallback={<Text style=\"secondary\">It is open</Text>}>Closed</Text>\n    <Button action={rename(l, name: l.name + \"!\")} then=\"../Home.beetle\">Shout</Button>\n  </Column>\n\nview():\n  <Column>\n    <Named l={l} on={null} for={l in L} where={mine(l)} orderBy={l.name desc} />\n    <Named l=\"L2\" on={false} />\n    <Link to=\"https://example.com/a\" /><Link to={\"#top\"} />\n  </Column>\n\nview Grouped():\n  <Column>\n    <Row for={l in L, p in l.items} group={p.authors} orderBy={l.name, p.name desc}>\n      <Text>{l.name}</Text>\n      <Text>{p.name}</Text>\n    </Row>\n    <Rows for={p in Practice} where={\"a\" in p.name} group={p.lists}><Text>{p.name}</Text></Rows>\n    <Rows for={p in Practice} where={p.name == \"no\"} fallback={<Text>None</Text>}><Text>{p.name}</Text></Rows>\n    <Text for={l in L, o in L} orderBy={l.about, l.name} limit={4}>{l.visibility}</Text>\n    <Text for={(p, r) in L.reactions} key={p.name}>{p.name}{r.emoji}</Text>\n  </Column>\n\nview Inputs(i: Int?, n: Number?, b: Bool?, d: Date?, t, l: L?, p: Person?, v: Visibility?, tag: Tag?, many: L[]):\n  { i: i, n: n, b: b, d: d, t: t, l: l, p: p, v: v, tag: tag.name, many: many.name }\n",
     "/supplies/expressions.beetle": "import data/schema.beetle\n\nenum Mood:\n  Calm\n  \"Very loud\"\n\nview Values(l: List, n: Int?, day: Date?, moods: Mood[]):\n  {\n    order: 1 + 2 * 3 - 4 / 2\n    chained: 1 - 2 - 3\n    negative: -n\n    divided: 1 / 0\n    decimals: 0.1 + 0.2\n    logic: not false and n == null or false\n    choice: n == null ? \"none\" : n > 2 ? \"many\" : \"few\"\n    coalesced: l.about ?? \"nothing\"\n    nulls: [null == null, null != 1, null < 1, n >= 3, not null]\n    compared: [\"a\" < \"b\", \"B\" < \"a\", \"é\" > \"z\", 2 >= 2, true > false, \"1\" == 1]\n    joined: \"a\" + 1 + true + null\n    inside: [\"b\" in \"abc\", \"\" in \"abc\", \"B\" in \"abc\", 2 in [1, 2], 3 ∉ [1, 2], [1, 2] excludes 2]\n    lists: [[1, 2] + [2, 3], [1, 2] + 4, [1, 2, 3] - [2], [1, 2] - 1]\n    texts: [lower(\"ÀB\"), upper(\"straße\"), trim(\"  a b \"), length(\"👍🏽é\"), length([1, 2])]\n    escaped: \"a\\\"b\\\\c\\n\\{d}\"\n    days: [day + 1d, day - 36h, day + 1ms]\n    between: [day - \"2026-11-01\", \"2026-11-11T12:00:00Z\" - day, l.created - \"2026-10-31\"]\n    notDates: [\"List 1\" + 2, \"List 1\" - 2, \"2026-02-30\" + 1d]\n    zones: [\"2026-11-01T10:00:00+02:00\" + 0s, \"2026-11-01T10:00\" + 0s]\n    record: [{ b: 1, a: [l, l.visibility], c: null }]\n    who: [me, me.name, me.handle, community, page.title]\n    row: [l, l == \"L1\", l.visibility == Public, l.visibility, l.visibility.name]\n    enums: [moods, Calm, Calm in moods, Visibility]\n    counts: [count(l.items), count(List), count(x in l.items where \"Say\" in x.about), exists(x in List where x.owner == me)]\n    totals: [sum([1, 2.5, null]), min(List.name), max(List.name), min([]), max([3, null, 9])]\n    reached: [l.items.name, l.items.authors.name, List.owner, l.tags.practices.name]\n    people: [Person, count(Person), me.ownedLists.name, me.practices.name]\n    pairs: [for={(p, r) in l.reactions} { who: p.name, with: r.emoji }]\n    counted: count((p, r) in l.reactions where r.emoji == \"👍\")\n  }\n",
     "/supplies/more.beetle": "import data/schema.beetle\n\nmutation clash(l: List, m: List):\n  l.name = \"One\"\n  m.name = \"Two\"\n\nmutation renameAll(owner: Person, prefix: Text):\n  for l in List where l.owner == owner:\n    l.name = prefix + l.name\n\nmutation existsAndNot(l: List, p: Practice):\n  l.items(p)\n  not l.items(p)\n\nview SameOwner():\n  {\n    lists: [for={l in List} orderBy={l.name} {\n      name\n      others: [for={o in List} where={o.owner == l.owner and o.id != l.id} orderBy={o.name} limit={1} { name }]\n    }]\n  }\n\nrule mine(l: List):\n  l.owner == me\nrule mine(l: List):\n  me in l.contributors\n\nview Conditions(who: Person, since: Text, names: Text[], minimum: Int):\n  {\n    equal: [for={l in List} where={l.owner == who} { name }]\n    notEqual: [for={l in List} where={l.owner != who} { name }]\n    enumValue: [for={l in List} where={l.visibility == Public and not l.openToEdits} { name }]\n    either: [for={l in List} where={l.name == \"Open\" or l.kind == Tagged} { name }]\n    dates: [for={l in List} where={l.modified > since} { name }]\n    inList: [for={l in List} where={l.name in names} { name }]\n    notInList: [for={l in List} where={l.name ∉ names} { name }]\n    joined: [for={l in List} where={l.name + \"!\" == \"Open!\"} { name }]\n    lengths: [for={l in List} where={length(l.name) >= minimum} { name }]\n    fallbackValue: [for={l in List} where={(l.about ?? \"none\") == \"none\"} { name }]\n    through: [for={p in Practice} where={who in p.authors} { name }]\n    chain: [for={l in List} where={who in l.items.authors} { name }]\n    rule: [for={l in List} where={mine(l)} { name }]\n    flag: [for={l in List} where={l.openToEdits} { name }]\n    text: [for={l in List} where={l.about != null} { name }]\n    signedIn: [for={l in List} where={me != null} { name }]\n    arithmetic: [for={p in Practice} where={length(p.name) * 2 - 1 > 10} { name }]\n    firstOpen: [for={l in List} where={l.visibility == Public} orderBy={l.name} limit={1} { name }]\n  }\n\nview Shapes():\n  {\n    lists: [for={l in List} orderBy={l.name} {\n      title: name\n      by: l.owner { name }\n      kind: { name }\n      firstTag: if={count(l.tags) > 0} { count: count(l.tags), name: l.name }\n      tags: [for={t in l.tags} { name, of: list { name }, curator: list.owner { handle } }]\n    }]\n  }\n\nview Owners():\n  <Column for={l in List} orderBy={l.name}>\n    <Text for={o in List} where={o.owner == l.owner, o != l}>{o.name} {count(o.items)}</Text>\n  </Column>\n\nmutation retitle(l: List, name: Text):\n  l.name = name\nmutation share(l: List, visibility: Visibility):\n  l.visibility = visibility\nmutation tagAll(l: List, tags: Tag[], since: Date?):\n  l.openToEdits = true\n\nview NameField():\n  <TextField name=\"name\" />\n\nview Controls(l: List):\n  <Column>\n    <Text editable value={l.name} action={retitle(l)} />\n    <Picker value={l.visibility} action={share(l)} />\n    <Form action={share(l: l)}>\n      <Picker name=\"visibility\" initial={Private}>Who sees it</Picker>\n      <Button>Save</Button>\n    </Form>\n    <Form action={retitle(l: l)}>\n      <NameField />\n    </Form>\n    <Count of={l.items} />\n    <Bullet value={l.owner} />\n  </Column>\n",
+    "/supplies/state.beetle": "// State in the address: each kind of value, and a view drawn inside, whose state isn't there.\nfrom data/schema.beetle import List, Visibility\n\nview Inner():\n  state q = \"inner\"\n\n  <Text>{q}</Text>\n\nview():\n  state q = \"\"\n  state open = false\n  state size = 2\n  state visibility: Visibility?\n  state shown: Visibility = Public\n  state l: List?\n  state person: Person?\n  state day: Date?\n  keep sortBy = \"name\"\n\n  <Column>\n    <TextField do={q = _} />\n    <Toggle do={open = _}>Open</Toggle>\n    <Picker do={visibility = _}>Visibility</Picker>\n    <Text>{size + 1} {shown} {l.name} {person.name} {day} {sortBy}</Text>\n    <Inner />\n  </Column>\n",
     "/rows/schema.beetle": "// Rows' own pages: the first view for a table that matches draws the row.\nmain table Note:\n  name:   Text as title and path\n  shared: Bool = false\n  owner:  Person (inverse Person.notes[])\n\ntable Slot (day, hour):\n  day:  Text\n  hour: Int\n  note: Note (inverse Note.slots[])\n\nrule mine(n: Note):\n  n.owner = me\n\nview(tab) for n in Note where mine(n), tab = \"log\":\n  <Text>Your log of {n.name}</Text>\n\nview(tab) for n in Note where n.shared:\n  <Column>\n    <Text style=\"heading\">{n.name}</Text>\n    <Link to={n.owner}>{n.owner.name}</Link>\n    <Link to={s} for={s in n.slots}>{s.day}</Link>\n    <Text>{tab ?? \"no tab\"}</Text>\n  </Column>\n\nview for s in Slot:\n  <Link to={s.note}>{s.hour}</Link>\n"
   },
   "rows": {
@@ -5912,6 +5913,236 @@
       "path": "/supplies/drawing.beetle",
       "view": "Nothing",
       "error": "missing"
+    },
+    {
+      "path": "/supplies/state.beetle",
+      "view": "",
+      "input": {},
+      "tree": [
+        {
+          "type": "Column",
+          "props": {},
+          "children": [
+            {
+              "type": "TextField",
+              "props": {
+                "value": ""
+              },
+              "children": [],
+              "key": null
+            },
+            {
+              "type": "Toggle",
+              "props": {
+                "value": false
+              },
+              "children": [
+                "Open"
+              ],
+              "key": null
+            },
+            {
+              "type": "Picker",
+              "props": {
+                "value": null,
+                "options": [
+                  {
+                    "enum": "Visibility",
+                    "name": "Public"
+                  },
+                  {
+                    "enum": "Visibility",
+                    "name": "Private"
+                  }
+                ]
+              },
+              "children": [
+                "Visibility"
+              ],
+              "key": null
+            },
+            {
+              "type": "Text",
+              "props": {},
+              "children": [
+                "3 Public    name"
+              ],
+              "key": null
+            },
+            {
+              "type": "Text",
+              "props": {},
+              "children": [
+                "inner"
+              ],
+              "key": null
+            }
+          ],
+          "key": null
+        }
+      ]
+    },
+    {
+      "path": "/supplies/state.beetle",
+      "view": "",
+      "input": {
+        "q": "slow",
+        "open": "true",
+        "size": "4",
+        "visibility": "Private",
+        "shown": "Private",
+        "l": "L1",
+        "person": "tr_bob",
+        "day": "2026-01-02",
+        "sortBy": "likes"
+      },
+      "tree": [
+        {
+          "type": "Column",
+          "props": {},
+          "children": [
+            {
+              "type": "TextField",
+              "props": {
+                "value": "slow"
+              },
+              "children": [],
+              "key": null
+            },
+            {
+              "type": "Toggle",
+              "props": {
+                "value": true
+              },
+              "children": [
+                "Open"
+              ],
+              "key": null
+            },
+            {
+              "type": "Picker",
+              "props": {
+                "value": {
+                  "enum": "Visibility",
+                  "name": "Private"
+                },
+                "options": [
+                  {
+                    "enum": "Visibility",
+                    "name": "Public"
+                  },
+                  {
+                    "enum": "Visibility",
+                    "name": "Private"
+                  }
+                ]
+              },
+              "children": [
+                "Visibility"
+              ],
+              "key": null
+            },
+            {
+              "type": "Text",
+              "props": {},
+              "children": [
+                "5 Private Rituals Bob 2026-01-02 name"
+              ],
+              "key": null
+            },
+            {
+              "type": "Text",
+              "props": {},
+              "children": [
+                "inner"
+              ],
+              "key": null
+            }
+          ],
+          "key": null
+        }
+      ]
+    },
+    {
+      "path": "/supplies/state.beetle",
+      "view": "",
+      "input": {
+        "q": [
+          "a",
+          "b"
+        ],
+        "open": "maybe",
+        "size": "x",
+        "visibility": "Some",
+        "shown": "",
+        "l": "gone",
+        "person": "",
+        "day": "someday",
+        "other": "1"
+      },
+      "tree": [
+        {
+          "type": "Column",
+          "props": {},
+          "children": [
+            {
+              "type": "TextField",
+              "props": {
+                "value": ""
+              },
+              "children": [],
+              "key": null
+            },
+            {
+              "type": "Toggle",
+              "props": {
+                "value": false
+              },
+              "children": [
+                "Open"
+              ],
+              "key": null
+            },
+            {
+              "type": "Picker",
+              "props": {
+                "value": null,
+                "options": [
+                  {
+                    "enum": "Visibility",
+                    "name": "Public"
+                  },
+                  {
+                    "enum": "Visibility",
+                    "name": "Private"
+                  }
+                ]
+              },
+              "children": [
+                "Visibility"
+              ],
+              "key": null
+            },
+            {
+              "type": "Text",
+              "props": {},
+              "children": [
+                "3 Public    name"
+              ],
+              "key": null
+            },
+            {
+              "type": "Text",
+              "props": {},
+              "children": [
+                "inner"
+              ],
+              "key": null
+            }
+          ],
+          "key": null
+        }
+      ]
     },
     {
       "path": "/supplies/Notes.md",
