@@ -1513,7 +1513,20 @@ function atValue(c: Cursor): boolean {
   return result;
 }
 
+/** Whether a table's line names a field it already has, `authors as array "author_ids"`, rather than declaring one. */
+function atMention(c: Cursor): boolean {
+  const mark = c.mark();
+  c.ws();
+  const name = c.identAt();
+  c.pos += name?.length ?? 0;
+  c.inlineWs();
+  const result = name !== null && (c.atLineEnd() || c.peek() === "." || c.peek() === "@" || c.peek() === "~" || c.startsWith("//") || c.keyword("as"));
+  c.reset(mark);
+  return result;
+}
+
 function tableMembers(src: Source, first: number, last: number, diagnostics: Diagnostic[], context: "table" | "enum" | "re" | "seed" | "connection"): TableMember[] {
+  let started = false, more = false;
   return each(src, items(src, first, last, diagnostics), diagnostics, (item): TableMember => {
     const line = src.lines[item.first]!;
     if (item.comment !== undefined) {
@@ -1528,6 +1541,15 @@ function tableMembers(src: Source, first: number, last: number, diagnostics: Dia
       member.comments = src.comments.slice(commentsBefore).map((x) => x.text);
       return member;
     };
+    const opens = !started;
+    started = true;
+    if (c.startsWith("...")) {
+      c.pos += 3;
+      if (context !== "table" && context !== "enum") c.fail("`...` starts a `table` or `enum` block that adds to one declared elsewhere", start, c.pos);
+      if (!opens) c.fail("`...` goes first in its block, above what the block adds", start, c.pos);
+      more = true;
+      return finishMember({ kind: "more", span: c.span(start), blankBefore: false, comments: [] });
+    }
     if (c.peek() === "@" || c.peek() === "~") {
       const attrs = schemaAttributes(c);
       if (attrs.length !== 1) c.fail("One table-level attribute per line", start, c.pos);
@@ -1559,7 +1581,7 @@ function tableMembers(src: Source, first: number, last: number, diagnostics: Dia
       }
       c.reset(m);
     }
-    if (context === "re") {
+    if (context === "re" || (more && context === "table" && atMention(c))) {
       c.ws();
       const name = c.peek() === '"' ? plainString(c) : c.ident("a field or value name");
       let own: string | undefined;

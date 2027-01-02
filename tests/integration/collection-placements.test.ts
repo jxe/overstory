@@ -256,12 +256,14 @@ enum Visibility:
   Public as "public"
   Private
 
-re Guide:
+table Guide:
+  ...
   topics as array "topic_ids"
   editors as "guide_editors" (editors as "person_id", editableGuides as "guide_id")
   editors.since as "added_on"
 
-re Visibility:
+enum Visibility:
+  ...
   Private as "only-me"
 `;
   const rows = (visibility: string, topics: string[], since: string) => ({
@@ -326,12 +328,12 @@ re Visibility:
     expect(codes(words)).toEqual([]);
     expect(codes(words.replace('Private as "only-me"', 'Public as "open"'))).toEqual(["duplicate-attribute"]);
     expect(codes(words.replace('"only-me"', '"public"'))).toEqual(["duplicate-stored"]);
-    expect(codes(words.replace('re Guide:', 're Guide:\n  name as "label"'))).toEqual(["duplicate-attribute"]);
-    expect(codes(words.replace('re Guide:', 're Guide as "g":'))).toEqual(["duplicate-attribute"]);
-    expect(codes(words.replace('re Guide:', 're Guide:\n  topics as array "ids"'))).toEqual(["duplicate-attribute"]);
-    expect(codes(words.replace('re Guide:', 're Guide:\n  topics as "guide_topics"'))).not.toEqual([]);
+    expect(codes(words.replace('table Guide:\n  ...', 'table Guide:\n  ...\n  name as "label"'))).toEqual(["duplicate-attribute"]);
+    expect(codes(words.replace('table Guide:', 'table Guide as "g":'))).toEqual(["duplicate-attribute"]);
+    expect(codes(words.replace('table Guide:\n  ...', 'table Guide:\n  ...\n  topics as array "ids"'))).toEqual(["duplicate-attribute"]);
+    expect(codes(words.replace('table Guide:\n  ...', 'table Guide:\n  ...\n  topics as "guide_topics"'))).not.toEqual([]);
     expect(codes(words.replace(/editors as "guide_editors".*/, 'editors as array "people"'))).toEqual(["invalid-array"]);
-    expect(codes(words.replace('re Guide:', 're Topic:\n  guides as array "guide_ids"\n\nre Guide:'))).toEqual(["invalid-array"]);
+    expect(codes(words.replace('table Guide:', 'table Topic:\n  ...\n  guides as array "guide_ids"\n\ntable Guide:'))).toEqual(["invalid-array"]);
     expect(codes(words.replace('editors.since as', 'editors.when as'))).toEqual(["unknown-field"]);
   });
 });

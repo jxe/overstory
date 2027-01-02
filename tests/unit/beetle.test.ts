@@ -454,6 +454,30 @@ describe("beetle schema limits and presentation", () => {
     expect(parseView(source).diagnostics.map((d) => d.code)).toEqual(["limit"]);
   });
 
+  test("a block that starts with ... adds fields and storage to a table", () => {
+    const first = [
+      "main table Game:", "  name:   Text as title", "  authors: unordered Person[] (inverse Person.games[])", "",
+      "enum Status:", "  Draft", "  Done", "", "",
+    ].join("\n");
+    const whole = compileSchema(first + 'table Game as "games":\n  ...\n  status: Status (inverse Status.games[])\n  authors as array "author_ids"\n\n  index status\n\nenum Status:\n  ...\n  Draft as "draft"\n  Late\n');
+    expect(whole.diagnostics).toEqual([]);
+    const game = whole.models.find((m) => m.name === "Game")!;
+    expect(game.fields.map((f) => f.name)).toEqual(["name", "authors", "status"]);
+    expect(whole.connections.map((c) => [c.a.field, c.array ?? null])).toEqual([["authors", "author_ids"], ["status", null]]);
+    expect(whole.models.find((m) => m.name === "Status")!.schemaRows.map((r) => [r.name, r.stored ?? null])).toEqual([["Draft", "draft"], ["Done", null], ["Late", null]]);
+    const codes = (more: string) => compileSchema(first + more).diagnostics.map((d) => d.code);
+    expect(codes('table Game:\n  ...\n  nope as "x"\n')).toEqual(["unknown-field"]);
+    expect(codes("table Game:\n  ...\n  name: Text\n")).toEqual(["duplicate-field"]);
+    expect(codes("enum Game:\n  ...\n  Chess\n")).toEqual(["table-addition"]);
+    expect(codes("table Game (name):\n  ...\n  year: Int?\n")).toEqual(["table-addition"]);
+    expect(codes("table Shelf:\n  ...\n  name: Text\n")).toEqual(["table-addition"]);
+    // Without the line it is a second declaration, and the line goes first.
+    expect(codes("table Game:\n  year: Int?\n")).toEqual(["duplicate-model"]);
+    expect(parseView("table Game:\n  year: Int?\n  ...\n").diagnostics.map((d) => d.line)).toEqual([3]);
+    // The older spelling is read, and written the new way.
+    expect(formatView(first + 're Game:\n  name as "x"\n\nre Status:\n  Draft as "d"\n')).toContain('table Game:\n  ...\n  name as "x"\n\nenum Status:\n  ...\n  Draft as "d"\n');
+  });
+
   test("~views keeps names with attributes, paths and quoted mentions", () => {
     const source = [
       "main table Game:",
@@ -465,7 +489,8 @@ describe("beetle schema limits and presentation", () => {
       "  Draft",
       '  "In review" { color: "#bd861a" }',
       "",
-      "re Game:",
+      "table Game:",
+      "  ...",
       '  ~views([{ label: "By game", line: [status ~bullet, name, name ~label("title")], sort: modified }])',
       "",
     ].join("\n");

@@ -1,0 +1,67 @@
+// Fields a schema gives Person, kept in its own tree, and people's own pages.
+main table Team:
+  name: Text
+  lead: Person (inverse Person.leads[])
+
+enum Role:
+  Member
+  Editor
+
+table Person:
+  ...
+  nickname:  Text?
+  role:      Role (inverse Role.people[]) = Member
+  languages: Text[]
+  team:      Team? (inverse Team.members[])
+  starred:   unordered Team[] (inverse Team.fans[])
+  follows:   unordered Person[] (inverse Person.followers[])
+
+mutation setNickname(p: Person, name: Text):
+  p.nickname = name
+
+mutation join(p: Person, t: Team):
+  p.team = t
+  p.role = Editor
+
+mutation speak(p: Person, language: Text):
+  language in p.languages
+
+mutation star(p: Person, t: Team, on: Bool):
+  p in t.fans = on
+
+mutation follow(p: Person):
+  p in me.follows
+
+view for p in Person where p.role = Editor:
+  <Column>
+    <Text style="heading">{p.nickname ?? p.name}</Text>
+    <Link to={p.team}>{p.team.name}</Link>
+    <Link to={f} for={f in p.followers}>{f.name}</Link>
+    <Text for={t in p.starred}>{t.name}</Text>
+    <TextField do={p.nickname = _} />
+  </Column>
+
+view for p in Person:
+  <Text>{p.name} is a {p.role}, {count(p.languages)} languages, leads {count(p.leads)}</Text>
+
+view():
+  <Column>
+    <Row for={t in Team}>
+      <Link to={t}>{t.name}</Link>
+      <Link to={t.lead}>{t.lead.name}</Link>
+      <Link to={p}
+        for={p in t.members}
+        where={p.role = Editor}
+      >
+        {p.nickname ?? p.name}
+      </Link>
+      <Text>{count(t.fans)} fans</Text>
+      <Text if={me in t.fans}>You too</Text>
+    </Row>
+    <Text
+      for={p in Person}
+      where={p.role = Member}
+    >
+      {p.name}
+    </Text>
+  </Column>

@@ -7,7 +7,7 @@ mutations in `.beetle` files and in pages' fenced `view` blocks.
 - `parseView(source)`: the syntax tree, with 1-based spans. A declaration starts in the
   first column, so a broken one is reported and the rest still parse. `model`, `r(a): …`
   rules and other older forms say what to write instead.
-- `compileSchema(source)`: a `schema.beetle`'s tables, enums, connections and `re` blocks,
+- `compileSchema(source)`: a `schema.beetle`'s tables, enums and connections,
   checked by the table checker in `src/tables`, so its result (models, connections, plus
   `defaults`) feeds `modelLayer`, `layoutOf`, `setupSql` and the rest of
   `@ovst/beetle/tables`. `tablesFileOf(file)` is the translation to that checker's

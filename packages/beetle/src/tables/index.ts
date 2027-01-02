@@ -35,7 +35,7 @@ export {
 export { setupSql, columnType, SQL_TYPES, type Dialect, type SetupOptions } from "./sql.ts";
 export { validateRow, fitsColumn, fromCell, type RowDiagnostic } from "./rows.ts";
 export { typeDeclarations } from "./types.ts";
-export { relationshipsOf, isPersonValue, personPlaceholderKey, PERSON_PLACEHOLDER_PREFIX, PERSON_RELATION, type Relationship } from "./relationships.ts";
+export { relationshipsOf, isPersonValue, personPlaceholderKey, PERSON_PLACEHOLDER_PREFIX, PERSON_RELATION, PEOPLE_TABLE, PROFILE_FIELDS, type Relationship } from "./relationships.ts";
 export {
   checkTables,
   BUILTIN_MODELS,

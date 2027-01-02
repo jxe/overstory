@@ -45,6 +45,23 @@ whose name can't be an address, or is taken, goes by its key. In Story a page li
 lines is a link and then the rest (`MarkdownCodec.swift`), where it used to show only the first and
 lose the others on an edit, and a link's query reaches a page's views. Not tried on an iPhone.
 
+## Adding to tables, fields on Person, and state in the address — 2027-01-02
+
+A `table` or `enum` block that starts with `...` adds to one declared elsewhere in the schema
+([Adding to a table](docs/overstory-spec/2.1-beetle.md#adding-to-a-table)). It replaces `re`, which is still read and which the
+formatter rewrites.
+
+`table Person:` with `...` gives people fields that belong to one tree ([Fields on Person](docs/overstory-spec/2.1-beetle.md#fields-on-person)).
+They are rows of a table named `People`, keyed by profile id and made when first written. Known gap: when someone with a
+`contact:` placeholder gets a profile, the rewrite of placeholders doesn't move their `People` row.
+
+`view for p in Person` gives people pages at `<collection>/Person/<handle>`
+([People's pages](docs/overstory-spec/2.1-beetle.md#peoples-pages)). Links to a person in such an app lead there, and `p.profile`
+leads to the profile.
+
+The state of the view a page shows is in its address
+([State in the address](docs/overstory-spec/2.1-beetle.md#state-in-the-address)).
+
 ## Icons in views — 2027-01-02
 
 A `Button`, `Link`, `Menu` or `Toggle` takes an `icon`, named as SF Symbols names it

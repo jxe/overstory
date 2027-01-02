@@ -227,7 +227,7 @@ enum Status:
     expect(qualified).not.toMatch(/(?<!"remake"\.)"Game" \(/);
   });
 
-  const mapping = 're List:\n  games as "list_games" (games as "game_id", lists as "list_id", position as "pos")\n';
+  const mapping = 'table List:\n  ...\n  games as "list_games" (games as "game_id", lists as "list_id", position as "pos")\n';
   test("join names are storage only and belong to the declaring end", () => {
     const mapped = compileSchema(formatView(source + mapping));
     expect(mapped.diagnostics).toEqual([]);

@@ -83,6 +83,8 @@ export type Storage =
 
 export interface ResolvedModel {
   name: string;
+  /** Holds a schema's own fields of `Person`: its `id` is a profile id. */
+  people?: boolean;
   /** `main model`: its rows are the collection folder's own children. */
   main: boolean;
   /** The stored table's name when it differs from the model's (`@table("…")`). */
@@ -209,9 +211,9 @@ export function checkTables(parsed: SchemaFile): CheckResult {
   for (const decl of file.declarations) {
     if (decl.kind !== "model") continue;
     if ((VALUE_TYPES as readonly string[]).includes(decl.name) || (BUILTIN_MODELS as readonly string[]).includes(decl.name)) {
-      report("reserved-model", decl.at, `\`${decl.name}\` is built in and can't be declared`);
+      report("reserved-model", decl.at, `\`${decl.name}\` is built in and can't be declared${decl.name === "Person" ? "; to add to it, start the block with \`...\`" : ""}`);
     } else if (models.has(decl.name)) {
-      report("duplicate-model", decl.at, `Model \`${decl.name}\` is declared twice; add to it with \`re ${decl.name} { ... }\``);
+      report("duplicate-model", decl.at, `Model \`${decl.name}\` is declared twice; to add to it, start the second block with \`...\``);
     } else {
       models.set(decl.name, decl);
     }
@@ -413,6 +415,7 @@ export function checkTables(parsed: SchemaFile): CheckResult {
     const key = modelEnds.length >= 2 ? modelEnds.map(keyFieldOf) : rows?.mode === "fixed" ? ["name"] : ["id"];
     const entry: ResolvedModel = {
       name,
+      ...(model?.people ? { people: true } : {}),
       main: model?.main != null,
       rows: rows?.mode ?? "data",
       key,
@@ -689,7 +692,7 @@ export function checkTables(parsed: SchemaFile): CheckResult {
       const column = end.attrs.find((x) => x.name === "column");
       if (!column || !on) continue;
       if (nm && end !== folded[0]) {
-        report("column-placement", column.at, "An n:m connection is stored in its own table; name its columns in a `re` block, or write `as array` with the column's name");
+        report("column-placement", column.at, "An n:m connection is stored in its own table; name its columns as well, or write `as array` with the column's name");
       } else if (!nm && end !== on) {
         report("column-placement", column.at, `This connection is stored as a column on \`${on.model}.${on.field}\`; write \`as\` there`);
       }

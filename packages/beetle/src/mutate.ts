@@ -89,7 +89,7 @@ class MutationRun {
         case "error":
           throw new BeetleError(line.code, line.message ?? ERROR_TEXT[line.code]!);
         case "set": {
-          const row = this.ev.expr(line.target.object, env);
+          const row = this.holder(this.ev.expr(line.target.object, env), line.target.name);
           if (row === null) break;
           if (!(row instanceof Row)) throw new BeetleError("invalid", `${line.target.name} is set on something that isn't a row`);
           this.facts.push({ kind: "set", row, field: line.target.name, value: this.ev.expr(line.value, env) });
@@ -101,8 +101,8 @@ class MutationRun {
           break;
         }
         case "pair": {
-          const row = this.ev.expr(line.target.object, env);
           const field = line.target.name;
+          const row = this.holder(this.ev.expr(line.target.object, env), field);
           const negated = line.negated || (line.when !== undefined && !truthy(this.ev.expr(line.when, env)));
           if (row === null) break;
           if (row instanceof Row && this.store(row.model).schema.place(row.model, field).kind === "column") {
@@ -172,6 +172,19 @@ class MutationRun {
       env.set(p.name, model && model.kind !== "enum" && v !== null && !(v instanceof Row) && !Array.isArray(v) ? this.ev.resolveRow(type!, v) : v);
     }
     return env;
+  }
+
+  /** The row that holds `field`: for one a schema gives `Person`, the person's row of them, new when they have none. */
+  private holder(row: Value, field: string): Value {
+    if (!(row instanceof Row) || row.model !== "Person") return row;
+    for (const store of this.ev.stores.values()) if (store.schema.ownOfPerson(field)) return this.ownRow(store, row);
+    return row;
+  }
+
+  private ownRow(store: Store, person: Row): Row {
+    const table = store.schema.people!;
+    const id = person.data.id as string;
+    return store.ownRow(id) ?? new Row(table.stores, table.name, table.primaryKey, { id });
   }
 
   private store(model: string): Store {
@@ -251,8 +264,21 @@ class MutationRun {
       if (!p) pending.set(id, (p = { store, row, exists, columns: {}, links: new Map(), fields: new Set() }));
       return p;
     };
+    const standing = (store: Store, row: Row) => store.match(row.table, row.key, row.key.map((k) => row.data[k]))[0] !== undefined;
+    /** People whom a connection to a schema's own fields of `Person` names need a row there. */
+    const ensure = (store: Store, table: string, value: Value) => {
+      if (table !== store.schema.people?.name) return;
+      for (const v of Array.isArray(value) ? value : [value]) {
+        const person = v instanceof Row ? v : v === null ? null : this.ev.resolveRow(store.schema.people.stores, v);
+        if (!person) continue;
+        const row = this.ownRow(store, person);
+        pendingOf(store, row, standing(store, row));
+      }
+    };
     const give = (p: Pending, field: string, value: Value) => {
       const columns = this.columns(p.store, p.row.model, field, value);
+      const place = p.store.schema.place(p.row.model, field);
+      if (place.kind === "relationship") ensure(p.store, place.relationship.target, value);
       if (columns) {
         for (const [c, v] of Object.entries(columns)) {
           if (c in p.columns && canonical(p.columns[c]) !== canonical(v)) throw conflict(`Two facts give ${p.row.model}.${field} different values`);
@@ -287,19 +313,23 @@ class MutationRun {
       if (fact.kind === "pair") {
         const { store, relationship } = this.ev.connection(fact.row, fact.field)!;
         const model = store.schema.modelOfTable(relationship.through!.relation);
+        if (!fact.negated) {
+          ensure(store, relationship.source, fact.row);
+          ensure(store, relationship.target, fact.member);
+        }
         pairs.push({ store, relationship, fact, columns: Object.assign({}, ...Object.entries(fact.fields).map(([f, v]) => this.columns(store, model, f, v))) as RowData });
         continue;
       }
       if (fact.kind === "row") {
         const store = this.store(fact.model);
-        const exists = store.match(fact.row.table, fact.row.key, fact.row.key.map((k) => fact.row.data[k]))[0] !== undefined;
+        const exists = standing(store, fact.row);
         const p = pendingOf(store, fact.row, exists);
         for (const [field, value] of Object.entries(fact.fields)) give(p, field, value);
       } else if (fact.kind === "set") {
         if (fact.row.model === "Person") throw new BeetleError("invalid", "A person's own fields aren't written by mutations");
         if (["id", "created", "modified"].includes(fact.field)) throw new BeetleError("invalid", `A mutation can't write ${fact.field}`);
         const store = this.store(fact.row.model);
-        const exists = store.match(fact.row.table, fact.row.key, fact.row.key.map((k) => fact.row.data[k]))[0] !== undefined;
+        const exists = standing(store, fact.row);
         give(pendingOf(store, fact.row, exists), fact.field, fact.value);
       } else {
         const store = this.store(fact.model);
@@ -308,7 +338,7 @@ class MutationRun {
         }
       }
     }
-    for (const l of lists.values()) give(pendingOf(this.store(l.row.model), l.row, true), l.field, l.values);
+    for (const l of lists.values()) give(pendingOf(this.store(l.row.model), l.row, l.row.table !== this.store(l.row.model).schema.people?.name || standing(this.store(l.row.model), l.row)), l.field, l.values);
     for (const id of deleted.keys()) if (pending.has(id)) throw conflict("A row must both exist and not exist");
     try {
       for (const { store, row } of deleted.values()) {
@@ -419,7 +449,8 @@ class MutationRun {
   /** The fields a new row isn't given, from their defaults. */
   private defaults(model: string, given: Set<string>, store: Store): RowData {
     const info = this.ev.checker.models.get(model);
-    const defaults = info ? this.ev.checker.schemas.get(info.schema)?.defaults[model] ?? {} : {};
+    const schema = info?.schema ?? [...this.ev.stores].find(([, s]) => s.schema.people?.stores === model)?.[0];
+    const defaults = schema ? this.ev.checker.schemas.get(schema)?.defaults[model] ?? {} : {};
     const out: RowData = {};
     for (const [field, expr] of Object.entries(defaults)) {
       if (given.has(field)) continue;

@@ -6,9 +6,12 @@ main table Note:
 view for x in Nothing:
   <Text>{x.name}</Text>
 
+enum Kind:
+  Long
+
 // expect: rows-view
-view for p in Person:
-  <Text>{p.name}</Text>
+view for k in Kind:
+  <Text>{k.name}</Text>
 
 // expect: not-a-condition
 view for n in Note where n.name:

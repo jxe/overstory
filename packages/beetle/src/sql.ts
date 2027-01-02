@@ -97,6 +97,9 @@ function truthySQL(sql: string, type: SQLType): Translation {
 }
 
 /** The type of values a column holds. */
+/** A row's type by its table: a row of the schema's own fields of a person is the person. */
+const rowType = (table: Table): SQLType => `row:${table.people ? "Person" : table.stores}`;
+
 function columnType(table: Table, column: string): SQLType | null {
   const c = table.columns.find((x) => x.name === column);
   if (!c) return null;
@@ -190,7 +193,7 @@ class Translator {
         if (r.cardinality !== "many" && r.direct?.length === 1 && r.target !== PERSON_RELATION) {
           const target = this.ctx.schema.byName.get(r.target);
           if (target?.primaryKey.length === 1 && target.primaryKey[0] === r.direct[0]!.target) {
-            return { sql: `${self}.${quote(r.direct[0]!.source)}`, type: `row:${target.stores}` };
+            return { sql: `${self}.${quote(r.direct[0]!.source)}`, type: rowType(target) };
           }
         }
       }
@@ -278,7 +281,7 @@ class Translator {
         } else return null;
         if (last) {
           if (!many || table.primaryKey.length !== 1) return null;
-          return { from, where, value: `${alias}.${quote(table.primaryKey[0]!)}`, type: `row:${table.stores}` };
+          return { from, where, value: `${alias}.${quote(table.primaryKey[0]!)}`, type: rowType(table) };
         }
         continue;
       }

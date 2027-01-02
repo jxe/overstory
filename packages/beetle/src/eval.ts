@@ -200,6 +200,11 @@ export function linkFrom(from: string, link: string, to: string): string {
   return [...base.slice(shared).map(() => ".."), ...target.slice(shared)].join("/") + (path.endsWith("/") ? "/" : "") + (at < 0 ? "" : link.slice(at));
 }
 
+/** The address of a person's profile; null for a placeholder, who has none yet. */
+function profileAddress(person: Row): string | null {
+  return typeof person.data.id === "string" && person.data.id.startsWith("tr_") ? `overstory://${person.data.id}` : null;
+}
+
 /** A value as an element's property: a row as `{ row, key }`, an enum value with its fields. */
 export function toProp(v: Value): unknown {
   if (v instanceof Row) return { row: v.model, key: v.keyValue ?? null };
@@ -259,6 +264,7 @@ export class Evaluator {
   /** The store a model's rows are in; for Person, the first that has people. */
   storeOf(model: string): Store | undefined {
     const schema = this.checker.models.get(model)?.schema;
+    if (!schema) for (const store of this.stores.values()) if (store.schema.people?.stores === model) return store;
     if (schema && this.stores.has(schema)) return this.stores.get(schema);
     return model === "Person" ? this.stores.values().next().value : undefined;
   }
@@ -268,10 +274,35 @@ export class Evaluator {
     return store ? store.person(id) : new Row("Person", "Person", ["id"], { ...(this.context.person?.(id) ?? {}), id });
   }
 
+  /** A row as views and mutations know it: one that holds a schema's own fields of a person is that person. */
+  known(row: Row): Row {
+    return row.model !== "Person" && this.ownFields(row.table) ? this.person(row.data.id as string) : row;
+  }
+
+  /** The store whose `table` holds its schema's own fields of people. */
+  private ownFields(table: string): Store | undefined {
+    for (const store of this.stores.values()) if (store.schema.people?.name === table) return store;
+    return undefined;
+  }
+
+  /** A field a schema gives `Person` itself. Someone who has been given none has its first value. */
+  private ownField(store: Store, person: Row, name: string): Value {
+    const id = person.data.id as string;
+    const row = store.ownRow(id);
+    if (row) return this.stored(store, row, name);
+    for (const [path, s] of this.stores) {
+      const first = s === store ? this.checker.schemas.get(path)?.defaults[store.schema.people!.stores]?.[name] : undefined;
+      if (first) return this.expr(first, new Map());
+    }
+    const place = store.schema.place(store.schema.people!.stores, name);
+    const many = place.kind === "relationship" ? place.relationship.cardinality === "many" : place.kind === "column" && store.schema.people!.columns.some((c) => c.name === place.column && c.array);
+    return many ? [] : null;
+  }
+
   /** A table-typed input resolved to its row: from a key, or a row already. */
   resolveRow(model: string, key: unknown, shape?: ReadShape): Row | null {
     if (key instanceof Row) return key;
-    if (model === "Person") return typeof key === "string" ? this.person(key) : null;
+    if (model === "Person" || this.storeOf(model)?.schema.people?.stores === model) return typeof key === "string" ? this.person(key) : null;
     return this.storeOf(model)?.find(model, key, shape) ?? null;
   }
 
@@ -290,18 +321,25 @@ export class Evaluator {
     if (v instanceof EnumValue) return name === "name" ? v.name : ((v.values[name] ?? null) as Value);
     if (isRecord(v)) return v[name] ?? null;
     if (!(v instanceof Row)) return null;
+    v = this.known(v);
     if (v.model === "Person") {
+      for (const store of this.stores.values()) if (store.schema.ownOfPerson(name)) return this.ownField(store, v, name);
       for (const store of this.stores.values()) {
         const relationship = store.schema.relationship("Person", name);
         if (relationship) {
-          const rows = store.follow(v, relationship);
+          const rows = store.follow(v, relationship).map((r) => this.known(r));
           return relationship.cardinality === "many" ? rows : rows[0] ?? null;
         }
       }
+      if (name === "profile") return profileAddress(v);
       return (v.data[name] ?? null) as Value;
     }
     const store = this.storeOf(v.model);
-    if (!store) return (v.data[name] ?? null) as Value;
+    return store ? this.stored(store, v, name) : ((v.data[name] ?? null) as Value);
+  }
+
+  /** A field as `store` holds it for a row of one of its tables. */
+  private stored(store: Store, v: Row, name: string): Value {
     const place = store.schema.place(v.model, name);
     switch (place.kind) {
       case "column": return (v.data[place.column] ?? null) as Value;
@@ -311,7 +349,7 @@ export class Evaluator {
         return null;
       }
       case "relationship": {
-        const rows = store.follow(v, place.relationship);
+        const rows = store.follow(v, place.relationship).map((r) => this.known(r));
         return place.relationship.cardinality === "many" ? rows : rows[0] ?? null;
       }
       case "none": return (v.data[name] ?? null) as Value;
@@ -452,13 +490,19 @@ export class Evaluator {
       if (!(owner instanceof Row)) continue;
       const found = this.connection(owner, name);
       if (!found) continue;
-      for (const { row, pair } of found.store.pairs(owner, found.relationship)) out.push(new Map(env).set(b.name, row).set(b.pair.name, pair));
+      for (const { row, pair } of found.store.pairs(owner, found.relationship)) out.push(new Map(env).set(b.name, this.known(row)).set(b.pair.name, pair));
     }
     return out;
   }
 
   /** The relationship a row's to-many field follows, and the store it is in. */
   connection(row: Row, field: string): { store: Store; relationship: Relationship } | null {
+    if (row.model === "Person") {
+      for (const store of this.stores.values()) {
+        const relationship = store.schema.ownOfPerson(field) ? store.schema.relationship(store.schema.people!.name, field) : undefined;
+        if (relationship) return { store, relationship };
+      }
+    }
     for (const store of row.model === "Person" ? this.stores.values() : [this.storeOf(row.model)]) {
       const table = store?.schema.tableOf(row.model);
       const relationship = table ? store!.schema.relationship(table, field) : undefined;
@@ -656,9 +700,19 @@ export class Evaluator {
     return typeof v === "string" ? linkFrom(this.checker.source.path, v, this.files.keys().next().value!) : v instanceof Row ? this.addressOf(v) : null;
   }
 
-  /** The address of a row's page, from the drawn file's folder, or a person's profile; null when it has none. */
+  /**
+   * The address of a row's page, from the drawn file's folder; null when it has none. A person's is
+   * their page in the collection whose schema draws people, or else their profile.
+   */
   private addressOf(row: Row): string | null {
-    if (row.model === "Person") return typeof row.data.id === "string" && row.data.id.startsWith("tr_") ? `overstory://${row.data.id}` : null;
+    if (row.model === "Person") {
+      const id = row.data.id;
+      if (typeof id !== "string") return null;
+      for (const [path, schema] of this.checker.schemas) {
+        if (schema.drawsPeople) return linkFrom(path, `Person/@(${encodeStableKey(JSON.stringify([["id", id]]))})`, this.files.keys().next().value!);
+      }
+      return profileAddress(row);
+    }
     const model = this.checker.models.get(row.model);
     if (model?.kind !== "data" || model.key.length !== row.key.length) return null;
     const token = encodeStableKey(JSON.stringify(model.key.map((name, i) => [name, row.data[row.key[i]!]])));

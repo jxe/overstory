@@ -2102,6 +2102,10 @@
       "members": [
         {
           "type": "SYMBOL",
+          "name": "more"
+        },
+        {
+          "type": "SYMBOL",
           "name": "field_declaration"
         },
         {
@@ -2121,6 +2125,10 @@
           "name": "value"
         }
       ]
+    },
+    "more": {
+      "type": "STRING",
+      "value": "..."
     },
     "index": {
       "type": "SEQ",

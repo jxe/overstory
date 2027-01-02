@@ -25,7 +25,8 @@ enum Status:
   Playtested { color: "#bd861a" }
   Polished   { color: "#27815a" }
 
-re Game:
+table Game:
+  ...
   ~views([{ label: "By game", line: [status ~bullet, name, authors, description], sort: modified }, { label: "By author", group: authors }, { label: "By list", group: lists, sort: modified }])
 
 // One game: who wrote it, how it is played, and the lists it is on, with a menu that puts it on others.
@@ -79,6 +80,33 @@ view for l in List:
     </Row>
   </Column>
 
+// One person: their games, and the lists those are on.
+view for p in Person:
+  <Column spacing="large">
+    <Row>
+      <Image person={p} />
+      <Text style="heading">{p.name}</Text>
+    </Row>
+    <Link to={p.profile} if={p.profile != null}>Profile</Link>
+    <Row>
+      <GameCard g={g}
+        for={g in p.games}
+        orderBy={g.name}
+        else={<Text style="secondary">No games yet.</Text>}
+      />
+    </Row>
+    <Column if={count(l in List where p in l.games.authors) > 0}>
+      <Text style="heading">Lists featuring their games</Text>
+      <Row>
+        <ListCard l={l}
+          for={l in List}
+          where={p in l.games.authors}
+          orderBy={l.name}
+        />
+      </Row>
+    </Column>
+  </Column>
+
 // Cards, and the people beside them.
 view GameCard(g: Game):
   <Column top style="card" minWidth="20em" maxWidth="20em">
@@ -125,7 +153,7 @@ view Authors(g: Game):
   </Row>
 
 view Avatar(person: Person):
-  <Link to="../authors.md?person={person.id}">
+  <Link to={person}>
     <Row spacing="small">
       <Image person={person} />
       <Text>{person.name}</Text>

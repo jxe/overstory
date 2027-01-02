@@ -24,5 +24,6 @@ enum Status:
   Playtested { color: "#bd861a" }
   Polished   { color: "#27815a" }
 
-re Game:
+table Game:
+  ...
   ~views([{ label: "By game", line: [status ~bullet, name, authors, description], sort: modified }, { label: "By author", group: authors }, { label: "By list", group: lists, sort: modified }])

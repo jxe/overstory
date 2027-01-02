@@ -9,6 +9,15 @@ import type { Table } from "./layout.ts";
 export const PERSON_RELATION = "Person";
 
 /**
+ * The table a schema's own fields of `Person` are kept in (spec 2.1, "Fields on Person"): one row
+ * for each person who has been given any, whose `id` is the profile id. Views and mutations know
+ * only `Person`.
+ */
+export const PEOPLE_TABLE = "People";
+/** What a person's profile says, which no schema declares. */
+export const PROFILE_FIELDS = ["id", "name", "handle", "portrait", "bio", "profile"] as const;
+
+/**
  * A `Person` value is a profile id, or `contact:<key>`: a placeholder naming a
  * row of the viewer's directory People collection (People 001), for someone
  * with no profile yet. When they get one, their placeholders are rewritten to
