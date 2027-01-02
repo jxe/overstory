@@ -171,12 +171,6 @@ function mergeLines(base: string[], candidate: string[], remote: string[]): { li
   return { lines: result, approximate };
 }
 
-/** One text with both sides' changes to its lines, or null where they change the same ones. */
-export function mergeText(base: string, candidate: string, current: string): string | null {
-  const merged = mergeLines(splitLines(base), splitLines(candidate), splitLines(current));
-  return merged && !merged.approximate ? merged.lines.join("") : null;
-}
-
 function frontmatter(source: string): Map<string, string> | null {
   const lines = source.replaceAll("\r\n", "\n").split("\n");
   if (lines[0] !== "---") return new Map();
@@ -288,7 +282,10 @@ export async function collectionFieldsV1(
     const fields: CollectionFieldConflict[] = [];
     const byKey = (rows: readonly LogicalRow[] | undefined) => new Map((rows ?? []).map((row) => [logicalRowKey(row), row]));
     for (const model of u!.schema.models) {
-      const result = mergeCollectionRows(model, byKey(b!.tables[model.name] as LogicalRow[]), byKey(c!.tables[model.name] as LogicalRow[]), byKey(u!.tables[model.name] as LogicalRow[]), mergeText);
+      const result = mergeCollectionRows(model, byKey(b!.tables[model.name] as LogicalRow[]), byKey(c!.tables[model.name] as LogicalRow[]), byKey(u!.tables[model.name] as LogicalRow[]), (x, y, z) => {
+        const lines = mergeLines(splitLines(x), splitLines(y), splitLines(z));
+        return lines && !lines.approximate ? lines.lines.join("") : null;
+      });
       tables[model.name] = [...result.rows.values()].filter((row): row is LogicalRow => row !== null);
       mergedRows += result.mergedRows;
       fields.push(...result.conflicts.map((conflict) => ({ ...conflict, path, table: model.name })));

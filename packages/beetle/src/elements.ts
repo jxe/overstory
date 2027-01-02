@@ -33,7 +33,7 @@ const CONTROL = { value: "any", name: "value", initial: "any", do: "do", then: "
 
 export const ELEMENT_TYPES: Readonly<Record<string, ElementType>> = {
   Text: { attributes: CONTROL, holds: "text" },
-  Markdown: { attributes: { source: "value", lines: "number", do: "do", then: "then" }, requires: [["source", "do"]], holds: "nothing" },
+  Markdown: { attributes: { source: "value", lines: "number" }, requires: [["source"]], holds: "nothing" },
   Link: { attributes: { to: "link", icon: "value" }, requires: [["to"]], holds: "elements" },
   Image: { attributes: { src: "value", alt: "value", person: "person" }, requires: [["src", "person"]], holds: "nothing" },
   Button: { attributes: { do: "do", then: "then", icon: "value" }, holds: "elements" },

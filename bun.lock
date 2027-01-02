@@ -44,7 +44,7 @@
     },
     "packages/cli": {
       "name": "@ovst/cli",
-      "version": "0.3.1",
+      "version": "0.3.0",
       "bin": {
         "story": "./src/index.ts",
       },
@@ -107,7 +107,6 @@
         "@ovst/merge-protocol": "workspace:*",
         "@ovst/object-store": "workspace:*",
         "@ovst/protocol": "workspace:*",
-        "@ovst/tree-merge": "workspace:*",
         "yaml": "2.9.1",
       },
     },

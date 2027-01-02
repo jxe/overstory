@@ -29,7 +29,7 @@ enum Status:
 view for g in Game:
   <Column spacing="large">
     <Column>
-      <Text style="heading" do={renameGame(g, name: _)} />
+      <Text style="heading">{g.name}</Text>
       <Authors g={g} />
       <Row>
         <GameLike g={g} />
@@ -59,7 +59,7 @@ view for g in Game:
       </Row>
     </Column>
 
-    <Markdown do={g.description = _} />
+    <Markdown source={g.description} />
   </Column>
 
 // One list: its games in the list's own order.
@@ -177,11 +177,6 @@ mutation createList(name: Text, game: Game?):
   let l = new List(name: name)
   if game != null:
     game in l.games
-
-mutation renameGame(g: Game, name: Text):
-  if name = "":
-    invalid "Give the game a name"
-  g.name = name
 
 mutation renameList(l: List, name: Text):
   if name = "":
