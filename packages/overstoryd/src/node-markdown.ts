@@ -1,4 +1,4 @@
-import { collectionRowProperties, compileLogicalSchema, loadChildState, nameCollectionRows, plainTables } from "@ovst/collection-schema";
+import { collectionRowProperties, sharedCollectionSchemaCache, loadChildState, nameCollectionRows, plainTables } from "@ovst/collection-schema";
 import { canonicalPageFile, decodeNodeRoot, decodeNodeDirectory, decodeNodeProperties, decodeStableKey,
   encodeStableKey, hashObject, type Hash, type NodeDirectory, type ProtocolNode } from "@ovst/protocol";
 import { isPersonValue } from "@ovst/beetle/tables";
@@ -99,7 +99,7 @@ export async function nodeMarkdown(tree: string, root: string, load: (hash: stri
     return render ? render(new TextDecoder().decode(source), logical(), node.meta.style?.file === "_index", await childrenOf()) : response(source);
   }
   if (!node.schema) return listing(await childrenOf());
-  const schema = compileLogicalSchema(await bytes(node.schema));
+  const schema = sharedCollectionSchemaCache.compileLogical(await bytes(node.schema));
   const state = await loadChildState(schema, node.children as Hash | undefined, bytes);
   const { main, rows } = nameCollectionRows([], schema, plainTables(schema, state));
   const first = parts[0] && literal(parts[0]);

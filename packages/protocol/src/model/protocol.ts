@@ -35,8 +35,8 @@ export interface HandleRef {
 
 export type MutationHandleRef = HandleRef;
 
-/** What a view request answers (07 §4.1): a data view's JSON, a JSX view's plan rows, or its view tree. */
-export type ViewAnswerForm = "value" | "rows" | "tree";
+/** What a view request answers (07 §4.1): a data view's JSON, a JSX view's plan rows, its view tree, or only whether the host would draw it (`none`, whose value is null). */
+export type ViewAnswerForm = "value" | "rows" | "tree" | "none";
 
 /** A read as a path from a root of a view's plan. */
 export type ReadPath = string[];

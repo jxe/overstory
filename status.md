@@ -12,6 +12,17 @@ States used below: **implemented** (built and tested), **installed** (running
 in Joe's Mac and iPhone builds), **deployed** (running on the public host),
 **verified** (exercised by hand against live data).
 
+## The host touches only what a change touches — 2027-01-02
+
+An update to a tree reads, checks and hashes only the objects that differ from the head, where it
+used to walk the whole tree three times and twice more for each watcher. A watch frame sends a
+changed object as its difference from the one it replaces. Rehearsed on copies of Joe's trees on a
+Mac, times as medians: an edit to a page 64–73 ms to about 2, a like 20 to 2, and the frame for an
+edit to the 70 KB home page 95 KB to 1.1. Every frame rebuilt the accepted root, in TypeScript and
+in Swift, and the full audits were clean. The CBOR reader and writer are about four times as fast,
+and agreed with the old ones on 60,000 random values. A view can be asked for with
+`form: "none"`, which checks it without drawing it. Benchmark: `tests/performance/node-write-cost.ts`.
+
 ## Facts as actions, and menus — 2027-01-01
 
 Implemented in both evaluators, the host and Story, and tried in a lab app on a copy of the games

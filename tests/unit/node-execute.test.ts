@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { executeNodeUpdate, decodeNodeRoot, decodeNodeDirectory, decodeNodeProperties, encodeNodeRoot, hashObject, type NodeOperation } from "@ovst/protocol";
+import { executeNodeChange, executeNodeUpdate, decodeNodeRoot, decodeNodeDirectory, decodeNodeProperties, encodeNodeRoot, hashObject, type NodeOperation } from "@ovst/protocol";
 
 const authoredAt = "2026-12-12T00:00:00.000Z";
 const update = (...operations: NodeOperation[]) => ({ authoredAt, operations });
@@ -112,4 +112,20 @@ test("an earlier result travels with a text move, but a copy has its own identit
   expect(file(edited, "a")).toBe("draft ");
   expect(file(edited, "b")).toBe("édraftDraft");
   expect(origin.results).toEqual([[0, { path: ["a"], range: [6, 11] }]]);
+});
+
+test("a value can't take an object the tree doesn't hold", async () => {
+  const state = await executeNodeUpdate(await activate(), update(create("a", "mine")));
+  const secret = new TextEncoder().encode("another tree's");
+  const asked: string[] = [];
+  const load = async (hash: string) => {
+    asked.push(hash);
+    return hash === hashObject(secret) ? secret : state.objects.get(hash)!;
+  };
+  await expect(executeNodeChange({ root: state.root, load }, update(
+    { kind: "create", at: path("b"), value: { file: hashObject(secret) } }))).rejects.toThrow("Missing object");
+  expect(asked).not.toContain(hashObject(secret));
+  const mine = hashObject(new TextEncoder().encode("mine"));
+  const copied = await executeNodeChange({ root: state.root, load }, update({ kind: "create", at: path("b"), value: { file: mine } }));
+  expect(copied.changes.reached.has(mine)).toBe(true);
 });

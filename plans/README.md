@@ -179,6 +179,11 @@ Check additional configurations and node object collection.
 written in code that write only session tables, run by `every` and `on key` lines, with
 views drawing the rows (a built-in `Canvas` for games). After Apps 015.
 
+**[Apps 020: Story Sync runs mutations and keeps them while offline](later/apps-020-mutations-offline.md).**
+Story shows one-line changes at once and loses them without a host. On trees placed on the Mac,
+Story Sync would run any mutation on its copy, keep the calls, and send them when back online
+(Joe, 2026-11-17 and 2027-01-02). After Apps 011's step 2.
+
 **[Apps 018: shaders](later/apps-018-shaders.md).** A sketch: WGSL shaders as values an
 element draws with (`fill`, `distort`, `effect`), fed by Beetle values. With Apps 014.
 

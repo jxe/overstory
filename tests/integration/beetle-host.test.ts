@@ -380,6 +380,28 @@ describe.serial("Beetle on the host", () => {
     } finally { controller.abort(); }
   }, 30_000);
 
+  test("a client that draws a view itself is told only whether the host would", async () => {
+    const controller = new AbortController();
+    try {
+      const response = await requestViews(controller, [
+        { id: "list", handle: { tree, path: "/supplies/List.beetle", name: "" }, input: { id: LIST }, form: "none" },
+        { id: "gone", handle: { tree, path: "/supplies/List.beetle", name: "Nowhere" }, form: "none" },
+      ]);
+      const stream = events(response);
+      const sent: any[] = [];
+      for (let next = await stream.next(); !next.done && next.value.event !== "ready"; next = await stream.next()) sent.push(next.value.data);
+      expect(sent.find((result) => result.id === "list").value).toBeNull();
+      expect(sent.find((result) => result.id === "gone").error.code).toBe("not-found");
+      // Its rows change, and it has nothing more to hear.
+      expect((await mutate("toggleListReaction", { l: LIST }, crypto.randomUUID())).status).toBe(200);
+      const more = await Promise.race([stream.next(), Bun.sleep(300).then(() => null)]);
+      expect(more).toBeNull();
+      expect((await mutate("toggleListReaction", { l: LIST }, crypto.randomUUID())).status).toBe(200);
+    } finally {
+      controller.abort();
+    }
+  });
+
   test("a mistake in one view block leaves a page's others drawing", async () => {
     const controller = new AbortController();
     try {

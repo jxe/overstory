@@ -1,7 +1,7 @@
 import { stageMounts } from "./updates/node-mounts.ts";
 import { validateChildren } from "./updates/node-rows.ts";
 import { encodeNodeEntry, readNodeEntry } from "./updates/node-history.ts";
-import { nodeTransition, submitNodes } from "./updates/node-submit.ts";
+import { nodeTransition, submitNodes, type NodeCandidate } from "./updates/node-submit.ts";
 import { entryChanges, type EntryChanges } from "./updates/document-versions.ts";
 import { AlreadyClaimedError, AuthenticationRequiredError, ExpiredChallengeError, HomeHostUnavailableError, NotFoundError, PermissionDeniedError, PlacementAccountError, RefConflictError, ReservedBoundaryConflictError, ServerBusyError, ServerFaultError, UpdateProtocolError } from "./errors.ts";
 import { PackMaintenance } from "./pack-maintenance.ts";
@@ -23,7 +23,7 @@ import { Recent } from "./recent.ts";
 import { LOG_ENTRY_FORMAT, MergeRefusal, type Asked, type Candidate, type LogDecision, type MergeAnswer, type MergeQuestion } from "@ovst/merge-protocol";
 import { MergeTool, type MergeToolOptions } from "./merge-tool.ts";
 import { retainedObjects } from "./retention.ts";
-import { nodeProfileDocument, encodeNodeDirectory, encodeNodeRoot, verifyTreeSnapshotGraph, executeNodeUpdate, type NodeUpdateRequest, readNodeProfile, decodeNodeRoot, decodeNodeDirectory, type ProtocolNode, type Hash, treeConfigFilesOf, walkNodeObjects, pathReadComponents, pathReadObjects, checkPlainTrace, deriveTrace, encodeProtocolPage, isPageName, isRowOperation, loadProtocolContent, parsePage, protocolContentObject, isStatedUpdate, TreeReader, UnsupportedDerivation, type DecisionPage, type PathReadRow, type ProtocolDirectory, type DerivableUpdateRequest } from "@ovst/protocol";
+import { nodeProfileDocument, encodeNodeDirectory, encodeNodeRoot, verifyTreeSnapshotGraph, executeNodeUpdate, type NodeUpdateRequest, readNodeProfile, decodeNodeRoot, decodeNodeDirectory, type ProtocolNode, type Hash, treeConfigFilesOf, changedNodeObjects, executeNodeChange, type ProtocolEntry, walkNodeObjects, pathReadComponents, pathReadObjects, checkPlainTrace, deriveTrace, encodeProtocolPage, isPageName, isRowOperation, loadProtocolContent, parsePage, protocolContentObject, isStatedUpdate, TreeReader, UnsupportedDerivation, type DecisionPage, type PathReadRow, type ProtocolDirectory, type DerivableUpdateRequest } from "@ovst/protocol";
 import { mkdir } from "node:fs/promises";
 import { join } from "node:path";
 import { createPublicKey, verify } from "node:crypto";
@@ -53,7 +53,7 @@ import {
   type DeviceSessionChallenge,
   type PublishedDeviceKeys,
 } from "@ovst/protocol";
-import { compileLogicalSchema, loadChildState, nameCollectionRows, plainTables, CollectionSchemaCache, loadDirectoryCollection, replayCollectionRows, useSnapshotDatabase } from "@ovst/collection-schema";
+import { sharedCollectionSchemaCache, loadChildState, nameCollectionRows, plainTables, CollectionSchemaCache, loadDirectoryCollection, replayCollectionRows, useSnapshotDatabase } from "@ovst/collection-schema";
 import {
   validateUpdateRequestIntent,
   decodeProtocolDirectory,
@@ -761,30 +761,24 @@ export class HostDaemon implements AsyncDisposable {
 
   /** Validate the authored and merged graphs separately. The returned write
    * runs in the same transaction as the head it describes. */
-  private async prepareNodeHead(tree: string, snapshot: TreeSnapshot): Promise<() => void> {
+  private async prepareNodeHead(tree: string, candidate: NodeCandidate): Promise<() => void> {
     const parent = this.get(tree);
-    const read = (hash: string) => snapshot.objects.get(hash)!;
-    const mounts = new Map<string, string>();
-    function visit(node: ProtocolNode, prefix: string) {
-      if (!node.children || node.schema) return;
-      for (const [name, entry] of Object.entries(decodeNodeDirectory(read(node.children)))) {
-        if ("tree" in entry) mounts.set(prefix + name, entry.tree);
-        else if (!("file" in entry)) visit(entry, prefix + name + "/");
-      }
-    }
-    visit(decodeNodeRoot(read(snapshot.root)), "");
+    const { before, after } = candidate.changes.mounts;
     const reserved = this.db.query("SELECT path, tree_id FROM mounts WHERE parent_tree = ? AND tree_id IN (SELECT id FROM trees)").all(tree) as
       { path: string; tree_id: string }[];
-    if (reserved.length !== mounts.size || reserved.some(m => mounts.get(m.path) !== m.tree_id)) {
-      throw new Error("Only configuration changes may alter mounts");
-    }
-    const prepared = await this.nodeProfileUpdate(tree, snapshot);
+    // A first snapshot holds exactly the mounts reserved for it. A later change moves none, and
+    // each one is still where it was.
+    let kept = parent ? before.size === after.size && [...before].every(([path, id]) => after.get(path) === id)
+      : reserved.length === after.size;
+    for (const mount of reserved) kept &&= await nodeMountAt(candidate.root, mount.path, candidate.load) === mount.tree_id;
+    if (!kept) throw new Error("Only configuration changes may alter mounts");
+    const prepared = await this.nodeProfileUpdate(tree, candidate);
     return () => this.applyProfileUpdate(tree, parent?.canonicalPath === "/", prepared);
   }
 
-  private async nodeProfileUpdate(tree: string, snapshot: TreeSnapshot): Promise<PreparedProfile> {
+  private async nodeProfileUpdate(tree: string, candidate: Pick<NodeCandidate, "root" | "load">): Promise<PreparedProfile> {
     const parent = this.get(tree);
-    const profile = await readNodeProfile(snapshot.root, async hash => snapshot.objects.get(hash)!);
+    const profile = await readNodeProfile(candidate.root, candidate.load);
     const required = this.requiredProfileType(tree, parent?.canonicalPath ?? null);
     if (required) checkProfileType(profile.facts, required);
     const community = parent?.canonicalPath === "/";
@@ -836,11 +830,11 @@ export class HostDaemon implements AsyncDisposable {
       if (!await this.isAdministratorDevice(auth.account, auth.device)) return null;
       let boundary: AcceptedUpdate | undefined;
       return submitNodes(this.db, this.acceptedStore, this.objects, this.mergeTool, tree.id, request, auth.subject,
-        () => allowed() && deviceConfig === this.currentUpdate(treeConfigurationID(auth.account.id))?.id, omit, async snapshot => {
+        () => allowed() && deviceConfig === this.currentUpdate(treeConfigurationID(auth.account.id))?.id, omit, async candidate => {
           if (!await this.isAdministratorDevice(auth.account, auth.device)) throw new Error("Administrator device required");
           const kind = this.treeConfigKind(governed);
           const current = await this.treeConfig(governed);
-          const next = readTreeConfigGraph(snapshot, kind, governed);
+          const next = readTreeConfigGraph(await wholeGraph(candidate), kind, governed);
           if (!current || configLocators(next).length || configLocators(current).length) throw new Error("Offline configuration only");
           if (kind === "person") authorizePersonConfigTransition(current, next, auth.device, current);
           this.checkMountAdditions(governed, auth.account, current.mounts, next.mounts);
@@ -888,7 +882,9 @@ export class HostDaemon implements AsyncDisposable {
     return this.withTreeLock(tree, async () => {
       const deviceConfig = this.currentUpdate(treeConfigurationID(auth.account.id))?.id;
       if (!active() || (auth.account.homeHost && this.staged) || !await this.isAdministratorDevice(auth.account, auth.device)) return null;
-      const snapshot = await executeNodeUpdate(null, update);
+      const { root, changes } = await executeNodeChange(null, update);
+      const load = async (hash: string) => changes.reached.get(hash)!;
+      const snapshot = { root, objects: changes.reached };
       const existing = this.currentUpdate(tree);
       if (existing) {
         if (!admin()) return null;
@@ -903,7 +899,7 @@ export class HostDaemon implements AsyncDisposable {
         const mount = governs ? null : this.mountOf(tree);
         const attach = mount ? await this.nodeMountChange(mount.parent, {}, { [mount.path]: tree }, auth.subject) : null;
         let boundary: AcceptedUpdate | undefined;
-        await validateChildren(snapshot);
+        await validateChildren(changes.typed, load);
         const bytes = encodeNodeEntry({ tree, previous: null, root: snapshot.root, authoredRoot: snapshot.root, update, decisions: [] });
         const hash = hashObject(bytes);
         const entry = { hash, conflicted: false };
@@ -917,7 +913,7 @@ export class HostDaemon implements AsyncDisposable {
             throw new Error("Expected an unmounted local configuration granting administrator access");
           }
           config = { tree: governs, kind: "tree", root: snapshot.root, values, pins: new Map(), entry, entryChanges };
-        } else apply = await this.prepareNodeHead(tree, snapshot);
+        } else apply = await this.prepareNodeHead(tree, { root, load, changes });
         await this.objects.store([{ hash, bytes }, ...Array.from(snapshot.objects, ([hash, bytes]) => ({ hash, bytes }))]);
         if (!active() || deviceConfig !== this.currentUpdate(treeConfigurationID(auth.account.id))?.id ||
             (!governs && (!admin() || stableJSONString(mount) !== stableJSONString(this.mountOf(tree))))) return null;
@@ -940,14 +936,14 @@ export class HostDaemon implements AsyncDisposable {
       }
       // No reconciliation is required for a complete initial snapshot.
       return submitNodes(this.db, this.acceptedStore, this.objects, this.mergeTool, tree, request, auth.subject,
-        () => active() && admin(), true, snapshot => this.prepareNodeHead(tree, snapshot), update => this.notifyViews(update));
+        () => active() && admin(), true, candidate => this.prepareNodeHead(tree, candidate), update => this.notifyViews(update));
     });
   }
 
   submitNodeUpdate(tree: string, request: import("@ovst/protocol").NodeUpdateRequest, subject: string, authorized: () => boolean, omitObjects: boolean) {
     if (!this.nodeRoots) throw new Error("Requires a converted host");
     return this.withTreeLock(tree, () => submitNodes(this.db, this.acceptedStore, this.objects, this.mergeTool, tree, request, subject, authorized, omitObjects,
-      snapshot => this.prepareNodeHead(tree, snapshot),
+      candidate => this.prepareNodeHead(tree, candidate),
       update => {
         this.notifyObservation({ tree, id: update.id, ordinal: Number(update.id) });
         this.notifyViews(update);
@@ -1057,7 +1053,7 @@ export class HostDaemon implements AsyncDisposable {
       const objects = await walkNodeObjects(root, read, path, (node, rest) => { lookup = { node, rest }; });
       if (!lookup) return { objects };
       const { node, rest } = lookup;
-      const schema = compileLogicalSchema(objects.get(node.schema!)!);
+      const schema = sharedCollectionSchemaCache.compileLogical(objects.get(node.schema!)!);
       const state = await loadChildState(schema, node.children as Hash | undefined, read);
       const collection = nameCollectionRows([], schema, plainTables(schema, state));
       const tableNamed = rest[0] !== collection.main && collection.rows.has(rest[0]!);
@@ -1794,8 +1790,8 @@ export class HostDaemon implements AsyncDisposable {
       }]);
       let committed: AcceptedUpdate | undefined;
       await submitNodes(this.db, this.acceptedStore, this.objects, this.mergeTool, configuration.id, request,
-        subject, () => founder || !!this.accounts.enabledAccount(tree), true, async snapshot => {
-          const values = readTreeConfigGraph(snapshot, kind, tree);
+        subject, () => founder || !!this.accounts.enabledAccount(tree), true, async candidate => {
+          const values = readTreeConfigGraph(await wholeGraph(candidate), kind, tree);
           return () => {
             withinTransaction();
             this.indexTreeConfig(tree, kind, current, values);
@@ -2300,7 +2296,7 @@ export class HostDaemon implements AsyncDisposable {
       .filter(item => !snapshot.objects.has(item.hash))]);
     return { tree: tree.id, previousRoot: head.root, root: next.root, expectedUpdate: head.id,
       entryChanges: { set: [], removed: [], collections: [] }, entry: { hash, conflicted: false }, change: update.changeId,
-      profile: await this.nodeProfileUpdate(tree.id, next), community: tree.canonicalPath === "/" };
+      profile: await this.nodeProfileUpdate(tree.id, { root: next.root, load: async hash => next.objects.get(hash)! }), community: tree.canonicalPath === "/" };
   }
 
   /** Replace the pending invitation entry with the claimed member, leaving every other byte of the authored Markdown as written (`claimInvitationEntry`). */
@@ -3432,8 +3428,8 @@ export class HostDaemon implements AsyncDisposable {
       roots.add(change.authored_root);
     }
     for (const root of roots) {
-      const objects = await walkNodeObjects(root, hash => this.objects.read(hash));
-      await validateChildren({ root: root as Hash, objects });
+      const load = (hash: string) => this.objects.read(hash);
+      await validateChildren((await changedNodeObjects(undefined, root, load)).typed, load);
     }
   }
 
@@ -3990,6 +3986,22 @@ function idOf(tree: string | HostTree): string {
 }
 
 /** Immutable object cache size; `OVERSTORYD_OBJECT_CACHE_MB` overrides the 256 MB default. */
+/** A tree configuration is read whole: it is a few small files. */
+async function wholeGraph({ root, load }: NodeCandidate): Promise<TreeSnapshot> {
+  return { root, objects: await walkNodeObjects(root, load) };
+}
+
+/** The tree mounted at `path` in a node graph, if one is. */
+async function nodeMountAt(root: string, path: string, load: NodeCandidate["load"]): Promise<string | undefined> {
+  let entry: ProtocolEntry | undefined = decodeNodeRoot(await load(root));
+  for (const name of path.split("/")) {
+    if (!entry || "tree" in entry || "file" in entry || entry.schema || !entry.children) return undefined;
+    const entries = decodeNodeDirectory(await load(entry.children));
+    entry = Object.hasOwn(entries, name) ? entries[name] : undefined;
+  }
+  return entry && "tree" in entry ? entry.tree : undefined;
+}
+
 function objectCacheBytes(): number {
   return megabytes("OVERSTORYD_OBJECT_CACHE_MB", 256);
 }
