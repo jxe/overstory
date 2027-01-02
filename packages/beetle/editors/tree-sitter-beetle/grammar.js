@@ -79,7 +79,7 @@ module.exports = grammar({
       choice(
         seq(choice("state", "keep"), field("name", $.identifier), choice(seq("=", $._expression), seq(":", field("type", $.type), optional(seq("=", $._expression))))),
         $.let_line,
-        repeat1($._clause),
+        repeat1($._rows_clause),
         seq("on", field("event", $.identifier), optional($.string), $.arrow, $._expression),
         seq("every", $.duration, $.arrow, $._expression),
       ),
@@ -102,7 +102,13 @@ module.exports = grammar({
     )),
     // `all g in Game where … sort by …`, a `let`'s rows. Clauses on lines of their own are lines
     // of what holds it.
-    rows: ($) => prec.right(seq("all", going($, choice($._expression, $.pair_binding)), repeat($._clause))),
+    rows: ($) => prec.right(seq("all", going($, choice($._expression, $.pair_binding)), repeat($._rows_clause))),
+    // Like a note's, and its conditions may be on lines of their own.
+    _rows_clause: ($) => prec.right(choice(
+      seq("where", gap($), sep1Lines($, $._expression)),
+      seq("sort", "by", going($, seq($._expression, optional(choice("desc", "asc"))))),
+      seq("limit", $._expression, optional(",")),
+    )),
 
     // A data view's braces: entries separated by commas or line feeds.
     data_record: ($) => seq("{", optional(entries($, choice(seq($.data_entry, optional($.note)), $.note))), "}"),
@@ -146,7 +152,7 @@ module.exports = grammar({
     rule: ($) => prec.right(seq("rule", field("name", $.identifier), $.parameters, ":", repeat(choice($._newline, seq($._expression, $._newline))))),
 
     // A value, a condition or rows named for the file.
-    let: ($) => prec.right(seq("let", field("name", $.identifier), optional($.parameters), "=", repeat(choice($._newline, seq(choice($.rows, repeat1($._clause), going($, $._expression)), $._newline))))),
+    let: ($) => prec.right(seq("let", field("name", $.identifier), optional($.parameters), "=", repeat(choice($._newline, seq(choice($.rows, repeat1($._rows_clause), going($, $._expression)), $._newline))))),
 
     mutation: ($) =>
       prec.right(seq(
@@ -157,12 +163,13 @@ module.exports = grammar({
         ":",
         repeat(choice($._newline, seq($._mutation_line, $._newline))),
       )),
-    _mutation_line: ($) => choice($.if_line, $.for_line, $.error_line, $.let_line, $.new_row, repeat1($._clause), $._expression),
+    _mutation_line: ($) => choice($.if_line, $.for_line, $.error_line, $.let_line, $.new_row, repeat1($._rows_clause), $._expression),
     if_line: ($) => seq("if", $._expression, ":"),
     for_line: ($) => seq(choice("each", "for"), sep1($, choice($._expression, $.pair_binding)), optional(seq("where", sep1($, $._expression))), ":"),
     error_line: ($) => seq(field("code", $.error_code), optional($.string)),
     error_code: (_) => choice(...ERROR_CODES),
-    let_line: ($) => seq("let", field("name", $.identifier), "=", choice($.new_row, $.rows, $._expression)),
+// Indentation isn't tracked, so a file's own `let` below a mutation is one of these too.
+    let_line: ($) => seq("let", field("name", $.identifier), optional($.parameters), "=", gap($), choice($.new_row, $.rows, $._expression)),
     new_row: ($) => seq("new", $.call),
 
     // ------------------------------------------------------------ tables
@@ -317,6 +324,11 @@ function gap($) {
 // Items separated by commas on one line.
 function sep1($, rule) {
   return seq(rule, repeat(seq(",", rule)));
+}
+
+// The same, where the next may be on the line below its comma.
+function sep1Lines($, rule) {
+  return seq(rule, repeat(seq(",", gap($), rule)), optional(","));
 }
 
 // The same, where the last comma may have its next item on the line below.

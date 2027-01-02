@@ -18,5 +18,5 @@ view(minutes: Int?):  // configuration is the view block's attributes
       <Button do={running = (not ^running)}>{running ? "Stop" : "Start"}</Button>
       <Button do={lap(label: "Lap " + (count(Lap) + 1))}>Lap</Button>
     </Row>
-    <Text>{l.label}</Text>  | each l in Lap sort by l.at desc
+    <Text>{l.label}</Text>  | each l in Lap, sort by l.at desc
   </Column>
