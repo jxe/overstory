@@ -29,7 +29,7 @@ Implemented on the host, the Mac and the iPhone; not yet used on a live tree.
 
 ## People and Trees as views — 2027-01-02
 
-Implemented; the change to an existing directory was tried on a local host, not yet on a live one.
+Implemented; Joe's live directory was changed the same day, keeping every row.
 
 - **The directory's two pages are views in its own schemas** (`tools/directory-seed/`), not screens of
   Story's. People has each person once, with the groups you share and your notes, and then the contacts who
