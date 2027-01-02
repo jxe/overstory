@@ -333,6 +333,38 @@ struct ViewTreeTests {
         // The line that makes a block add to a table is a word of the language, unlike dots elsewhere.
         let third = "table Person:\n  ...\n  name\n// more ...\n<Text>wait...</Text>"
         #expect(BeetleSource.tokens(third).filter { third[$0.range] == "..." }.map(\.kind) == [.keyword])
+        // Words of a note are ordinary ones in a view's text.
+        let fourth = "let all1 = all g in G sort by g.name\nview:\n  <Text>by all, each sort</Text>  | each g in all1"
+        #expect(BeetleSource.tokens(fourth).filter { $0.kind == .keyword }.map { fourth[$0.range] } == ["let", "all", "in", "sort", "by", "view", "each", "in"])
+    }
+
+    @Test("Notes are found and line up by declaration, and a narrow screen shows their first words")
+    func margin() {
+        let source = """
+        let a = all g in Game
+        view(q: "a|b"):
+          <Column>  // not | a note
+            <Card title="a|b" />  | each g in a
+                 |   where g.name = q
+            <Text>None \\| here</Text> | else
+          </Column>      |   limit 2
+        mutation x():
+          p in q | r
+        <Text>b</Text> | if c
+        <Text>d</Text>      | else
+        """
+        let text = source as NSString
+        let margin = BeetleMargin(source)
+        #expect(margin.columns.map(\.place) == [31, 16])
+        #expect(margin.columns.map { $0.notes.map { $0.word.map(text.substring) } } == [["each", nil, "else", nil], ["if", "else"]])
+        func shown(_ selection: Int) -> String {
+            let hidden = BeetleMargin.hidden(margin.columns[0], selection: NSRange(location: selection, length: 0))
+            return hidden.reversed().reduce(into: NSMutableString(string: text.substring(with: margin.columns[0].range))) { result, range in
+                result.deleteCharacters(in: NSRange(location: range.location - margin.columns[0].range.location, length: range.length))
+            } as String
+        }
+        #expect(shown(0) == "    <Card title=\"a|b\" />  each\n    <Text>None \\| here</Text> else\n  </Column>")
+        #expect(shown(text.range(of: "where").location).contains("| each g in a\n         |   where g.name = q\n"))
     }
 }
 
