@@ -1216,8 +1216,10 @@ private struct BeetleNotes {
                     result[result.count - 1] = .element(try self.element(before, otherwise: element))
                 } else { result.append(.element(try self.element(element))) }
             case .view(var view):
-                if view.part != nil { view.body?.children = try children(view.body?.children ?? []) }
-                else if let body = view.body {
+                if view.part != nil {
+                    let drawn = try children(view.body?.children ?? [])
+                    view.body?.children = drawn
+                } else if let body = view.body {
                     let second = source.seconds[body.offset]
                     if let second, !elses.contains(second.offset) { throw failure("A view has one element, and below it at most another with else beside it", second.offset) }
                     view.body = try element(body)
