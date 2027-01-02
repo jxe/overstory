@@ -50,6 +50,9 @@ export interface MutationOutcome {
 /** What a signed-out caller of any mutation is told: the host refuses them, so no mutation has to. */
 export const SIGN_IN = "Sign in to do this";
 
+/** What someone who may read a tree but not write in it is told when they call one. */
+export const READ_ONLY = "You can read this, but you can’t change it";
+
 const ERROR_TEXT: Record<string, string> = {
   unauthorized: SIGN_IN,
   forbidden: "You may not do this",

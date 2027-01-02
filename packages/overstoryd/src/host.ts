@@ -8,7 +8,7 @@ import { decodeCanonicalCBOR, decodeNodeUpdateRequest, isCollectionSchemaName, d
 import type { LocatorResolution, MutationCallRuntime, ViewsRuntime, ReadWriteAccess, RemoteTreeDescriptor } from "@ovst/protocol";
 import { treeMutationResponse, treeViewsResponse } from "./view-routes.ts";
 import { BeetleHost, BeetleRefusal, type BeetleHostOptions } from "./beetle-host.ts";
-import { BeetleError, SIGN_IN, viewBlocks } from "@ovst/beetle";
+import { BeetleError, READ_ONLY, SIGN_IN, viewBlocks } from "@ovst/beetle";
 import {
   HostDaemon,
   type HostAccount,
@@ -707,7 +707,9 @@ export async function serveHost(options: {
               if (mutation) {
                 if (treeURL?.[2]) return methodNotAllowed();
                 if (!account && !visitor && !execution) return protocolError("unauthorized", SIGN_IN, 401);
-                if (!account || !authentication || execution || !overstoryd.canWrite(account, tree.id)) return pageNotFound();
+                if (execution) return pageNotFound();
+                // Whoever can't read the tree was answered 404 above.
+                if (!account || !authentication || !overstoryd.canWrite(account, tree.id)) return protocolError("forbidden", READ_ONLY, 403);
                 const name = url.searchParams.get("mutation");
                 const body = await request.json().catch(() => null);
                 if (!name || url.searchParams.size !== 1 || !body || typeof body.version !== "string" ||
@@ -790,7 +792,7 @@ export async function serveHost(options: {
           const { tree, level } = readableTree(mutateRoute[1]!);
           // The tree is readable, so saying to sign in reveals nothing.
           if (!account && !visitor) return protocolError("unauthorized", SIGN_IN, 401);
-          if (!account || level !== "write") return notFound("Tree not found");
+          if (!account || level !== "write") return protocolError("forbidden", READ_ONLY, 403);
           const treeID = tree.id;
           return treeMutationResponse(
             mutationRuntime,

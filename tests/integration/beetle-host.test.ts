@@ -19,7 +19,7 @@ import { serveHost } from "@ovst/overstoryd";
 import { resolveSnapshot, snapshotDirectory } from "@ovst/fs";
 import { decodeProtocolDirectory, encodeProtocolDirectory, hashObject, HostAccountStore, type HandleRef, type MutationCallRequest, type ObjectHash, type ViewsRequest, encodeProtocolPage, parsePage } from "@ovst/protocol";
 import { loadDirectoryCollection } from "@ovst/collection-schema";
-import { StoreSchema } from "@ovst/beetle";
+import { READ_ONLY, StoreSchema } from "@ovst/beetle";
 import { rowsFromLogical } from "@ovst/beetle/tables";
 import { CollectionDatabase } from "../../packages/overstoryd/src/collection-databases.ts";
 import { installAccountHome } from "../helpers/account-home.ts";
@@ -263,6 +263,25 @@ describe.serial("Beetle on the host", () => {
     try {
       for (const answer of [await post(route, call), await post(page, body)]) expect(answer).toEqual({ status: 401, error: "unauthorized" });
     } finally { host.overstoryd.accessLevel = level; }
+    expect(host.overstoryd.acceptedUpdates(tree).length).toBe(before);
+  });
+
+  test("a signed-in reader who may not write is told so", async () => {
+    const before = host.overstoryd.acceptedUpdates(tree).length;
+    const call = { handle: await handle("/supplies/mutations.beetle", "toggleListReaction"), mutationID: "beetle-read-only", input: { l: LIST } };
+    const session = await deviceSession(host.url, token);
+    const post = (url: string, body: unknown) => fetch(host.url + url, { method: "POST",
+      headers: { authorization: `Bearer ${session}`, "content-type": "application/json" }, body: JSON.stringify(body) })
+      .then(async (response) => ({ status: response.status, body: await response.json() as any }));
+    const level = host.overstoryd.accessLevel, canWrite = host.overstoryd.canWrite;
+    host.overstoryd.accessLevel = () => "read";
+    host.overstoryd.canWrite = () => false;
+    try {
+      for (const answer of [
+        await post(`/.overstory/trees/${tree}/mutate`, call),
+        await post(`/@@${tree}/supplies/mutations.beetle?mutation=toggleListReaction`, { version: call.handle.version, mutationID: call.mutationID, input: call.input }),
+      ]) expect(answer).toMatchObject({ status: 403, body: { error: "forbidden", message: READ_ONLY } });
+    } finally { host.overstoryd.accessLevel = level; host.overstoryd.canWrite = canWrite; }
     expect(host.overstoryd.acceptedUpdates(tree).length).toBe(before);
   });
 
