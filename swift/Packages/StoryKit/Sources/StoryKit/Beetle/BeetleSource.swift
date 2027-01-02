@@ -57,6 +57,10 @@ public enum BeetleSource {
                     else if index < source.endIndex, source[index] == "=", character(after: index) == "{" || character(after: index) == "\"" { .attribute }
                     else { nil }
                 if let kind { tokens.append(Token(range: start..<index, kind: kind)) }
+            } else if first == ".", previous == nil || previous == " " || previous == "\t" || previous?.isNewline == true, source[index...].hasPrefix("...") {
+                // The first line of a block that adds to a table or enum declared elsewhere.
+                index = source.index(index, offsetBy: 3)
+                tokens.append(Token(range: start..<index, kind: .keyword))
             } else if first.isNumber {
                 index = source[index...].firstIndex { !($0.isNumber || $0 == "." || $0.isLetter) } ?? source.endIndex
                 tokens.append(Token(range: start..<index, kind: .number))

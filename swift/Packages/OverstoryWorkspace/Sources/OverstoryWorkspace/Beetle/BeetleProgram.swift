@@ -170,7 +170,8 @@ struct BeetleProgram: Sendable {
         if schemas.contains(path) { return }
         let schema = try parsed.schema(path, files)
         schemas.append(path)
-        for model in schema.result.models where model.name != "Person" && models[model.name] == nil {
+        // What holds the schema's own fields of people is never named: its rows are those people.
+        for model in schema.result.models where model.name != "Person" && !model.people && models[model.name] == nil {
             if model.rows == .fixed {
                 models[model.name] = .enumeration(schema: path, name: model.name)
                 for row in model.schemaRows where enumValues[row.name]?.contains(model.name) != true { enumValues[row.name, default: []].append(model.name) }
@@ -224,7 +225,7 @@ private struct BeetleNames {
 
 /// The files read so far, each parsed once, and the schemas among them, checked once.
 struct BeetleSources: Sendable {
-    private var parsed: [String: [BeetleDeclaration]] = [:]
+    private(set) var parsed: [String: [BeetleDeclaration]] = [:]
     private(set) var schemas: [String: BeetleSchema] = [:]
 
     mutating func declarations(_ path: String, _ files: BeetleFiles) throws -> [BeetleDeclaration] {
@@ -245,7 +246,8 @@ struct BeetleSources: Sendable {
         let result = compileCollectionSchema(text)
         if let problem = result.diagnostics.first { throw BeetleFailure(.broken, "Line \(problem.line): \(problem.message)", path: path) }
         do {
-            let found = try BeetleSchema(result)
+            var found = try BeetleSchema(result)
+            for case .table(let table) in try declarations(path, files) { found.firstValues.merge(table.firstValues) { first, _ in first } }
             schemas[path] = found
             return found
         } catch let error as SchemaLayoutError { throw BeetleFailure(.broken, error.message, path: path) }

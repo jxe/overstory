@@ -195,6 +195,9 @@ struct ViewTreeTests {
         // A comment that ends with a period doesn't make the next word a field.
         let second = "// A file.\nimport a.beetle"
         #expect(BeetleSource.tokens(second).contains { second[$0.range] == "import" && $0.kind == .keyword })
+        // The line that makes a block add to a table is a word of the language, unlike dots elsewhere.
+        let third = "table Person:\n  ...\n  name\n// more ...\n<Text>wait...</Text>"
+        #expect(BeetleSource.tokens(third).filter { third[$0.range] == "..." }.map(\.kind) == [.keyword])
     }
 }
 

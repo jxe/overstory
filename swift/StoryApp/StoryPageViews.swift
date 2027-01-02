@@ -1,4 +1,5 @@
 import Overstory
+import OverstoryClient
 import OverstoryWorkspace
 import Quagmire
 import StoryEditor
@@ -447,7 +448,7 @@ extension ViewTreeHost {
                                            tint: StoryAvatarView.tint(for: person), outlined: false))
             },
             personName: { person in
-                workspace.directory.first { $0.id == person }?.title ?? workspace.rememberedPeople.first { $0.id == person }?.name
+                workspace.personName(person)
             },
             state: state)
     }
@@ -497,6 +498,41 @@ private struct StoryViewImage: View {
 }
 
 extension StoryWorkspaceState {
+    /// What this device knows someone as.
+    func personName(_ id: String) -> String? {
+        directory.first { $0.id == id }?.title ?? rememberedPeople.first { $0.id == id }?.name
+    }
+
+    /// The page at `location`. A person's page in a collection is titled with their name, and is
+    /// also found by their handle, `/games/Person/joe`: the tree knows neither.
+    func resolve(_ location: WorkspaceLocation) async throws -> WorkspaceNode {
+        var node: WorkspaceNode
+        do { node = try await provider.resolve(location) } catch {
+            let host = currentTreeCanonical.flatMap { URL(string: $0.endpoint) }
+            guard case .reference(let reference) = location, let person = Self.personPage(reference, among: directory, host: host),
+                  let found = try? await provider.resolve(.reference(person)) else { throw error }
+            node = found
+        }
+        if case .row(var row) = node.surface, let person = row.person {
+            row.title = personName(person) ?? "Person"
+            node.surface = .row(row)
+            node.title = row.title
+        }
+        return node
+    }
+
+    /// The page `/games/Person/joe` names, by profile id: whoever has the handle on the tree's own
+    /// host, or else anywhere.
+    static func personPage(_ reference: WorkspaceReference, among directory: [DirectoryPerson], host: URL?) -> WorkspaceReference? {
+        let parts = reference.path.split(separator: "/").map(String.init)
+        guard parts.count >= 2, parts[parts.count - 2] == "Person" else { return nil }
+        let named = directory.filter { $0.entry.handle == parts[parts.count - 1] }
+        guard let person = named.first(where: { person in host.map { sameOrigin($0, person.origin) } == true }) ?? named.first else { return nil }
+        var page = reference
+        page.path = "/" + (parts.dropLast() + [person.id]).joined(separator: "/")
+        return page
+    }
+
     /// What this device draws of `request`'s views, as their reader at the host sees them.
     func localViewRequest(_ request: StoryPageViews.Request, tree: TreeID, file: String, source: String? = nil, opened: StoryPageViews.Opened?, spot: String) -> StoryPageViews.LocalRequest {
         // A person's fields are those a host gives, and a name only this device knows.

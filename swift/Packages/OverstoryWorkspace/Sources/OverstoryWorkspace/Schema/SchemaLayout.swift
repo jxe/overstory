@@ -108,7 +108,7 @@ private struct LayoutContext {
         var out: [SchemaColumn] = []
         for k in model.key {
             if k == "id" {
-                out.append(SchemaColumn(name: "id", type: .text, array: false, nullable: false))
+                out.append(SchemaColumn(name: "id", type: .text, array: false, nullable: false, profile: model.people))
                 continue
             }
             let field = model.fields.first { $0.name == k }!
@@ -148,8 +148,10 @@ private struct LayoutContext {
 
     func joinTable(_ connection: SchemaResolvedConnection, join: SchemaJoinNames?) throws -> SchemaTable {
         let a = connection.a, b = connection.b
-        let nameA = join?.first ?? lowerFirst(a.model)
-        let nameB = join?.second ?? (a.model == b.model ? a.field : lowerFirst(b.model))
+        // A row of a schema's own fields of a person is the person.
+        func named(_ model: String) -> String { models[model]?.people == true ? "Person" : model }
+        let nameA = join?.first ?? lowerFirst(named(a.model))
+        let nameB = join?.second ?? (named(a.model) == named(b.model) ? a.field : lowerFirst(named(b.model)))
         func position(_ end: SchemaResolvedEnd) -> String { (end == a ? join?.position : nil) ?? "\(end.field)_position" }
         let colsA = try referenceColumns(a.model, nameA, false)
         let colsB = try referenceColumns(b.model, nameB, false)
@@ -346,6 +348,13 @@ public struct SchemaRowDiagnostic: Sendable, Equatable {
     public var column: String
     public var message: String
 }
+
+/// The table a schema's own fields of `Person` are kept in (spec 2.1, "Fields on Person"): one row
+/// for each person who has been given any, whose `id` is the profile id. Views and mutations know
+/// only `Person`.
+public let schemaPeopleTable = "People"
+/// What a person's profile says, which no schema declares.
+public let schemaProfileFields = ["id", "name", "handle", "portrait", "bio", "profile"]
 
 /// A `Person` value is a profile id, or `contact:<key>`: a placeholder naming a
 /// row of the viewer's directory People collection (People 001), for someone

@@ -862,10 +862,21 @@ extension Cursor {
             if ["main", "connection", "my", "session"].contains(word), !keyword("table") { throw failure("Expected 'table' after '\(word)'") }
             skipSpace()
             let name = try name("a table name")
-            guard word == "enum" else { return .table(BeetleTable(name: name, kind: word == "my" || word == "session" ? .state : .data)) }
+            guard word == "enum" else {
+                var table = BeetleTable(name: name, kind: word == "my" || word == "session" ? .state : .data)
+                if word == "table", name == "Person" {
+                    for item in try items(first + 1, last) {
+                        var line = item
+                        // The schema checker says what is wrong with a field; one that doesn't read has no first value here.
+                        if let (field, value) = try? line.firstValue() { table.firstValues[field] = value }
+                    }
+                }
+                return .table(table)
+            }
             let values = try items(first + 1, last).compactMap { item -> String? in
                 var c = item
                 if c.peek() == quote { return try c.string() }
+                if c.starts(with: "...") { return nil }
                 let value = try c.name("a value name")
                 c.skipInlineSpace()
                 return c.atLineEnd || c.next(is: "{") || c.keyword("as") ? value : nil
@@ -873,6 +884,27 @@ extension Cursor {
             return .table(BeetleTable(name: name, kind: .enumeration, values: values))
         default: throw failure("Expected import, view, rule, mutation, table or enum, found '\(word)'")
         }
+    }
+
+    /// A table's field and its default, in `role: Role (inverse Role.people[]) = Member`; nil for
+    /// any line without one.
+    private mutating func firstValue() throws -> (String, BeetleExpr)? {
+        let field = try name("a field name")
+        try expect(":")
+        skipSpace()
+        _ = try name("a type")
+        while let more = nextName, more != "as" {
+            skipSpace()
+            position += more.utf16.count
+        }
+        _ = accept("?")
+        if accept("[") { try expect("]") }
+        if accept("(") {
+            while !atEnd, !next(is: ")") { position += 1 }
+            try expect(")")
+        }
+        guard accept("=") else { return nil }
+        return (field, try expression())
     }
 
     /// A mutation's line when it is `fact = value`; nil for any other.

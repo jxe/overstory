@@ -3293,7 +3293,7 @@ final class StoryAppModel {
             let requestedLocation = currentLocation
             let warmed = workspace.takeWarmedPage(at: requestedLocation)
             let resolved: WorkspaceNode
-            if let warmed { resolved = warmed.node } else { resolved = try await workspace.provider.resolve(requestedLocation) }
+            if let warmed { resolved = warmed.node } else { resolved = try await workspace.resolve(requestedLocation) }
             timing.mark(warmed == nil ? "resolve" : "resolve-warmed")
             let sidebarBase = resolved.listing ?? workspace.launchLocation
             let listedChildren: [WorkspaceNode]
@@ -4130,7 +4130,7 @@ final class StoryAppModel {
         let workspaceGeneration = workspace.generation
         let currentBinding = binding
         do {
-            let resolved = try await workspace.provider.resolve(currentNode.location)
+            let resolved = try await workspace.resolve(currentNode.location)
             let sidebarBase = resolved.listing ?? workspace.launchLocation
             let refreshed = nestedProfileTitles(
                 in: try await workspace.provider.children(of: sidebarBase), parent: resolved

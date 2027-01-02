@@ -82,7 +82,15 @@ struct RowQueueTests {
                 #expect(row.collection == "/games" && row.table == "Game" && row.key == Self.chess && row.fields["status"] == .string("Draft"))
                 #expect(page.listing == .reference(WorkspaceReference(tree: Self.tree, path: "/games")))
             }
-            for path in ["/games/draughts", "/games/@(id:draughts)", "/games/Game/chess", "/games/chess/more", "/chess"] {
+            // Everyone has a page there too, with no row and no folder of people.
+            let ali = "tr_aaaaaaaaaaaaaaaaaaaaaaaaaa"
+            for name in [ali, "@(id:\(ali))"] {
+                let page = try await provider.resolve(.reference(WorkspaceReference(tree: Self.tree, path: "/games/Person/\(name)", query: "tab=1")))
+                guard case let .row(row) = page.surface else { Issue.record("\(name) has no page"); continue }
+                #expect(row.person == ali && row.fields.isEmpty && !page.isWritable)
+                #expect(page.reference.path == "/games/Person/@(id:\(ali))" && page.reference.query == "tab=1")
+            }
+            for path in ["/games/Person", "/games/Person/joe", "/Person/\(ali)", "/games/draughts", "/games/@(id:draughts)", "/games/Game/chess", "/games/chess/more", "/chess"] {
                 await #expect(throws: WorkingTreeError.self) { try await provider.resolve(WorkspaceReference(tree: Self.tree, path: path)) }
             }
         }

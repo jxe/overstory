@@ -70,6 +70,11 @@ struct BeetleSchema: Sendable {
     let result: SchemaCheckResult
     let layout: [SchemaTable]
     private(set) var enums: [String: [BeetleEnumValue]] = [:]
+    /// The table that holds the schema's own fields of `Person`, if it gives any.
+    let people: SchemaTable?
+    private let peopleFields: Set<String>
+    /// What those fields read as for someone who has been given none.
+    var firstValues: [String: BeetleExpr] = [:]
     private var byModel: [String: SchemaTable] = [:]
     private var byName: [String: SchemaTable] = [:]
     /// By the table and the field they start from.
@@ -77,7 +82,11 @@ struct BeetleSchema: Sendable {
 
     init(_ result: SchemaCheckResult) throws {
         self.result = result
-        layout = try schemaLayout(result, store: .database)
+        let layout = try schemaLayout(result, store: .database)
+        self.layout = layout
+        let given = result.models.first(where: \.people)
+        people = given.flatMap { given in layout.first { $0.stores == given.name } }
+        peopleFields = Set(given?.fields.map(\.name) ?? [])
         for table in layout {
             byModel[table.stores] = table
             byName[table.name] = table
@@ -95,6 +104,9 @@ struct BeetleSchema: Sendable {
     func table(_ model: String) -> String? { model == "Person" ? model : byModel[model]?.name }
     func key(_ table: String) -> [String] { byName[table]?.primaryKey ?? ["id"] }
     func relationship(_ table: String, _ field: String) -> BeetleRelationship? { relationships[table]?[field] }
+
+    /// Whether `field` is one the schema itself gives `Person`.
+    func givesPerson(_ field: String) -> Bool { peopleFields.contains(field) }
 
     /// Where `field` of `model`'s rows is held.
     func place(_ model: String, _ field: String) -> Place {
@@ -194,6 +206,9 @@ final class BeetleStore {
         people[id] = row
         return row
     }
+
+    /// The row of the schema's own fields of a person, or nil when they have been given none.
+    func ownRow(_ id: String) -> BeetleRow? { schema.people.flatMap { match($0.name, ["id"], [.string(id)]).first } }
 
     private func match(_ table: String, _ columns: [String], _ values: [JSONValue]) -> [BeetleRow] {
         if table == "Person" {

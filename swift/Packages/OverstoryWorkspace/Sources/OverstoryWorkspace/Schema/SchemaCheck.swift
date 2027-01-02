@@ -176,6 +176,8 @@ public struct SchemaResolvedModel: Sendable, Equatable {
     public var views: [SchemaResolvedView]
     /// `@index(...)`, each a list of single-valued fields to look rows up by.
     public var indexes: [[String]]
+    /// Holds the schema's own fields of `Person`: its `id` is a profile id.
+    public var people = false
 }
 
 public struct SchemaResolvedConnection: Sendable, Equatable {
@@ -304,9 +306,9 @@ public func checkSchema(_ parsed: SchemaFile) -> SchemaCheckResult {
     var models = OrderedMap<SchemaModelDecl>()
     for case .model(let decl) in file.declarations {
         if isValueType(decl.name) || schemaBuiltinModels.contains(decl.name) {
-            report("reserved-model", decl.at, "`\(decl.name)` is built in and can't be declared")
+            report("reserved-model", decl.at, "`\(decl.name)` is built in and can't be declared\(decl.name == "Person" ? "; to add to it, start the block with `...`" : "")")
         } else if models.has(decl.name) {
-            report("duplicate-model", decl.at, "Model `\(decl.name)` is declared twice; add to it with `re \(decl.name) { ... }`")
+            report("duplicate-model", decl.at, "Model `\(decl.name)` is declared twice; to add to it, start the second block with `...`")
         } else {
             models[decl.name] = decl
         }
@@ -506,7 +508,7 @@ public func checkSchema(_ parsed: SchemaFile) -> SchemaCheckResult {
             name: name, main: model?.main != nil, table: nil,
             rows: rows.map { $0.mode == .fixed ? SchemaResolvedModel.Rows.fixed : SchemaResolvedModel.Rows.seed } ?? SchemaResolvedModel.Rows.data, key: key,
             fields: ordered, storage: nil, path: nil, body: nil, title: nil, ends: modelEnds.map(resolvedEnd), schemaRows: schemaRows,
-            views: model.map { resolvedViews($0.members) } ?? (name == "Person" ? resolvedViews(person) : []), indexes: []
+            views: model.map { resolvedViews($0.members) } ?? (name == "Person" ? resolvedViews(person) : []), indexes: [], people: model?.people == true
         )
         fieldMaps[name] = fields
     }

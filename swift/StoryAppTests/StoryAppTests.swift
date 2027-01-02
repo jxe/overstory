@@ -1106,6 +1106,22 @@ struct StoryAppTests {
         #expect(model.currentReference.query == "q=slow")
     }
 
+    @Test("A person's page in a collection is found by their handle on its own host first")
+    func personPages() {
+        func person(_ id: String, _ handle: String, _ origin: String) -> DirectoryPerson {
+            DirectoryPerson(origin: URL(string: origin)!, entry: ProtocolProfileDirectoryEntry(profile: id, kind: "person", handle: handle, sources: ["community"]))
+        }
+        let directory = [person("tr_away", "joe", "https://away.example"), person("tr_home", "joe", "https://home.example"), person("tr_ann", "ann", "https://away.example")]
+        func found(_ path: String, _ host: String? = "https://home.example/") -> String? {
+            StoryWorkspaceState.personPage(WorkspaceReference(tree: "tr_games", path: path, query: "tab=1"), among: directory, host: host.flatMap(URL.init(string:)))
+                .map { "\($0.tree.rawValue) \($0.path)?\($0.query ?? "")" }
+        }
+        #expect(found("/games/Person/joe") == "tr_games /games/Person/tr_home?tab=1")
+        #expect(found("/games/Person/joe", nil) == "tr_games /games/Person/tr_away?tab=1")
+        #expect(found("/Person/ann") == "tr_games /Person/tr_ann?tab=1")
+        #expect(found("/games/Person/nobody") == nil && found("/games/List/joe") == nil && found("/Person") == nil)
+    }
+
     @Test("A page opened with a query is a step of its own on the same document")
     func queriesPushHistory() async throws {
         let model = StoryAppModel()

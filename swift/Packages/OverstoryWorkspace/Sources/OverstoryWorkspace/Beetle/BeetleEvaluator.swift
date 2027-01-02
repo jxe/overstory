@@ -172,6 +172,12 @@ private indirect enum BeetleValue: Sendable {
         }
     }
 
+    /// The address of a person's profile; null for a placeholder, who has none yet.
+    static func profile(_ person: BeetleRow) -> BeetleValue {
+        guard let id = person.data["id"]?.stringValue, id.hasPrefix("tr_") else { return .null }
+        return .string("overstory://\(id)")
+    }
+
     /// The value drawn in text.
     var text: String {
         switch self {
@@ -484,6 +490,8 @@ private final class BeetleRun {
     let bindsState: Bool
     /// In schema path order.
     private let stores: [(path: String, store: BeetleStore)]
+    /// The first schema the drawn file knows that has a `view for` people, who then have pages in its collection.
+    private let peoplePages: String?
     private var depth = 0
     /// The state of the view the page shows, once it is drawn.
     private(set) var addressed: [BeetleAddressState] = []
@@ -495,6 +503,10 @@ private final class BeetleRun {
         self.bindsState = bindsState
         let people = context.people
         let first = views.programs[views.path]?.schemas ?? []
+        peoplePages = first.first { path in
+            let declarations = views.sources.parsed[path] ?? []
+            return declarations.contains { if case .view(let view) = $0 { view.rows?.table == "Person" } else { false } }
+        }
         let order = first + views.sources.schemas.keys.filter { !first.contains($0) }.sorted()
         stores = order.compactMap { path in
             views.sources.schemas[path].map { (path, BeetleStore($0, rows: rows[path] ?? [:], person: { people[$0] ?? [:] })) }
@@ -533,21 +545,30 @@ private final class BeetleRun {
 
     /// The row a stable key names, `[["id","p1"]]`, its values in the order of the table's key.
     private func row(_ table: String, stableKey: JSONValue?, _ program: BeetleProgram) -> BeetleValue? {
-        guard case .data(let schema, let model)? = program.models[table], let store = store(schema), let stored = store.schema.table(model),
-              let text = stableKey?.stringValue, case .array(let pairs)? = try? JSONDecoder().decode(JSONValue.self, from: Data(text.utf8)) else { return nil }
+        guard let text = stableKey?.stringValue, case .array(let pairs)? = try? JSONDecoder().decode(JSONValue.self, from: Data(text.utf8)) else { return nil }
+        if case .person? = program.models[table] {
+            // Everyone has a page, whether or not any row names them.
+            guard pairs.count == 1, case .array(let pair) = pairs[0], pair.count == 2, pair[0] == .string("id") else { return nil }
+            return row(table, pair[1], program)
+        }
+        guard case .data(let schema, let model)? = program.models[table], let store = store(schema), let stored = store.schema.table(model) else { return nil }
         let columns = store.schema.key(stored)
         let values = pairs.compactMap { pair -> JSONValue? in if case .array(let parts) = pair, parts.count == 2 { parts[1] } else { nil } }
         guard values.count == pairs.count, values.count == columns.count else { return nil }
         return row(table, columns.count == 1 ? values[0] : .object(Dictionary(zip(columns, values)) { $1 }), program)
     }
 
-    /// An address or a row as a link from the drawn file's folder: a person's is their profile.
+    /// An address or a row as a link from the drawn file's folder: a person's is their page in the
+    /// collection whose schema draws people, or else their profile.
     /// Null when it leads nowhere, and nil when the value is neither.
     private func link(_ value: BeetleValue, _ place: Place) -> JSONValue? {
         switch value {
         case .string(let link): return .string(BeetlePath.link(link, from: place.program.path, to: views.path))
         case .row(let row) where row.model == "Person":
-            return row.data["id"]?.stringValue.flatMap { $0.hasPrefix("tr_") ? .string("overstory://\($0)") : nil } ?? .null
+            guard let id = row.data["id"]?.stringValue else { return .null }
+            guard let schema = peoplePages else { return BeetleValue.profile(row).json }
+            guard let key = try? canonicalStableKey([("id", .string(id))]), let token = encodeStableKey(key) else { return .null }
+            return .string(BeetlePath.link("Person/@(\(token))", from: schema, to: views.path))
         case .row(let row):
             guard let (path, store) = stores.first(where: { $0.store.schema.table(row.model) != nil }),
                   let model = store.schema.result.models.first(where: { $0.name == row.model }), model.key.count == row.key.count,
@@ -574,6 +595,60 @@ private final class BeetleRun {
         .row(stores.first?.store.personRow(id) ?? BeetleRow(model: "Person", table: "Person", key: ["id"], data: (context.people[id] ?? [:]).merging(["id": .string(id)]) { $1 }))
     }
 
+    /// A row as views know it: one that holds a schema's own fields of a person is that person.
+    private func known(_ row: BeetleRow) -> BeetleValue {
+        guard row.model != "Person", stores.contains(where: { $0.store.schema.people?.name == row.table }), let id = row.data["id"]?.stringValue else { return .row(row) }
+        return person(id)
+    }
+
+    /// The store whose schema gives `Person` the field itself.
+    private func giving(_ field: String) -> BeetleStore? { stores.first { $0.store.schema.givesPerson(field) }?.store }
+
+    /// A field a schema gives `Person` itself. Someone who has been given none has its first value.
+    private func ownField(_ person: BeetleRow, _ name: String, _ store: BeetleStore) -> BeetleValue {
+        guard let people = store.schema.people else { return .null }
+        if let id = person.data["id"]?.stringValue, let row = store.ownRow(id) { return stored(row, name, store) }
+        if let first = store.schema.firstValues[name], let program = views.programs[views.path] {
+            return (try? evaluate(first, [:], Place(program: program))) ?? .null
+        }
+        let isMany = switch store.schema.place(people.stores, name) {
+        case .relationship(let found): found.isMany
+        case .column(let column): people.columns.contains { $0.name == column && $0.array }
+        case .reference, .none: false
+        }
+        return isMany ? .list([]) : .null
+    }
+
+    /// A field as `store` holds it for a row of one of its tables.
+    private func stored(_ row: BeetleRow, _ name: String, _ store: BeetleStore) -> BeetleValue {
+        switch store.schema.place(row.model, name) {
+        case .column(let column): return BeetleValue(row.data[column])
+        case .reference(let columns, let target):
+            guard let id = row.data[columns[0]]?.stringValue else { return .null }
+            return target == "Person" ? person(id) : store.schema.enums[target]?.first { $0.name == id }.map(BeetleValue.enumeration) ?? .null
+        case .relationship(let found): return follow(row, found, store)
+        case .none: return BeetleValue(row.data[name])
+        }
+    }
+
+    private func follow(_ row: BeetleRow, _ relationship: BeetleRelationship, _ store: BeetleStore) -> BeetleValue {
+        let rows = store.follow(row, relationship).map(known)
+        return relationship.isMany ? .list(rows) : rows.first ?? .null
+    }
+
+    /// The relationship a row's to-many field follows, and the store it is in.
+    private func connection(_ row: BeetleRow, _ field: String) -> (store: BeetleStore, relationship: BeetleRelationship)? {
+        let isPerson = row.model == "Person"
+        if isPerson, let store = giving(field), let people = store.schema.people, let found = store.schema.relationship(people.name, field) {
+            // The person's id is their row's key, so their own row is followed as well from them.
+            return (store, found)
+        }
+        for store in isPerson ? stores.map(\.store) : [store(of: row.model)].compactMap({ $0 }) {
+            if let table = store.schema.table(row.model), let found = store.schema.relationship(table, field) { return (store, found) }
+        }
+        return nil
+    }
+
     /// The row a table-typed input's key names.
     private func row(_ type: String, _ key: JSONValue, _ program: BeetleProgram) -> BeetleValue? {
         switch program.models[type] {
@@ -590,23 +665,12 @@ private final class BeetleRun {
         case .enumeration(let value): return name == "name" ? .string(value.name) : BeetleValue(value.values[name])
         case .record(let fields): return fields.last { $0.name == name }?.value ?? .null
         case .row(let row):
-            func follow(_ relationship: BeetleRelationship, _ store: BeetleStore) -> BeetleValue {
-                let rows = store.follow(row, relationship).map(BeetleValue.row)
-                return relationship.isMany ? .list(rows) : rows.first ?? .null
-            }
             if row.model == "Person" {
-                for (_, store) in stores { if let found = store.schema.relationship("Person", name) { return follow(found, store) } }
-                return BeetleValue(row.data[name])
+                if let store = giving(name) { return ownField(row, name, store) }
+                for (_, store) in stores { if let found = store.schema.relationship("Person", name) { return follow(row, found, store) } }
+                return name == "profile" ? BeetleValue.profile(row) : BeetleValue(row.data[name])
             }
-            guard let store = store(of: row.model) else { return BeetleValue(row.data[name]) }
-            switch store.schema.place(row.model, name) {
-            case .column(let column): return BeetleValue(row.data[column])
-            case .reference(let columns, let target):
-                guard let id = row.data[columns[0]]?.stringValue else { return .null }
-                return target == "Person" ? person(id) : store.schema.enums[target]?.first { $0.name == id }.map(BeetleValue.enumeration) ?? .null
-            case .relationship(let found): return follow(found, store)
-            case .none: return BeetleValue(row.data[name])
-            }
+            return store(of: row.model).map { stored(row, name, $0) } ?? BeetleValue(row.data[name])
         default: return .null
         }
     }
@@ -739,16 +803,13 @@ private final class BeetleRun {
         }
         return try evaluate(object, names, place).members.flatMap { owner -> [Names] in
             guard case .row(let row) = owner else { return [] }
-            for store in row.model == "Person" ? stores.map(\.store) : [store(of: row.model)].compactMap({ $0 }) {
-                guard let table = store.schema.table(row.model), let found = store.schema.relationship(table, name) else { continue }
-                return store.pairs(row, found).map { found in
-                    var inner = names
-                    inner[binding.name] = .row(found.row)
-                    inner[pair] = .row(found.pair)
-                    return inner
-                }
+            guard let (store, relationship) = connection(row, name) else { return [] }
+            return store.pairs(row, relationship).map { found in
+                var inner = names
+                inner[binding.name] = known(found.row)
+                inner[pair] = .row(found.pair)
+                return inner
             }
-            return []
         }
     }
 
@@ -1154,8 +1215,10 @@ private final class BeetleRun {
             return model
         }
         guard let value = shown ?? element.attributes.expr("value") else { return nil }
-        if case .field(let object, let field) = value, case .row(let row) = try evaluate(object, names, place),
-           case .reference(_, let target)? = store(of: row.model)?.schema.place(row.model, field) { return target }
+        if case .field(let object, let field) = value, case .row(let row) = try evaluate(object, names, place) {
+            let isPerson = row.model == "Person", schema = (isPerson ? giving(field) : store(of: row.model))?.schema
+            if let schema, let model = isPerson ? schema.people?.stores : row.model, case .reference(_, let target) = schema.place(model, field) { return target }
+        }
         if case .name(let name) = value, let type = place.stateTypes[name]?.name, case .enumeration(_, let model)? = place.program.models[type] { return model }
         if case .enumeration(let value) = try evaluate(value, names, place) { return value.enumeration }
         return nil

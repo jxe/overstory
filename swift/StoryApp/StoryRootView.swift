@@ -2433,9 +2433,16 @@ struct StoryRootView: View {
     @ViewBuilder
     private func detailPathHeading(for location: WorkspaceLocation) -> some View {
         let path = location.path
-        let components = path.split(separator: "/")
+        let row: WorkspaceRow? = if case let .row(row)? = model.pagePresentation(for: location)?.node.surface { row } else { nil }
+        let names = path.split(separator: "/").map(String.init)
+        // A row's key says nothing to a reader, and is wide enough to push the toolbar's buttons out.
+        let isLoadingRow = row == nil && names.last.map(isRowAddress) == true
+        // A person's page is straight under the collection: nothing lists the people of one.
+        let isPerson = row?.person != nil || isLoadingRow && names.dropLast().last == "Person"
+        let table = isPerson ? location.parent?.parent : location.parent
+        let components = isPerson ? names.dropLast(2) + names.suffix(1) : names
         HStack(spacing: 5) {
-            if let parent = location.parent, let leaf = components.last {
+            if let parent = table, let leaf = components.last {
                 Button {
                     openFromSidebar(parent)
                 } label: {
@@ -2451,9 +2458,9 @@ struct StoryRootView: View {
                     Text("/")
                         .foregroundStyle(.secondary)
                 }
-                if case let .row(row)? = model.pagePresentation(for: location)?.node.surface {
+                if let row {
                     Text(model.viewTitle.flatMap { $0.location == location ? $0.title : nil } ?? row.title)
-                } else { pageFilenameHeading(String(leaf), location: location) }
+                } else if !isLoadingRow { pageFilenameHeading(leaf, location: location) }
             } else {
                 Text(path)
             }
@@ -3394,7 +3401,9 @@ struct StoryRootView: View {
             } else if case let .row(row) = node.surface {
                 StoryRowScreen(node: node, row: row, place: model.viewPlace(at: location), workspace: workspace, titled: { title in
                     if let title { model.viewTitle = (node.location, title) }
-                }, open: { destination in Task { await model.navigate(to: destination) } })
+                }, open: { destination in Task { await model.navigate(to: destination) } }, replace: { destination in
+                    Task { await model.showRequestedLocation(.reference(destination)) }
+                })
                     .id(node.location)
             } else if case let .file(name, _, _) = node.surface, name.hasSuffix(".beetle") {
                 StoryViewScreen(node: node, place: model.viewPlace(at: location), workspace: workspace, titled: { title in

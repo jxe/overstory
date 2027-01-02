@@ -14,11 +14,19 @@ public struct WorkspaceRow: Hashable, Codable, Sendable {
     public var fields: [String: JSONValue]
     /// Its address by key, `/practices/@(id:p1)`, which a change of name leaves alone.
     public var path: String
+
+    /// The profile id of the person whose page it is, `/practices/Person/@(id:tr_…)`. Everyone has
+    /// one in every collection, and only their `name` and `title` come from elsewhere.
+    public var person: String? {
+        guard table == "Person", case .array(let key)? = try? JSONDecoder().decode(JSONValue.self, from: Data(key.utf8)),
+              case .array(let pair)? = key.first else { return nil }
+        return pair.last?.stringValue
+    }
 }
 
 /// Whether an address's last part names a row by its key, as in `practices/@(id:p1)`. The key is
 /// percent-encoded there, and a path holds the part as it is written.
-func isRowAddress(_ segment: some StringProtocol) -> Bool {
+public func isRowAddress(_ segment: some StringProtocol) -> Bool {
     segment.hasPrefix("@(") && segment.hasSuffix(")") && decodeStableKey(String(segment.dropFirst(2).dropLast())) != nil
 }
 
@@ -36,6 +44,7 @@ extension WorkspaceCollectionRows {
     /// The row that `parts` leads to from the collection at `path`: its name or key, after its
     /// table's name unless the table is the main one.
     public func row(at parts: [String], in path: String) -> WorkspaceRow? {
+        if parts.count == 2, parts[0] == "Person" { return person(parts[1], in: path) }
         let main = schema.models.first(where: \.main)?.name
         var parts = parts, table = main
         if let first = parts.first, first != main, schema.models.contains(where: { $0.name == first && $0.rows != .fixed && $0.name != "Person" }) {
@@ -56,6 +65,22 @@ extension WorkspaceCollectionRows {
                                 path: "\(path == "/" ? "" : path)/\(table == main ? "" : "\(table)/")@(\(token))")
         }
         return nil
+    }
+
+    /// A person's page in this collection, by their profile id or that as a key. Its fields are those
+    /// the schema gives people, when this person has been given any.
+    private func person(_ name: String, in path: String) -> WorkspaceRow? {
+        var id: String? = name
+        if isRowAddress(name) {
+            guard let key = decodeStableKey(String(name.dropFirst(2).dropLast())),
+                  case .array(let pairs)? = try? JSONDecoder().decode(JSONValue.self, from: Data(key.utf8)),
+                  pairs.count == 1, case .array(let pair) = pairs[0], pair.count == 2, pair[0] == .string("id") else { return nil }
+            id = pair[1].stringValue
+        }
+        guard let id, schemaIsPersonValue(id), let key = try? canonicalStableKey([("id", .string(id))]), let token = encodeStableKey(key) else { return nil }
+        let given = schema.models.first(where: \.people).flatMap { row(at: [$0.name, "@(\(token))"], in: path) }
+        return WorkspaceRow(collection: path, table: "Person", key: key, name: id, title: id, fields: given?.fields.filter { $0.key != "id" } ?? [:],
+                            path: "\(path == "/" ? "" : path)/Person/@(\(token))")
     }
 
     /// Whether `name` is a table whose rows are under a child of the folder named after it.

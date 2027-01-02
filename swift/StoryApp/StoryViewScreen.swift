@@ -6,7 +6,7 @@ import SwiftUI
 /// A `.beetle` file opened by itself (Beetle, "View addresses"): what its view draws for the
 /// link's query, or its source when it has no such view, or no host draws it. A collection folder
 /// whose schema has a view of its own opens as that, or as its plain table, and a row as the first
-/// `view for` its table that draws it, or as its fields.
+/// `view for` its table that draws it, or as its fields. A person no view draws is shown by their profile.
 struct StoryViewScreen: View {
     let node: WorkspaceNode
     let place: StoryViewPlace?
@@ -14,6 +14,8 @@ struct StoryViewScreen: View {
     /// What the view calls itself, once it is drawn.
     let titled: @MainActor (String?) -> Void
     let open: @MainActor (WorkspaceReference) -> Void
+    /// Shows a page here instead of this one, which Back then doesn't return to.
+    var replace: (@MainActor (WorkspaceReference) -> Void)?
     @State private var views = StoryPageViews()
     @State private var showsSource = false
     @Environment(\.scenePhase) private var scenePhase
@@ -53,6 +55,8 @@ struct StoryViewScreen: View {
                     if !canDraw || showsSource {
                         if case let .collection(kind, rowCount) = node.surface {
                             StoryCollectionView(node: node, workspace: workspace, kind: kind, rowCount: rowCount)
+                        } else if let row, let person = row.person, !canDraw {
+                            StoryPersonCard(person: person, name: title(of: row), workspace: workspace, open: open)
                         } else if let row {
                             StoryRowFields(row: row)
                         } else {
@@ -61,7 +65,8 @@ struct StoryViewScreen: View {
                     }
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
-                if canDraw {
+                // Most people have been given no fields to show.
+                if canDraw, row?.person == nil || row?.fields.isEmpty == false {
                     let name = showsSource ? "Show View" : row != nil ? "Show Fields" : isCollection ? "Show Table" : "Show Source"
                     Button(name, systemImage: showsSource ? "rectangle.on.rectangle" : row != nil ? "list.bullet.rectangle" : isCollection ? "tablecells" : "chevron.left.forwardslash.chevron.right") {
                         showsSource.toggle()
@@ -80,11 +85,17 @@ struct StoryViewScreen: View {
         }
         .background(StoryStyle.editorTheme.background)
         // A row has a title of its own.
-        .onChange(of: row?.title ?? answer?.heading, initial: true) { _, title in titled(title) }
+        .onChange(of: row.map(title) ?? answer?.heading, initial: true) { _, title in titled(title) }
+        .onChange(of: answer == .noView, initial: true) { _, isUndrawn in
+            if isUndrawn, let person = row?.person, let profile = StoryPersonCard.profile(person) { replace?(profile) }
+        }
         .onChange(of: place?.id, initial: true) { views.open(node.reference, at: place) }
         .task(id: request) { if let request { await views.follow(request) } }
         .task(id: localRequest) { if let localRequest { await views.evaluate(localRequest, provider: workspace.provider) } }
     }
+
+    /// A person's name may come, or change, after their page is opened.
+    private func title(of row: WorkspaceRow) -> String { row.person.flatMap(workspace.personName) ?? row.title }
 
     private var localRequest: StoryPageViews.LocalRequest? {
         request.map {
@@ -157,6 +168,7 @@ struct StoryRowScreen: View {
     let workspace: StoryWorkspaceState
     let titled: @MainActor (String?) -> Void
     let open: @MainActor (WorkspaceReference) -> Void
+    let replace: @MainActor (WorkspaceReference) -> Void
     @State private var current: WorkspaceNode?
     @State private var isGone = false
 
@@ -170,13 +182,13 @@ struct StoryRowScreen: View {
             if isGone {
                 ContentUnavailableView("“\((current ?? node).title)” was deleted", systemImage: "trash")
             } else {
-                StoryViewScreen(node: current ?? node, place: place, workspace: workspace, titled: titled, open: open)
+                StoryViewScreen(node: current ?? node, place: place, workspace: workspace, titled: titled, open: open, replace: replace)
             }
         }
         .task(id: LoadKey(generation: workspace.generation, providerRevision: workspace.providerRevision)) {
             for await _ in await workspace.provider.changes() {
                 do {
-                    let found = try await workspace.provider.resolve(node.location)
+                    let found = try await workspace.resolve(node.location)
                     guard !Task.isCancelled else { return }
                     if current != found { current = found }
                     isGone = false
@@ -188,6 +200,28 @@ struct StoryRowScreen: View {
                 }
                 try? await Task.sleep(for: .milliseconds(200))
             }
+        }
+    }
+}
+
+/// Someone whose page here nothing draws: who they are, and the way to their profile. A
+/// placeholder for a contact has none.
+struct StoryPersonCard: View {
+    let person: String
+    let name: String
+    let workspace: StoryWorkspaceState
+    let open: @MainActor (WorkspaceReference) -> Void
+
+    static func profile(_ person: String) -> WorkspaceReference? {
+        person.hasPrefix("tr_") ? WorkspaceReference(tree: TreeID(rawValue: person), path: "/") : nil
+    }
+
+    var body: some View {
+        HStack(spacing: 12) {
+            StoryToolbarAvatar(person: workspace.directory.first { $0.id == person }, workspace: workspace, fallbackName: name,
+                               tint: StoryAvatarView.tint(for: person), outlined: false)
+            Text(name).font(.title2.bold())
+            if let profile = Self.profile(person) { Button("Open Profile") { open(profile) } }
         }
     }
 }

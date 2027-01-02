@@ -127,7 +127,7 @@ private struct CollectionList {
     init(_ collection: WorkspaceCollectionRows, people: [String: String]) throws {
         let schema = collection.schema
         if let first = schema.diagnostics.first { throw CollectionListError(message: first.message) }
-        let data = schema.models.filter { $0.rows != .fixed && $0.ends.isEmpty && $0.name != "Person" }
+        let data = schema.models.filter { $0.rows != .fixed && $0.ends.isEmpty && $0.name != "Person" && !$0.people }
         guard let model = data.first(where: \.main) ?? (data.count == 1 ? data.first : nil) else {
             throw CollectionListError(message: "This collection has no main table to list")
         }
@@ -147,7 +147,7 @@ private struct CollectionList {
             case .number(let n): plain = n.formatted()
             default: return nil
             }
-            if type == "Person" { return people[plain] ?? plain }
+            if type == "Person" || schema.models.contains(where: { $0.people && $0.name == type }) { return people[plain] ?? plain }
             if type == "Markdown" { return plain.split(separator: "\n").first.map(String.init) }
             return plain.isEmpty ? nil : plain
         }

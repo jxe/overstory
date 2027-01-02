@@ -190,6 +190,8 @@ struct BeetleTable: Sendable {
     var kind: Kind
     /// An enum's values.
     var values: [String] = []
+    /// What the fields a `table Person: ...` block adds start at, for those that say.
+    var firstValues: [String: BeetleExpr] = [:]
 }
 
 enum BeetleDeclaration: Sendable {

@@ -94,6 +94,72 @@ struct SchemaTests {
         #expect(result.models.first { $0.name == "List" }?.indexes == [["name"]])
     }
 
+    @Test("A block that starts with ... adds to the table or enum declared elsewhere")
+    func additions() throws {
+        let first = """
+            main table Game:
+              name:   Text as title
+              authors: unordered Person[] (inverse Person.games[])
+
+            enum Status:
+              Draft
+              Done
+
+
+            """
+        let whole = compileCollectionSchema(first + """
+            table Game as "games":
+              ...
+              status: Status (inverse Status.games[])
+              authors as array "author_ids"
+
+              index status
+
+            enum Status:
+              ...
+              Draft as "draft"
+              Late
+            """)
+        #expect(whole.diagnostics == [])
+        #expect(whole.models.first { $0.name == "Game" }?.fields.map(\.name) == ["name", "authors", "status"])
+        #expect(whole.connections.map(\.a.field) == ["authors", "status"] && whole.connections.map(\.array) == ["author_ids", nil])
+        let status = try #require(whole.models.first { $0.name == "Status" })
+        #expect(status.schemaRows.map(\.name) == ["Draft", "Done", "Late"] && status.schemaRows.map(\.stored) == ["draft", nil, nil])
+        func codes(_ more: String) -> [String] { compileCollectionSchema(first + more).diagnostics.map(\.code) }
+        #expect(codes("table Game:\n  ...\n  name\n") == [])
+        #expect(codes("table Game:\n  ...\n  nope as \"x\"\n") == ["unknown-field"])
+        #expect(codes("table Game:\n  ...\n  name: Text\n") == ["duplicate-field"])
+        #expect(codes("enum Game:\n  ...\n  Chess\n") == ["table-addition"])
+        #expect(codes("table Game (name):\n  ...\n  year: Int?\n") == ["table-addition"])
+        #expect(codes("main table Game:\n  ...\n  year: Int?\n") == ["table-addition"])
+        #expect(codes("table Shelf:\n  ...\n  game: Game (inverse Game.shelves[])\n") == ["table-addition"])
+        // Without the line it is a second declaration, and the line goes first.
+        #expect(codes("table Game:\n  year: Int?\n") == ["duplicate-model"])
+        #expect(compileCollectionSchema("table Game:\n  year: Int?\n  ...\n").diagnostics.map(\.line) == [3])
+    }
+
+    @Test("A schema's own fields of Person are kept in a table of people")
+    func personFields() throws {
+        func codes(_ text: String) -> [String] { compileCollectionSchema(text).diagnostics.map(\.code) }
+        let team = "table Team:\n  name: Text\n  lead: Person (inverse Person.leads[])\n\n"
+        #expect(codes("table Person:\n  ...\n  nickname: Text?\n  tags: Text[]\n  admin: Bool = false\n") == [])
+        #expect(codes("table Person:\n  ...\n  nickname: Text\n") == ["person-field"])
+        #expect(codes("table Person:\n  ...\n  bio: Markdown?\n") == ["reserved-field"])
+        #expect(codes(team + "table Person:\n  ...\n  leads: Int?\n") == ["duplicate-field"])
+        #expect(codes("table Person:\n  nickname: Text?\n") == ["reserved-model"])
+        #expect(codes("table Person (nickname):\n  ...\n  nickname: Text?\n") == ["reserved-model"])
+        #expect(codes("table People:\n  name: Text\n\ntable Person:\n  ...\n  nickname: Text?\n").first == "reserved-model")
+
+        let stored = compileCollectionSchema(team + "table Person as \"members\":\n  ...\n  nickname: Text?\n\n  index nickname\n\ntable Person:\n  ...\n  nickname as \"nick\"\n")
+        #expect(stored.diagnostics == [])
+        let table = try #require(try schemaLayout(stored).first { $0.stores == "People" })
+        #expect(table.name == "members" && table.columns.map(\.name) == ["id", "nick", "created", "modified"] && table.columns[0].profile && table.indexes == [["nick"]])
+
+        let plain = compileCollectionSchema("table People:\n  name: Text\n")
+        #expect(plain.diagnostics == [] && plain.models.allSatisfy { !$0.people })
+        #expect(try schemaLayout(plain).first?.columns.first?.profile == false)
+    }
+
     @Test("Collection schemas lay out the columns and keys the shared vectors give")
     func collectionSchemaVectors() throws {
         let data = try Data(contentsOf: conformance.appending(path: "collection-schemas.json"))

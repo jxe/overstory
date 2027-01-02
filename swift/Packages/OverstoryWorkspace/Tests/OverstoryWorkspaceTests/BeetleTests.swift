@@ -338,6 +338,49 @@ struct BeetleTests {
         #expect(rows.row(at: ["List"], in: "/games") == nil && rows.holdsTable("List") && !rows.holdsTable("Game"))
     }
 
+    @Test("Everyone has a page in a collection, with the fields its schema gives them")
+    func personAddresses() throws {
+        let result = compileCollectionSchema("main table Team:\n  name: Text as title and path\n\ntable Person:\n  ...\n  nickname: Text?\n")
+        #expect(result.diagnostics.isEmpty)
+        let at = JSONValue.string("2026-11-01T00:00:00.000Z"), ali = "tr_aaaaaaaaaaaaaaaaaaaaaaaaaa", bob = "tr_bbbbbbbbbbbbbbbbbbbbbbbbbb"
+        let rows = WorkspaceCollectionRows(schema: result, rows: ["People": [["id": .string(ali), "nickname": .string("Ali"), "created": at, "modified": at]]])
+        for name in [ali, "@(id:\(ali))"] {
+            let page = try #require(rows.row(at: ["Person", name], in: "/teams"))
+            #expect(page.table == "Person" && page.person == ali && page.path == "/teams/Person/@(id:\(ali))" && page.fields == ["nickname": .string("Ali")])
+        }
+        #expect(rows.row(at: ["Person", bob], in: "/teams")?.fields == [:])
+        #expect(rows.row(at: ["Person", "@(id:contact%3Ap1)"], in: "/")?.person == "contact:p1")
+        // A handle is for Story to look up, and a key of anything else names nobody.
+        for name in ["bob", "@(name:bob)", "@(id:bob)"] { #expect(rows.row(at: ["Person", name], in: "/teams") == nil, "\(name)") }
+        #expect(rows.row(at: ["Person"], in: "/teams") == nil && rows.row(at: ["People", ali], in: "/teams")?.person == nil)
+    }
+
+    @Test("A control on a field the schema gives people shows it and offers its enum, before anyone has it")
+    func personControls() throws {
+        let path = "/teams/schema.beetle"
+        let source = """
+            main table Team:
+              name: Text
+
+            enum Role:
+              Member
+              Editor
+
+            table Person:
+              ...
+              role: Role (inverse Role.people[]) = Member
+              team: Team? (inverse Team.members[])
+
+            view for p in Person:
+              <Picker do={p.role = _} />
+            """
+        let views = try BeetleViews(path: path, files: [path: source])
+        let drawn = try views.draw("for:Person", input: ["for": .string(#"[["id","tr_ali"]]"#)], rows: [:], context: BeetleContext(me: nil, people: [:]))
+        let props = try #require(drawn.first?.elements.first?.props)
+        guard case .array(let options)? = props["options"], case .object(let value)? = props["value"] else { throw CancellationError() }
+        #expect(options.count == 2 && value["name"] == .string("Member"))
+    }
+
     @Test("A row whose name can't be an address, or is taken, goes by its key")
     func rowNames() throws {
         let result = compileCollectionSchema("main table Game:\n  name: Text as title and path\n\ntable List:\n  name: Text as title and path\n")

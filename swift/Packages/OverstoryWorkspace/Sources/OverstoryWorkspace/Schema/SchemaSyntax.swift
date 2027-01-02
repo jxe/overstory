@@ -82,6 +82,8 @@ public struct SchemaFieldDecl: Sendable, Equatable {
     public var arity: SchemaArity
     public var attrs: [SchemaAttribute]
     public var at: SchemaPosition
+    /// Written with `= value`, which is left unread here.
+    public var hasDefault = false
 }
 
 /// An end of a connection, declaring the field that table gains: one side of a connection field,
@@ -121,7 +123,7 @@ public struct SchemaRowsBlock: Sendable, Equatable {
     public var at: SchemaPosition
 }
 
-/// In a `re` block: a field or enum value named again, with attributes.
+/// In a block that starts with `...`, or a `re` block: a field or enum value named again, with attributes.
 public struct SchemaMention: Sendable, Equatable {
     public var name: String
     /// The connection's own field named, in `editors.since`.
@@ -173,6 +175,12 @@ public struct SchemaModelDecl: Sendable, Equatable {
     public var key: SchemaHeaderKey?
     public var members: [SchemaMember]
     public var at: SchemaPosition
+    /// Starts with `...`, and so adds to the table or enum of this name declared elsewhere.
+    public var adds = false
+    /// Holds the fields the schema's `table Person: ...` blocks add, gathered from them.
+    public var people = false
+    /// Where `connection` or another kind of table was written, if it was.
+    public var isConnection = false
 }
 
 /// A table's header key: `table Tag (list, id):`.
@@ -242,7 +250,7 @@ private struct Token {
     var column: Int
 }
 
-private let punctuation = ["<->", "{", "}", "(", ")", "[", "]", ",", ".", ":", "?", "@", "~", "="].map { Array($0.unicodeScalars) }
+private let punctuation = ["<->", "...", "{", "}", "(", ")", "[", "]", ",", ".", ":", "?", "@", "~", "="].map { Array($0.unicodeScalars) }
 
 private func isLetter(_ c: Unicode.Scalar) -> Bool {
     (c >= "A" && c <= "Z") || (c >= "a" && c <= "z") || c == "_"
@@ -441,14 +449,14 @@ private struct Parser {
         if `is`("enum") && peek().kind == .ident {
             next()
             let name = next()
-            let members = try body(.enum, column: start.column, owner: Owner(name: name.text, connectionTable: false))
-            return .model(SchemaModelDecl(form: .enum, name: name.text, main: nil, key: nil, members: members, at: at(name)))
+            let (members, adds) = try body(.enum, column: start.column, owner: Owner(name: name.text, connectionTable: false))
+            return .model(SchemaModelDecl(form: .enum, name: name.text, main: nil, key: nil, members: members, at: at(name), adds: adds))
         }
         if `is`("re") && peek().kind == .ident {
             next()
             let name = next()
             let storage = storageName("table")
-            let members = tableAttribute(storage) + (try body(.re, column: start.column))
+            let members = tableAttribute(storage) + (try body(.re, column: start.column).members)
             return .re(SchemaReDecl(name: name.text, members: members, at: at(name)))
         }
         if startsEnd() { throw fail("a connection as a field of one of its tables: `owner: Person (inverse Person.ownedLists[])`") }
@@ -474,8 +482,9 @@ private struct Parser {
             if let first = fields.first { key = SchemaHeaderKey(fields: fields, at: first.at) }
         }
         let storage = storageName("table")
-        let members = tableAttribute(storage) + (try body(.table, column: main?.column ?? column, owner: Owner(name: name.text, connectionTable: connectionTable)))
-        return SchemaModelDecl(form: .model, name: name.text, main: main, key: key, members: members, at: at(name))
+        let (members, adds) = try body(.table, column: main?.column ?? column, owner: Owner(name: name.text, connectionTable: connectionTable))
+        return SchemaModelDecl(form: .model, name: name.text, main: main, key: key, members: tableAttribute(storage) + members, at: at(name),
+                               adds: adds, isConnection: connectionTable)
     }
 
     /// `[ordered] Table.field` starts here.
@@ -509,10 +518,19 @@ private struct Parser {
         var connectionTable: Bool
     }
 
-    /// `:` ending a header line, then the lines indented further than `column`.
-    mutating func body(_ context: BlockContext, column: Int, owner: Owner? = nil) throws -> [SchemaMember] {
+    /// `:` ending a header line, then the lines indented further than `column`, and whether the
+    /// first of them is `...`.
+    mutating func body(_ context: BlockContext, column: Int, owner: Owner? = nil) throws -> (members: [SchemaMember], adds: Bool) {
         try expect(":")
         try endOfLine()
+        var owner = owner
+        let adds = (context == .table || context == .enum) && !atEnd && token.column > column && `is`("...")
+        if adds {
+            next()
+            try endOfLine()
+            // What a schema adds to people is kept in a table of its own.
+            if owner?.name == "Person" { owner?.name = schemaPeopleTable }
+        }
         var members: [SchemaMember] = []
         var values: [SchemaRowDecl] = []
         var valuesAt: SchemaPosition?
@@ -522,11 +540,11 @@ private struct Parser {
                 values.append(try row())
                 try endOfLine()
             } else {
-                members.append(contentsOf: try member(context, owner: owner))
+                members.append(contentsOf: try member(context, owner: owner, adds: adds))
             }
         }
         if context == .enum { members.append(.rows(SchemaRowsBlock(mode: .fixed, rows: values, at: valuesAt ?? SchemaPosition(line: 1, column: 1)))) }
-        return members
+        return (members, adds)
     }
 
     /// In an enum, a value rather than a field: a name not followed by a type.
@@ -535,9 +553,20 @@ private struct Parser {
         return token.kind == .ident && (peek().kind != .ident || `is`("as", peek())) && !`is`(":", peek())
     }
 
+    /// Whether a table's line names a field it already has, `authors as array "author_ids"`, rather
+    /// than declaring one.
+    func startsMention() -> Bool {
+        token.kind == .ident && ([.newline, .eof].contains(peek().kind) || [".", "@", "~", "as"].contains { `is`($0, peek()) })
+    }
+
     /// One member line (a `seed:` block takes the lines below it too), through its end of line.
-    mutating func member(_ context: BlockContext, owner: Owner?) throws -> [SchemaMember] {
+    mutating func member(_ context: BlockContext, owner: Owner?, adds: Bool = false) throws -> [SchemaMember] {
         let start = here
+        if `is`("...") {
+            throw SchemaSyntaxError(message: context == .table || context == .enum
+                ? "`...` goes first in its block, above what the block adds"
+                : "`...` starts a `table` or `enum` block that adds to one declared elsewhere", at: start)
+        }
         if `is`("@") || `is`("~") {
             let attr = try attribute()
             try endOfLine()
@@ -554,7 +583,7 @@ private struct Parser {
             try endOfLine()
             return [.modelAttribute(SchemaModelAttribute(sigil: .storage, name: "index", args: fields, at: start))]
         }
-        if context == .re {
+        if context == .re || (adds && context == .table && startsMention()) {
             let name: String
             if token.kind == .ident { name = next().text }
             else if token.kind == .string { name = next().stringValue ?? "" }
@@ -587,7 +616,7 @@ private struct Parser {
                 return [.mention(SchemaMention(name: name, join: SchemaJoinMention(table: table, columns: columns), attrs: [], at: start))]
             }
             let attributes = (storage.map { [$0] } ?? []) + (try attrs())
-            if attributes.isEmpty { throw fail("an attribute for `\(name)` (`re` blocks only annotate)") }
+            if attributes.isEmpty && context == .re { throw fail("an attribute for `\(name)` (`re` blocks only annotate)") }
             try endOfLine()
             return [.mention(SchemaMention(name: name, own: own, attrs: attributes, at: start))]
         }
@@ -618,7 +647,7 @@ private struct Parser {
             var link: (inverse: String, arity: SchemaArity, ordered: SchemaPosition?, array: Bool, at: SchemaPosition)?
             let orders = modifiers.filter { $0.name == "ordered" || $0.name == "unordered" }
             let direct = nodeSchema && arity == .many && !orders.isEmpty
-            var qualified = false
+            var qualified = false, hasDefault = false
             if `is`("(") {
                 next()
                 try expect("inverse")
@@ -663,6 +692,7 @@ private struct Parser {
                 link = (inverse, inverseArity, ordered, array, linkAt)
             }
             if `is`("=") {
+                hasDefault = true
                 skipDefault()
                 if context != .connection { defaulted.insert(name) }
             }
@@ -716,9 +746,9 @@ private struct Parser {
                 )
                 pendingConnections.append(SchemaConnectionDecl(spelling: .arrow, members: [.end(near), .end(far)], fields: own, at: start))
                 // The field also stands where it is written, so the table's fields keep their written order.
-                return [.field(SchemaFieldDecl(name: name, modifiers: [], type: type, arity: arity, attrs: [], at: start))]
+                return [.field(SchemaFieldDecl(name: name, modifiers: [], type: type, arity: arity, attrs: [], at: start, hasDefault: hasDefault))]
             }
-            return [.field(SchemaFieldDecl(name: name, modifiers: modifiers, type: type, arity: arity, attrs: attributes, at: start))]
+            return [.field(SchemaFieldDecl(name: name, modifiers: modifiers, type: type, arity: arity, attrs: attributes, at: start, hasDefault: hasDefault))]
         }
         throw fail("a field, a connection end `Table.field`, or an attribute")
     }
@@ -919,7 +949,8 @@ public func parseSchema(_ source: String, nodeSchema: Bool = false) -> SchemaPar
 /// leave out a field the table gives a default.
 public func compileCollectionSchema(_ source: String, nodeSchema: Bool = false) -> SchemaCheckResult {
     let parsed = parseSchema(source, nodeSchema: nodeSchema)
-    guard let file = parsed.file else { return SchemaCheckResult(diagnostics: parsed.diagnostics, models: [], connections: []) }
+    guard let parsedFile = parsed.file else { return SchemaCheckResult(diagnostics: parsed.diagnostics, models: [], connections: []) }
+    let (file, additions) = joinedTables(parsedFile)
     var result = checkSchema(file)
     // A connection field stands as both a field and an end, so one mistake can be reported twice.
     let endLines = Set(result.diagnostics.filter { $0.code == "duplicate-end" }.map(\.line))
@@ -931,8 +962,12 @@ public func compileCollectionSchema(_ source: String, nodeSchema: Bool = false) 
     result.diagnostics.removeAll { diagnostic in
         diagnostic.code == "missing-value" && parsed.defaulted.contains { diagnostic.message.hasSuffix("needs a value for `\($0)`") }
     }
-    if !parsed.diagnostics.isEmpty {
-        result.diagnostics = (parsed.diagnostics + result.diagnostics).enumerated().sorted {
+    let before = parsed.diagnostics + additions
+    if !before.isEmpty {
+        // A mistake in what a block adds may be one in the table it makes too.
+        let told = Set(before.map { "\($0.line):\($0.code)" })
+        result.diagnostics.removeAll { told.contains("\($0.line):\($0.code)") }
+        result.diagnostics = (before + result.diagnostics).enumerated().sorted {
             ($0.element.line, $0.element.column, $0.offset) < ($1.element.line, $1.element.column, $1.offset)
         }.map(\.element)
     }
