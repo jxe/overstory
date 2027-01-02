@@ -163,6 +163,13 @@ public struct ViewAction: Sendable, Equatable {
         input = drawn.mapValues(ViewValue.input)
     }
 
+    /// This call with `value`, as a view was drawn with it, for its parameter `name`.
+    func giving(_ value: JSONValue, as name: String) -> ViewAction {
+        var call = giving([name: ViewValue.input(value)])
+        call.drawn[name] = value
+        return call
+    }
+
     /// This call with more of its input given, as a form or a control does.
     public func giving(_ more: [String: JSONValue]) -> ViewAction {
         var call = self

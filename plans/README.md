@@ -163,8 +163,8 @@ found on Joe's Mac were converted on 2027-01-01. What is left is checking trees 
 on the host and other people's directories, a fingerprint fix, and no longer reading the old forms.
 
 **[Schema language 012: `List`, `Section` and `Card`, and no `Column`](soon/schema-language-012-lists-sections-and-groups.md).**
-The Beetle chapter replaced `Rows`, `group` and `Column` with `List`, `Section`, `Card` and views of several elements, and the code has them now. What is left is moving a line between
-sections in Story, and converting the directory seed and the stored schemas once every Story draws a `List`.
+The Beetle chapter replaced `Rows`, `group` and `Column` with `List`, `Section`, `Card` and views of several elements, and the code has them now. What is left is `beetle fmt`
+rewriting the older forms, and converting the directory seed and the stored schemas once every Story draws a `List`.
 
 **[Live 003: presence on the tree's watch](soon/live-003-presence-on-the-watch.md).**
 One stream per tree in place of two, with presence as an option on the watch and its POSTs at the

@@ -10,7 +10,7 @@ import type {
 } from "./ast.ts";
 import { addsTo } from "./ast.ts";
 import { asked, parseView } from "./parse.ts";
-import { actionLine, BLANK, isBlank, replaced } from "./facts.ts";
+import { actionLine, BLANK, isBlank, moveActions, replaced } from "./facts.ts";
 import { pageSource, type PageSource } from "./blocks.ts";
 import { CONTROLS, ELEMENT_TYPES, DOWN, PLACEMENTS, SPACED, STEPS, WIDTH, type AttributeKind } from "./elements.ts";
 import { Lets } from "./lets.ts";
@@ -432,6 +432,8 @@ interface Place {
   drawnElsewhere?: boolean;
   /** In a `List`, whose `Section`s hold lines. */
   inList?: boolean;
+  /** The `Section` in a `List` it is a line of, and the name of that section's row. */
+  section?: { element: Element; name: string };
 }
 
 export class Checker {
@@ -444,6 +446,10 @@ export class Checker {
   readonly views = new Map<string, { decl: ViewDecl; from: string }>();
   readonly rules = new Map<string, { decls: RuleDecl[]; from: string }>();
   readonly mutations = new Map<string, { decl: MutationDecl; from: string }>();
+  /** The lines a reader can move to another `Section`, with the unnamed mutation that does. */
+  readonly moves = new Map<Element, { name: string; args: string[] }>();
+  /** The `Section`s such lines can move to, with the name of each one's row and the mutations that take it. */
+  readonly takes = new Map<Element, { name: string; moves: string[] }>();
   private readonly uses: string[] = [];
   /** What each used file's own rules are, by the file. */
   private readonly owners = new Map<string, Checker["rules"]>();
@@ -1257,12 +1263,17 @@ export class Checker {
       }
     }
     this.elementType(el, inner, ctx, place);
+    if (el.type === "Row" && place.section && forAttribute?.value.kind === "for" && where?.value.kind === "where") {
+      this.move(el, place.section, forAttribute.value.bindings, where.value.conditions, inner);
+    }
+    const sections = el.type === "Section" && place.inList && forAttribute?.value.kind === "for" ? forAttribute.value.bindings : [];
     const inside: Place = {
       // A `Rows` draws its children as the cells of a line.
       parent: el.type === "Rows" ? "Row" : el.type,
       form: el.type === "Form" ? { action: this.calledMutation(el) } : place.form,
       drawnElsewhere: place.drawnElsewhere,
       inList: el.type === "List",
+      ...(sections.length === 1 && !sections[0]!.pair ? { section: { element: el, name: sections[0]!.name } } : {}),
     };
     if (el.type === "List" || (el.type === "Section" && place.inList)) this.listLines(el);
     for (const child of el.children ?? []) {
@@ -1460,10 +1471,38 @@ export class Checker {
     this.unnamed(e, line, reader);
   }
 
-  /** Keeps an action's one line as an unnamed mutation, its parameters the names the line uses. */
-  private unnamed(e: Expr, line: LineBody, scope: Scope): void {
+  /** Keeps what moving a line to another `Section` does, where its conditions say, as an unnamed mutation. */
+  private move(el: Element, section: { element: Element; name: string }, bindings: Binding[], where: Expr[], scope: Scope): void {
+    let isFixed = false;
+    for (const b of bindings) walk(b.source, (x) => { if (x.kind === "name" && x.name === section.name) isFixed = true; });
+    if (isFixed || bindings.some((b) => b.name === section.name || b.pair?.name === section.name)) return;
+    const actions = moveActions(where, section.name);
+    if (!actions) return;
+    const lines = actions.flatMap((e): Line[] => {
+      const line = actionLine(e);
+      return line && line.kind !== "state" ? [{ ...line, span: e.span, blankBefore: false, comments: [] }] : [];
+    });
+    const reported = this.diagnostics.length;
+    const reader = scope.child();
+    reader.set(BLANK, { ty: scope.get(section.name)?.ty ?? ANY, kind: "blank" });
+    this.lines(lines, reader, { mutation: true, action: false }, null, null, []);
+    const params = this.paramsOf(actions, reader);
+    // Conditions that no mutation can make so are still good conditions.
+    const isRefused = lines.length < actions.length || this.diagnostics.length > reported;
+    this.diagnostics.length = reported;
+    if (isRefused) return;
+    const name = `move:${el.span.line}:${el.span.column}`;
+    this.mutations.set(name, { decl: { kind: "mutation", name, nameSpan: el.typeSpan, params: [...params.values()], body: lines, span: el.span }, from: this.source.path });
+    this.moves.set(el, { name, args: [...params.keys()].filter((n) => n !== BLANK) });
+    const takes = this.takes.get(section.element) ?? { name: section.name, moves: [] };
+    takes.moves.push(name);
+    this.takes.set(section.element, takes);
+  }
+
+  /** The names some actions use, as an unnamed mutation's parameters. */
+  private paramsOf(actions: Expr[], scope: Scope): Map<string, Param> {
     const params = new Map<string, Param>();
-    walk(e, (x) => {
+    for (const e of actions) walk(e, (x) => {
       if (x.kind !== "name" || params.has(x.name)) return;
       const bound = scope.get(x.name);
       if (!bound) return;
@@ -1471,6 +1510,12 @@ export class Checker {
       if (type === null) this.error("not-an-action", `${x.name} can't be given to an action on its own; write this as a mutation`, x.span);
       params.set(x.name, { name: x.name, span: x.span, ...(type ? { type: { ...type, span: x.span } } : {}) });
     });
+    return params;
+  }
+
+  /** Keeps an action's one line as an unnamed mutation, its parameters the names the line uses. */
+  private unnamed(e: Expr, line: LineBody, scope: Scope): void {
+    const params = this.paramsOf([e], scope);
     const name = `do:${e.span.line}:${e.span.column}`;
     const decl: MutationDecl = { kind: "mutation", name, nameSpan: e.span, params: [...params.values()], body: [{ ...line, span: e.span, blankBefore: false, comments: [] }], span: e.span };
     this.mutations.set(name, { decl, from: this.source.path });

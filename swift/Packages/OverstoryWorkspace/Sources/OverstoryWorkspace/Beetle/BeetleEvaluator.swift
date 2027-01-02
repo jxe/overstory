@@ -472,8 +472,26 @@ public struct BeetleViews: Sendable {
     public func rows(_ rows: [String: SchemaRowsByTable], after name: String, from file: String, arguments: [String: JSONValue],
                      context: BeetleContext) -> (rows: [String: SchemaRowsByTable], isChanged: Bool)? {
         let parts = name.split(separator: ":")
-        guard parts.count == 3, parts[0] == BeetleWord.does, let line = Int(parts[1]), let column = Int(parts[2]), let program = programs[file] else { return nil }
+        guard parts.count == 3, [BeetleWord.does, BeetleWord.move].contains(String(parts[0])), let line = Int(parts[1]), let column = Int(parts[2]), let program = programs[file] else { return nil }
         let at = BeetlePosition(line: line, column: column)
+        if parts[0] == BeetleWord.move {
+            let bodies = program.written.compactMap { declaration -> BeetleElement? in
+                switch declaration {
+                case .view(let view): view.body
+                case .element(let element): element
+                default: nil
+                }
+            }
+            guard let moves = bodies.lazy.compactMap({ $0.line(at: at)?.moves }).first, !moves.isEmpty else { return nil }
+            // Each part reads the rows from before the move.
+            let run = BeetleRun(self, rows, context, [:], false)
+            var changed = (rows: rows, isChanged: false)
+            for move in moves {
+                guard let next = try? run.rows(changed.rows, after: move, arguments, program) else { return nil }
+                changed = (next.rows, changed.isChanged || next.isChanged)
+            }
+            return changed
+        }
         for declaration in sources.parsed[file] ?? [] {
             let element: BeetleElement? = switch declaration {
             case .view(let view): view.body
@@ -493,6 +511,14 @@ public struct BeetleViews: Sendable {
 }
 
 private extension BeetleElement {
+    /// The line of a list that starts at `position`, in this or an element inside it.
+    func line(at position: BeetlePosition) -> BeetleElement? {
+        if at == position { return self }
+        if case .expr(.element(let other))? = self["else"], let found = other.line(at: position) { return found }
+        for case .element(let child) in children { if let found = child.line(at: position) { return found } }
+        return nil
+    }
+
     /// The action written at `position`, in this or an element inside it.
     func expr(at position: BeetlePosition) -> BeetleExpr? {
         for attribute in attributes {
@@ -1392,6 +1418,16 @@ private final class BeetleRun {
             else if linkAttributes[element.type] == attribute.name || attribute.name == "then", let link = link(value, place) {
                 props[attribute.name] = link
             } else { props[attribute.name] = isShown(attribute.name) ? value.shown : value.prop }
+        }
+        // A line that can move to another `Section`, and what each section gives the lines that move to it.
+        if !element.moves.isEmpty, let at = element.at {
+            let used = element.moves.reduce(into: Set<String>()) { $0.formUnion($1.names) }.subtracting([BeetleWord.blank])
+            let action = BeetleAction(name: "\(BeetleWord.move):\(at.line):\(at.column)", arguments: used.sorted().compactMap { name in names[name].map { (name: name, value: $0) } },
+                                      kind: .mutation(from: place.program.path), fills: BeetleWord.blank)
+            props["move"] = BeetleValue.action(action).prop
+        }
+        if !element.takes.isEmpty, let name = element.attributes.bindings?.first?.name {
+            props["takes"] = .object(Dictionary(element.takes.map { ("\(BeetleWord.move):\($0.line):\($0.column)", (names[name] ?? .null).prop) }) { $1 })
         }
         guard isControl else { return props }
         // What a client needs beyond what is written: what the control shows, the state it is

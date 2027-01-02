@@ -322,6 +322,68 @@ struct BeetleTests {
         #expect(try after(before, 8, .string("x")) == nil)
     }
 
+    @Test("A line moved to another Section shows there before the host has moved it")
+    func movedLines() throws {
+        let schema = """
+        main table Guide:
+          name: Text
+          owner: Person (inverse Person.guides[])
+          editors: unordered Person[] (inverse Person.edits[])
+        """
+        let code = """
+        import schema.beetle
+
+        let all_guides = all g in Guide where g.name != "x"
+
+        view:
+          <List>
+            <Section>  | each o in Guide.owner
+              <Row>    | each g in all_guides where g.owner = o
+                <Text>{g.name}</Text>
+              </Row>
+            </Section>
+            <Section>  | each e in Guide.editors
+              <Row>    | each g in Guide where e in g.editors
+                <Text>{g.name}</Text>
+              </Row>
+              <Row>    | each g in Guide where e != g.owner
+                <Text>{g.name}</Text>
+              </Row>
+            </Section>
+          </List>
+        """
+        let path = "/schema.beetle", views = try BeetleViews(path: "/a.beetle", files: ["/a.beetle": code, path: schema])
+        let result = compileCollectionSchema(schema), context = BeetleContext(me: "tr_ann")
+        let logical = try schemaLogicalFromRows(result, layout: schemaLayout(result, store: .files), rows: [
+            "Guide": [("g1", "tr_ann"), ("g2", "tr_bob")].map { ["id": .string($0.0), "name": .string($0.0), "owner": .string($0.1), "editors": .array([.string($0.1)])] },
+        ], now: "2026-11-01T00:00:00.000Z")
+        let before = [path: try schemaRowsFromLogical(result, layout: schemaLayout(result, store: .database), tables: logical)]
+        /// Each line that can move, with the action that moves it and what it says.
+        func lines(_ rows: [String: SchemaRowsByTable]) throws -> [(name: String, arguments: [String: JSONValue], text: String)] {
+            func found(_ node: BeetleNode) -> [(name: String, arguments: [String: JSONValue], text: String)] {
+                guard case .element(_, let props, let children, _) = node else { return [] }
+                guard case .object(let move)? = props["move"], case .object(let arguments)? = move["args"] else { return children.flatMap(found) }
+                return [(move["action"]?.stringValue ?? "", arguments, node.text)]
+            }
+            return try views.draw("", input: [:], rows: rows, context: context).flatMap(found)
+        }
+        let first = try lines(before)
+        // The last Row's condition can't be made so.
+        #expect(first.map(\.name) == ["move:8:7", "move:8:7", "move:13:7", "move:13:7"])
+        let bob = JSONValue.object(["row": .string("Person"), "key": .string("tr_bob")])
+        for index in [0, 2] {
+            let name = first[index].name
+            var arguments = first[index].arguments
+            arguments["_"] = bob
+            let moved = try #require(views.rows(before, after: name, from: "/a.beetle", arguments: arguments, context: context))
+            #expect(moved.isChanged)
+            let texts = try lines(moved.rows).filter { $0.name == name }.map(\.text)
+            #expect(texts == ["g1", "g2"])
+            // Rows that have the move already aren't changed by it.
+            #expect(views.rows(moved.rows, after: name, from: "/a.beetle", arguments: arguments, context: context)?.isChanged == false)
+        }
+    }
+
     @Test("A fact about state sets it, and a control on it shows it")
     func stateFacts() throws {
         let key = BeetleStateKey(instance: "", name: "q", isKept: false)

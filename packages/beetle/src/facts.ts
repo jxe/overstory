@@ -63,6 +63,33 @@ export function readBefore(target: Expr, value: Expr): Expr {
     : x.kind === target.kind && path(x) === own ? { kind: "unary", operator: "^", operand: x, span: x.span } : undefined);
 }
 
+/**
+ * What moving a line to another `Section` does, each part as an action, where `section` is the name
+ * of the section's row: makes each of the line's conditions that names it so for `_` instead. Null
+ * when one of them isn't a fact a line can make so, or none names it.
+ */
+export function moveActions(where: readonly Expr[], section: string): Expr[] | null {
+  const names = (e: Expr): boolean => {
+    let found = false;
+    replaced(e, (x) => { if (x.kind === "name" && x.name === section) found = true; return undefined; });
+    return found;
+  };
+  const filled = (e: Expr): Expr => replaced(e, (x) => (x.kind === "name" && x.name === section ? { kind: "name", name: BLANK, span: x.span } : undefined));
+  const conditions = where.flatMap(function each(e): Expr[] { return e.kind === "binary" && e.operator === "and" ? [e.left, e.right].flatMap(each) : [e]; });
+  const actions: Expr[] = [];
+  for (const e of conditions.filter(names)) {
+    if (e.kind !== "binary") return null;
+    if (e.operator === "==") {
+      const [target, value] = e.left.kind === "field" && !names(e.left) ? [e.left, e.right] : [e.right, e.left];
+      if (target.kind !== "field" || names(target)) return null;
+      actions.push({ ...e, left: target, right: filled(value) });
+    } else if ((e.operator === "in" || e.operator === "∈") && e.right.kind === "field") {
+      actions.push({ kind: "unary", operator: "not", operand: e, span: e.span }, filled(e));
+    } else return null;
+  }
+  return actions.length ? actions : null;
+}
+
 /** True when `_` is somewhere in `e`. */
 function holdsBlank(e: Expr): boolean {
   let found = false;

@@ -735,11 +735,11 @@ extension Cursor {
             skipSpace()
             if accept("/>") {
                 source.openings[start] = (position, start)
-                return BeetleElement(type: type, offset: start, attributes: beetleAttributesNow(type, attributes), children: [])
+                return BeetleElement(type: type, offset: start, attributes: beetleAttributesNow(type, attributes), children: [], at: source.position(at: start))
             }
             if accept(">") {
                 source.openings[start] = (position, start)
-                return BeetleElement(type: type, offset: start, attributes: beetleAttributesNow(type, attributes), children: try children(of: type))
+                return BeetleElement(type: type, offset: start, attributes: beetleAttributesNow(type, attributes), children: try children(of: type), at: source.position(at: start))
             }
             if atEnd { throw failure("Unclosed <\(type)>", at: start) }
             attributes.append(try attribute())

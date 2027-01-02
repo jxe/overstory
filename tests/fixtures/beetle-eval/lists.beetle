@@ -42,6 +42,25 @@ view Writers:
     </Row>
   </List>
 
+// A line moves to another section where its conditions can be made so for it.
+view Moving:
+  <List>
+    <Section>  | each c in Practice.authors, sort by c.name
+      <Text style="heading">{c.name}</Text>
+      <Row>    | each p in Practice where c in p.authors and p.name != "", sort by p.name
+        <Text>{p.name}</Text>
+      </Row>
+      <Row>    | each l in c.ownedLists, sort by l.name
+        <Text>{l.name}</Text>
+      </Row>
+    </Section>
+    <Section>  | each o in List.owner, sort by o.name
+      <Row>    | each l in List where l.owner != o, sort by l.name
+        <Text>{l.name}</Text>
+      </Row>
+    </Section>
+  </List>
+
 view Data:
   let shown = all l in List where count(l.items) > 0
 

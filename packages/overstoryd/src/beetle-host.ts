@@ -351,7 +351,7 @@ export class BeetleHost implements AsyncDisposable {
     try {
       const { program } = await this.check(head.root as ObjectHash, handle.path);
       const declared = program.check.views.some((v) => v.name === handle.name) || program.check.mutations.some((m) => m.name === handle.name)
-        || (handle.name.startsWith("do:") && program.checker.mutations.has(handle.name));
+        || (/^(do|move):/.test(handle.name) && program.checker.mutations.has(handle.name));
       return declared;
     } catch {
       return false;
@@ -613,7 +613,7 @@ export class BeetleHost implements AsyncDisposable {
     const versioned = async (node: ViewNode | string): Promise<ViewNode | string> => {
       if (typeof node === "string") return node;
       const props = { ...node.props };
-      for (const name of ["action", "then"]) {
+      for (const name of ["action", "then", "move"]) {
         const call = props[name];
         if (!called(call)) continue;
         // A mutation in a page that doesn't check can't run, and its call has no version.

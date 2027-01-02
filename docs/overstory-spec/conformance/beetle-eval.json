@@ -53,7 +53,7 @@
     "/supplies/controls.beetle": "// Actions and controls as facts.\nfrom data/schema.beetle import List, Practice, Person, Visibility\nimport mutations.beetle\n\nmutation pin(l: List, p: Practice, on: Bool):\n  p in l.items = on\n\nview(l: List):\n  state q = \"\"\n  keep by = \"name\"\n\n  <Column>\n    <TextField do={q = _} placeholder=\"Search\" />\n    <Picker do={by = _} options={[\"name\", \"authors\"]}>Sort by</Picker>\n    <Button do={q = ^q + \"!\"}>Shout</Button>\n    <Text style=\"heading\" do={l.name = _} />\n    <Text do={renameList(l, name: _)} />\n    <TextField do={renameList(l, name: trim(_))} then={q = \"\"} />\n    <Picker do={l.visibility = _}>Visibility</Picker>\n    <Menu label=\"{count(l.items)}\" icon=\"bookmark\" on={count(l.items) > 0}>\n      <Toggle do={p in l.items = _}\n        for={p in Practice}\n        orderBy={p.name}\n      >\n        {p.name}\n      </Toggle>\n    </Menu>\n    <Menu label=\"…\">\n      <Toggle icon=\"pin\" do={pin(l, p, _)}\n        for={p in Practice}\n        orderBy={p.name}\n      >\n        {p.name}\n      </Toggle>\n      <Button do={not p in l.items}\n        for={p in l.items}\n      >\n        Remove {p.name}\n      </Button>\n      <Button do={me in l.reactions with emoji: \"👍\" = (not me in ^l.reactions)}>Like</Button>\n      <Toggle icon=\"hand.thumbsup\" do={me in l.reactions with emoji: \"👍\" = _}>{count(l.reactions)}</Toggle>\n      <Button icon=\"trash\" do={not l}>Delete</Button>\n    </Menu>\n    <Text if={l.items = [], l.tags != l.tags}>Empty</Text>\n    <Text\n      for={o in List}\n      where={o.contributors = [], o.items != l.items}\n      orderBy={o.name}\n    >\n      {o.name}\n    </Text>\n    <Text if={l.items = l.items}>Same</Text>\n  </Column>\n",
     "/supplies/drawing.beetle": "from data/schema.beetle import List as L, Practice\nfrom more.beetle import mine, retitle as rename\nimport parts/cards.beetle\n\nview Named(l: L, on: Bool?):\n  state open = on ?? true\n  keep size = count(l.items)\n\n  <Column key={l.id} stretch grow={2}>\n    Some text   over\n    two lines, {l.name}{size} and \\{braces}\n    // a comment between\n    more <Text>inline</Text> after\n    // a comment before\n\n    <Toggle value={open}>Open</Toggle>\n    <Button action={set(open, not open)} if={open}>Close</Button>\n    <Text if={not open} fallback={<Text style=\"secondary\">It is open</Text>}>Closed</Text>\n    <Button action={rename(l, name: l.name + \"!\")} then=\"../Home.beetle\">Shout</Button>\n  </Column>\n\nview:\n  <Column>\n    <Named l={l} on={null} for={l in L} where={mine(l)} orderBy={l.name desc} />\n    <Named l=\"L2\" on={false} />\n    <Link to=\"https://example.com/a\" /><Link to={\"#top\"} />\n  </Column>\n\nview Grouped:\n  <Column>\n    <Row for={l in L, p in l.items} group={p.authors} orderBy={l.name, p.name desc}>\n      <Text>{l.name}</Text>\n      <Text>{p.name}</Text>\n    </Row>\n    <Rows for={p in Practice} where={\"a\" in p.name} group={p.lists}><Text>{p.name}</Text></Rows>\n    <Rows for={p in Practice} where={p.name == \"no\"} fallback={<Text>None</Text>}><Text>{p.name}</Text></Rows>\n    <Text for={l in L, o in L} orderBy={l.about, l.name} limit={4}>{l.visibility}</Text>\n    <Text for={(p, r) in L.reactions} key={p.name}>{p.name}{r.emoji}</Text>\n  </Column>\n\nview Inputs(i: Int?, n: Number?, b: Bool?, d: Date?, t, l: L?, p: Person?, v: Visibility?, tag: Tag?, many: L[]):\n  { i: i, n: n, b: b, d: d, t: t, l: l, p: p, v: v, tag: tag.name, many: many.name }\n",
     "/supplies/expressions.beetle": "import data/schema.beetle\n\nenum Mood:\n  Calm\n  \"Very loud\"\n\nview Values(l: List, n: Int?, day: Date?, moods: Mood[]):\n  {\n    order: 1 + 2 * 3 - 4 / 2\n    chained: 1 - 2 - 3\n    negative: -n\n    divided: 1 / 0\n    decimals: 0.1 + 0.2\n    logic: not false and n == null or false\n    choice: n == null ? \"none\" : n > 2 ? \"many\" : \"few\"\n    coalesced: l.about ?? \"nothing\"\n    nulls: [null == null, null != 1, null < 1, n >= 3, not null]\n    compared: [\"a\" < \"b\", \"B\" < \"a\", \"é\" > \"z\", 2 >= 2, true > false, \"1\" == 1]\n    joined: \"a\" + 1 + true + null\n    inside: [\"b\" in \"abc\", \"\" in \"abc\", \"B\" in \"abc\", 2 in [1, 2], 3 ∉ [1, 2], [1, 2] excludes 2]\n    lists: [[1, 2] + [2, 3], [1, 2] + 4, [1, 2, 3] - [2], [1, 2] - 1]\n    texts: [lower(\"ÀB\"), upper(\"straße\"), trim(\"  a b \"), length(\"👍🏽é\"), length([1, 2])]\n    escaped: \"a\\\"b\\\\c\\n\\{d}\"\n    days: [day + 1d, day - 36h, day + 1ms]\n    between: [day - \"2026-11-01\", \"2026-11-11T12:00:00Z\" - day, l.created - \"2026-10-31\"]\n    notDates: [\"List 1\" + 2, \"List 1\" - 2, \"2026-02-30\" + 1d]\n    zones: [\"2026-11-01T10:00:00+02:00\" + 0s, \"2026-11-01T10:00\" + 0s]\n    record: [{ b: 1, a: [l, l.visibility], c: null }]\n    who: [me, me.name, me.handle, community, page.title]\n    row: [l, l == \"L1\", l.visibility == Public, l.visibility, l.visibility.name]\n    enums: [moods, Calm, Calm in moods, Visibility]\n    counts: [count(l.items), count(List), count(x in l.items where \"Say\" in x.about), exists(x in List where x.owner == me)]\n    totals: [sum([1, 2.5, null]), min(List.name), max(List.name), min([]), max([3, null, 9])]\n    reached: [l.items.name, l.items.authors.name, List.owner, l.tags.practices.name]\n    people: [Person, count(Person), me.ownedLists.name, me.practices.name]\n    pairs: [for={(p, r) in l.reactions} { who: p.name, with: r.emoji }]\n    counted: count((p, r) in l.reactions where r.emoji == \"👍\")\n  }\n",
-    "/supplies/lists.beetle": "// Views of several elements, lists in sections, cards, and paths from the rows a `let` names.\nimport data/schema.beetle\nfrom named.beetle import lists, latest\n\nlet liked(least: Int) = all l in List where count(l.reactions) >= least, sort by l.name\n\nview(q: Text):\n  let found = all l in List where q in l.name, sort by l.name\n\n  <Text style=\"heading\">{count(found)} lists by {count(found.owner)}</Text>\n  // Nobody made what nobody found.\n  <Text>Nobody you know</Text>  | if not me in found.owner\n\n  <List spacing=\"small\">\n    <Section>                   | each owner in found.owner, sort by owner.name\n      <Text style=\"heading\">{owner.name}</Text>\n      <Row>                     | each l in found where l.owner = owner\n        <Text>{l.name}</Text>\n        <People value={l.contributors} />\n      </Row>\n    </Section>\n    <Text>None</Text>           | else\n  </List>\n  <Row>\n    <Two q={q} />\n    <Two q=\"none of them\" />\n    <Card>                      | each p in found.items, sort by p.name\n      <Text>{p.name}</Text>\n    </Card>\n  </Row>\n\nview Two(q: Text):\n  <Text>{l.name}</Text>  | each l in List where q in l.name, sort by l.name\n  <Text left>Searched for {q}</Text>\n\nview Writers:\n  <Text>{a.name}</Text>  | each a in lists.items.authors, sort by a.name\n  <Text>{o.name}</Text>  | each o in liked(1).owner, sort by o.name\n  <List>\n    <Row>                | each l in latest\n      <Text>{l.name}</Text>\n    </Row>\n  </List>\n\nview Data:\n  let shown = all l in List where count(l.items) > 0\n\n  {\n    owners: [\n      { name, lists: count(l in shown where l.owner = o) }  | each o in shown.owner, sort by o.name\n    ]\n  }\n",
+    "/supplies/lists.beetle": "// Views of several elements, lists in sections, cards, and paths from the rows a `let` names.\nimport data/schema.beetle\nfrom named.beetle import lists, latest\n\nlet liked(least: Int) = all l in List where count(l.reactions) >= least, sort by l.name\n\nview(q: Text):\n  let found = all l in List where q in l.name, sort by l.name\n\n  <Text style=\"heading\">{count(found)} lists by {count(found.owner)}</Text>\n  // Nobody made what nobody found.\n  <Text>Nobody you know</Text>  | if not me in found.owner\n\n  <List spacing=\"small\">\n    <Section>                   | each owner in found.owner, sort by owner.name\n      <Text style=\"heading\">{owner.name}</Text>\n      <Row>                     | each l in found where l.owner = owner\n        <Text>{l.name}</Text>\n        <People value={l.contributors} />\n      </Row>\n    </Section>\n    <Text>None</Text>           | else\n  </List>\n  <Row>\n    <Two q={q} />\n    <Two q=\"none of them\" />\n    <Card>                      | each p in found.items, sort by p.name\n      <Text>{p.name}</Text>\n    </Card>\n  </Row>\n\nview Two(q: Text):\n  <Text>{l.name}</Text>  | each l in List where q in l.name, sort by l.name\n  <Text left>Searched for {q}</Text>\n\nview Writers:\n  <Text>{a.name}</Text>  | each a in lists.items.authors, sort by a.name\n  <Text>{o.name}</Text>  | each o in liked(1).owner, sort by o.name\n  <List>\n    <Row>                | each l in latest\n      <Text>{l.name}</Text>\n    </Row>\n  </List>\n\n// A line moves to another section where its conditions can be made so for it.\nview Moving:\n  <List>\n    <Section>  | each c in Practice.authors, sort by c.name\n      <Text style=\"heading\">{c.name}</Text>\n      <Row>    | each p in Practice where c in p.authors and p.name != \"\", sort by p.name\n        <Text>{p.name}</Text>\n      </Row>\n      <Row>    | each l in c.ownedLists, sort by l.name\n        <Text>{l.name}</Text>\n      </Row>\n    </Section>\n    <Section>  | each o in List.owner, sort by o.name\n      <Row>    | each l in List where l.owner != o, sort by l.name\n        <Text>{l.name}</Text>\n      </Row>\n    </Section>\n  </List>\n\nview Data:\n  let shown = all l in List where count(l.items) > 0\n\n  {\n    owners: [\n      { name, lists: count(l in shown where l.owner = o) }  | each o in shown.owner, sort by o.name\n    ]\n  }\n",
     "/supplies/more.beetle": "import data/schema.beetle\n\nmutation clash(l: List, m: List):\n  l.name = \"One\"\n  m.name = \"Two\"\n\nmutation renameAll(owner: Person, prefix: Text):\n  for l in List where l.owner == owner:\n    l.name = prefix + l.name\n\nmutation existsAndNot(l: List, p: Practice):\n  l.items(p)\n  not l.items(p)\n\nview SameOwner:\n  {\n    lists: [for={l in List} orderBy={l.name} {\n      name\n      others: [for={o in List} where={o.owner == l.owner and o.id != l.id} orderBy={o.name} limit={1} { name }]\n    }]\n  }\n\nrule mine(l: List):\n  l.owner == me\nrule mine(l: List):\n  me in l.contributors\n\nview Conditions(who: Person, since: Text, names: Text[], minimum: Int):\n  {\n    equal: [for={l in List} where={l.owner == who} { name }]\n    notEqual: [for={l in List} where={l.owner != who} { name }]\n    enumValue: [for={l in List} where={l.visibility == Public and not l.openToEdits} { name }]\n    either: [for={l in List} where={l.name == \"Open\" or l.kind == Tagged} { name }]\n    dates: [for={l in List} where={l.modified > since} { name }]\n    inList: [for={l in List} where={l.name in names} { name }]\n    notInList: [for={l in List} where={l.name ∉ names} { name }]\n    joined: [for={l in List} where={l.name + \"!\" == \"Open!\"} { name }]\n    lengths: [for={l in List} where={length(l.name) >= minimum} { name }]\n    fallbackValue: [for={l in List} where={(l.about ?? \"none\") == \"none\"} { name }]\n    through: [for={p in Practice} where={who in p.authors} { name }]\n    chain: [for={l in List} where={who in l.items.authors} { name }]\n    rule: [for={l in List} where={mine(l)} { name }]\n    flag: [for={l in List} where={l.openToEdits} { name }]\n    text: [for={l in List} where={l.about != null} { name }]\n    signedIn: [for={l in List} where={me != null} { name }]\n    arithmetic: [for={p in Practice} where={length(p.name) * 2 - 1 > 10} { name }]\n    firstOpen: [for={l in List} where={l.visibility == Public} orderBy={l.name} limit={1} { name }]\n  }\n\nview Shapes:\n  {\n    lists: [for={l in List} orderBy={l.name} {\n      title: name\n      by: l.owner { name }\n      kind: { name }\n      firstTag: if={count(l.tags) > 0} { count: count(l.tags), name: l.name }\n      tags: [for={t in l.tags} { name, of: list { name }, curator: list.owner { handle } }]\n    }]\n  }\n\nview Owners:\n  <Column for={l in List} orderBy={l.name}>\n    <Text for={o in List} where={o.owner == l.owner, o != l}>{o.name} {count(o.items)}</Text>\n  </Column>\n\nmutation retitle(l: List, name: Text):\n  l.name = name\nmutation share(l: List, visibility: Visibility):\n  l.visibility = visibility\nmutation tagAll(l: List, tags: Tag[], since: Date?):\n  l.openToEdits = true\n\nview NameField:\n  <TextField name=\"name\" />\n\nview Controls(l: List):\n  <Column>\n    <Text editable value={l.name} action={retitle(l)} />\n    <Picker value={l.visibility} action={share(l)} />\n    <Form action={share(l: l)}>\n      <Picker name=\"visibility\" initial={Private}>Who sees it</Picker>\n      <Button>Save</Button>\n    </Form>\n    <Form action={retitle(l: l)}>\n      <NameField />\n    </Form>\n    <Count of={l.items} />\n    <Bullet value={l.owner} />\n  </Column>\n",
     "/supplies/named-uses.beetle": "// Notes, and names used from another file, whose `shown` isn't this file's.\nimport data/schema.beetle\nimport parts/cards.beetle\nfrom named.beetle import lists, listsOf, latest\n\nlet shown(p: Practice) = (p.name != \"Feasts\")\nlet total = count(List)\n\nview(q: Text):\n  state open = true\n  let found = all p in Practice where q in p.name, shown(p) sort by p.name desc\n  let busy = count(l in found where count(l.lists) > 0) > 0\n\n  <Column>\n    <Text>{total} lists, {count(lists)} of them shown, {p.name} \\| {owner.name}</Text>  | each p in found, owner in p.authors\n                                                                                         |   sort by owner.name\n    <Column>                 | each person in Person where count(listsOf(person)) > 0 // for each\n      <Text>{l.name}</Text>  | each l in listsOf(person)\n                             |   where\n                             |     count(l.items) > 0\n      <Text>None</Text>      | else\n    </Column>\n    <Text>{l.name}</Text>    | each l in latest\n    <Text                    | if busy, open\n      style=\"heading\">Busy</Text>\n    <Text>{l.name}{p in found ? \"!\" : \"\"}</Text>   | each l in lists, p in l.items\n    <Text>Not {count(found)}</Text>  | if not (exists(found))\n    <Text>None at all</Text> | else\n  </Column>\n\nview Data(owner: Person):\n  let theirs = all l in listsOf(owner)\n\n  {\n    any: count(theirs) > 0\n    lists: [{                 | each l in theirs\n      name\n      items: [{ name }]       | each p in l.items sort by p.name limit 1\n      kind: { name: kind }    | if count(l.items) > 0\n    }]\n    latest: [\n      { name, owner: { name } }  | each l in latest\n    ]\n  }\n",
     "/supplies/named.beetle": "// Names for rows, conditions and values, in a file of its own that named-uses imports.\nimport data/schema.beetle\n\nlet shown(l: List) =\n  l.visibility = Public or l.owner = me\n  l.name != \"\"\n\nlet author(p: Practice) = (min(p.authors) ?? null)\n\nlet lists = all l in List where shown(l) sort by l.modified desc, l.name\n\nlet listsOf(person: Person) =\n  all l in lists\n    where l.owner = person\n    sort by l.name\n\nlet latest = all l in lists limit 1\n",
@@ -3818,7 +3818,14 @@
           "children": [
             {
               "type": "Section",
-              "props": {},
+              "props": {
+                "takes": {
+                  "move:48:7": {
+                    "row": "Person",
+                    "key": "tr_alice"
+                  }
+                }
+              },
               "children": [
                 {
                   "type": "Text",
@@ -3832,7 +3839,19 @@
                 },
                 {
                   "type": "Row",
-                  "props": {},
+                  "props": {
+                    "move": {
+                      "action": "move:48:7",
+                      "from": "/supplies/data/schema.beetle",
+                      "args": {
+                        "l": {
+                          "row": "List",
+                          "key": "L1"
+                        }
+                      },
+                      "fills": "_"
+                    }
+                  },
                   "children": [
                     {
                       "type": "Bullet",
@@ -3869,7 +3888,14 @@
             },
             {
               "type": "Section",
-              "props": {},
+              "props": {
+                "takes": {
+                  "move:48:7": {
+                    "row": "Person",
+                    "key": "tr_bob"
+                  }
+                }
+              },
               "children": [
                 {
                   "type": "Text",
@@ -3883,7 +3909,19 @@
                 },
                 {
                   "type": "Row",
-                  "props": {},
+                  "props": {
+                    "move": {
+                      "action": "move:48:7",
+                      "from": "/supplies/data/schema.beetle",
+                      "args": {
+                        "l": {
+                          "row": "List",
+                          "key": "L3"
+                        }
+                      },
+                      "fills": "_"
+                    }
+                  },
                   "children": [
                     {
                       "type": "Bullet",
@@ -3917,7 +3955,19 @@
                 },
                 {
                   "type": "Row",
-                  "props": {},
+                  "props": {
+                    "move": {
+                      "action": "move:48:7",
+                      "from": "/supplies/data/schema.beetle",
+                      "args": {
+                        "l": {
+                          "row": "List",
+                          "key": "L2"
+                        }
+                      },
+                      "fills": "_"
+                    }
+                  },
                   "children": [
                     {
                       "type": "Bullet",
@@ -6624,7 +6674,14 @@
           "children": [
             {
               "type": "Section",
-              "props": {},
+              "props": {
+                "takes": {
+                  "move:17:7": {
+                    "row": "Person",
+                    "key": "tr_alice"
+                  }
+                }
+              },
               "children": [
                 {
                   "type": "Text",
@@ -6638,7 +6695,19 @@
                 },
                 {
                   "type": "Row",
-                  "props": {},
+                  "props": {
+                    "move": {
+                      "action": "move:17:7",
+                      "from": "/supplies/lists.beetle",
+                      "args": {
+                        "l": {
+                          "row": "List",
+                          "key": "L1"
+                        }
+                      },
+                      "fills": "_"
+                    }
+                  },
                   "children": [
                     {
                       "type": "Text",
@@ -6664,7 +6733,14 @@
             },
             {
               "type": "Section",
-              "props": {},
+              "props": {
+                "takes": {
+                  "move:17:7": {
+                    "row": "Person",
+                    "key": "tr_bob"
+                  }
+                }
+              },
               "children": [
                 {
                   "type": "Text",
@@ -6678,7 +6754,19 @@
                 },
                 {
                   "type": "Row",
-                  "props": {},
+                  "props": {
+                    "move": {
+                      "action": "move:17:7",
+                      "from": "/supplies/lists.beetle",
+                      "args": {
+                        "l": {
+                          "row": "List",
+                          "key": "L3"
+                        }
+                      },
+                      "fills": "_"
+                    }
+                  },
                   "children": [
                     {
                       "type": "Text",
@@ -6701,7 +6789,19 @@
                 },
                 {
                   "type": "Row",
-                  "props": {},
+                  "props": {
+                    "move": {
+                      "action": "move:17:7",
+                      "from": "/supplies/lists.beetle",
+                      "args": {
+                        "l": {
+                          "row": "List",
+                          "key": "L2"
+                        }
+                      },
+                      "fills": "_"
+                    }
+                  },
                   "children": [
                     {
                       "type": "Text",
@@ -6859,7 +6959,14 @@
           "children": [
             {
               "type": "Section",
-              "props": {},
+              "props": {
+                "takes": {
+                  "move:17:7": {
+                    "row": "Person",
+                    "key": "tr_bob"
+                  }
+                }
+              },
               "children": [
                 {
                   "type": "Text",
@@ -6873,7 +6980,19 @@
                 },
                 {
                   "type": "Row",
-                  "props": {},
+                  "props": {
+                    "move": {
+                      "action": "move:17:7",
+                      "from": "/supplies/lists.beetle",
+                      "args": {
+                        "l": {
+                          "row": "List",
+                          "key": "L3"
+                        }
+                      },
+                      "fills": "_"
+                    }
+                  },
                   "children": [
                     {
                       "type": "Text",
@@ -6896,7 +7015,19 @@
                 },
                 {
                   "type": "Row",
-                  "props": {},
+                  "props": {
+                    "move": {
+                      "action": "move:17:7",
+                      "from": "/supplies/lists.beetle",
+                      "args": {
+                        "l": {
+                          "row": "List",
+                          "key": "L2"
+                        }
+                      },
+                      "fills": "_"
+                    }
+                  },
                   "children": [
                     {
                       "type": "Text",
@@ -7117,6 +7248,289 @@
                 }
               ],
               "key": "[\"L3\"]"
+            }
+          ],
+          "key": null
+        }
+      ]
+    },
+    {
+      "path": "/supplies/lists.beetle",
+      "view": "Moving",
+      "me": "tr_alice",
+      "tree": [
+        {
+          "type": "List",
+          "props": {},
+          "children": [
+            {
+              "type": "Section",
+              "props": {
+                "takes": {
+                  "move:50:7": {
+                    "row": "Person",
+                    "key": "tr_alice"
+                  }
+                }
+              },
+              "children": [
+                {
+                  "type": "Text",
+                  "props": {
+                    "style": "heading"
+                  },
+                  "children": [
+                    "Alice"
+                  ],
+                  "key": null
+                },
+                {
+                  "type": "Row",
+                  "props": {
+                    "move": {
+                      "action": "move:50:7",
+                      "from": "/supplies/lists.beetle",
+                      "args": {
+                        "c": {
+                          "row": "Person",
+                          "key": "tr_alice"
+                        },
+                        "p": {
+                          "row": "Practice",
+                          "key": "P1"
+                        }
+                      },
+                      "fills": "_"
+                    }
+                  },
+                  "children": [
+                    {
+                      "type": "Text",
+                      "props": {},
+                      "children": [
+                        "Gratitude"
+                      ],
+                      "key": null
+                    }
+                  ],
+                  "key": "[\"P1\"]"
+                },
+                {
+                  "type": "Row",
+                  "props": {},
+                  "children": [
+                    {
+                      "type": "Text",
+                      "props": {},
+                      "children": [
+                        "Rituals"
+                      ],
+                      "key": null
+                    }
+                  ],
+                  "key": "[\"L1\"]"
+                }
+              ],
+              "key": "[\"tr_alice\"]"
+            },
+            {
+              "type": "Section",
+              "props": {
+                "takes": {
+                  "move:50:7": {
+                    "row": "Person",
+                    "key": "tr_bob"
+                  }
+                }
+              },
+              "children": [
+                {
+                  "type": "Text",
+                  "props": {
+                    "style": "heading"
+                  },
+                  "children": [
+                    "Bob"
+                  ],
+                  "key": null
+                },
+                {
+                  "type": "Row",
+                  "props": {
+                    "move": {
+                      "action": "move:50:7",
+                      "from": "/supplies/lists.beetle",
+                      "args": {
+                        "c": {
+                          "row": "Person",
+                          "key": "tr_bob"
+                        },
+                        "p": {
+                          "row": "Practice",
+                          "key": "P2"
+                        }
+                      },
+                      "fills": "_"
+                    }
+                  },
+                  "children": [
+                    {
+                      "type": "Text",
+                      "props": {},
+                      "children": [
+                        "Walks"
+                      ],
+                      "key": null
+                    }
+                  ],
+                  "key": "[\"P2\"]"
+                },
+                {
+                  "type": "Row",
+                  "props": {},
+                  "children": [
+                    {
+                      "type": "Text",
+                      "props": {},
+                      "children": [
+                        "Open"
+                      ],
+                      "key": null
+                    }
+                  ],
+                  "key": "[\"L3\"]"
+                },
+                {
+                  "type": "Row",
+                  "props": {},
+                  "children": [
+                    {
+                      "type": "Text",
+                      "props": {},
+                      "children": [
+                        "Secret"
+                      ],
+                      "key": null
+                    }
+                  ],
+                  "key": "[\"L2\"]"
+                }
+              ],
+              "key": "[\"tr_bob\"]"
+            },
+            {
+              "type": "Section",
+              "props": {
+                "takes": {
+                  "move:50:7": {
+                    "row": "Person",
+                    "key": "tr_cara"
+                  }
+                }
+              },
+              "children": [
+                {
+                  "type": "Text",
+                  "props": {
+                    "style": "heading"
+                  },
+                  "children": [
+                    "Cara"
+                  ],
+                  "key": null
+                },
+                {
+                  "type": "Row",
+                  "props": {
+                    "move": {
+                      "action": "move:50:7",
+                      "from": "/supplies/lists.beetle",
+                      "args": {
+                        "c": {
+                          "row": "Person",
+                          "key": "tr_cara"
+                        },
+                        "p": {
+                          "row": "Practice",
+                          "key": "P2"
+                        }
+                      },
+                      "fills": "_"
+                    }
+                  },
+                  "children": [
+                    {
+                      "type": "Text",
+                      "props": {},
+                      "children": [
+                        "Walks"
+                      ],
+                      "key": null
+                    }
+                  ],
+                  "key": "[\"P2\"]"
+                }
+              ],
+              "key": "[\"tr_cara\"]"
+            },
+            {
+              "type": "Section",
+              "props": {},
+              "children": [
+                {
+                  "type": "Row",
+                  "props": {},
+                  "children": [
+                    {
+                      "type": "Text",
+                      "props": {},
+                      "children": [
+                        "Open"
+                      ],
+                      "key": null
+                    }
+                  ],
+                  "key": "[\"L3\"]"
+                },
+                {
+                  "type": "Row",
+                  "props": {},
+                  "children": [
+                    {
+                      "type": "Text",
+                      "props": {},
+                      "children": [
+                        "Secret"
+                      ],
+                      "key": null
+                    }
+                  ],
+                  "key": "[\"L2\"]"
+                }
+              ],
+              "key": "[\"tr_alice\"]"
+            },
+            {
+              "type": "Section",
+              "props": {},
+              "children": [
+                {
+                  "type": "Row",
+                  "props": {},
+                  "children": [
+                    {
+                      "type": "Text",
+                      "props": {},
+                      "children": [
+                        "Rituals"
+                      ],
+                      "key": null
+                    }
+                  ],
+                  "key": "[\"L1\"]"
+                }
+              ],
+              "key": "[\"tr_bob\"]"
             }
           ],
           "key": null

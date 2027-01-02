@@ -326,6 +326,17 @@ struct ViewTreeTests {
         #expect(ViewRows(ViewElement(type: "List")).groups.isEmpty)
     }
 
+    @Test("A line moves only to the Sections that take it, and not to its own")
+    func moves() throws {
+        let section = { (key: String, action: String) in
+            #"{"type":"Section","props":{"takes":{"\#(action)":{"row":"Person","key":"\#(key)"}}},"children":[{"type":"Row","props":{"move":{"action":"move:1:1","from":"/a.beetle","args":{"g":{"row":"Guide","key":"g1"}},"fills":"_"}},"children":[],"key":"a"}],"key":"\#(key)"}"#
+        }
+        let rows = ViewRows(try element(#"{"type":"List","props":{},"children":[\#(section("ann", "move:1:1")),\#(section("bob", "move:1:1")),\#(section("cat", "move:9:9"))],"key":null}"#))
+        let line = rows.groups[0].lines[0]
+        #expect(rows.move(line, from: 0, to: 1) == ViewAction(name: "move:1:1", from: "/a.beetle", input: ["g": .string("g1"), "_": .string("bob")]))
+        #expect(rows.move(line, from: 0, to: 0) == nil && rows.move(line, from: 0, to: 2) == nil && rows.move(line, from: 0, to: 9) == nil)
+    }
+
     @Test("A Card has its own width and place unless its attributes say otherwise")
     func cardFacts() {
         let plain = ViewLayoutFacts(ViewElement(type: "Card"), inRow: true)

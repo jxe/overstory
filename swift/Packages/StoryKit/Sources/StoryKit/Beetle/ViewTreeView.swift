@@ -1093,6 +1093,106 @@ private struct ViewRowsView: View {
     let spacing: CGFloat
     @ScaledMetric(relativeTo: .body) private var em: CGFloat = 16
 
+    @State private var run = ViewActionRun()
+    /// Tells this list's lines from another's when one is dropped.
+    @State private var list = UUID().uuidString
+    /// The section a line is held over.
+    @State private var target: Int?
+
+    /// The sections `line` can move to, and what each is called.
+    private func moves(_ line: ViewElement, from index: Int) -> [(id: Int, title: String, action: ViewAction)] {
+        rows.groups.indices.compactMap { other in
+            guard let action = rows.move(line, from: index, to: other) else { return nil }
+            let heading = rows.groups[other].heading.compactMap { item in if case let .element(element) = item { element.text } else { nil } }.joined(separator: " ")
+            let title = heading.isEmpty ? ViewValue.text(rows.groups[other].takes[action.name], people: context.host.personName) : heading
+            return (other, title.isEmpty ? "None" : title, action)
+        }
+    }
+
+    private func move(_ action: ViewAction) { Task { await run.start(action, then: nil, host: context.host) } }
+
+    /// Moves the line that `dropped` says, as its drag wrote it, to the section at `index`.
+    private func take(_ dropped: [String], at index: Int) -> Bool {
+        let parts = dropped.first?.split(separator: "\n", maxSplits: 2).map(String.init) ?? []
+        guard parts.count == 3, parts[0] == list, let from = Int(parts[1]), rows.groups.indices.contains(from),
+              let line = rows.groups[from].lines.first(where: { $0.key == parts[2] }), let action = rows.move(line, from: from, to: index) else { return false }
+        move(action)
+        return true
+    }
+
+    @ViewBuilder private func movable(_ line: ViewElement, from index: Int, _ content: some View) -> some View {
+        if let key = line.key, line.props["move"] != nil {
+            content.contentShape(.rect).draggable("\(list)\n\(index)\n\(key)").contextMenu {
+                let moves = moves(line, from: index)
+                if !moves.isEmpty {
+                    Menu("Move to") { ForEach(moves, id: \.id) { move in Button(move.title) { self.move(move.action) } } }
+                }
+            }
+        } else { content }
+    }
+
+    @ViewBuilder private func taking(_ index: Int, _ content: some View) -> some View {
+        if rows.groups[index].takes.isEmpty { content } else {
+            content
+                .background(Color.accentColor.opacity(target == index ? 0.1 : 0), in: RoundedRectangle(cornerRadius: 6))
+                .dropDestination(for: String.self) { dropped, _ in take(dropped, at: index) } isTargeted: { isOver in
+                    if isOver { target = index } else if target == index { target = nil }
+                }
+        }
+    }
+
+    /// A group's heading and its lines.
+    @ViewBuilder private func section(_ group: ViewRows.Group, at index: Int) -> some View {
+        if let value = group.value {
+            ViewGroupHeading(value: value, context: context).padding(.top, index == 0 ? 0 : 12)
+        }
+        if !group.heading.isEmpty {
+            ViewColumnLayout(spacing: spacing, fills: true) { ViewItems(items: group.heading, context: context, container: .column) }
+                .environment(\.viewIsInList, true)
+                .padding(.top, index > 0 && group.isHeaded ? 12 : 0)
+        }
+        ViewColumnLayout(spacing: rows.isNative ? 0 : spacing, fills: true) {
+            ViewGradually(items: group.lines.enumerated().map { Line(id: $1.key ?? "# \($0)", element: $1) }, state: context.host.state) { line in
+                movable(line.element, from: index, cells(line.element))
+            }
+        }
+    }
+
+    @ViewBuilder private func cells(_ line: ViewElement) -> some View {
+        if rows.isNative {
+            VStack(alignment: .leading, spacing: 0) {
+                HStack(alignment: .firstTextBaseline, spacing: ViewListDot.gap) {
+                    ForEach(Array(line.children.enumerated()), id: \.offset) { _, cell in
+                        switch cell {
+                        case let .element(text) where text.type == "Markdown":
+                            EmptyView()
+                        case let .element(bullet) where bullet.type == "Bullet":
+                            ViewPicker(element: bullet, context: context, isDot: true)
+                        case let .element(link) where link.type == "Link":
+                            ViewListLink(element: link, context: context)
+                        case let .element(portrait) where portrait.type == "Image":
+                            ViewItems(items: [cell], context: context, container: .row).viewLevelWithWords(em: em)
+                        default:
+                            ViewItems(items: [cell], context: context, container: .row)
+                        }
+                    }
+                    Spacer(minLength: 0)
+                }
+                // No taller than the words, so that every line's are as far below its divider.
+                .environment(\.viewPortraitSize, ViewListDot.portrait)
+                ViewListText(line: line, context: context)
+                Divider()
+                    .padding(.leading, ViewListDot.inset(line))
+                    .padding(.top, 8)
+            }
+            .padding(.top, 8)
+        } else {
+            ViewRowLayout(spacing: line.type == "Row" ? ViewLayoutFacts(line, inRow: false).spacing.points : spacing, fills: true) {
+                ViewItems(items: line.children, context: context, container: .row)
+            }
+        }
+    }
+
     private struct Line: Identifiable {
         /// Its row's key, so that what a control shows, such as an error, stays with its row in a search.
         var id: String
@@ -1102,51 +1202,9 @@ private struct ViewRowsView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: rows.isNative ? 0 : spacing) {
             ForEach(Array(rows.groups.enumerated()), id: \.offset) { index, group in
-                if let value = group.value {
-                    ViewGroupHeading(value: value, context: context).padding(.top, index == 0 ? 0 : 12)
-                }
-                if !group.heading.isEmpty {
-                    ViewColumnLayout(spacing: spacing, fills: true) { ViewItems(items: group.heading, context: context, container: .column) }
-                        .environment(\.viewIsInList, true)
-                        .padding(.top, index > 0 && group.isHeaded ? 12 : 0)
-                }
-                ViewColumnLayout(spacing: rows.isNative ? 0 : spacing, fills: true) {
-                    ViewGradually(items: group.lines.enumerated().map { Line(id: $1.key ?? "# \($0)", element: $1) }, state: context.host.state) { line in
-                        if rows.isNative {
-                            VStack(alignment: .leading, spacing: 0) {
-                                HStack(alignment: .firstTextBaseline, spacing: ViewListDot.gap) {
-                                    ForEach(Array(line.element.children.enumerated()), id: \.offset) { _, cell in
-                                        switch cell {
-                                        case let .element(text) where text.type == "Markdown":
-                                            EmptyView()
-                                        case let .element(bullet) where bullet.type == "Bullet":
-                                            ViewPicker(element: bullet, context: context, isDot: true)
-                                        case let .element(link) where link.type == "Link":
-                                            ViewListLink(element: link, context: context)
-                                        case let .element(portrait) where portrait.type == "Image":
-                                            ViewItems(items: [cell], context: context, container: .row).viewLevelWithWords(em: em)
-                                        default:
-                                            ViewItems(items: [cell], context: context, container: .row)
-                                        }
-                                    }
-                                    Spacer(minLength: 0)
-                                }
-                                // No taller than the words, so that every line's are as far below its divider.
-                                .environment(\.viewPortraitSize, ViewListDot.portrait)
-                                ViewListText(line: line.element, context: context)
-                                Divider()
-                                    .padding(.leading, ViewListDot.inset(line.element))
-                                    .padding(.top, 8)
-                            }
-                            .padding(.top, 8)
-                        } else {
-                            ViewRowLayout(spacing: line.element.type == "Row" ? ViewLayoutFacts(line.element, inRow: false).spacing.points : spacing, fills: true) {
-                                ViewItems(items: line.element.children, context: context, container: .row)
-                            }
-                        }
-                    }
-                }
+                taking(index, VStack(alignment: .leading, spacing: rows.isNative ? 0 : spacing) { section(group, at: index) })
             }
+            if let error = run.error { ViewErrorText(message: error.message).padding(.top, 8) }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
     }

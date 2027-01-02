@@ -9,8 +9,9 @@ one of them, a wrapper around a whole view, was about going down the page. Joe c
 
 - **Effort:** M.
 - **Risk:** MEDIUM. Stored schemas use `Rows`, and an older Story can't draw a `List`.
-- **State:** Steps 1 to 3 are done (2027-01-02), and so are the examples and the getting-started guide of step 5. Left: moving a line
-  between sections (step 4), `beetle fmt` rewriting the older forms (step 5), and the seed and stored schemas (step 6).
+- **State:** Steps 1 to 4 are done (2027-01-02), and so are the examples and the getting-started guide of step 5. Dragging a line to
+  another section has not been tried by hand in Story. Left: `beetle fmt` rewriting the older forms (step 5), and the seed and
+  stored schemas (step 6).
 
 ## What changes
 

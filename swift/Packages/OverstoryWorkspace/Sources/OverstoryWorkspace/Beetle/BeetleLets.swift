@@ -273,7 +273,7 @@ struct BeetleLets {
             case .text(let parts): .text(try text(parts, inner))
             }
         }
-        return element
+        return element.type == "List" ? element.withMoves : element
     }
 
     private mutating func record(_ record: BeetleRecord, _ scope: Scope) throws -> BeetleRecord {

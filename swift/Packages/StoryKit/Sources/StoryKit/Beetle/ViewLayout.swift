@@ -77,6 +77,8 @@ public struct ViewRows: Equatable, Sendable {
         public var heading: [ViewTreeItem] = []
         /// Whether it is a `Section` with a heading.
         public var isHeaded = false
+        /// What a `Section` gives the lines that move to it, by the action that moves them.
+        public var takes: [String: JSONValue] = [:]
         public var lines: [ViewElement]
     }
 
@@ -93,6 +95,7 @@ public struct ViewRows: Equatable, Sendable {
             if case let .element(section) = item, section.type == "Section" {
                 var inside = Self.groups(section.children)
                 if section.isHeaded { inside[0].isHeaded = true }
+                if case let .object(takes)? = section.props["takes"] { for index in inside.indices { inside[index].takes = takes } }
                 groups += inside
                 isOpen = false
                 continue
@@ -103,6 +106,14 @@ public struct ViewRows: Equatable, Sendable {
             isOpen = true
         }
         return groups
+    }
+
+    /// What moves `line` of the group at `index` to the one at `other`; nil when it can't go there.
+    func move(_ line: ViewElement, from index: Int, to other: Int) -> ViewAction? {
+        guard groups.indices.contains(index), groups.indices.contains(other), let action = ViewAction(line.props["move"]),
+              case let .object(fields)? = line.props["move"], case let .string(fills)? = fields["fills"],
+              let value = groups[other].takes[action.name], value != groups[index].takes[action.name] else { return nil }
+        return action.giving(value, as: fills)
     }
 
     public init(_ element: ViewElement) {

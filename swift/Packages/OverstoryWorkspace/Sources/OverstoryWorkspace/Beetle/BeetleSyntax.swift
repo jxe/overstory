@@ -97,6 +97,12 @@ struct BeetleElement: Sendable {
     var offset: Int
     var attributes: [BeetleAttribute]
     var children: [BeetleChild]
+    /// Where it starts, which names what moving it does where it is a line (`move:12:5`).
+    var at: BeetlePosition?
+    /// What moving this line to another `Section` does, each part as an action that `_` fills; empty when it can't move.
+    var moves: [BeetleExpr] = []
+    /// The lines that can move to this `Section`, by where each starts.
+    var takes: [BeetlePosition] = []
 
     subscript(name: String) -> BeetleAttribute.Value? { attributes.first { $0.name == name }?.value }
 

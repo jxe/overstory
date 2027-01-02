@@ -8,6 +8,7 @@
 // Nulls have no third truth value: `null == null` holds, any other comparison with null
 // doesn't, and a path through null is null (§3.4).
 
+import { BLANK } from "./facts.ts";
 import { encodeStableKey } from "@ovst/protocol";
 import type { Attribute, Binding, Child, DataRecord, Element, Expr, OrderTerm, Param, TextPart, ViewDecl, ViewLine } from "./ast.ts";
 import { boundNames, ruleCondition } from "./plan.ts";
@@ -1246,6 +1247,10 @@ export class Evaluator {
       else if ((a.name === LINKS[el.type] || a.name === "then") && (typeof v === "string" || v instanceof Row)) props[a.name] = this.linkOf(v);
       else props[a.name] = SHOWN[el.type]?.includes(a.name) ? toShown(v) : toProp(v);
     }
+    // A line that can move to another `Section`, and what each section gives the lines that move to it.
+    const move = this.checker.moves.get(el), takes = this.checker.takes.get(el);
+    if (move) props.move = toProp(new Action(move.name, Object.fromEntries(move.args.map((name) => [name, env.get(name) ?? null])), "mutation", this.checker.source.path, BLANK));
+    if (takes) props.takes = Object.fromEntries(takes.moves.map((name) => [name, toProp(env.get(takes.name) ?? null)]));
     // What the checker knows and a client needs: what a control shows, and the values an enum offers.
     const shown = this.checker.shown.get(el);
     if (shown) {

@@ -219,7 +219,7 @@ public final class LocalViews {
     /// Runs `action` with `host`, and where it is one line that this device can show, draws the
     /// views as if it were done until its rows arrive. What the host refuses is undone.
     public func run(_ action: ViewAction, with host: @MainActor () async throws -> Void) async throws {
-        guard source != nil, action.name.hasPrefix("do:") else { return try await host() }
+        guard source != nil, action.name.hasPrefix("do:") || action.name.hasPrefix("move:") else { return try await host() }
         let change = Change(action: action)
         changes.append(change)
         redraw()

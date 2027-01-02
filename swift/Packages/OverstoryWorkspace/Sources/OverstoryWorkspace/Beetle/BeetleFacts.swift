@@ -163,7 +163,32 @@ extension BeetleExpr {
     }
 }
 
+extension BeetleWord {
+    /// Starts the name of what moving a line does.
+    static let move = "move"
+}
+
 extension BeetleElement {
+    /// This `List` with what moving each of its lines to another `Section` does: it makes each of the
+    /// line's conditions that names the section's row so for the other section's.
+    var withMoves: BeetleElement {
+        var list = self
+        for (index, child) in children.enumerated() {
+            guard case .element(var section) = child, section.type == "Section", let bindings = section.attributes.bindings, bindings.count == 1, bindings[0].pair == nil else { continue }
+            let name = bindings[0].name
+            for (place, child) in section.children.enumerated() {
+                guard case .element(var line) = child, line.type == "Row", let at = line.at, let rows = line.attributes.bindings,
+                      !rows.contains(where: { $0.names.contains(name) || $0.source.names.contains(name) }),
+                      let moves = (line.attributes.conditions("where") ?? []).moves(from: name) else { continue }
+                line.moves = moves
+                section.takes.append(at)
+                section.children[place] = .element(line)
+            }
+            list.children[index] = .element(section)
+        }
+        return list
+    }
+
     /// An element a reader changes, `Text` being one when it has an action or a form's `name`, and `Bullet` when it has an action.
     var isControl: Bool { controlTypes.contains(type) || (type == "Bullet" && self[BeetleWord.does] != nil) || (type == "Text" && (self[BeetleWord.does] != nil || self["name"] != nil)) }
 
@@ -192,6 +217,30 @@ extension BeetleMutation {
         let isKnown = facts[0].names.allSatisfy { $0.hasPrefix("#") || ($0 != parameter && (arguments[$0] != nil || $0 == "me" || isTable($0))) }
         guard isKnown else { return nil }
         return facts[0].replacing { if case .name(let name) = $0 { arguments[name] } else { nil } }
+    }
+}
+
+private extension [BeetleExpr] {
+    /// What makes each of these conditions that names `section` so for `_` instead. Nil when one of
+    /// them isn't a fact a line can make so, or none names it.
+    func moves(from section: String) -> [BeetleExpr]? {
+        func parts(_ condition: BeetleExpr) -> [BeetleExpr] {
+            if case .binary(.and, let left, let right) = condition { parts(left) + parts(right) } else { [condition] }
+        }
+        func filled(_ expr: BeetleExpr) -> BeetleExpr { expr.replacing { if case .name(section) = $0 { .name(BeetleWord.blank) } else { nil } } }
+        func isField(_ expr: BeetleExpr) -> Bool { if case .field = expr { true } else { false } }
+        var moves: [BeetleExpr] = []
+        for condition in flatMap(parts) where condition.names.contains(section) {
+            switch condition {
+            case .binary(.equal, let left, let right):
+                let (target, value) = isField(left) && !left.names.contains(section) ? (left, right) : (right, left)
+                guard isField(target), !target.names.contains(section) else { return nil }
+                moves.append(.binary(.equal, target, filled(value)))
+            case .binary(.in, _, let target) where isField(target): moves += [.not(condition), filled(condition)]
+            default: return nil
+            }
+        }
+        return moves.isEmpty ? nil : moves
     }
 }
 

@@ -216,6 +216,21 @@ describe.serial("Beetle on the host", () => {
     }
   }, 30_000);
 
+  test("the host runs the call a line is drawn with for moving it to a section", async () => {
+    const controller = new AbortController();
+    try {
+      const response = await requestViews(controller, [{ id: "byOwner", handle: await handle("/supplies/data/schema.beetle", "ByOwner") }]);
+      const { value } = await nextResult(events(response));
+      const { move } = nodes(value).find((n) => n.type === "Row" && n.props.move).props;
+      const owner = Object.values(nodes(value).find((n) => n.props.takes).props.takes as Record<string, { key: string }>)[0]!.key;
+      // To the section it is in already, which the host runs like any other, and changes nothing by.
+      const moved = await mutate(move.action, { l: move.args.l.key, [move.fills]: owner }, "beetle-move", { tree, path: move.from, name: move.action, version: move.version });
+      expect([moved.status, moved.body.error ?? null]).toEqual([200, null]);
+    } finally {
+      controller.abort();
+    }
+  });
+
   test("a retry after its file was edited returns the original receipt, while its caller may still write", async () => {
     process.env.STORY_HOME = state;
     const path = join(folder, "supplies", "mutations.beetle");

@@ -129,6 +129,33 @@ describe("beetle views", () => {
   });
 });
 
+describe("moving a line to another Section", () => {
+  const path = "/supplies/lists.beetle";
+  const lines = (view: string) => nodes(evaluator(path, BOB).view(view, {})).filter((n) => n.type === "Row");
+  type Move = { action: string; args: Record<string, { key: unknown }>; fills: string };
+
+  test("a line says what moves it, and only when its conditions can be made so", () => {
+    const sections = nodes(evaluator(path, BOB).view("Moving", {})).filter((n) => n.type === "Section");
+    const names = [...new Set(lines("Moving").flatMap((n) => (n.props.move as Move | undefined)?.action ?? []))];
+    // Not the one whose rows are the section's own, nor the one whose owner is anyone else.
+    expect(names).toHaveLength(1);
+    expect(sections.filter((s) => s.props.takes).every((s) => Object.keys(s.props.takes as object).join() === names[0])).toBe(true);
+    expect(sections.at(-1)!.props.takes).toBeUndefined();
+  });
+
+  test("it makes them so for the other section, and no longer for its own", () => {
+    const data = rows();
+    const move = lines("Moving").find((n) => (n.props.move as Move | undefined)?.args.c?.key === BOB)!.props.move as Move;
+    const input = { ...Object.fromEntries(Object.entries(move.args).map(([name, row]) => [name, row.key])), [move.fills]: ALICE };
+    const from = input.c, p = input.p;
+    expect(from).not.toBe(ALICE);
+    const after = runMutation(evaluator(path, BOB, data), move.action, input, { mutationID: "m-move" }).rows[SCHEMA]!;
+    const people = after.Practice_authors!.filter((r) => r.practice === p).map((r) => r.person);
+    expect(people).toContain(ALICE);
+    expect(people).not.toContain(from);
+  });
+});
+
 describe("beetle mutations", () => {
   const mutate = (me: string | null, name: string, input: unknown, data = rows()) =>
     runMutation(evaluator("/supplies/mutations.beetle", me, data), name, input, { mutationID: "m-1" });
