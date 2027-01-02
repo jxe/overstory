@@ -37,6 +37,21 @@ describe("public Markdown pages", () => {
     for (const unknown of ["no.such.icon", "constructor", "<b>"]) expect(draw(unknown)).toContain("disabled>Delete</button>");
   });
 
+  test("a menu with an icon has no border, and a picker with no words reads as its value", () => {
+    const draw = (node: object) => renderPublicMarkdownPage({
+      source: "```view\n```\n", fallbackTitle: "Page", origin: "https://garden.example.org", treeCanonicalPath: "/", sourceDirectory: "/",
+      views: [[node as never]],
+    });
+    expect(draw({ type: "Menu", props: { label: "Add", icon: "trash" }, children: [] })).toContain('<summary class="v-quiet"><svg');
+    expect(draw({ type: "Menu", props: { label: "Add" }, children: [] })).toContain('<summary class="v-Button">Add');
+    const green = { enum: "Status", name: "Polished", color: "#27815a" };
+    const picker = (value: object, children: string[] = []) => draw({ type: "Picker", props: { value, options: [value] }, children });
+    expect(picker(green)).toContain('<span class="v v-Picker"><span class="v-dot" style="background:#27815a"></span>Polished</span>');
+    expect(picker({ enum: "Visibility", name: "Public" })).toContain('<span class="v v-Picker">Public</span>');
+    expect(picker(green, ["Status"])).toContain("<select disabled>");
+    expect(draw({ type: "Bullet", props: { value: { enum: "Visibility", name: "Public" } }, children: [] })).toContain('<span class="v-dot"></span>Public</span>');
+  });
+
   test("resolve relative links from the directory holding the source file", () => {
     // `Picture-of-Life.md` sits beside `Picture-of-Life/`; `Amends/_index.md` sits inside `Amends/`.
     expect(page("/", "[C](Calendar.md#overstory-key=id:h31mlm)\n[F](Picture-of-Life/Foo.md)\n"))
