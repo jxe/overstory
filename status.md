@@ -1871,6 +1871,9 @@ writes through.
   `rows: field`, `re Person { ~views }`, paths through connections, `~latest`, `~earliest`,
   `~count` and `~ago`, in both stacks with shared vectors (`df636b4`). The Mac draws `~ago` as
   a relative time.
+- **Using the lists (2027-01-02).** A tree's row opens the tree and a person's row their profile. "Remove from List"
+  takes a tree's rows out of the directory, with Undo; it isn't offered for trees Story would list again. Recent leaves out
+  trees their own host answers `not-found` for, asked at most once a day. Known gap: people can't be taken off.
 - **Finding it.** On the Mac the sidebar toolbar is the tree picker (Recent, Special, People &
   Trees… ⇧⌘D, Open Tree…) with search below it; the People footer and sheet are gone
   (`d79cc92`).
