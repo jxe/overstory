@@ -52,6 +52,8 @@ public struct BeetleSourceEditor {
         /// Its own, so that text replaced from outside never meets undo steps for other text.
         fileprivate let undo = UndoManager()
         fileprivate let layout = BeetleLayoutManager()
+        /// Kept here: a view made with a container of its own keeps neither this nor the layout manager.
+        fileprivate let storage = NSTextStorage()
         private var margin = BeetleMargin("")
         private var hidden: [NSRange] = []
         /// The width the margin was last laid out for, in columns.
@@ -122,17 +124,20 @@ public struct BeetleSourceEditor {
                 for note in column.notes {
                     // Spreads the spaces before the note so that it starts in its column.
                     var place = column.place
-                    if isNarrow { place = max(note.width + 1, width - (note.word?.length ?? 0) - 1) }
                     let spaces = NSRange(location: note.left, length: note.bar - note.left)
                     let isShown = !hidden.contains { NSIntersectionRange($0, NSRange(location: note.bar, length: 1)).length > 0 }
-                    // A note shown whole on a narrow screen is where it was typed.
-                    if spaces.length > 0, !isNarrow || !isShown, !isNarrow || note.word != nil {
+                    if isNarrow {
+                        // Shown whole, a note follows what it is beside, and its other lines are indented: as
+                        // typed, the spaces before them would fill lines of their own.
+                        place = isShown ? (note.width == 0 ? 4 : note.width + 2) : max(note.width + 1, width - (note.word?.length ?? 0) - 1)
+                    }
+                    if spaces.length > 0 {
                         let room = max(place - note.width, note.width == 0 ? 0 : 1)
                         storage.addAttribute(.kern, value: CGFloat(room - spaces.length) * advance / CGFloat(spaces.length), range: spaces)
                     }
-                    if !isNarrow {
+                    if !isNarrow || isShown {
                         let paragraph = NSMutableParagraphStyle()
-                        paragraph.headIndent = CGFloat(place + 4) * advance
+                        paragraph.headIndent = CGFloat(isNarrow ? 8 : place + 4) * advance
                         storage.addAttribute(.paragraphStyle, value: paragraph, range: NSRange(location: note.line, length: note.end - note.line))
                     }
                     let isLine = !isNarrow && note.width + 2 <= place && spaces.length > 0
@@ -198,7 +203,7 @@ private final class BeetleLayoutManager: NSLayoutManager, NSLayoutManagerDelegat
 #if os(macOS)
 extension BeetleSourceEditor: NSViewRepresentable {
     public func makeNSView(context: Context) -> NSTextView {
-        let storage = NSTextStorage(), layout = context.coordinator.layout, container = NSTextContainer()
+        let storage = context.coordinator.storage, layout = context.coordinator.layout, container = NSTextContainer()
         container.lineFragmentPadding = 0
         container.widthTracksTextView = true
         layout.addTextContainer(container)
@@ -283,7 +288,7 @@ private extension NSTextView {
 #else
 extension BeetleSourceEditor: UIViewRepresentable {
     public func makeUIView(context: Context) -> UITextView {
-        let storage = NSTextStorage(), container = NSTextContainer()
+        let storage = context.coordinator.storage, container = NSTextContainer()
         container.widthTracksTextView = true
         context.coordinator.layout.addTextContainer(container)
         storage.addLayoutManager(context.coordinator.layout)
@@ -304,6 +309,10 @@ extension BeetleSourceEditor: UIViewRepresentable {
         view.inlinePredictionType = .no
         view.writingToolsBehavior = .none
         view.accessibilityLabel = "View source"
+        let tap = UITapGestureRecognizer(target: view, action: #selector(SourceTextView.placeCaret))
+        tap.cancelsTouchesInView = false
+        tap.delegate = view
+        view.addGestureRecognizer(tap)
         context.coordinator.update(view)
         return view
     }
@@ -319,7 +328,7 @@ extension BeetleSourceEditor: UIViewRepresentable {
         return CGSize(width: width, height: ceil(view.sizeThatFits(CGSize(width: width, height: .greatestFiniteMagnitude)).height))
     }
 
-    private final class SourceTextView: UITextView {
+    private final class SourceTextView: UITextView, UIGestureRecognizerDelegate {
         var undo: UndoManager?
         var onSubmit: () -> Void = {}
 
@@ -332,6 +341,14 @@ extension BeetleSourceEditor: UIViewRepresentable {
         }
 
         @objc private func submitSource() { onSubmit() }
+
+        /// A tap in text that can't be edited places no caret of its own, and a note opens by one.
+        @objc func placeCaret(_ tap: UITapGestureRecognizer) {
+            guard !isEditable, let place = closestPosition(to: tap.location(in: self)) else { return }
+            selectedRange = NSRange(location: offset(from: beginningOfDocument, to: place), length: 0)
+        }
+
+        func gestureRecognizer(_: UIGestureRecognizer, shouldRecognizeSimultaneouslyWith _: UIGestureRecognizer) -> Bool { true }
     }
 }
 

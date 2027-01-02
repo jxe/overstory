@@ -54,7 +54,7 @@ public enum BeetleSource {
                     else if isField { nil }
                     else if index < source.endIndex, source[index] == "(", !keywords.contains(word) { .function }
                     else if constants.contains(word) { .constant }
-                    else if keywords.contains(word), next != ":" { .keyword }
+                    else if keywords.contains(word), next != ":" || isUnnamedPart(word, in: source, at: start) { .keyword }
                     else if first.isUppercase { .type }
                     else if index < source.endIndex, source[index] == "=", character(after: index) == "{" || character(after: index) == "\"" { .attribute }
                     else { nil }
@@ -78,6 +78,11 @@ public enum BeetleSource {
     private static func isTagName(_ source: String, at start: String.Index) -> Bool {
         let before = source[..<start].suffix(2)
         return before.last == "<" || before == "</"
+    }
+
+    /// `view:` starts a declaration, where `view: Text` inside a table is a field.
+    private static func isUnnamedPart(_ word: String, in source: String, at start: String.Index) -> Bool {
+        ["view", "panel", "footer"].contains(word) && (start == source.startIndex || source[source.index(before: start)].isNewline)
     }
 
     /// `each` and the like are common in a view's own text, where they aren't words of the language.
