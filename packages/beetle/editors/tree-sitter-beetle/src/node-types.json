@@ -816,6 +816,10 @@
           "named": true
         },
         {
+          "type": "more",
+          "named": true
+        },
+        {
           "type": "schema_attribute",
           "named": true
         },
@@ -2285,6 +2289,10 @@
           "named": true
         },
         {
+          "type": "more",
+          "named": true
+        },
+        {
           "type": "schema_attribute",
           "named": true
         },
@@ -2646,6 +2654,10 @@
         },
         {
           "type": "key",
+          "named": true
+        },
+        {
+          "type": "more",
           "named": true
         },
         {
@@ -3505,6 +3517,10 @@
   {
     "type": "missing",
     "named": false
+  },
+  {
+    "type": "more",
+    "named": true
   },
   {
     "type": "mutation",

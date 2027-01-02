@@ -147,7 +147,9 @@ module.exports = grammar({
     key: ($) => seq("(", inner($, $.identifier), ")"),
     enum: ($) => prec.right(seq("enum", field("name", $.identifier), ":", repeat(choice($._newline, seq($._member, $._newline))))),
     re: ($) => prec.right(seq("re", field("name", $.identifier), optional($.storage), ":", repeat(choice($._newline, seq($._member, $._newline))))),
-    _member: ($) => choice($.field_declaration, $.seed, $.index, $.schema_attribute, $.value),
+    _member: ($) => choice($.more, $.field_declaration, $.seed, $.index, $.schema_attribute, $.value),
+    // `...`, the first line of a block that adds to a table or enum declared elsewhere.
+    more: (_) => "...",
     index: ($) => seq("index", $.identifier, repeat(seq(",", $.identifier))),
     // `seed:` alone on its line; the values below it are the rows a new tree starts with.
     seed: (_) => seq("seed", ":"),
@@ -192,7 +194,7 @@ module.exports = grammar({
         optional($.arity),
         optional(seq("as", "array")),
       ))),
-    // An enum's value, or a field or value named again in `re`.
+    // An enum's value, or a field or value named again in a block that starts with `...`.
     value: ($) => prec.right(-1, seq(field("name", choice($.identifier, $.string)), optional(seq(".", field("member", $.identifier))), optional($.record), repeat(choice($.storage, $.schema_attribute)), optional($.joined))),
     // The columns of a connection's own table, after its name: `as "t" (tags as "tag_id", …)`.
     joined: ($) => seq("(", inner($, seq($.identifier, $.storage)), ")"),

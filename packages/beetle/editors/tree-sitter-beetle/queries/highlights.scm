@@ -165,3 +165,4 @@
 (end_tag ["</" ">"] @punctuation.bracket)
 (interpolation ["{" "}"] @punctuation.special)
 ["," "." ":"] @punctuation.delimiter
+(more) @punctuation.special
