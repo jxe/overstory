@@ -343,7 +343,8 @@ public actor PersonalDirectoryKeeper {
         if try await seedVersion(of: tree) < PersonalDirectorySeed.version, mayCreate {
             tree = try await replaceWithSeed(tree)
         }
-        if givesViews, mayCreate { tree = try await giveViews(tree) }
+        // Its views can wait for the next time it opens; its rows are read either way.
+        if givesViews, mayCreate { tree = (try? await giveViews(tree)) ?? tree }
         // A Replica keyed by the directory and its seed: a new directory,
         // another one than before, or one replaced from a newer seed starts
         // afresh, setting aside rows queued for the old one.
