@@ -60,6 +60,14 @@ struct BeetleOrder: Sendable {
     var descending: Bool
 }
 
+/// `name in source where … sort by … limit n`: the rows a `let` names.
+struct BeetleRows: Sendable {
+    var binding: BeetleBinding
+    var conditions: [BeetleExpr]
+    var order: [BeetleOrder]
+    var limit: BeetleExpr?
+}
+
 struct BeetleAttribute: Sendable {
     enum Value: Sendable {
         case expr(BeetleExpr)
@@ -127,6 +135,15 @@ struct BeetleView: Sendable {
         var isKept: Bool
     }
 
+    /// `let name = …`: rows, or a value, whose several lines are joined by *and*.
+    struct Let: Sendable {
+        var name: String
+        var rows: BeetleRows?
+        var conditions: [BeetleExpr]
+        /// How many of the view's `state` lines come before it.
+        var place: Int
+    }
+
     /// The rows whose own pages a view draws: `view for p in Practice where …:`.
     struct Rows: Sendable {
         /// What the view calls the row.
@@ -146,6 +163,8 @@ struct BeetleView: Sendable {
     var name: String?
     var parameters: [BeetleParameter]
     var state: [State] = []
+    /// What is left of the language once these are written out where they are used (`BeetleLets`).
+    var lets: [Let] = []
     var body: BeetleElement?
     /// A data view's shape, in place of `state` and `body`.
     var data: BeetleRecord?
@@ -159,6 +178,8 @@ struct BeetleView: Sendable {
 
 /// The braces of a data view: the shape of the JSON it returns.
 struct BeetleRecord: Sendable {
+    /// Where its brace is in its file, in UTF-16 units, which tells it from others.
+    var offset: Int
     var entries: [BeetleEntry]
 }
 
@@ -172,10 +193,15 @@ enum BeetleEntry: Sendable {
     case field(String, BeetleRecord?)
 }
 
+/// `let name(…) = …` at the top of a file, and `rule name(…):` as it was once written.
 struct BeetleRule: Sendable {
     var name: String
     var parameters: [BeetleParameter]
     var conditions: [BeetleExpr]
+    /// The rows it names, in place of conditions.
+    var rows: BeetleRows?
+    /// Written with `let`: it gives its value, where a `rule` gives true or false.
+    var isLet = false
 }
 
 /// A mutation as a view calls it. The host runs its body.

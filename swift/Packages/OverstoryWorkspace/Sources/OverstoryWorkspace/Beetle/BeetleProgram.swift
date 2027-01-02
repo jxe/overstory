@@ -114,18 +114,24 @@ struct BeetleProgram: Sendable {
     private(set) var unnamed: [BeetleView] = []
     /// The file's `view for` declarations from the top, which draw its tables' rows.
     private(set) var rowViews: [BeetleView] = []
+    /// What the file declares, with what each `let` stands for written out where it is used.
+    private(set) var written: [BeetleDeclaration] = []
 
     init(path: String, files: BeetleFiles, parsed: inout BeetleSources) throws {
         self.path = path
         models["Person"] = .person
         let own = try parsed.declarations(path, files)
+        var owners: [String: BeetleRules] = [:]
         if let schema = BeetlePath.schemas(above: path).first(where: { files[$0] != nil }) { try bind(schema, &parsed, files) }
         for case .use(let use) in own {
             let target = BeetlePath.resolve(use.path, from: path)
             guard target != path, files[target] != nil else {
                 throw BeetleFailure(.broken, "There is no file at \(target)", path: path)
             }
-            let used = try parsed.declarations(target, files)
+            // What its `let`s stand for is written out, in its own terms.
+            let program = try parsed.program(target, files)
+            let used = program.written
+            owners[target] = program.rules
             if BeetlePath.isSchema(target) { try bind(target, &parsed, files) }
             let isSchema = BeetlePath.isSchema(target)
             var offered = BeetleNames(used, from: target, tables: !isSchema)
@@ -155,7 +161,18 @@ struct BeetleProgram: Sendable {
                 if BeetlePath.isSchema(schema) { try bind(schema, &parsed, files) }
             }
         }
-        let names = BeetleNames(own, from: path, tables: !BeetlePath.isSchema(path))
+        rules.merge(BeetleNames(own, from: path, tables: false).rules) { $1 }
+        var lets = BeetleLets(path: path, rules: rules, owners: owners)
+        written = try own.map { declaration in
+            switch declaration {
+            case .view(let view): .view(try lets.written(view))
+            case .element(let element): .element(try lets.written(element))
+            case .rule(let rule): .rule(try lets.written(rule))
+            case .use, .mutation, .table: declaration
+            }
+        }
+        rules = lets.rules
+        let names = BeetleNames(written, from: path, tables: !BeetlePath.isSchema(path))
         views.merge(names.views) { $1 }
         rules.merge(names.rules) { $1 }
         mutations.merge(names.mutations) { $1 }
@@ -235,6 +252,20 @@ private struct BeetleNames {
 struct BeetleSources: Sendable {
     private(set) var parsed: [String: [BeetleDeclaration]] = [:]
     private(set) var schemas: [String: BeetleSchema] = [:]
+    private var programs: [String: BeetleProgram] = [:]
+    /// The files whose programs are being read, each used by the one before.
+    private var reading: [String] = []
+
+    /// A file with every name it uses resolved, read once.
+    mutating func program(_ path: String, _ files: BeetleFiles) throws -> BeetleProgram {
+        if let found = programs[path] { return found }
+        if reading.contains(path) { throw BeetleFailure(.broken, "\(path) uses itself, directly or through others", path: path) }
+        reading.append(path)
+        defer { reading.removeLast() }
+        let found = try BeetleProgram(path: path, files: files, parsed: &self)
+        programs[path] = found
+        return found
+    }
 
     mutating func declarations(_ path: String, _ files: BeetleFiles) throws -> [BeetleDeclaration] {
         if let found = parsed[path] { return found }

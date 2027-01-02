@@ -26,10 +26,18 @@ private final class Source {
     private(set) var lines: [Line] = []
     /// The file's lines above the source, which a page's view block has.
     let linesAbove: Int
+    /// The notes beside a view's elements, by where each starts: where its line ends.
+    var notes: [Int: Int] = [:]
+    /// What a note can be about, by where it starts: where its opening ends, and the offset it is known by.
+    var openings: [Int: (end: Int, id: Int)] = [:]
+    /// The element below a view's own, by the offset of that one.
+    var seconds: [Int: BeetleElement] = [:]
 
-    init(_ source: String, linesAbove: Int = 0) {
+    convenience init(_ source: String, linesAbove: Int = 0) { self.init(Array(source.utf16), linesAbove: linesAbove) }
+
+    init(_ text: [Unit], linesAbove: Int) {
         self.linesAbove = linesAbove
-        text = Array(source.utf16)
+        self.text = text
         var start = 0
         while true {
             let next = text[start...].firstIndex(of: newline)
@@ -66,9 +74,12 @@ private struct Cursor {
     let end: Int
     /// How deeply expressions, elements and records nest here, so a hostile file can't overflow the stack.
     var depth = 0
+    /// It reads a view, whose lines may have a note at their end.
+    var hasNotes = false
 
-    init(_ source: Source, _ start: Int, _ end: Int) {
+    init(_ source: Source, _ start: Int, _ end: Int, hasNotes: Bool = false) {
         self.source = source
+        self.hasNotes = hasNotes
         position = start
         self.end = end
     }
@@ -96,12 +107,22 @@ private struct Cursor {
             let c = source.text[position]
             if c == space || c == tab || c == newline || c == carriageReturn { position += 1 }
             else if starts(with: "//") { skipComment() }
+            else if atNote { skipNote() }
             else { break }
         }
     }
 
     mutating func skipInlineSpace() {
         while position < end, source.text[position] == space || source.text[position] == tab { position += 1 }
+    }
+
+    var atNote: Bool { hasNotes && next(is: "|") }
+
+    /// Steps over a note, to the end of its line. It is read once the view's elements are known.
+    mutating func skipNote() {
+        let start = position
+        while position < end, source.text[position] != newline { position += 1 }
+        source.notes[start] = position
     }
 
     mutating func skipComment() {
@@ -112,7 +133,7 @@ private struct Cursor {
     var atLineEnd: Bool {
         var c = self
         c.skipInlineSpace()
-        return c.atEnd || c.peek() == newline || c.peek() == carriageReturn || c.starts(with: "//")
+        return c.atEnd || c.peek() == newline || c.peek() == carriageReturn || c.starts(with: "//") || c.atNote
     }
 
     var nameHere: String? {
@@ -500,7 +521,7 @@ extension Cursor {
         return (names[0], names[1])
     }
 
-    private mutating func bindings() throws -> [BeetleBinding] {
+    mutating func bindings() throws -> [BeetleBinding] {
         var result: [BeetleBinding] = []
         repeat {
             skipSpace()
@@ -515,7 +536,44 @@ extension Cursor {
         return result
     }
 
-    private mutating func order() throws -> [BeetleOrder] {
+    /// The attributes an `each` stands for, or the rows of an `all`: `where … sort by … limit n`, each optional.
+    mutating func clauses() throws -> (conditions: [BeetleExpr], order: [BeetleOrder], limit: BeetleExpr?) {
+        let conditions = keyword("where") ? try conditions() : []
+        var order: [BeetleOrder] = []
+        if keyword("sort") {
+            guard keyword("by") else { throw failure("Expected 'sort by'") }
+            order = try self.order()
+        }
+        let limit = keyword("limit") ? try expression() : nil
+        if let late = nextName, ["where", "sort", "limit"].contains(late) { throw failure("These go in the order where, sort by, limit") }
+        return (conditions, order, limit)
+    }
+
+    /// What follows a `let`'s `=`, to the end of its lines: `all …`, or a value with further conditions on lines of their own.
+    mutating func letBody() throws -> (rows: BeetleRows?, conditions: [BeetleExpr]) {
+        skipSpace()
+        if nameHere == "all" {
+            var c = self
+            c.position += 3
+            if c.nextName != nil || c.looking(at: "(") {
+                self = c
+                let found = try bindings()
+                guard found.count == 1 else { throw failure("A let names the rows of one table or connection: all g in Guide") }
+                let clauses = try clauses()
+                try finish("the rows")
+                return (BeetleRows(binding: found[0], conditions: clauses.conditions, order: clauses.order, limit: clauses.limit), [])
+            }
+        }
+        var values: [BeetleExpr] = []
+        repeat {
+            values.append(try expression())
+            if !atLineEnd { try finish("the value") }
+            skipSpace()
+        } while !atEnd
+        return (nil, values)
+    }
+
+    mutating func order() throws -> [BeetleOrder] {
         var result: [BeetleOrder] = []
         repeat {
             let value = try expression()
@@ -534,6 +592,7 @@ extension Cursor {
 
     private mutating func dataRecord() throws -> BeetleRecord {
         try expect("{")
+        let start = position - 1
         var entries: [BeetleEntry] = []
         while true {
             var separated = false, comma = false
@@ -545,16 +604,27 @@ extension Cursor {
                 } else if starts(with: "//") {
                     skipComment()
                     continue
+                } else if atNote {
+                    skipNote()
+                    continue
                 } else if ![space, tab, newline, carriageReturn].contains(peek()) { break }
                 position += 1
             }
             if next(is: "}") {
                 position += 1
-                return BeetleRecord(entries: entries)
+                return BeetleRecord(offset: start, entries: entries)
             }
             if atEnd { throw failure("Expected '}'") }
             if !entries.isEmpty, !separated, !comma { throw failure("Expected ',', a new line or '}' after the entry") }
-            entries.append(try entry())
+            let at = position
+            let entry = try entry()
+            entries.append(entry)
+            let record: BeetleRecord? = switch entry {
+            case .matches(_, _, let record): record
+            case .field(_, let record): record
+            case .value, .path: nil
+            }
+            if let record { source.openings[at] = (source.lines[source.line(at: record.offset)].end, record.offset) }
         }
     }
 
@@ -567,6 +637,21 @@ extension Cursor {
         return c.peek(length) == unit("=") && c.peek(length + 1) != unit("=")
     }
 
+    /// A note is on the line of the `{` that comes next.
+    private var hasNoteBeside: Bool {
+        var c = self
+        c.skipSpace()
+        var isQuoted = false
+        while !c.atEnd, c.peek() != newline {
+            if isQuoted, c.peek() == backslash { c.position += 1 }
+            else if c.peek() == quote { isQuoted.toggle() }
+            else if !isQuoted, c.starts(with: "//") { return false }
+            else if !isQuoted, c.next(is: "|") { return true }
+            c.position += 1
+        }
+        return false
+    }
+
     private mutating func entry() throws -> BeetleEntry {
         let key = try name("an entry: a field name, or key: value")
         skipInlineSpace()
@@ -574,7 +659,7 @@ extension Cursor {
         position += 1
         let word = nextName
         if word == "for" || (word == "if" && !atAttribute()) {
-            throw failure("A list of records is written key: [for={…} { … }], and a conditional record key: if={…} { … }")
+            throw failure("A list of records is written key: [{ … }]  | each …, and a conditional record key: { … }  | if …")
         }
         if word == "if" {
             skipSpace()
@@ -592,6 +677,14 @@ extension Cursor {
             let record = try data()
             try expect("]")
             return .matches(key, attributes, record)
+        }
+        // `[{ … }]` with a note beside it is a list of records. Without one it is a list of values.
+        list = self
+        if list.accept("["), list.hasNotes, list.looking(at: "{"), list.hasNoteBeside {
+            self = list
+            let record = try data()
+            try expect("]")
+            return .matches(key, [], record)
         }
         if looking(at: "{") {
             let record = try data()
@@ -625,8 +718,14 @@ extension Cursor {
         var attributes: [BeetleAttribute] = []
         while true {
             skipSpace()
-            if accept("/>") { return BeetleElement(type: type, offset: start, attributes: beetleAttributesNow(type, attributes), children: []) }
-            if accept(">") { return BeetleElement(type: type, offset: start, attributes: beetleAttributesNow(type, attributes), children: try children(of: type)) }
+            if accept("/>") {
+                source.openings[start] = (position, start)
+                return BeetleElement(type: type, offset: start, attributes: beetleAttributesNow(type, attributes), children: [])
+            }
+            if accept(">") {
+                source.openings[start] = (position, start)
+                return BeetleElement(type: type, offset: start, attributes: beetleAttributesNow(type, attributes), children: try children(of: type))
+            }
             if atEnd { throw failure("Unclosed <\(type)>", at: start) }
             attributes.append(try attribute())
         }
@@ -684,6 +783,8 @@ extension Cursor {
                 // A comment between two lines of text parts them, as an element does.
                 flush(&children, &run, &text)
                 skipComment()
+            } else if atNote {
+                skipNote()
             } else if next(is: "{") {
                 endText(&run, &text)
                 position += 1
@@ -777,11 +878,12 @@ extension Cursor {
 
     mutating func declaration(_ first: Int, _ last: Int) throws -> BeetleDeclaration {
         if next(is: "<") {
+            hasNotes = true
             let element = try element()
             try finish("the element (a view block has at most one)")
             return .element(element)
         }
-        let word = try name("a declaration (import, from, view, panel, footer, rule, mutation, table or enum)")
+        let word = try name("a declaration (import, from, view, panel, footer, let, mutation, table or enum)")
         switch word {
         case "import", "from":
             skipSpace()
@@ -812,6 +914,7 @@ extension Cursor {
             return .use(BeetleImport(path: path, picks: picks))
         case "view", "panel", "footer":
             let part = BeetleView.Part(rawValue: word)
+            hasNotes = true
             skipInlineSpace()
             let name = nameHere == "for" ? nil : nameHere
             position += name?.utf16.count ?? 0
@@ -838,8 +941,22 @@ extension Cursor {
             if looking(at: "{") {
                 view.data = try data()
                 try finish("the data view")
+            } else if let braces = dataStart(first, last) {
+                // A data view's `let` lines come before its braces.
+                try body(of: &view, first, braces - 1, isData: true)
+                if view.hasEvents || !view.state.isEmpty { throw failure("A data view has let lines, and no state or actions") }
+                position = source.lines[braces].start
+                view.data = try data()
+                try finish("the data view")
             } else { try body(of: &view, first, last) }
             return .view(view)
+        case "let":
+            skipSpace()
+            let name = try name()
+            let parameters = next(is: "(") ? try parameters() : []
+            try expect("=")
+            let body = try letBody()
+            return .rule(BeetleRule(name: name, parameters: parameters, conditions: body.conditions, rows: body.rows, isLet: true))
         case "rule":
             skipSpace()
             let name = try name("a rule name")
@@ -885,7 +1002,7 @@ extension Cursor {
                 return c.atLineEnd || c.next(is: "{") || c.keyword("as") ? value : nil
             }
             return .table(BeetleTable(name: name, kind: .enumeration, values: values))
-        default: throw failure("Expected import, view, panel, footer, rule, mutation, table or enum, found '\(word)'")
+        default: throw failure("Expected import, view, panel, footer, let, mutation, table or enum, found '\(word)'")
         }
     }
 
@@ -912,7 +1029,7 @@ extension Cursor {
 
     /// A mutation's line when it is `fact = value`; nil for any other.
     private mutating func mutationLine() throws -> BeetleLine? {
-        if let word = nameHere, ["if", "for", "let", "not", "new"].contains(word) { return nil }
+        if let word = nameHere, ["if", "for", "each", "let", "not", "new"].contains(word) { return nil }
         let fact = try membership()
         guard looking(at: "="), !looking(at: "==") else { return nil }
         try expect("=")
@@ -921,7 +1038,24 @@ extension Cursor {
         return BeetleLine(fact, negated: false, when: value)
     }
 
-    private mutating func body(of view: inout BeetleView, _ first: Int, _ last: Int) throws {
+    /// The line a data view's braces start on, when `let` lines come before them.
+    private func dataStart(_ first: Int, _ last: Int) -> Int? {
+        var base: Int?, hasLets = false
+        for index in first + 1..<max(first + 1, last + 1) {
+            let line = source.lines[index]
+            if line.isBlank || line.isComment { continue }
+            if line.indent > base ?? line.indent { continue }
+            base = base ?? line.indent
+            let c = Cursor(source, line.start + line.indent, line.end)
+            if c.next(is: "{") { return hasLets ? index : nil }
+            guard let word = c.nameHere, viewLineWords.contains(word) else { return nil }
+            hasLets = true
+        }
+        return nil
+    }
+
+    /// `isData`: only the lines before a data view's braces, which have no element.
+    private mutating func body(of view: inout BeetleView, _ first: Int, _ last: Int, isData: Bool = false) throws {
         var base: Int?
         var index = first + 1
         // A panel or footer has one or more elements.
@@ -929,21 +1063,29 @@ extension Cursor {
         while index <= last {
             let line = source.lines[index]
             if line.isBlank { index += 1; continue }
+            let start = line.start + line.indent
+            var c = Cursor(source, start, source.lines[last].end, hasNotes: true)
+            if c.atNote {
+                c.skipNote()
+                index += 1
+                continue
+            }
             if line.indent != base ?? line.indent { throw failure("This line's indentation doesn't match the lines above it", at: line.start) }
             base = line.indent
             if line.isComment { index += 1; continue }
-            let start = line.start + line.indent
-            var c = Cursor(source, start, source.lines[last].end)
-            guard elements.isEmpty, let word = c.nameHere, ["state", "keep", "on", "every"].contains(word) else {
+            guard elements.isEmpty, let word = c.nameHere, viewLineWords.contains(word) else {
                 let element = try c.element()
                 if view.part != nil {
                     elements.append(element)
                     c.skipInlineSpace()
+                    if c.atNote { c.skipNote() }
                     if !c.atLineEnd { throw c.failure("Unexpected text after the element") }
                     repeat { index += 1 } while index <= last && source.lines[index].start <= c.position
                     continue
                 }
                 view.body = element
+                c.skipSpace()
+                if c.next(is: "<") { source.seconds[element.offset] = try c.element() }
                 try c.finish("the view's element (a view has one)")
                 return
             }
@@ -958,13 +1100,19 @@ extension Cursor {
                 if !isEmpty { try c.expect("=") }
                 view.state.append(.init(name: name, type: type, value: isEmpty ? .literal(.null) : try c.expression(), isKept: word == "keep"))
                 try c.finish("\(word) \(name)")
+            } else if word == "let" {
+                c.skipSpace()
+                let name = try c.name()
+                try c.expect("=")
+                let body = try c.letBody()
+                view.lets.append(.init(name: name, rows: body.rows, conditions: body.conditions, place: view.state.count))
             } else { view.hasEvents = true }
             index = end + 1
         }
         if let part = view.part, let first = elements.first {
             view.body = BeetleElement(type: part.element, offset: first.offset, attributes: [], children: elements.map { .element($0) })
         }
-        if base == nil { throw failure("Expected the view's element") }
+        if base == nil, !isData { throw failure("Expected the view's element") }
     }
 
     /// A body's lines at its own indentation, each with the lines indented past it.
@@ -985,6 +1133,8 @@ extension Cursor {
     }
 }
 
+private let viewLineWords: Set<String> = ["state", "keep", "let", "on", "every"]
+
 /// The last line of the item at `first`: the lines after it that are indented past `indent`.
 private func itemEnd(_ source: Source, _ first: Int, _ last: Int, _ indent: Int) -> Int {
     var end = first
@@ -995,6 +1145,153 @@ private func itemEnd(_ source: Source, _ first: Int, _ last: Int, _ indent: Int)
         end = index
     }
     return end
+}
+
+// MARK: - Notes
+
+/// Gives each note beside a view's element, list or record to it, as the attributes that say the
+/// same: `| each g in games` is `for={g in games}`, and an element with `else` beside it becomes
+/// the `else` of the one before.
+private struct BeetleNotes {
+    private let source: Source
+    private var given: [Int: [BeetleAttribute]] = [:]
+    private var elses: Set<Int> = []
+
+    init(_ source: Source) throws {
+        self.source = source
+        guard !source.notes.isEmpty else { return }
+        let openings = source.openings.map { (start: $0.key, end: $0.value.end, id: $0.value.id) }.sorted { $0.start < $1.start }
+        let notes = source.notes.sorted { $0.key < $1.key }
+        // The source with everything but the notes blanked out, so that one note can go on over lines.
+        var text = source.text.map { $0 == newline ? newline : space }
+        var groups: [(start: Int, end: Int)] = []
+        for (start, end) in notes {
+            text.replaceSubrange(start + 1..<end, with: source.text[start + 1..<end])
+            let content = source.text[start + 1..<end].prefix { $0 == space || $0 == tab }
+            let goesOn = (content.count >= 2 || content.first == tab) && start + 1 + content.count < end
+            if goesOn, !groups.isEmpty { groups[groups.count - 1].end = end } else { groups.append((start, end)) }
+        }
+        let said = Source(text, linesAbove: source.linesAbove)
+        for group in groups {
+            let line = source.lines[source.line(at: group.start)].start
+            var c = Cursor(said, group.start + 1, group.end)
+            func failure(_ message: String) -> BeetleSyntaxError { c.failure(message, at: group.start) }
+            // The first thing that starts on the line, or whose opening goes on there.
+            let target = openings.first { $0.start >= line && $0.start < group.start } ?? openings.last { $0.start < line && $0.end > line }
+            c.skipSpace()
+            guard let word = c.nameHere, ["each", "if", "else"].contains(word) else {
+                throw failure("A note says each, if or else. One that goes on from the line above has two or more spaces after its |")
+            }
+            guard let target else { throw failure("Nothing starts on this line for the note to cover") }
+            guard given[target.id] == nil, !elses.contains(target.id) else { throw failure("This already has a note") }
+            c.position += word.utf16.count
+            var attributes: [BeetleAttribute] = []
+            if word == "each" {
+                attributes.append(BeetleAttribute(name: "for", value: .bindings(try c.bindings())))
+                let clauses = try c.clauses()
+                if !clauses.conditions.isEmpty { attributes.append(BeetleAttribute(name: "where", value: .conditions(clauses.conditions))) }
+                if !clauses.order.isEmpty { attributes.append(BeetleAttribute(name: "orderBy", value: .order(clauses.order))) }
+                if let limit = clauses.limit { attributes.append(BeetleAttribute(name: "limit", value: .expr(limit))) }
+            } else if word == "if" { attributes.append(BeetleAttribute(name: "if", value: .conditions(try c.conditions()))) }
+            try c.finish("the note")
+            if word == "else" { elses.insert(target.id) } else { given[target.id] = attributes }
+        }
+    }
+
+    func beside(_ declarations: [BeetleDeclaration]) throws -> [BeetleDeclaration] {
+        guard !source.notes.isEmpty || !source.seconds.isEmpty else { return declarations }
+        var result: [BeetleDeclaration] = []
+        for declaration in declarations {
+            switch declaration {
+            case .element(let element):
+                // An element on its own in a page's block may have one drawn otherwise below it.
+                if elses.contains(element.offset), case .element(let before)? = result.last {
+                    result[result.count - 1] = .element(try self.element(before, otherwise: element))
+                } else { result.append(.element(try self.element(element))) }
+            case .view(var view):
+                if view.part != nil { view.body?.children = try children(view.body?.children ?? []) }
+                else if let body = view.body {
+                    let second = source.seconds[body.offset]
+                    if let second, !elses.contains(second.offset) { throw failure("A view has one element, and below it at most another with else beside it", second.offset) }
+                    view.body = try element(body)
+                    if let second { view.body = try element(view.body!, otherwise: second) }
+                }
+                if let data = view.data { view.data = try record(data) }
+                result.append(.view(view))
+            default: result.append(declaration)
+            }
+        }
+        return result
+    }
+
+    private func failure(_ message: String, _ offset: Int) -> BeetleSyntaxError {
+        BeetleSyntaxError(message: message, line: source.position(at: offset).line)
+    }
+
+    /// `before`, whose own notes are in place, with the element drawn in its stead.
+    private func element(_ before: BeetleElement, otherwise other: BeetleElement) throws -> BeetleElement {
+        guard before["for"] != nil || before["if"] != nil, before["else"] == nil else { throw alone(other) }
+        var before = before
+        before.attributes.append(BeetleAttribute(name: "else", value: .expr(.element(try within(other)))))
+        return before
+    }
+
+    private func alone(_ other: BeetleElement) -> BeetleSyntaxError { failure("else follows an element with each or if beside it", other.offset) }
+
+    private func element(_ element: BeetleElement) throws -> BeetleElement {
+        if elses.contains(element.offset) { throw alone(element) }
+        return try within(element)
+    }
+
+    private func within(_ element: BeetleElement) throws -> BeetleElement {
+        var element = element
+        if let note = given[element.offset] {
+            if let own = element.attributes.first(where: { ["for", "where", "if", "orderBy", "limit"].contains($0.name) }) {
+                throw failure("This has both a note and \(own.name)={…}; say it in the note", element.offset)
+            }
+            element.attributes += note
+        }
+        for index in element.attributes.indices {
+            if case .expr(.element(let inner)) = element.attributes[index].value { element.attributes[index].value = .expr(.element(try self.element(inner))) }
+        }
+        element.children = try children(element.children)
+        return element
+    }
+
+    private func children(_ children: [BeetleChild]) throws -> [BeetleChild] {
+        var kept: [BeetleChild] = []
+        for child in children {
+            guard case .element(let element) = child else { kept.append(child); continue }
+            guard elses.contains(element.offset) else { kept.append(.element(try self.element(element))); continue }
+            guard case .element(let before)? = kept.last else { throw alone(element) }
+            kept[kept.count - 1] = .element(try self.element(before, otherwise: element))
+        }
+        return kept
+    }
+
+    private func record(_ record: BeetleRecord) throws -> BeetleRecord {
+        var record = record
+        record.entries = try record.entries.map { entry in
+            func note(_ inner: BeetleRecord) throws -> [BeetleAttribute]? {
+                if elses.contains(inner.offset) { throw failure("else goes beside an element", inner.offset) }
+                return given[inner.offset]
+            }
+            switch entry {
+            case .value: return entry
+            case .path(let key, let path, let inner): return .path(key, path, try self.record(inner))
+            case .field(_, nil): return entry
+            case .field(let key, let inner?):
+                guard let note = try note(inner) else { return .field(key, try self.record(inner)) }
+                guard note.first?.name == "if" else { throw failure("each goes beside a list, such as guides: [{ … }]", inner.offset) }
+                return .matches(key, note, try self.record(inner))
+            case .matches(let key, let attributes, let inner):
+                let note = try note(inner) ?? []
+                if !note.isEmpty, !attributes.isEmpty { throw failure("This has both a note and attributes; say it in the note", inner.offset) }
+                return .matches(key, attributes + note, try self.record(inner))
+            }
+        }
+        return record
+    }
 }
 
 enum BeetleParser {
@@ -1022,12 +1319,12 @@ enum BeetleParser {
             result.append(try cursor.declaration(index, end))
             index = end + 1
         }
-        return result
+        return try BeetleNotes(source).beside(result)
     }
 
     private static func closes(_ line: ArraySlice<Unit>) -> Bool {
         let two = Array(line.prefix(2))
-        return two.first == closeBrace || two == Array("</".utf16) || two.first == unit(">") || two == Array("/>".utf16)
+        return two.first == closeBrace || two.first == unit("|") || two == Array("</".utf16) || two.first == unit(">") || two == Array("/>".utf16)
     }
 
     /// A page's view blocks as one source, each line where it is in the page.

@@ -356,7 +356,7 @@ public struct BeetleViews: Sendable {
         var sources = BeetleSources(), programs: [String: BeetleProgram] = [:], queue = [path]
         while let next = queue.popLast() {
             guard programs[next] == nil else { continue }
-            let program = try BeetleProgram(path: next, files: files, parsed: &sources)
+            let program = try sources.program(next, files)
             programs[next] = program
             queue += program.views.values.map(\.from) + program.rules.values.map(\.from)
         }
@@ -901,6 +901,9 @@ private final class BeetleRun {
             let values = try arguments.map { try evaluate($0.value, names, place) }
             depth += 1
             defer { depth -= 1 }
+            if let named = rule.rules.first(where: { $0.isLet && $0.parameters.count == values.count }) {
+                return try evaluate(joined(named.conditions), Names(zip(named.parameters.map(\.name), values)) { $1 }, Place(program: owner))
+            }
             return .bool(try rule.rules.contains { rule in
                 guard rule.parameters.count == values.count else { return false }
                 return try holds(rule.conditions, Names(zip(rule.parameters.map(\.name), values)) { $1 }, Place(program: owner))
