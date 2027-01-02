@@ -6348,7 +6348,7 @@ struct StoryBeetleSourceView: View {
     let node: WorkspaceNode
     let workspace: StoryWorkspaceState
 
-    @State private var source: AttributedString?
+    @State private var source: String?
     @State private var failure: String?
 
     private var file: WorkspaceReference { if case .collection = node.surface { node.reference.schema } else { node.reference } }
@@ -6362,9 +6362,7 @@ struct StoryBeetleSourceView: View {
     var body: some View {
         Group {
             if let source {
-                Text(source)
-                    .font(.system(.body, design: .monospaced))
-                    .textSelection(.enabled)
+                BeetleSourceEditor(text: source, isEditable: false, foreground: StoryStyle.editorTheme.foreground, onChange: { _ in }, onEnd: {}, onSubmit: {})
                     .frame(maxWidth: .infinity, alignment: .leading)
             } else if let failure {
                 Text(failure).foregroundStyle(.secondary)
@@ -6375,7 +6373,7 @@ struct StoryBeetleSourceView: View {
         .task(id: LoadKey(node: node, generation: workspace.generation, providerRevision: workspace.providerRevision)) {
             do {
                 let data = try await workspace.provider.readFile(file)
-                source = BeetleSource.highlighted(String(decoding: data, as: UTF8.self))
+                source = String(decoding: data, as: UTF8.self)
                 failure = nil
             } catch is CancellationError {
             } catch {

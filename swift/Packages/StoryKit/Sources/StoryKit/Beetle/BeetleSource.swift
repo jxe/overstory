@@ -17,6 +17,7 @@ public enum BeetleSource {
         "import", "from", "as", "view", "panel", "footer", "rule", "mutation", "table", "main", "my", "session", "enum", "re", "seed",
         "state", "keep", "on", "every", "if", "for", "where", "let", "orderBy", "group", "limit", "else", "fallback", "key",
         "desc", "asc", "and", "or", "not", "in", "excludes", "with", "new", "ordered", "unordered", "unique", "inverse", "array",
+        "each", "all", "sort", "by",
     ]
     private static let constants: Set<String> = ["true", "false", "null", "me", "community", "page", "now", "today"]
 
@@ -49,6 +50,7 @@ public enum BeetleSource {
                 let next = source[index...].first { !$0.isWhitespace || $0.isNewline }
                 let isField = previous == "."
                 let kind: Kind? = if isTagName(source, at: start) { .element }
+                    else if ["each", "all", "sort", "by"].contains(word), !isClause(word, in: source, at: start, to: index) { nil }
                     else if isField { nil }
                     else if index < source.endIndex, source[index] == "(", !keywords.contains(word) { .function }
                     else if constants.contains(word) { .constant }
@@ -76,6 +78,17 @@ public enum BeetleSource {
     private static func isTagName(_ source: String, at start: String.Index) -> Bool {
         let before = source[..<start].suffix(2)
         return before.last == "<" || before == "</"
+    }
+
+    /// `each` and the like are common in a view's own text, where they aren't words of the language.
+    private static func isClause(_ word: String, in source: String, at start: String.Index, to end: String.Index) -> Bool {
+        let before = source[..<start].last { $0 != " " && $0 != "\t" }
+        switch word {
+        case "each": return before == nil || before == "|" || before?.isNewline == true
+        case "sort": return source[end...].hasPrefix(" by ")
+        case "by": return source[..<start].hasSuffix("sort ")
+        default: return before == "=" || (before?.isNewline == true && source[end...].prefix(while: { !$0.isNewline }).contains(" in "))
+        }
     }
 
     public static func highlighted(_ source: String) -> AttributedString {
