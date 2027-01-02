@@ -172,6 +172,9 @@ test("converted schema subscriptions follow accepted child changes", async () =>
         const plain = await (await page("/games/h")).text();
         expect(plain).toContain("Hex");
         expect(plain).not.toContain("Page of");
+        // A live page's children are links to the live tree; a snapshot's stay in it.
+        expect(await (await page("/Archive")).text()).toContain(`href="${base}/@note"`);
+        expect(await (await page(pin + "/Archive")).text()).toContain(`href="${pin}/@note"`);
         expect(await (await page("/games/List/Favorites")).text()).toContain("Favorites");
         expect(await (await get("/games/g")).text()).toContain("Page of Go");
         expect(await (await fetch(converted.url + "/games/g", { headers: { accept: "text/markdown", authorization: "Bearer " + token } })).text()).toContain("# Go");

@@ -6,6 +6,8 @@ export interface PublicPageChild {
   name: string;
   href: string;
   kind: "document" | "folder" | "file";
+  /** The address a link written on the page has, when `href` is another. */
+  linked?: string;
 }
 
 export interface PublicMarkdownPageOptions {
@@ -382,7 +384,7 @@ function renderBlocks(blocks: OverstoryBlock[], context: RenderContext): string 
         // A view block draws where it sits (views §5).
         const drawn = language === "view" && context.views ? context.views[context.viewIndex = (context.viewIndex ?? -1) + 1] : undefined;
         // The raw tree beside it, until Apps 011's renderer replaces this plain one (Joe, 2026-11-16).
-        if (drawn) { html += `<div class="view-block">${renderViewTree(drawn, context)}<details class="view-json"><summary>View tree</summary><pre>${escapeHTML(JSON.stringify(drawn, null, 2))}</pre></details></div>`; break; }
+        if (drawn) { html += `<div class="view-block">${renderViewTree(drawn, context)}</div>`; break; }
         html += `<div class="code-block"><div class="code-panel">${language ? `<small>${escapeHTML(language)}</small>` : ""}<pre><code>${escapeHTML(block.content ?? "")}</code></pre></div></div>`;
         break;
       }
@@ -466,7 +468,8 @@ const PUBLIC_STYLES = `
 .story-document :is(ul,ol,details,a.child-page,.callout)+:is(ul,ol,details,a.child-page){margin-top:1px}.story-document :is(ul,ol,details,a.child-page)+.callout{margin-top:1px}.story-document :is(h1,h2,h3,h4,h5,h6)+:is(ul,ol,details,a.child-page,.callout){margin-top:7px}
 .story-bar{display:flex;justify-content:flex-end;gap:16px;padding:12px 20px;font-size:14px}.story-bar a{color:var(--muted);text-decoration:none}.story-bar a:hover{color:var(--fg)}.story-bar a.open-in-story{color:var(--link);font-weight:500}.story-bar .on-phone{display:none}@media(pointer:coarse){.story-bar .on-desktop{display:none}.story-bar .on-phone{display:inline}}
 .data-properties{margin:28px 0 0}.data-properties>div{display:grid;grid-template-columns:minmax(120px,1fr) minmax(0,2fr);gap:24px;padding:10px 0;border-top:1px solid var(--border)}.data-properties dt{color:var(--muted);font-size:14px}.data-properties dd{min-width:0;margin:0;overflow-wrap:anywhere}.data-properties pre{margin:0;overflow:auto;white-space:pre-wrap}.data-properties code{padding:0;background:none;color:var(--fg)}
-.view-block{margin:8px 0}.view-json{margin-top:8px;color:var(--muted);font-size:13px}.view-json pre{margin:4px 0 0;padding:8px 12px;overflow:auto;border-radius:6px;background:var(--code-panel);font:400 12px/1.4 ui-monospace,SFMono-Regular,Menlo,Consolas,monospace}.view-block{--view-em:15px}.v{box-sizing:border-box}.v.v-Column,.v.v-Rows,.v.v-group,.v.v-Form{display:flex;flex-direction:column;align-items:flex-start;gap:8px}.v.v-Row,.v.v-row{display:flex;flex-wrap:wrap;align-items:center;gap:8px}.v.v-Rows,.v.v-group,.v.v-row,.v.v-Markdown{align-self:stretch}.v.v-Text,.v-group h4{margin:0;padding:0}.v-group h4{font-size:14px;font-weight:600}.v-heading{font-weight:600;font-size:18px;line-height:1.35}.v-secondary{color:var(--muted)}.v.v-card{padding:12px 16px;border:1px solid var(--border);border-radius:8px}.v.v-tag{display:inline-block;padding:2px 7px;border-radius:99px;background:var(--code-panel);font-size:12px}.v-Button,.v-TextField,.v-Picker select{font:inherit;padding:2px 10px;border:1px solid var(--border);border-radius:6px;background:none;color:var(--fg)}.v.v-Menu summary{display:inline-block;cursor:pointer}.v-Menu .v-Column{margin:6px 0 0 10px}.v-Toggle,.v-Picker,.v-Bullet,.v-People{display:inline-flex;align-items:center;gap:6px}.v-dot{width:8px;height:8px;border-radius:50%;background:var(--muted)}.v-portrait{display:inline-flex;align-items:center;justify-content:center;width:24px;height:24px;border-radius:50%;object-fit:cover;background:var(--code-panel);font-size:12px}img.v-Image{max-width:100%}.v-lines{display:-webkit-box;overflow:hidden;-webkit-box-orient:vertical}
+.view-block{margin:8px 0}.view-block{--view-em:15px}.v{box-sizing:border-box}.v.v-Column,.v.v-Rows,.v.v-group,.v.v-Form{display:flex;flex-direction:column;align-items:flex-start;gap:8px}.v.v-Row,.v.v-row{display:flex;flex-wrap:wrap;align-items:center;gap:8px}.v.v-Rows,.v.v-group,.v.v-row,.v.v-Markdown{align-self:stretch}.v.v-Text,.v-group h4{margin:0;padding:0}.v-group h4{font-size:14px;font-weight:600}.v-heading{font-weight:600;font-size:18px;line-height:1.35}.v-secondary{color:var(--muted)}.v.v-card{padding:12px 16px;border:1px solid var(--border);border-radius:8px}.v.v-tag{display:inline-block;padding:2px 7px;border-radius:99px;background:var(--code-panel);font-size:12px}.v-Button,.v-TextField,.v-Picker select{font:inherit;padding:2px 10px;border:1px solid var(--border);border-radius:6px;background:none;color:var(--fg)}.view-page>.view-block>.v>.v-heading:first-child{font-size:40px;line-height:calc(1.19em + 1px)}
+.story-document .v-Menu{margin:0}.story-document .v-Menu summary{display:inline-block;padding:2px 10px;cursor:pointer}.v-Menu .v-Column{margin:6px 0 0 10px}.v-Toggle,.v-Picker,.v-Bullet,.v-People{display:inline-flex;align-items:center;gap:6px}.v-dot{width:8px;height:8px;border-radius:50%;background:var(--muted)}.v-portrait{display:inline-flex;align-items:center;justify-content:center;width:24px;height:24px;border-radius:50%;object-fit:cover;background:var(--code-panel);font-size:12px}img.v-Image{max-width:100%}.v-lines{display:-webkit-box;overflow:hidden;-webkit-box-orient:vertical}
 @media(max-width:760px){.public-page{width:auto;max-width:none;margin:42px 20px 72px}.data-properties>div{grid-template-columns:1fr;gap:3px}}
 `;
 
@@ -487,8 +490,8 @@ export function renderPublicMarkdownPage(options: PublicMarkdownPageOptions): st
   const title = markdownDisplayTitle(document, options.fallbackTitle.replaceAll("-", " "));
   const referenced = referencedChildren(document.blocks, context);
   const projectedChildren = (options.children ?? [])
-    .filter((child) => !referenced.has(child.href))
-    .map((child) => childRow(child.name, child.href, child.href, child.kind === "folder", context, true))
+    .filter((child) => !referenced.has(child.href) && !(child.linked && referenced.has(child.linked)))
+    .map((child) => childRow(child.name.replaceAll("-", " "), child.href, child.linked ? "" : child.href, child.kind === "folder", context, true))
     .join("");
   const childList = projectedChildren ? `<div class="child-list">${projectedChildren}</div>` : "";
   const body = `${renderBlocks(titledBlocks(document.blocks, context), context)}${childList ? `<h1>${escapeHTML(PRESENTED_CHILDREN_HEADING)}</h1>${childList}` : ""}`;
@@ -498,7 +501,7 @@ export function renderPublicMarkdownPage(options: PublicMarkdownPageOptions): st
   const located = options.publicPath === undefined ? null : `${context.host}${buildNetworkLocator(options.publicPath, { stableKey })}`;
   const preview = located ? linkPreview(title, `${new URL(options.origin).protocol}//${located}`, document.blocks, context) : "";
   const bar = located ? storyBar(`overstory://${located}`, options.storyDownloads) : "";
-  return `<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width"><meta name="color-scheme" content="light dark"><title>${escapeHTML(title)}</title>${preview}<style>${PUBLIC_STYLES}</style></head><body>${bar}<main class="public-page"><article class="story-document">${options.titled === false || beginsWithTitle(document.blocks) ? "" : pageTitle(escapeHTML(title), null)}${body}</article></main></body></html>`;
+  return `<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width"><meta name="color-scheme" content="light dark"><title>${escapeHTML(title)}</title>${preview}<style>${PUBLIC_STYLES}</style></head><body>${bar}<main class="public-page"><article class="story-document${options.titled === false ? " view-page" : ""}">${options.titled === false || beginsWithTitle(document.blocks) ? "" : pageTitle(escapeHTML(title), null)}${body}</article></main></body></html>`;
 }
 
 /** The first heading in Story's page-title form: the icon column, then the title. */

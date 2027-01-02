@@ -4,7 +4,8 @@ import { canonicalPageFile, decodeNodeRoot, decodeNodeDirectory, decodeNodePrope
 import { storedFileHeaders } from "./response-policy.ts";
 import { protocolCollectionRowMarkdown, protocolCollectionRowTitle } from "./projection.ts";
 
-type Link = { name: string; href: string };
+/** A child: `href` is its pinned address, and `linked` the live address by name that a link to it on the page has. */
+type Link = { name: string; href: string; linked?: string };
 /** A row whose page is asked for: its typed node, table, key and title. */
 export type DrawnRow = { node: string; table: string; stableKey: string; title: string };
 type List = (title: string, children: Link[]) => string;
@@ -83,7 +84,7 @@ export async function nodeMarkdown(tree: string, root: string, load: (hash: stri
   const childrenOf = async () => Object.entries(await entries(node))
     .filter(([, child]) => !("tree" in child) || readable(child.tree))
     .map(([name, child]) => ({
-      name, href: "tree" in child ? "/@@" + child.tree :
+      name, ...("tree" in child ? {} : { linked: "/@@" + tree + [...path, name].map(part => "/" + encodeURIComponent(part)).join("") }), href: "tree" in child ? "/@@" + child.tree :
         "id" in child && child.id ? prefix + "/@" + encodeStableKey(JSON.stringify([["id", child.id]])).slice(3)
         : url() + "/" + encodeURIComponent(name),
     }));

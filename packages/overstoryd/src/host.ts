@@ -755,7 +755,8 @@ export async function serveHost(options: {
               source, views, origin: shownOrigin, treeCanonicalPath: "/", nodePrefix,
               fallbackTitle: logical.split("/").at(-1) || tree.id,
               sourceDirectory: markdownSourceDirectory(logical, index ? "index" : "sibling"),
-              children: children.map(child => ({ ...child, kind: "document" })),
+              // A live page's children are live too; only a snapshot's are pinned.
+              children: children.map(child => ({ ...child, kind: "document", ...(pinned ? {} : { href: child.href.replace(`/@@${tree.id}~${root.slice(7)}`, `/@@${tree.id}`) }) })),
             }), 200, { vary: "Accept, Authorization, Overstory-Access-Link" });
           } : undefined, id => {
             const nested = overstoryd.get(id);

@@ -128,6 +128,15 @@ describe("presented headings on a public page", () => {
     expect(html.indexOf("Body.")).toBeLessThan(html.indexOf("<h1>Subpages</h1>"));
   });
 
+  test("a child a page links by name isn't listed again under its stable address", () => {
+    const html = renderPublicMarkdownPage({
+      source: "# Dir\n\n[Note](note.md)\n", fallbackTitle: "dir", origin: "https://garden.example.org", treeCanonicalPath: "/", nodePrefix: "/@@tr_x", sourceDirectory: "/dir",
+      children: [{ name: "note", href: "/@@tr_x/@n1", linked: "/@@tr_x/dir/note", kind: "document" }, { name: "other-note", href: "/@@tr_x/@n2", linked: "/@@tr_x/dir/other-note", kind: "document" }],
+    });
+    expect(html).not.toContain("/@n1");
+    expect(html).toContain("<strong>other note</strong>");
+  });
+
   test("linked children present no heading", () => {
     expect(render("# Dir\n\n[Note](note.md)\n")).not.toContain("<h1>Subpages</h1>");
   });

@@ -1,6 +1,9 @@
 # Games
 
-[All games](all-games.md) · [All lists](all-lists.md) · [Everything as a table](games)
+[All games](all-games.md)
+[All lists](all-lists.md)
+[Authors](authors.md)
+[Everything as a table](games)
 
 ```view
 from games/schema.beetle import NewList, ListCard, GameCard, Game, List

@@ -125,7 +125,7 @@ view Authors(g: Game):
   </Row>
 
 view Avatar(person: Person):
-  <Link to="../author.beetle?person={person.id}">
+  <Link to="../authors.md?person={person.id}">
     <Row spacing="small">
       <Image person={person} />
       <Text>{person.name}</Text>
