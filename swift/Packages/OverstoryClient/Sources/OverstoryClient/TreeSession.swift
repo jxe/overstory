@@ -124,6 +124,13 @@ public struct TreeReplicaStorage: Sendable {
         tree.usesNodeRoots ? format + "-nodes" : format
     }
 
+    /// Whether the replica opens as it is, without being placed again.
+    fileprivate func isPlaced(_ tree: ProtocolTreeDescriptor) -> Bool {
+        let placed = try? String(contentsOf: root.appending(path: "wire-format"), encoding: .utf8)
+        return placed?.trimmingCharacters(in: .whitespacesAndNewlines) == format(for: tree)
+            && FileManager.default.fileExists(atPath: root.appending(path: "materialized/tree.json").path)
+    }
+
     fileprivate func archiveExisting(changeLog: URL?) throws {
         var archive: URL?
         for (source, name) in [(self.root, self.recoveryName), (changeLog, self.changeLogRecoveryName)] {
@@ -245,7 +252,8 @@ public struct TreeSession: Sendable {
             if settings.prefetch != .openedPages { try await workingTree.loadEverything() }
         case let .disk(storage):
             // A tree placed before its host moved to node roots, and not opened since, is saved as it was then.
-            if !tree.usesNodeRoots, let current = try? await client.descriptor(tree: tree.id).tree, current.usesNodeRoots { descriptor = current }
+            // A replica that still opens is left alone: it may hold edits to send.
+            if !tree.usesNodeRoots, !storage.isPlaced(tree), let current = try? await client.descriptor(tree: tree.id).tree, current.usesNodeRoots { descriptor = current }
             workingTree = try await openOrPlaceReplica(descriptor, storage: storage, changeLog: settings.changeLog, transport: transport, platform: objects)
         }
         var coordinator: UpdateCoordinator?
@@ -293,12 +301,7 @@ public struct TreeSession: Sendable {
         transport: ProtocolReplicaTransport,
         platform: any ObjectStore
     ) async throws -> WorkingTree {
-        let format = storage.format(for: tree)
-        let formatMarker = storage.root.appending(path: "wire-format")
-        let placedFormat = (try? String(contentsOf: formatMarker, encoding: .utf8))?
-            .trimmingCharacters(in: .whitespacesAndNewlines)
-        if placedFormat == format,
-           FileManager.default.fileExists(atPath: storage.root.appending(path: "materialized/tree.json").path) {
+        if storage.isPlaced(tree) {
             return try await WorkingTree.open(at: storage.root, tree: TreeID(rawValue: tree.id), platform: platform)
         }
         let current = try await transport.descriptor(tree: tree.id)
@@ -318,7 +321,7 @@ public struct TreeSession: Sendable {
             update: current.tree.update,
             cursor: current.tree.update
         ))
-        try format.write(to: formatMarker, atomically: true, encoding: .utf8)
+        try storage.format(for: tree).write(to: storage.root.appending(path: "wire-format"), atomically: true, encoding: .utf8)
         return workingTree
     }
 

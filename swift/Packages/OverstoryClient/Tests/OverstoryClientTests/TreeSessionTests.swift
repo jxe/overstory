@@ -286,6 +286,16 @@ func convertedBrowseSession() async throws {
     #expect(try await again.workingTree.heads().acceptedUpdate == response.head.commitId)
     await again.coordinator?.close()
     await again.workingTree.close()
+    // One that still opens as it was saved is left alone, since it may hold edits to send.
+    let marker = home.appending(path: "late/tree/wire-format")
+    #expect(try String(contentsOf: marker, encoding: .utf8) == "6-nodes")
+    try "6".write(to: marker, atomically: true, encoding: .utf8)
+    let kept = try await TreeSession.open(old, client: client, settings: .replica(late, changeLog: home.appending(path: "late/log")))
+    #expect(!kept.tree.usesNodeRoots)
+    #expect(try String(contentsOf: marker, encoding: .utf8) == "6")
+    #expect(!FileManager.default.fileExists(atPath: home.appending(path: "late/archive").path))
+    await kept.coordinator?.close()
+    await kept.workingTree.close()
     let offline = ProtocolClient(origin: URL(string: "http://127.0.0.1:9")!)
     var disconnected = settings
     disconnected.transportAvailable = false
