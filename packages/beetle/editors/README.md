@@ -10,7 +10,8 @@ each.
   than the checker in `../src` (it doesn't track indentation, so a body is the
   lines up to the next declaration): it is for highlighting and the outline,
   not checking.
-- `zed/`: a Zed extension. `languages/beetle/*.scm` are copies of
+- `zed/`: a Zed extension, for `.beetle` files and ` ```view ` and ` ```beetle ` blocks in
+  Markdown. `languages/beetle/*.scm` are copies of
   `tree-sitter-beetle/queries/` (a test checks they match), and
   `extension.toml` names the arbor commit to build the grammar from. To
   install it, run "zed: install dev extension" and pick this folder.

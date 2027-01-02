@@ -1,6 +1,7 @@
 name = "Beetle"
 grammar = "beetle"
-path_suffixes = ["beetle"]
+# Zed picks the language of a fenced Markdown block by name or suffix, so "view" colors ```view blocks.
+path_suffixes = ["beetle", "view"]
 line_comments = ["// "]
 tab_size = 2
 brackets = [

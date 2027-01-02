@@ -1,6 +1,6 @@
 id = "beetle"
 name = "Beetle"
-version = "0.1.0"
+version = "0.2.0"
 schema_version = 1
 authors = ["Joe Edelman"]
 description = "Syntax highlighting and outline for Beetle (.beetle) tables, views, rules and mutations."
@@ -9,5 +9,5 @@ repository = "https://github.com/jxe/arbor"
 [grammars.beetle]
 repository = "https://github.com/jxe/arbor"
 # A commit of jxe/arbor that holds packages/beetle/editors/tree-sitter-beetle with its generated src/.
-rev = "41208d9ff4b4d17b3b1b5f7a226dfd9c343f6599"
+rev = "d03d88607a1699af3e12f9eca4372ea31a11197f"
 path = "packages/beetle/editors/tree-sitter-beetle"
