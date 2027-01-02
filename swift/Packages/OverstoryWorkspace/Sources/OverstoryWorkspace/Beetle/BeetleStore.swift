@@ -102,6 +102,8 @@ struct BeetleSchema: Sendable {
 
     /// The table a model's rows are in: `Person` for people.
     func table(_ model: String) -> String? { model == "Person" ? model : byModel[model]?.name }
+    /// A table of the layout, by its own name.
+    func stored(_ table: String) -> SchemaTable? { byName[table] }
     func key(_ table: String) -> [String] { byName[table]?.primaryKey ?? ["id"] }
     func relationship(_ table: String, _ field: String) -> BeetleRelationship? { relationships[table]?[field] }
 
@@ -175,6 +177,8 @@ struct BeetleSchema: Sendable {
 final class BeetleStore {
     let schema: BeetleSchema
     private let person: (String) -> [String: JSONValue]
+    private let given: SchemaRowsByTable
+    /// Each table in key order, once it is read.
     private var tables: [String: [BeetleRow]] = [:]
     private var indexes: [String: [String: [BeetleRow]]] = [:]
     private var people: [String: BeetleRow] = [:]
@@ -182,19 +186,24 @@ final class BeetleStore {
     init(_ schema: BeetleSchema, rows: SchemaRowsByTable, person: @escaping (String) -> [String: JSONValue]) {
         self.schema = schema
         self.person = person
-        for table in schema.layout {
-            tables[table.name] = (rows[table.name] ?? [])
-                .map { BeetleRow(model: table.stores, table: table.name, key: table.primaryKey, data: $0) }.sorted(by: inKeyOrder)
-        }
+        given = rows
+    }
+
+    private func rows(of table: SchemaTable) -> [BeetleRow] {
+        if let found = tables[table.name] { return found }
+        let rows = (given[table.name] ?? [])
+            .map { BeetleRow(model: table.stores, table: table.name, key: table.primaryKey, data: $0) }.sorted(by: inKeyOrder)
+        tables[table.name] = rows
+        return rows
     }
 
     /// The rows of a model's table in key order; for `Person`, the people any row names.
     func rows(_ model: String) -> [BeetleRow] {
-        guard model == "Person" else { return schema.table(model).flatMap { tables[$0] } ?? [] }
+        guard model == "Person" else { return schema.table(model).flatMap(schema.stored).map(rows(of:)) ?? [] }
         var ids = Set<String>()
         for table in schema.layout {
             for column in table.columns where column.profile {
-                for row in tables[table.name] ?? [] { if let id = row.data[column.name]?.stringValue { ids.insert(id) } }
+                for row in rows(of: table) { if let id = row.data[column.name]?.stringValue { ids.insert(id) } }
             }
         }
         return ids.map(personRow).sorted(by: inKeyOrder)
@@ -217,7 +226,7 @@ final class BeetleStore {
         }
         let name = ([table] + columns).joined(separator: "\0")
         if indexes[name] == nil {
-            indexes[name] = Dictionary(grouping: tables[table] ?? []) { row in JSONValue.array(columns.map { row.data[$0] ?? .null }).jsonText }
+            indexes[name] = Dictionary(grouping: schema.stored(table).map(rows(of:)) ?? []) { row in JSONValue.array(columns.map { row.data[$0] ?? .null }).jsonText }
         }
         return indexes[name]?[JSONValue.array(values).jsonText] ?? []
     }

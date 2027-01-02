@@ -119,6 +119,13 @@ public struct ViewAction: Sendable, Equatable {
     public var version: String?
     /// The mutation's input so far: a row as its key, an enum value as its name.
     public var input: [String: JSONValue]
+    /// The input as the view was drawn with it, which says which table a row's key is of. It isn't
+    /// part of what the call asks.
+    var drawn: [String: JSONValue] = [:]
+
+    public static func == (one: Self, other: Self) -> Bool {
+        one.name == other.name && one.from == other.from && one.version == other.version && one.input == other.input
+    }
 
     public init(name: String, from: String?, version: String? = nil, input: [String: JSONValue]) {
         self.name = name
@@ -132,12 +139,15 @@ public struct ViewAction: Sendable, Equatable {
         self.name = name
         from = if case let .string(path)? = fields["from"] { path } else { nil }
         version = if case let .string(hash)? = fields["version"] { hash } else { nil }
-        input = if case let .object(args)? = fields["args"] { args.mapValues(ViewValue.input) } else { [:] }
+        if case let .object(args)? = fields["args"] { drawn = args }
+        input = drawn.mapValues(ViewValue.input)
     }
 
     /// This call with more of its input given, as a form or a control does.
     public func giving(_ more: [String: JSONValue]) -> ViewAction {
-        ViewAction(name: name, from: from, version: version, input: input.merging(more) { given, _ in given })
+        var call = self
+        call.input.merge(more) { given, _ in given }
+        return call
     }
 }
 

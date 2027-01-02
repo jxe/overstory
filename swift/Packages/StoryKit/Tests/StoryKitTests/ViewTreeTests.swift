@@ -603,6 +603,9 @@ struct LocalViewsTests {
         batches.advance(past: Array(ids.prefix(3)))
         #expect(batches.count(of: ids) == 16)
         #expect(ViewBatches().count(of: Array(ids.prefix(16))) == 16)
+        // A list let go of and made again starts as far as it had come.
+        #expect(ViewBatches(of: ids, after: Set(ids.prefix(40))).count(of: ids) == 50)
+        #expect(ViewBatches(of: ids, after: []).count(of: ids) == 16)
     }
 
     private func defaults(_ name: String) throws -> UserDefaults {
@@ -798,6 +801,51 @@ struct LocalViewsTests {
         try await settled { !elements(views).isEmpty }
         let call = try #require(elements(views).compactMap { ViewAction($0.props["action"]) }.first)
         #expect(call == ViewAction(name: "like", from: "/app/calls.beetle", version: "sha256:61b8fc2b9bbc2afd96b98a73975255f52beef85fa9fc4a5ee74806c721075ef0", input: ["g": .string("Chess")]))
+    }
+
+    @Test("A one-line change shows at once, and is undone if the host refuses it")
+    func shownFirst() async throws {
+        func load(_ name: String) async throws -> LocalViewSource? {
+            try await LocalViewSource.load(path: "/a.beetle", names: [""], context: BeetleContext(me: nil), read: {
+                ["/a.beetle": "import schema.beetle\n\nview():\n  <Column>\n    <Text for={g in Game}>{g.name}</Text>\n    <TextField for={g in Game} do={g.name = _} />\n  </Column>\n",
+                 "/schema.beetle": "main table Game:\n  name: Text\n"][$0]
+            }, rows: { _ in
+                let at = JSONValue.string("2026-11-01T00:00:00.000Z")
+                return WorkspaceCollectionRows(schema: compileCollectionSchema("main table Game:\n  name: Text\n"), rows: ["Game": [["id": .string("g"), "name": .string(name), "created": at, "modified": at]]])
+            })
+        }
+        let views = LocalViews(defaults: try defaults("LocalViewsTests.shownFirst"), patience: .milliseconds(300))
+        func show(_ name: String) async throws { views.show(try await load(name), names: [""], spot: "here") }
+        try await show("Go")
+        try await settled { texts(views) == ["Go"] }
+        let rename = try #require(elements(views).compactMap { ViewAction($0.props["action"]) }.first)
+        func give(_ name: String) -> ViewAction { rename.giving(["_": .string(name)]) }
+
+        await #expect(throws: ViewActionError.self) {
+            try await views.run(give("Chess")) {
+                try await settled { texts(views) == ["Chess"] }
+                throw ViewActionError(code: "forbidden", message: "No")
+            }
+        }
+        try await settled { texts(views) == ["Go"] }
+
+        // It stays until the rows have it, and what they say after that stands.
+        try await views.run(give("Chess")) {}
+        try await views.run(give("Shogi")) {}
+        try await settled { texts(views) == ["Shogi"] }
+        try await show("Chess")
+        await views.drawn()
+        #expect(texts(views) == ["Shogi"])
+        try await show("Shogi")
+        await views.drawn()
+        try await Task.sleep(for: .milliseconds(50))
+        try await show("Hex")
+        try await settled { texts(views) == ["Hex"] }
+
+        // Rows that never come don't hold it for good.
+        try await views.run(give("Chess")) {}
+        try await settled { texts(views) == ["Chess"] }
+        try await settled { texts(views) == ["Hex"] }
     }
 
     @Test("A view this device can't draw is left to the host")

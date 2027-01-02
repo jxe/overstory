@@ -413,7 +413,7 @@ struct StoryViewBlock: View {
             if let target = host.resolveReference(from: url, in: document) { host.openDocument(target) }
             else if url.scheme != nil { openURL(url) }
         }
-        return .story(workspace: workspace, reference: reference, state: views.local.trees[name] == nil ? nil : views.local.state(of: name), open: open) { source in
+        return .story(workspace: workspace, reference: reference, local: views.local, state: views.local.trees[name] == nil ? nil : views.local.state(of: name), open: open) { source in
             switch await host.imageResource(for: source, in: document) {
             case let .data(bytes)?: bytes
             case let .file(url)?: try? Data(contentsOf: url)
@@ -465,11 +465,15 @@ extension ViewTreeHost {
     /// and `file` reads a file it names.
     @MainActor
     static func story(
-        workspace: StoryWorkspaceState, reference: WorkspaceReference, state: ViewState?,
+        workspace: StoryWorkspaceState, reference: WorkspaceReference, local: LocalViews, state: ViewState?,
         open: @escaping @MainActor @Sendable (String) -> Void, file: @escaping @MainActor @Sendable (String) async -> Data?
     ) -> ViewTreeHost {
         ViewTreeHost(
-            run: { try await workspace.runViewAction($0, in: reference) },
+            run: { action in
+                // A view the host drew changes when its next answer comes.
+                guard state != nil else { return try await workspace.runViewAction(action, in: reference) }
+                try await local.run(action) { try await workspace.runViewAction(action, in: reference) }
+            },
             open: open,
             markdown: { source, lines in
                 AnyView(Text(ViewMarkdown.text(source)).lineLimit(lines)

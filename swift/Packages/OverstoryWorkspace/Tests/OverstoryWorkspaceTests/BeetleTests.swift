@@ -237,6 +237,89 @@ struct BeetleTests {
         #expect(try action("<Button key={\"👍\"} do={not g}>Delete</Button>")["action"] == .string("do:6:26"))
     }
 
+    @Test("An action's one line can be shown on the rows before the host runs it")
+    func shownFirst() throws {
+        let schema = """
+        main table Guide:
+          name: Text
+          open: Bool
+          tags: Text[]
+          editors: unordered Person[] (inverse Person.guides[])
+          status: Status (inverse Status.guides[]) = Draft
+
+        table Shelf:
+          name: Text
+          guides: Guide[] (inverse Guide.shelves[])
+
+        enum Status:
+          Draft
+          Done
+        """
+        let code = """
+        import schema.beetle
+
+        mutation rename(g: Guide, name: Text):
+          g.name = name
+
+        view(g: Guide, s: Shelf):
+          <Column>
+            <Toggle do={me in g.editors = _}>Like</Toggle>
+            <Button do={not me in g.editors}>Leave</Button>
+            <Toggle do={g in s.guides = _}>On the shelf</Toggle>
+            <Picker do={g.status = _} />
+            <TextField do={g.name = trim(_)} />
+            <Toggle do={"new" in g.tags = _}>New</Toggle>
+            <Toggle do={me in g.editors = (not me in ^g.editors)}>Turn</Toggle>
+            <Button do={not g}>Delete</Button>
+            <TextField do={rename(g, name: _)} />
+          </Column>
+        """
+        let path = "/schema.beetle", views = try BeetleViews(path: "/a.beetle", files: ["/a.beetle": code, path: schema])
+        let result = compileCollectionSchema(schema), context = BeetleContext(me: "tr_ann")
+        let logical = try schemaLogicalFromRows(result, layout: schemaLayout(result, store: .files), rows: [
+            "Guide": ["g1", "g2"].map { ["id": .string($0), "name": .string($0), "open": .bool(true), "tags": .array([]), "editors": .array([]), "status": .string("Draft")] },
+            "Shelf": [["id": .string("s1"), "name": .string("Shelf"), "guides": .array([.string("g2")])]],
+        ], now: "2026-11-01T00:00:00.000Z")
+        let before = [path: try schemaRowsFromLogical(result, layout: schemaLayout(result, store: .database), tables: logical)]
+        /// The actions drawn over `rows`, by place, and what each control shows.
+        func elements(_ rows: [String: SchemaRowsByTable]) throws -> [[String: JSONValue]] {
+            try views.draw("", input: ["g": .string("g1"), "s": .string("s1")], rows: rows, context: context).flatMap(\.elements).map(\.props).filter { $0["action"] != nil }
+        }
+        func after(_ rows: [String: SchemaRowsByTable], _ index: Int, _ value: JSONValue? = nil) throws -> (rows: [String: SchemaRowsByTable], isChanged: Bool)? {
+            guard case .object(let action)? = try elements(rows)[index]["action"], case .object(var arguments)? = action["args"],
+                  let name = action["action"]?.stringValue, let file = action["from"]?.stringValue else { throw CancellationError() }
+            arguments["_"] = value
+            return views.rows(rows, after: name, from: file, arguments: arguments, context: context)
+        }
+        func shown(_ rows: [String: SchemaRowsByTable], _ index: Int) throws -> JSONValue? { try elements(rows)[index]["value"] }
+
+        // A like, twice, and taken back.
+        let liked = try #require(try after(before, 0, .bool(true)))
+        #expect(liked.isChanged)
+        #expect(try shown(before, 0) == .bool(false) && shown(liked.rows, 0) == .bool(true))
+        #expect(try after(liked.rows, 0, .bool(true))?.isChanged == false)
+        #expect(try after(liked.rows, 1)?.rows == before)
+        #expect(try after(before, 1)?.isChanged == false)
+        #expect(try after(liked.rows, 6)?.rows == before)
+        // A new member of an ordered list goes last.
+        let shelved = try #require(try after(before, 2, .bool(true)))
+        #expect(try shown(shelved.rows, 2) == .bool(true))
+        let order = try BeetleViews(path: "/b.beetle", files: ["/b.beetle": "import schema.beetle\n\nview(s: Shelf):\n  <Text>{s.guides.name}</Text>\n", path: schema])
+        #expect(try order.draw("", input: ["s": .string("s1")], rows: shelved.rows, context: context).first?.text == "g2, g1")
+        #expect(try after(shelved.rows, 2, .bool(false))?.rows == before)
+        // Fields, and a list of values.
+        let done = try #require(try after(before, 3, .string("Done")))
+        guard case .object(let status)? = try shown(done.rows, 3) else { throw CancellationError() }
+        #expect(status["name"] == .string("Done"))
+        #expect(try after(before, 4, .string(" One "))?.rows[path]?["Guide"]?.contains { $0["name"] == .string("One") } == true)
+        let tagged = try #require(try after(before, 5, .bool(true)))
+        #expect(try shown(tagged.rows, 5) == .bool(true))
+        #expect(try after(tagged.rows, 5, .bool(false))?.rows == before)
+        // What takes more than a line, or removes a row, waits for the host.
+        #expect(try after(before, 7) == nil)
+        #expect(try after(before, 8, .string("x")) == nil)
+    }
+
     @Test("A fact about state sets it, and a control on it shows it")
     func stateFacts() throws {
         let key = BeetleStateKey(instance: "", name: "q", isKept: false)

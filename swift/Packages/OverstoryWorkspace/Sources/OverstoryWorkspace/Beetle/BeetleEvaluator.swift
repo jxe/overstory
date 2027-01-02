@@ -442,9 +442,43 @@ public struct BeetleViews: Sendable {
         return BeetleDrawing(nodes: nodes, state: run.addressed)
     }
 
+    /// The rows as an action's one line leaves them, to show before the host has run it: a line that
+    /// sets a field, or says whether something is in a connection. `name` is the action's
+    /// (`do:12:9`), `arguments` what it was drawn with and what its control gave. Nil for any other
+    /// action, which shows once the host has done it.
+    public func rows(_ rows: [String: SchemaRowsByTable], after name: String, from file: String, arguments: [String: JSONValue],
+                     context: BeetleContext) -> (rows: [String: SchemaRowsByTable], isChanged: Bool)? {
+        let parts = name.split(separator: ":")
+        guard parts.count == 3, parts[0] == BeetleWord.does, let line = Int(parts[1]), let column = Int(parts[2]), let program = programs[file] else { return nil }
+        let at = BeetlePosition(line: line, column: column)
+        for declaration in sources.parsed[file] ?? [] {
+            let element: BeetleElement? = switch declaration {
+            case .view(let view): view.body
+            case .element(let element): element
+            default: nil
+            }
+            guard let action = element?.expr(at: at) else { continue }
+            return try? BeetleRun(self, rows, context, [:], false).rows(rows, after: action, arguments, program)
+        }
+        return nil
+    }
+
     /// A data view's JSON.
     public func data(_ name: String, input: [String: JSONValue], rows: [String: SchemaRowsByTable], context: BeetleContext) throws -> JSONValue {
         try BeetleRun(self, rows, context, [:], false).data(name, input)
+    }
+}
+
+private extension BeetleElement {
+    /// The action written at `position`, in this or an element inside it.
+    func expr(at position: BeetlePosition) -> BeetleExpr? {
+        for attribute in attributes {
+            guard case .expr(let expr) = attribute.value else { continue }
+            if attribute.at == position { return expr }
+            if case .element(let other) = expr, let found = other.expr(at: position) { return found }
+        }
+        for case .element(let child) in children { if let found = child.expr(at: position) { return found } }
+        return nil
     }
 }
 
@@ -869,6 +903,123 @@ private final class BeetleRun {
             return .action(BeetleAction(name: "\(BeetleWord.does):\(at?.line ?? 0):\(at?.column ?? 0)", arguments: used,
                                         kind: .mutation(from: place.program.path), fills: fills ? BeetleWord.blank : nil))
         }
+    }
+
+    // MARK: Changes shown before the host has made them
+
+    /// `rows` after the one line `action`, as the host's `mutate.ts` would leave them but for times
+    /// and what it checks. Nil when it does anything but set a field or change a connection's members.
+    func rows(_ rows: [String: SchemaRowsByTable], after action: BeetleExpr, _ arguments: [String: JSONValue],
+              _ program: BeetleProgram) throws -> (rows: [String: SchemaRowsByTable], isChanged: Bool)? {
+        let names = arguments.mapValues(given), place = Place(program: program)
+        let line: BeetleLine?, isNegated: Bool
+        switch action {
+        case .not(let fact): (line, isNegated) = (BeetleLine(fact, negated: true), true)
+        case .binary(.equal, let fact, let value): (line, isNegated) = (BeetleLine(fact, negated: false, when: value), false)
+        case .binary(.notIn, _, _): (line, isNegated) = (BeetleLine(action, negated: true), true)
+        default: (line, isNegated) = (BeetleLine(action, negated: false), false)
+        }
+        switch line {
+        case .set(.field(let object, let name), let value)?:
+            guard case .row(let row) = try evaluate(object, names, place), row.model != "Person", let store = store(of: row.model),
+                  let columns = columns(row, name, try evaluate(value, names, place), store) else { return nil }
+            return write(columns, to: row, in: rows, store)
+        case .pair(let member, .field(let object, let name), let fields, let when)?:
+            guard fields.isEmpty, case .row(let row) = try evaluate(object, names, place) else { return nil }
+            let value = try evaluate(member, names, place), isMember = try !isNegated && (when.map { try evaluate($0, names, place).isTrue } ?? true)
+            guard let (store, relationship) = connection(row, name) else { return list(row, name, value, isMember, in: rows) }
+            guard let other = self.row(value, in: relationship.target, store), relationship.isMany else { return nil }
+            switch relationship.route {
+            case .direct(let columns):
+                let holder = columns.near.map { row.data[$0] ?? .null }, held = columns.far.map { other.data[$0] ?? .null }
+                if !isMember, holder != held { return (rows, false) }
+                return write(Dictionary(zip(columns.far, isMember ? holder : holder.map { _ in .null })) { $1 }, to: other, in: rows, store)
+            case .through(let join, let near, let far):
+                let pair = Dictionary(zip(near.far + far.near, near.near.map { row.data[$0] ?? .null } + far.far.map { other.data[$0] ?? .null })) { $1 }
+                return connect(pair, isMember, join, in: rows, store)
+            }
+        default: return nil
+        }
+    }
+
+    /// An argument as it was drawn: a row as `{ row, key }` and an enum value as `{ enum, name }`.
+    private func given(_ prop: JSONValue) -> BeetleValue {
+        switch prop {
+        case .array(let items): return .list(items.map(given))
+        case .object(let fields):
+            if let model = fields["row"]?.stringValue, let key = fields["key"] {
+                if model == "Person" { return key.stringValue.map(person) ?? .null }
+                return store(of: model)?.find(model, key).map(BeetleValue.row) ?? .null
+            }
+            if let model = fields["enum"]?.stringValue, let name = fields["name"]?.stringValue {
+                return stores.lazy.compactMap { $0.store.schema.enums[model]?.first { $0.name == name } }.first.map(BeetleValue.enumeration) ?? .string(name)
+            }
+            return BeetleValue(prop)
+        default: return BeetleValue(prop)
+        }
+    }
+
+    /// The row of `table` that a value is, or is the key of.
+    private func row(_ value: BeetleValue, in table: String, _ store: BeetleStore) -> BeetleRow? {
+        if case .row(let row) = value { return row.table == table || (row.model == "Person" && store.schema.people?.name == table) ? row : nil }
+        guard !value.isNull, let model = table == "Person" ? table : store.schema.stored(table)?.stores else { return nil }
+        return store.find(model, value.json)
+    }
+
+    /// The columns of `row` that hold `value` as its field `name`, or nil where others do.
+    private func columns(_ row: BeetleRow, _ name: String, _ value: BeetleValue, _ store: BeetleStore) -> [String: JSONValue]? {
+        switch store.schema.place(row.model, name) {
+        case .column(let column): return [column: value.json]
+        case .reference(let columns, _): return columns.count == 1 ? [columns[0]: value.json] : nil
+        case .relationship(let found):
+            guard !found.isMany, case .direct(let columns) = found.route,
+                  store.schema.stored(row.table)?.fields.contains(where: { $0.name == name }) == true else { return nil }
+            if value.isNull { return Dictionary(columns.near.map { ($0, .null) }) { $1 } }
+            guard let other = self.row(value, in: found.target, store) else { return nil }
+            return Dictionary(zip(columns.near, columns.far.map { other.data[$0] ?? .null })) { $1 }
+        case .none: return nil
+        }
+    }
+
+    /// `value` in a list of values the row holds itself, or no longer in it.
+    private func list(_ row: BeetleRow, _ name: String, _ value: BeetleValue, _ isMember: Bool, in rows: [String: SchemaRowsByTable]) -> (rows: [String: SchemaRowsByTable], isChanged: Bool)? {
+        guard row.model != "Person", let store = store(of: row.model), case .column(let column) = store.schema.place(row.model, name),
+              store.schema.stored(row.table)?.columns.contains(where: { $0.name == column && $0.array }) == true else { return nil }
+        let values = BeetleValue(row.data[column]).members, isHeld = values.contains { BeetleValue.equal($0, value) }
+        if isMember == isHeld { return (rows, false) }
+        return write([column: BeetleValue.list(isMember ? values + [value] : values.filter { !BeetleValue.equal($0, value) }).json], to: row, in: rows, store)
+    }
+
+    private func write(_ columns: [String: JSONValue], to row: BeetleRow, in rows: [String: SchemaRowsByTable], _ store: BeetleStore) -> (rows: [String: SchemaRowsByTable], isChanged: Bool)? {
+        guard let path = stores.first(where: { $0.store === store })?.path,
+              let index = rows[path]?[row.table]?.firstIndex(where: { stored in row.key.allSatisfy { stored[$0] == row.data[$0] } }) else { return nil }
+        if columns.allSatisfy({ (row.data[$0.key] ?? .null) == $0.value }) { return (rows, false) }
+        var rows = rows
+        rows[path]?[row.table]?[index].merge(columns) { $1 }
+        return (rows, true)
+    }
+
+    /// The row of a join table that holds `pair`, there or not. A new one goes last where its ends are ordered.
+    private func connect(_ pair: [String: JSONValue], _ isMember: Bool, _ join: String, in rows: [String: SchemaRowsByTable], _ store: BeetleStore) -> (rows: [String: SchemaRowsByTable], isChanged: Bool)? {
+        guard let path = stores.first(where: { $0.store === store })?.path, let layout = store.schema.stored(join) else { return nil }
+        var held = rows[path]?[join] ?? []
+        func holds(_ row: SchemaRow, _ columns: [String]) -> Bool { columns.allSatisfy { row[$0] == pair[$0] } }
+        let isHeld = held.contains { holds($0, Array(pair.keys)) }
+        if isMember == isHeld { return (rows, false) }
+        if isMember {
+            var row = pair
+            for end in layout.ends ?? [] {
+                guard let position = end.position else { continue }
+                let last = held.lazy.filter { holds($0, end.columns) }.compactMap { $0[position]?.numberValue }.max()
+                row[position] = .number((last ?? -1) + 1)
+            }
+            held.append(row)
+        } else {
+            held.removeAll { holds($0, Array(pair.keys)) }
+        }
+        var rows = rows
+        rows[path, default: [:]][join] = held
+        return (rows, true)
     }
 
     private func aggregate(_ name: String, _ values: [BeetleValue]) -> BeetleValue {

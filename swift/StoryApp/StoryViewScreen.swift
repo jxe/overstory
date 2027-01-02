@@ -114,7 +114,7 @@ struct StoryViewScreen: View {
                                       stableKey: target.stableKey, query: target.query)
         }
         let state = views.local.trees[address.name] == nil ? nil : views.local.state(of: address.name)
-        return .story(workspace: workspace, reference: reference, state: state, open: { link in
+        return .story(workspace: workspace, reference: reference, local: views.local, state: state, open: { link in
             if let target = target(link) { open(target) }
             else if let url = URL(string: link), url.scheme != nil { openURL(url) }
         }, file: { source in

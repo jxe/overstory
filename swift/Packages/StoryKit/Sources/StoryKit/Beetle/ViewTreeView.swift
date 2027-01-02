@@ -299,7 +299,7 @@ struct ViewItems: View {
     }
 
     var body: some View {
-        ViewGradually(items: identified) { child in
+        ViewGradually(items: identified, state: context.host.state) { child in
             switch child.item {
             case let .text(text):
                 Text(text).layoutValue(key: ViewFlowItem.self, value: ViewFlowItem(placement: container == .row ? .center : .start))
@@ -318,6 +318,13 @@ struct ViewBatches: Hashable {
 
     /// What the last frame drew, by identity.
     private(set) var drawn: Set<String> = []
+
+    init() {}
+
+    /// Goes on from what was drawn of `ids` before the list was last let go of.
+    init(of ids: [String], after drawn: Set<String>) {
+        if ids.count > Self.first, !drawn.isEmpty { self.drawn = drawn.intersection(ids) }
+    }
 
     /// How many of `ids`, from the top, to draw now.
     func count(of ids: [String]) -> Int {
@@ -345,14 +352,17 @@ private struct Waiting: Hashable {
 /// the reader has scrolled to, so the first of them show at once and the rest cost nothing.
 private struct ViewGradually<Item: Identifiable, Content: View>: View where Item.ID == String {
     let items: [Item]
+    /// Remembers what was drawn when the view is let go of and made again.
+    let state: ViewState?
     @ViewBuilder let content: (Item) -> Content
-    @State private var batches = ViewBatches()
+    @State private var latest: ViewBatches?
     /// Whether what is drawn ends within a window of what the reader sees.
     @State private var isNear = false
     @Environment(\.viewDrawsWhole) private var drawsWhole
 
     var body: some View {
         let ids = drawsWhole ? [] : items.map(\.id)
+        let batches = latest ?? ViewBatches(of: ids, after: state?.drawnItems ?? [])
         ForEach(drawsWhole ? items[...] : items.prefix(batches.count(of: ids))) { content($0) }
         // Only a list with something left to draw, or to remember, has this last item.
         let next = { var next = batches; next.advance(past: ids); return next }()
@@ -366,7 +376,10 @@ private struct ViewGradually<Item: Identifiable, Content: View>: View where Item
                     // A frame for what is drawn to show, and for the reader's scrolling.
                     try? await Task.sleep(for: .milliseconds(16))
                     // What has gone is forgotten wherever the reader is.
-                    if !Task.isCancelled, isNear || next.drawn.isSubset(of: batches.drawn) { batches = next }
+                    if !Task.isCancelled, isNear || next.drawn.isSubset(of: batches.drawn) {
+                        latest = next
+                        state?.remember(next.drawn)
+                    }
                 }
         }
     }
@@ -977,7 +990,7 @@ private struct ViewRowsView: View {
                 if let value = group.value {
                     ViewGroupHeading(value: value, context: context).padding(.top, index == 0 ? 0 : 12)
                 }
-                ViewGradually(items: group.lines.enumerated().map { Line(id: String($0), element: $1) }) { line in
+                ViewGradually(items: group.lines.enumerated().map { Line(id: String($0), element: $1) }, state: context.host.state) { line in
                     if rows.isNative {
                         HStack(alignment: .firstTextBaseline, spacing: 8) {
                             ViewItems(items: line.element.children, context: context, container: .row)
