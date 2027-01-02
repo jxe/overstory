@@ -78,6 +78,15 @@ whose name can't be an address, or is taken, goes by its key. In Story a page li
 lines is a link and then the rest (`MarkdownCodec.swift`), where it used to show only the first and
 lose the others on an edit, and a link's query reaches a page's views. Not tried on an iPhone.
 
+## Removed accounts and refused changes — 2027-01-02
+
+Removing someone from the community's `members` [takes down](docs/overstory-spec/5.1-people-devices-and-hosts.md#removing-an-account)
+the trees only they administer (`AccessControl.withdrawn`); adding them back restores them. Nothing is erased.
+
+A change the host refuses in a node-root folder no longer sticks there. Story Sync scans again once the folder or the
+host's head has changed, or after a restart, and the host says why it refused. One folder's trouble no longer keeps the
+others from syncing. Known gap: `story sync declined` doesn't know node-root folders yet.
+
 ## Adding to tables, fields on Person, and state in the address — 2027-01-02
 
 A `table` or `enum` block that starts with `...` adds to one declared elsewhere in the schema

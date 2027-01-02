@@ -503,8 +503,10 @@ test("removing ~alice from B's members disables her placement account and ends i
   expect(b.overstoryd.account(alice.profileTree)?.enabled).toBe(false);
   await expect(macAtB.placementAccount()).rejects.toThrow("unauthenticated");
   await expect(openSession(b.url, alice.profileTree, macID, mac)).rejects.toThrow();
-  // Her placement root and its trees stay.
+  // Her placement root and its trees are kept, and served to nobody until she is back.
   expect(b.overstoryd.get(placementRoot)).not.toBeNull();
+  expect(b.overstoryd.canRead(null, placementRoot)).toBe(false);
+  expect((await fetch(`${b.url}/~alice`, { headers: { accept: "text/markdown" } })).status).toBe(404);
   await reserve(b.url, "placement-owner-b", { alice: `${homeHost}/~alice`, bob: bob.profileTree });
   expect(b.overstoryd.account(alice.profileTree)?.enabled).toBe(true);
   expect(b.overstoryd.placementRootOf(b.overstoryd.account(alice.profileTree)!)).toBe(placementRoot);

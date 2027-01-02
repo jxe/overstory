@@ -17,7 +17,7 @@ import type {
 import { HostPlacementStore, canonicalHTTPURL, canonicalNodePath, canonicalOverstoryLocator, canonicalURL, storyDataRoot, resolveLogicalURL, treeConfigurationID, ProtocolClient, ProtocolHTTPError, ProtocolTransportError, protocolObjectReferences, verifyTreeSnapshotGraph, walkNodeObjects, type CurrentTree, type ObjectHash, type TreeSnapshot, type ProtocolObjectKind, type RemoteTreeDescriptor } from "@ovst/protocol";
 import { basisDirectories, loadIgnorePolicy, membershipSkip, resolveSnapshot, snapshotDirectory, trackedEntries, type SkipPath } from "@ovst/fs";
 import { loadLocalPlacements, replaceLocalPlacement, type LocalPlacement } from "@ovst/client";
-import { NodePublication, CollectionProjections, type PlacementReset, type SharedTreePlacement } from "./state/index.ts";
+import { NodePublication, RefusedScanError, CollectionProjections, type PlacementReset, type SharedTreePlacement } from "./state/index.ts";
 import { resolveUserPath } from "@ovst/client";
 import { EventBus } from "./events.ts";
 import { decodeRequestPath } from "./http.ts";
@@ -814,6 +814,8 @@ export class StorySyncDaemon implements AsyncDisposable {
     try {
       do {
         this.syncRequested = false;
+        // One folder's trouble doesn't keep the rest from syncing; the caller hears of it after them.
+        const failures: unknown[] = [];
         const remoteTreesByAccount = new Map<string, ReturnType<ProtocolClient["listWithFormat"]>>();
         const placements = this.trees.sharedPlacements()
           .filter(placement => !this.convertedTrees || this.convertedTrees.has(placement.tree) || this.resetOrigin)
@@ -906,14 +908,21 @@ export class StorySyncDaemon implements AsyncDisposable {
               throw new UnsynchronizedTreeError(placement.tree, presentation.detail);
             }
           } catch (error) {
+            if (error instanceof RefusedScanError) {
+              // Its state says so; syncing or placing another folder goes on.
+              if (!error.repeated) console.warn(`[story-sync] the host refused changes in ${placement.tree}: ${error.message}`);
+              this.trees.setSyncState(placement.tree, "error");
+              continue;
+            }
             if (!(error instanceof UnsynchronizedTreeError)) {
               // A placement that stops syncing says why in the log.
               console.warn(`[story-sync] ${placement.tree} did not sync: ${error instanceof Error ? error.stack ?? error.message : String(error)}`);
               this.trees.setSyncState(placement.tree, error instanceof ProtocolTransportError ? "offline" : "error");
             }
-            if (throwErrors) throw error;
+            failures.push(error);
           }
         }
+        if (throwErrors && failures.length) throw failures[0];
       } while (this.syncRequested);
     } finally {
       this.syncing = false;

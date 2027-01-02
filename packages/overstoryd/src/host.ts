@@ -1130,7 +1130,7 @@ export async function serveHost(options: {
             : config?.governs ? await overstoryd.submitNodeConfig(config, update, authentication, url.search === "?objects=none")
             : await overstoryd.submitNodeUpdate(tree, update, authentication.subject, authorized, url.search === "?objects=none");
           if (!result) return notFound();
-          if (result.rejected) return protocolError("conflict", "Could not apply update", 409, false, result.details);
+          if (result.rejected) return protocolError("conflict", `Could not apply update: ${result.details.conflicts[0]!.reason}`, 409, false, result.details);
           const encoding = answerEncoding(request);
           const results = encoding === "json" ? result.results.map(jsonNodeResult) : result.results;
           return wire({ head: result.head, results }, encoding, results.some(r => r.outcome === "accepted") ? 201 : 200);
