@@ -1484,6 +1484,9 @@ final class StoryWorkspaceState {
         let preferredPort = usesTestHelper ? Self.testHelperStorySyncPort : Self.storySyncPort
         let supervisor = self.supervisor ?? StorySyncProcessSupervisor(launchPolicy: .automatic)
         self.supervisor = supervisor
+#if os(macOS)
+        storySyncConnectionError = nil
+#endif
         do {
             let runtime = try await supervisor.start(preferredPort: preferredPort)
             storySyncClient = runtime.client
@@ -1494,8 +1497,11 @@ final class StoryWorkspaceState {
                 checkedStorySyncInstance = runtime.status.instanceID
                 Task { await checkStorySyncIsCurrent() }
             }
-            // What asked before there was a connection got nothing.
-            if localStorySyncOverview == nil { Task { await refreshLocalStorySyncOverview() } }
+            // What asked before there was a connection got nothing but an error, which is over.
+            if localStorySyncOverview == nil {
+                localStorySyncOverviewError = nil
+                Task { await refreshLocalStorySyncOverview() }
+            }
 #endif
             return runtime
         } catch {

@@ -260,6 +260,44 @@ struct LoopbackServicesTests {
         let gone = try? await StorySyncRESTClient(baseURL: first.origin).status()
         #expect(gone == nil)
     }
+
+    @Test("The tree list fills by itself once a slow Story Sync answers, and a failed start can be tried again")
+    @MainActor
+    func slowStorySyncFillsTheTreeList() async throws {
+        let environment = ProcessInfo.processInfo.environment
+        guard let real = environment["STORY_SYNC_EXECUTABLE"] else { return }
+        let folder = FileManager.default.temporaryDirectory.appending(path: "StorySlowSync-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let script = URL(fileURLWithPath: real).deletingLastPathComponent().appending(path: "../Resources/story-sync/story-sync.js")
+        let slow = folder.appending(path: "slow-story-sync")
+        try "#!/bin/sh\nsleep 2\nexec '\(real)' '\(script.path)' \"$@\"\n".write(to: slow, atomically: true, encoding: .utf8)
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: slow.path)
+        let changed = ["STORY_HOME": folder.path, "STORY_CREDENTIAL_STORE": "file", "STORY_TEST_BUNDLED_HELPER": "1",
+                       "STORY_SYNC_EXECUTABLE": "/usr/bin/false"]
+        for (name, value) in changed { setenv(name, value, 1) }
+        defer { for name in changed.keys { if let value = environment[name] { setenv(name, value, 1) } else { unsetenv(name) } } }
+
+        let workspace = StoryWorkspaceState()
+        // What a menu opened before the connection asks for.
+        await workspace.refreshLocalStorySyncOverview()
+        #expect(workspace.localStorySyncOverviewError != nil)
+        #expect(workspace.storySyncNotice == .connecting)
+
+        await workspace.retryStorySync()
+        guard case .failed = workspace.storySyncNotice else { Issue.record("a failed start is not shown"); return }
+
+        setenv("STORY_SYNC_EXECUTABLE", slow.path, 1)
+        let connecting = Task { try await workspace.ensureStorySync() }
+        try await Task.sleep(for: .milliseconds(500))
+        #expect(workspace.storySyncNotice == .connecting)
+        _ = try await connecting.value
+        #expect(workspace.storySyncNotice == nil)
+        for _ in 0..<100 where workspace.localStorySyncOverview == nil { try await Task.sleep(for: .milliseconds(50)) }
+        #expect(workspace.localStorySyncOverview != nil)
+        #expect(workspace.storySyncNotice == nil)
+        await workspace.shutdown()
+    }
 #endif
 }
 
