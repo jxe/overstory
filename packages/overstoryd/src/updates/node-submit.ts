@@ -237,10 +237,10 @@ export async function submitNodes(db: Database, store: AcceptedUpdateStore, vaul
         if (!("text" in previous)) return reject("Missing visible text");
         if (basisCommit !== head.id || basis !== head.root) {
           if (previous.text === visible.text) continue;
-          return reject("Unreviewed decision");
+          return reject("This text has a conflict that is still waiting for a choice. Settle it first, then try again.");
         }
         const range = continuedRange(decision.affected[0].range!, path, record.edits);
-        if (!range) return reject("Unreviewed decision");
+        if (!range) return reject("This text has a conflict that is still waiting for a choice. Settle it first, then try again.");
         decision.affected[0].range = range;
         const text = fragment(visible.text, range);
         if (!("text" in selected.value) || text !== selected.value.text) continueDraft(selected, path, update, { text });
@@ -250,7 +250,7 @@ export async function submitNodes(db: Database, store: AcceptedUpdateStore, vaul
       // A writer editing the current projection continues the selected text.
       // A stale basis, even with identical root bytes, cannot establish that.
       if (decision.kind !== "text" || !("text" in visible) || basisCommit !== head.id ||
-        basis !== head.root || drafts.has(JSON.stringify(path))) return reject("Unreviewed decision");
+        basis !== head.root || drafts.has(JSON.stringify(path))) return reject("This text has a conflict that is still waiting for a choice. Settle it first, then try again.");
       continueDraft(selected, path, update, visible);
       decision.affected[0].range = [0, new TextEncoder().encode(visible.text).length];
     }
