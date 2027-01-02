@@ -2193,7 +2193,7 @@ export class Checker {
             // A view draws the whole page; a header and a footer share one.
             const earlier = (["view", "header", "footer"] as const).find((w) => (w === "view" || w === word || word === "view") && everyRow.has(`${w} ${table}`));
             if (earlier) this.error("rows-view", `This is never drawn: an earlier ${earlier} for ${table} has no where, and draws every row`, decl.nameSpan);
-            if (!where.length) everyRow.add(`${word} ${table}`);
+            if (!where.length && this.isSchema) everyRow.add(`${word} ${table}`);
             if (decl.part && decl.body && this.isSchema && model?.kind === "data" && model.schema === this.source.path) {
               const missing = [...(model.title ? [] : ["as title"]), ...(model.body ? [] : ["as body"])];
               if (missing.length) this.error("header-page", `A ${decl.part} goes on a page with a title and a text, and ${table} has no field ${missing.join(" or ")}`, tableSpan);
