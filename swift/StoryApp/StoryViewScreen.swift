@@ -22,6 +22,8 @@ struct StoryViewScreen: View {
     @Environment(\.openURL) private var openURL
 
     private var isCollection: Bool { if case .collection = node.surface { true } else { false } }
+    /// The host couldn't be reached, so that no answer is on its way.
+    private var isUnconfirmed: Bool { if case .unconfirmed = workspace.launchPhase { true } else { false } }
     private var row: WorkspaceRow? { if case let .row(row) = node.surface { row } else { nil } }
     /// The folder the view's links are written from, which for a schema is the one it describes.
     private var folder: String { row?.collection ?? (isCollection ? node.reference.path : node.reference.parent?.path ?? "/") }
@@ -98,7 +100,7 @@ struct StoryViewScreen: View {
                             .accessibilityElement(children: .contain)
                     }
                     if !canDraw || showsSource {
-                        if isCollection, !showsSource {
+                        if isCollection, !showsSource, !isUnconfirmed {
                             // The tree's host, or this folder's first answer from it, isn't there yet.
                             StoryDelayedProgressView().frame(maxWidth: .infinity)
                         } else if let row, let person = row.person, !canDraw {
