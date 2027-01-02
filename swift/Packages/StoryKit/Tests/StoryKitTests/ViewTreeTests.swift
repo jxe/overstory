@@ -479,6 +479,33 @@ struct ViewActionTests {
         }
     }
 
+    @Test("A fixed width's content is measured at that width only")
+    func fixedWidthMeasuresOnce() {
+        final class Widths: @unchecked Sendable { var asked: Set<CGFloat?> = [] }
+        struct Measured: Layout {
+            let widths: Widths
+            func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache _: inout ()) -> CGSize {
+                widths.asked.insert(proposal.width)
+                return subviews[0].sizeThatFits(proposal)
+            }
+            func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache _: inout ()) {
+                subviews[0].place(at: bounds.origin, proposal: proposal)
+            }
+        }
+        func asked(_ maximum: CGFloat?) -> Set<CGFloat?> {
+            let widths = Widths()
+            // A row first asks each card for the width it would like.
+            let view = NSHostingView(rootView: ViewRowLayout(spacing: 8, fills: true) {
+                ViewWidthBounds(minimum: 320, maximum: maximum) { Measured(widths: widths) { Text("Card") } }
+            })
+            view.frame = CGRect(x: 0, y: 0, width: 900, height: 300)
+            view.layoutSubtreeIfNeeded()
+            return widths.asked
+        }
+        #expect(asked(320) == [320])
+        #expect(asked(500).contains(nil))
+    }
+
     /// Set STORY_MENU_IMAGE to a path to look at the panel.
     @Test("A menu's panel is as tall as its content, up to a limit it scrolls past")
     func menuPanel() throws {
