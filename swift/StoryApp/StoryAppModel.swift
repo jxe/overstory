@@ -4623,7 +4623,7 @@ extension StoryWorkspaceState {
             let host = rows[tree]?["host"]?.stringValue
             let title = rows[tree]?["title"]?.stringValue.flatMap { $0.isEmpty ? nil : $0 } ?? host ?? tree
             let owner = rows[tree]?["owner"]?.stringValue, kind = rows[tree]?["kind"]?.stringValue.flatMap(DirectoryTreeKind.init) ?? .tree
-            return PickerTree(id: tree, title: title, subtitle: pickerHint(tree, owner: owner, kind: kind, host: host), owner: owner, kind: kind)
+            return PickerTree(id: tree, title: title, subtitle: pickerHint(owner: owner, kind: kind, path: rows[tree]?["path"]?.stringValue, host: host), owner: owner, kind: kind)
         }
         // Those left out are asked about too, so that one that is back is listed again.
         let asked = recentTrees.map(\.id) + latest.keys.filter(treeChecks.isMissing)
@@ -4631,7 +4631,7 @@ extension StoryWorkspaceState {
     }
 
     /// Whose a tree is, and its host unless that is your usual one.
-    private func pickerHint(_ tree: String, owner: String?, kind: DirectoryTreeKind, host: String?) -> String? {
+    private func pickerHint(owner: String?, kind: DirectoryTreeKind, path: String?, host: String?) -> String? {
         let whose: String? = switch kind {
         case .profile: "Profile"
         case .group: "Group"
@@ -4639,7 +4639,10 @@ extension StoryWorkspaceState {
         case .settings: "Settings"
         case .tree: if let owner {
             specialTrees.contains { $0.id == owner && $0.kind == .profile } ? "You" : personName(owner)
-        } else { host.flatMap { communityNames[$0] } }
+        } else {
+            // Below the community itself, as "/shared" is.
+            path?.hasPrefix("/~") == false ? host.flatMap { communityNames[$0] } : nil
+        }
         }
         let place = host == usualHost && whose != nil ? nil : host
         let hint = [whose, place].compactMap { $0 }.joined(separator: " · ")
