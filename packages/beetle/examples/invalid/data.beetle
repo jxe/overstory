@@ -24,7 +24,7 @@ view Bad(id):
     // expect: not-data
     go: <Text>x</Text>
     // expect: limit
-    few: [{ name }]  | each p in Practice limit "ten"
+    few: [{ name }]  | each p in Practice, limit "ten"
     // expect: data-entry-key
     three: { a: 1 }
   }

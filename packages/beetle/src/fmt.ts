@@ -139,6 +139,11 @@ function clauses(where: Expr[], order: OrderTerm[], limit?: Expr): string[] {
   ];
 }
 
+/** An `each`'s or an `all`'s parts on one line: a comma goes before `sort by` and `limit`, as no line break does. */
+function onOneLine(parts: string[]): string {
+  return parts.map((part, i) => `${i ? (/^(sort by|limit) /.test(part) ? ", " : " ") : ""}${part.trim()}`).join("");
+}
+
 /** What an element or a list says in its note, and the attributes it keeps. */
 function noted(attributes: Attribute[]): { note: string; own: Attribute[]; otherwise?: Element } {
   const taken = new Set<Attribute>();
@@ -193,7 +198,7 @@ function alignNotes(lines: string[]): string[] {
     }
     flush();
     const parts = note.split(PART);
-    const whole = parts.map((part) => part.trim()).join(" ");
+    const whole = onOneLine(parts);
     const at = Math.max(column, text.length + 2);
     if (parts.length === 1 || at + 2 + whole.length <= WIDTH) out.push(beside(text, whole));
     else {
@@ -491,13 +496,13 @@ function besideEquals(e: Expr): string | null {
 function letLines(head: string, rows: RowsOf | undefined, body: RuleLine[], indent: string): string[] {
   const conditions = body.flatMap((line) => (line.kind === "condition" ? [line] : []));
   const parts = rows ? [`all ${bindingsText([rows.binding])}`, ...clauses(rows.where, rows.orderBy, rows.limit)] : [];
-  const only = rows ? parts.map((part) => part.trim()).join(" ") : conditions.length === 1 ? besideEquals(conditions[0]!.condition) : null;
+  const only = rows ? onOneLine(parts) : conditions.length === 1 ? besideEquals(conditions[0]!.condition) : null;
   const plain = body.every((line) => line.kind === "condition" && !line.blankBefore);
   if (only && plain && fits(indent, `${head} ${only}`)) {
     return withComments([`${indent}${head} ${only}`], conditions.flatMap((line) => line.comments), indent);
   }
   if (rows) {
-    const whole = parts.map((part) => part.trim()).join(" ");
+    const whole = onOneLine(parts);
     return [indent + head, ...(fits(`${indent}  `, whole) ? [`${indent}  ${whole}`] : parts.map((part, i) => `${indent}${i ? "    " : "  "}${part}`))];
   }
   return [indent + head, ...ruleLines(body).map((line) => (line ? indent + line : line))];

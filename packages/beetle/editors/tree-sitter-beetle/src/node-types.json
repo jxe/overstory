@@ -1634,7 +1634,7 @@
       }
     },
     "children": {
-      "multiple": false,
+      "multiple": true,
       "required": true,
       "types": [
         {
@@ -1691,6 +1691,10 @@
         },
         {
           "type": "number",
+          "named": true
+        },
+        {
+          "type": "parameters",
           "named": true
         },
         {

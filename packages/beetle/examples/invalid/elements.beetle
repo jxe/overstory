@@ -14,7 +14,7 @@ view:
     // expect: type-mismatch
     <PracticeCard p={l} />  | each l in List
     // expect: limit-reads-state
-    <PracticeCard p={p} />  | each p in Practice where q in p.name limit 10
+    <PracticeCard p={p} />  | each p in Practice where q in p.name, limit 10
     // expect: not-a-condition
     <Text>{p.name}</Text>   | each p in Practice where p.name
     // expect: not-a-collection

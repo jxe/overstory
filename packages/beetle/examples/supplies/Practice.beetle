@@ -8,7 +8,7 @@ view(id):
 
     <Row>
       <Text style="secondary">by</Text>
-      <Avatar person={a} />                                    | each a in p.authors sort by a.name
+      <Avatar person={a} />                                    | each a in p.authors, sort by a.name
     </Row>
 
     <Markdown source={p.about} />
