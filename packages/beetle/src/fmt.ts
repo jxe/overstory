@@ -407,7 +407,10 @@ function dataEntryLines(entry: DataEntry, first: string, indent: string): string
 function viewLine(line: ViewLine): string {
   switch (line.kind) {
     case "state":
-    case "keep": return `${line.kind} ${line.name} = ${expr(line.value)}`;
+    case "keep": {
+      const named = `${line.kind} ${line.name}${line.type ? `: ${line.type.name}${arityText(line.type.arity)}` : ""}`;
+      return line.type?.arity === "optional" && line.value.kind === "literal" && line.value.value === null ? named : `${named} = ${expr(line.value)}`;
+    }
     case "on": return `on ${line.event}${line.detail !== undefined ? " " + quote(line.detail) : ""} → ${expr(line.action)}`;
     case "every": return `every ${line.text} → ${expr(line.action)}`;
   }

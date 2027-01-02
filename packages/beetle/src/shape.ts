@@ -281,7 +281,9 @@ const viewShapeCache = new WeakMap<ViewDecl, ViewShapes>();
 export function viewShapes(checker: Checker, decl: ViewDecl): ViewShapes {
   let shapes = viewShapeCache.get(decl);
   if (shapes) return shapes;
-  shapes = { params: new Map(decl.params.map((p) => [p.name, new ReadShape()])), tables: new Map() };
+  // A `state` typed with a table can hold a row its page's address names.
+  const named = [...decl.params, ...decl.lines.flatMap((line) => (line.kind === "state" && line.type ? [line] : []))];
+  shapes = { params: new Map(named.map((p) => [p.name, new ReadShape()])), tables: new Map() };
   new Walker(checker, shapes.tables).view(decl, shapes.params);
   viewShapeCache.set(decl, shapes);
   return shapes;

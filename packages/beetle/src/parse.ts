@@ -999,11 +999,20 @@ function viewLine(c: Cursor): ViewLine {
     const nameStart = c.pos;
     const name = c.ident("a name");
     const nameSpan = c.span(nameStart);
-    c.expect("=");
-    const value = expression(c);
+    c.ws();
+    let type: TypeRef | undefined;
+    if (c.peek() === ":") {
+      c.pos += 1;
+      type = typeRef(c);
+      c.ws();
+    }
+    // A type that may be empty needs no first value.
+    const empty = type?.arity === "optional" && c.peek() !== "=";
+    if (!empty) c.expect("=");
+    const value: Expr = empty ? { kind: "literal", value: null, span: c.span(c.pos) } : expression(c);
     const span = c.span(start);
     finish(c, `${kind} ${name}`);
-    return { kind, name, nameSpan, value, span, comments: comments() };
+    return { kind, name, nameSpan, ...(type ? { type } : {}), value, span, comments: comments() };
   }
   if (kind === "on") {
     c.ws();
