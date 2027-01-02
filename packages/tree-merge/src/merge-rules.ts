@@ -11,6 +11,7 @@ import {
   encodeDirectoryCollection,
   loadDirectoryCollection,
   mergeCollectionRows,
+  type TextMerge,
   mergeMembers,
   ProtocolCollectionError,
   type RowFieldConflict,
@@ -252,6 +253,12 @@ export interface CollectionFieldConflict extends RowFieldConflict {
   table: string;
 }
 
+/** Two changes to one text, merged by lines, or null where they overlap: how a row's Markdown field merges. */
+export const mergeTextLines: TextMerge = (base, candidate, current) => {
+  const merged = mergeLines(splitLines(base), splitLines(candidate), splitLines(current));
+  return merged && !merged.approximate ? merged.lines.join("") : null;
+};
+
 /**
  * `collection-fields-v1` (spec 10 §7.1): merge two changes to a logical
  * collection model by model, by row identity and then field by field.
@@ -282,10 +289,7 @@ export async function collectionFieldsV1(
     const fields: CollectionFieldConflict[] = [];
     const byKey = (rows: readonly LogicalRow[] | undefined) => new Map((rows ?? []).map((row) => [logicalRowKey(row), row]));
     for (const model of u!.schema.models) {
-      const result = mergeCollectionRows(model, byKey(b!.tables[model.name] as LogicalRow[]), byKey(c!.tables[model.name] as LogicalRow[]), byKey(u!.tables[model.name] as LogicalRow[]), (x, y, z) => {
-        const lines = mergeLines(splitLines(x), splitLines(y), splitLines(z));
-        return lines && !lines.approximate ? lines.lines.join("") : null;
-      });
+      const result = mergeCollectionRows(model, byKey(b!.tables[model.name] as LogicalRow[]), byKey(c!.tables[model.name] as LogicalRow[]), byKey(u!.tables[model.name] as LogicalRow[]), mergeTextLines);
       tables[model.name] = [...result.rows.values()].filter((row): row is LogicalRow => row !== null);
       mergedRows += result.mergedRows;
       fields.push(...result.conflicts.map((conflict) => ({ ...conflict, path, table: model.name })));

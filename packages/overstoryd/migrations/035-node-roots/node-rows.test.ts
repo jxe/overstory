@@ -1,7 +1,8 @@
 import { expect, test } from "bun:test";
-import { decodeNodeDirectory, decodeChildLog, decodeNodeRoot, changedNodeObjects, executeNodeUpdate, type NodeOperation, type NodeState } from "@ovst/protocol";
+import { decodeNodeDirectory, decodeChildLog, decodeNodeRoot, hashObject, changedNodeObjects, executeNodeUpdate, type NodeOperation, type NodeState } from "@ovst/protocol";
 import { collectionTree, idRow } from "../../../../tests/support/collection-trees.ts";
 import { childEditor, validateChildren } from "../../src/updates/node-rows.ts";
+import { mergeChildren } from "../../../overstoryd-merge/src/node-children.ts";
 import { convertRoot } from "./convert-root.ts";
 
 const authoredAt = "2026-12-13T00:00:00.000Z";
@@ -102,4 +103,27 @@ table Tag:
   await expect(run(basis, { kind: "create", at: from("a") })).rejects.toThrow("Invalid typed children");
   const deleted = await run(both, { kind: "remove", at: { path: ["items"], row: { table: "Tag", key: JSON.stringify([["id", "a"]]) } } });
   expect(tags(deleted)).toEqual([{ key: "b", fields: since(tagged("2026-02-01") as never) }]);
+});
+
+test("two changes to one row's Markdown merge by lines, and only overlapping ones conflict", async () => {
+  const source = "table Guide:\n  name: Text\n  about: Markdown?\n";
+  const tree = collectionTree(source, { Guide: [idRow("g", { name: "One", about: "First\n\nSecond\n\nThird\n" })] });
+  const basis = convertRoot(tree.root, tree.objects, 1);
+  const key = JSON.stringify([["id", "g"]]);
+  const write = (field: string, value: string) => run(basis, { kind: "replace", at: { path: ["items"], row: { table: "Guide", key }, field }, value });
+  const merge = async (left: NodeState, right: NodeState) => {
+    const objects = new Map([...basis.objects, ...left.objects, ...right.objects]);
+    const node = decodeNodeDirectory(objects.get(decodeNodeRoot(objects.get(basis.root)!).children!)!).items as { schema: string };
+    const decisions: unknown[] = [];
+    const merged = await mergeChildren(node.schema, ["items"], [basis, left, right].map(state => log(state).hash),
+      async hash => objects.get(hash)!, bytes => { const hash = hashObject(bytes); objects.set(hash, bytes); return hash; }, decisions as never);
+    const entry = decodeChildLog(objects.get(merged!)!) as { changes: { child: { fields: Record<string, unknown> } }[] };
+    return { about: entry.changes[0]!.child.fields.about, decisions };
+  };
+  const first = await write("about", "First, changed\n\nSecond\n\nThird\n"), third = await write("about", "First\n\nSecond\n\nThird, changed\n");
+  for (const [left, right] of [[first, third], [third, first]] as const) {
+    expect(await merge(left, right)).toEqual({ about: "First, changed\n\nSecond\n\nThird, changed\n", decisions: [] });
+  }
+  const other = await merge(first, await write("about", "Another first\n\nSecond\n\nThird\n"));
+  expect(other).toEqual({ about: "First, changed\n\nSecond\n\nThird\n", decisions: [{ path: ["items"], child: { table: "Guide", key, field: "about" } }] });
 });

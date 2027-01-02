@@ -1,4 +1,5 @@
 import { applyRowChanges, checkLogicalTables, compileLogicalSchema, loadChildState, mergeFieldMembers, plainTables, rowChangesTo } from "@ovst/collection-schema";
+import { mergeTextLines } from "@ovst/tree-merge";
 import { canonicalCBORHash, encodeCanonicalCBOR, type Hash, type LogicalRow } from "@ovst/protocol";
 import type { NodeChildScope } from "@ovst/merge-protocol";
 
@@ -33,9 +34,10 @@ export async function mergeChildren(schemaHash: string, path: string[], roots: (
         const prior = b?.fields[field], a = l.fields[field], c = r.fields[field];
         let value = same(a, prior) ? c : a;
         if (!same(a, c) && !same(a, prior) && !same(c, prior)) {
-          // Two changes to a many-valued field merge member by member.
-          const spec = declared.find(f => f.name === field && f.arity === "many");
-          const merged = spec ? mergeFieldMembers(spec, (prior ?? []) as never, (c ?? []) as never, (a ?? []) as never) : null;
+          // Two changes to a many-valued field merge member by member, and to Markdown line by line.
+          const spec = declared.find(f => f.name === field);
+          const merged = spec?.arity === "many" ? mergeFieldMembers(spec, (prior ?? []) as never, (c ?? []) as never, (a ?? []) as never)
+            : spec?.type === "Markdown" ? mergeTextLines((prior ?? "") as string, (c ?? "") as string, (a ?? "") as string) : null;
           if (merged === null) conflicts.push({ path, child: { table, key, field } });
           else value = merged as typeof value;
         }
