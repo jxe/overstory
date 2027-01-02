@@ -53,7 +53,7 @@ struct SchemaTests {
         }
     }
 
-    @Test("A schema.beetle's views, rules, mutations, state tables and defaults are left out of its tables")
+    @Test("A schema.beetle's views, lets, rules, mutations, state tables and defaults are left out of its tables")
     func beetleSchemaSkipsTheRest() throws {
         let source = """
             // Lists.
@@ -79,6 +79,9 @@ struct SchemaTests {
 
             rule canEdit(l: List):
               l.owner == me
+
+            let named(l: List) =
+              l.name ?? "Untitled"
 
             mutation rename(l: List, name: Text):
               l.name = name

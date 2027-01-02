@@ -4,7 +4,7 @@ import Foundation
 // `enum` and `re`, as the syntax tree the table checker (SchemaCheck.swift) reads; a
 // connection field (`owner: Person (inverse Person.ownedLists[])`) becomes a connection
 // with two ends, and the fields indented under it are the connection's own. Stored
-// schemas may still write `<->`, `connection table` and `@` attributes. Views, rules, mutations, imports and state tables
+// schemas may still write `<->`, `connection table` and `@` attributes. Views, lets, rules, mutations, imports and state tables
 // (`my table`, `session table`) are skipped, and so is a field's default: Story reads
 // only the data layer here, and a seed row may leave a defaulted field out. The
 // TypeScript reference is `tablesFileOf` in packages/beetle/src/schema.ts with the
@@ -258,7 +258,7 @@ private func isLetter(_ c: Unicode.Scalar) -> Bool {
 private func isDigit(_ c: Unicode.Scalar) -> Bool { c >= "0" && c <= "9" }
 
 /// Top-level declarations that hold no data tables.
-private let skippedDeclaration = try! NSRegularExpression(pattern: #"^(?:view|panel|footer|rule|mutation|import|from|my\s+table|session\s+table)\b"#)
+private let skippedDeclaration = try! NSRegularExpression(pattern: #"^(?:view|panel|footer|let|rule|mutation|import|from|my\s+table|session\s+table)\b"#)
 
 /// The source with every declaration that holds no data tables blanked, line for line,
 /// so views' elements and expressions never reach the lexer.
