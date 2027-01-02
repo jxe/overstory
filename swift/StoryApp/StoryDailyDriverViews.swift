@@ -46,7 +46,9 @@ struct StoryWindowCommands {
     var movePage: () -> Void
     var renamePage: () -> Void
     var renamePageToMatchTitle: () -> Void
+    /// Asks first. A row's page is deleted, there being no Trash for rows.
     var movePageToTrash: () -> Void
+    var movePageToTrashLabel: String
     var restorePage: () -> Void
     var canGoBack: Bool
     var canGoForward: Bool

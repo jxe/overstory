@@ -81,7 +81,7 @@ public struct LocalViewSource: Sendable {
             var found: [String: String] = [:]
             for file in files.keys {
                 guard let text = try views.versionText(of: file) else { continue }
-                found[file] = "sha256:" + SHA256.hash(data: Data(text.utf8)).map { String(format: "%02x", $0) }.joined()
+                found[file] = Self.version(text)
             }
             versions = found
         }
@@ -100,6 +100,30 @@ public struct LocalViewSource: Sendable {
             }
         }
         return LocalViewSource(views: views, rows: tables, context: context, versions: versions, isChanged: isChanged, path: path, files: files, absent: absent, revisions: revisions)
+    }
+
+    private static func version(_ text: String) -> String {
+        "sha256:" + SHA256.hash(data: Data(text.utf8)).map { String(format: "%02x", $0) }.joined()
+    }
+
+    /// The call that deletes the row with `key`, when the schema at `path` declares a mutation for
+    /// it (`as Game.delete`). Nil when it declares none.
+    @concurrent
+    public static func deletion(of key: String, in table: String, schema path: String, read: @Sendable (_ path: String) async -> String?) async throws -> ViewAction? {
+        var files: BeetleFiles = [:], absent = Set<String>()
+        files[path] = await read(path)
+        guard files[path] != nil else { return nil }
+        while true {
+            let missing = try BeetleViews.missing(path: path, files: files, absent: absent)
+            if missing.isEmpty { break }
+            for path in missing { if let text = await read(path) { files[path] = text } else { absent.insert(path) } }
+        }
+        let views = try BeetleViews(path: path, files: files)
+        guard let (name, parameters) = try views.rowAction("delete", of: table) else { return nil }
+        guard parameters.count == 1, let text = try views.versionText(of: path) else {
+            throw ViewActionError(code: "invalid-request", message: "\(name) asks for more than the row, so it can only be run from a view.")
+        }
+        return ViewAction(name: name, from: path, version: version(text), input: [parameters[0]: .string(key)])
     }
 
     /// Whether this device can draw the view, rather than show the host's drawing.

@@ -410,6 +410,15 @@ public struct BeetleViews: Sendable {
         }.joined()
     }
 
+    /// The mutation the file these views are in declares as `table`'s `operation`, and the names of what it takes.
+    public func rowAction(_ operation: String, of table: String) throws -> (name: String, parameters: [String])? {
+        var sources = sources
+        for case .mutation(let mutation) in try sources.declarations(path, files) {
+            if let action = mutation.rowAction, action.table == table, action.operation == operation { return (mutation.name, mutation.parameters.map(\.name)) }
+        }
+        return nil
+    }
+
     private func reaches(_ name: String, _ test: (BeetleView) -> Bool) -> Bool {
         var seen = Set<String>()
         func visit(_ view: BeetleView, _ program: BeetleProgram) -> Bool {

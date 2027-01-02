@@ -182,6 +182,8 @@ struct BeetleRule: Sendable {
 struct BeetleMutation: Sendable {
     var name: String
     var parameters: [BeetleParameter]
+    /// `as Game.delete`: what it does to a row of the table, in place of the plain operation.
+    var rowAction: (table: String, operation: String)?
     /// Its own lines that say a fact is so exactly when a value is, which say what a control shows.
     var lines: [BeetleLine] = []
 }

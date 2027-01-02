@@ -352,3 +352,63 @@ func misplacedStorage() {
     #expect(codes("table A:\n  name: Text\n  b: B (inverse B.as[]):\n    since: Date\n\ntable B:\n  name: Text\n") == ["connection-fields"])
     #expect(codes("enum E:\n  A as \"x\"\n  B as \"x\"\n") == ["duplicate-stored"])
 }
+
+@Test("Deleting a row takes it out of the rows that hold it, and its connections with it")
+func deletingARow() throws {
+    let schema = compileCollectionSchema("""
+        main table Game:
+          name: Text
+          after: Game? (inverse Game.sequels[])
+          likes: unordered Person[] (inverse Person.likedGames[])
+
+        table List:
+          name: Text
+          games: ordered Game[] (inverse Game.lists[])
+
+        table Review:
+          game: Game (inverse Game.reviews[])
+          text: Text
+        """, nodeSchema: true)
+    try #require(schema.diagnostics == [])
+    let layout = try schemaLayout(schema, store: .files)
+    func row(_ id: String, _ fields: [String: JSONValue]) -> SchemaLogicalRow {
+        SchemaLogicalRow(key: [SchemaKeyPart(name: "id", value: .string(id))], fields: fields, created: "2026-01-01T00:00:00.000Z", modified: "2026-01-02T00:00:00.000Z")
+    }
+    let tables: SchemaLogicalTables = [
+        "Game": [row("a", ["name": .string("A"), "likes": .array([.string("tr_x")])]), row("b", ["name": .string("B"), "after": .string("a")]), row("c", ["name": .string("C")])],
+        "List": [row("l", ["name": .string("L"), "games": .array([.string("b"), .string("a")])]), row("m", ["name": .string("M"), "games": .array([.string("b")])])],
+        "Review": [row("r", ["game": .string("c"), "text": .string("Good")])],
+    ]
+    let collection = WorkspaceCollectionRows(schema: schema, rows: try schemaRowsFromLogical(schema, layout: layout, tables: tables))
+    let at = "2027-01-02T00:00:00.000Z"
+    let deletion = try RowDeletion(of: #"[["id","a"]]"#, in: "Game", from: collection, at: at)
+    #expect(deletion.releases == [.init(table: "Game", count: 1), .init(table: "List", count: 1)])
+    #expect(deletion.deletes == [])
+    let left = try applyRowEdits(schema, collection.rows, deletion.edits)
+    #expect(try checkRows(schema, left).isEmpty)
+    #expect(left["Game"]?.map { $0["id"] } == [.string("b"), .string("c")])
+    #expect(left["List"]?.map { $0["games"] } == [.array([.string("b")]), .array([.string("b")])])
+    // The plain deletion alone is what the host refuses.
+    #expect(try !checkRows(schema, applyRowEdits(schema, collection.rows, [.delete(table: "Game", row: #"[["id","a"]]"#)])).isEmpty)
+    // A review can't be without its game.
+    #expect { try RowDeletion(of: #"[["id","c"]]"#, in: "Game", from: collection, at: at) } throws: { ($0 as? RowEditError)?.message.contains("Review") == true }
+    #expect(throws: RowEditError.self) { try RowDeletion(of: #"[["id","gone"]]"#, in: "Game", from: collection, at: at) }
+}
+
+@Test("A schema's own mutation for deleting a row is found")
+func deletingMutation() throws {
+    let source = """
+        main table Game:
+          name: Text
+
+        mutation rename(g: Game, name: Text):
+          g.name = name
+
+        mutation remove(g: Game) as Game.delete:
+          not g
+        """
+    let views = try BeetleViews(path: "/schema.beetle", files: ["/schema.beetle": source])
+    let found = try #require(try views.rowAction("delete", of: "Game"))
+    #expect(found.name == "remove" && found.parameters == ["g"])
+    #expect(try views.rowAction("edit", of: "Game") == nil)
+}
