@@ -6,8 +6,11 @@ import { childEditor, validateChildren } from "./node-rows.ts";
 import type { Database } from "bun:sqlite";
 import type { ObjectStore } from "@ovst/object-store";
 import { hiddenDrafts, continueDraft, encodeNodeEntry, nodeDecision, decisionValue, readNodeEntry } from "./node-history.ts";
-import { NodeBindings, type BindingRecord, decodeCanonicalCBOR, canonicalCBORHash, encodeBase64, executeNodeUpdate, nodeAuthoredOperation, hashObject, walkNodeObjects, encodeCanonicalCBOR, type TreeSnapshot, type AcceptedUpdate, type NodeUpdateRequest } from "@ovst/protocol";
+import { NodeBindings, type BindingRecord, decodeCanonicalCBOR, canonicalCBORHash, encodeBase64, changedNodeObjects, executeNodeChange, nodeAuthoredOperation, hashObject, objectDelta, encodeCanonicalCBOR, type NodeGraphChanges, type AcceptedUpdate, type NodeUpdateRequest } from "@ovst/protocol";
 import type { AcceptedUpdateStore } from "./store.ts";
+
+/** A graph on its way to being a tree's head, and how it differs from the head it replaces. */
+export type NodeCandidate = { root: string; load: (hash: string) => Promise<Uint8Array>; changes: NodeGraphChanges };
 
 function commit({ id, previous, subject, ...rest }: AcceptedUpdate) {
   return { ...rest, commitId: id, submittedBy: subject,
@@ -44,7 +47,7 @@ function retainedBindings(db: Database, tree: string, request: NodeUpdateRequest
  * authored chain distinct from the commits returned to the client. */
 export async function submitNodes(db: Database, store: AcceptedUpdateStore, vault: ObjectStore, worker: MergeTool,
   tree: string, request: NodeUpdateRequest, subject: string, authorized: () => boolean, omitObjects: boolean,
-  prepare: (snapshot: TreeSnapshot) => Promise<() => void>, notify: (update: AcceptedUpdate) => void,
+  prepare: (candidate: NodeCandidate) => Promise<() => void>, notify: (update: AcceptedUpdate) => void,
   requireCurrentBasis = false) {
   const results: Result[] = [];
   const prefix = new Set<string>();
@@ -136,14 +139,21 @@ export async function submitNodes(db: Database, store: AcceptedUpdateStore, vaul
     const decisions = structuredClone([...open.values()]);
     const draftRanges = { ...prior.draftRanges };
     for (const id of Object.keys(draftRanges)) if (!open.has(id)) delete draftRanges[id];
-    const objects = await walkNodeObjects(basis, hash => vault.read(hash));
-    let candidate;
+    // What the head holds was checked when it was accepted, so only what changes is read.
+    // A stored object that can't be read is a fault, not something wrong with the update.
+    let fault: unknown;
+    const stored = (hash: string) => vault.read(hash).catch(error => { fault = error; throw error; });
+    const over = (objects: ReadonlyMap<string, Uint8Array>) => async (hash: string) => objects.get(hash) ?? stored(hash);
+    let candidate: NodeCandidate;
     let applyProfile: () => void;
     try {
-      candidate = await executeNodeUpdate({ root: basis, objects }, { ...update, resolves: [] }, childEditor(), bindings, readAlternative);
-      await validateChildren(candidate);
-      applyProfile = await prepare(candidate);
+      const { root, changes } = await executeNodeChange({ root: basis, load: stored }, { ...update, resolves: [] }, childEditor(), bindings, readAlternative);
+      candidate = { root, load: over(changes.reached), changes };
+      await validateChildren(changes.typed, candidate.load);
+      applyProfile = await prepare(basis === head.root ? candidate
+        : { ...candidate, changes: await changedNodeObjects(head.root, root, candidate.load) });
     } catch {
+      if (fault) throw fault;
       return reject("Invalid or unsupported operation");
     }
     const record = bindings.finish(changeId);
@@ -152,14 +162,14 @@ export async function submitNodes(db: Database, store: AcceptedUpdateStore, vaul
     const drafts = hiddenDrafts(decisions, prefix);
     for (const [key, { decision, path, draft }] of drafts) {
       const scope = { path, property: "" };
-      const before = await decisionValue(basis, scope, async hash => objects.get(hash)!);
+      const before = await decisionValue(basis, scope, stored);
       const range = draftRanges[decision.id];
       const priorValue = range && "text" in before ? { text: fragment(before.text, range) } : before;
       if (canonicalCBORHash(priorValue) !== canonicalCBORHash(draft.value)) {
         drafts.delete(key);
         continue;
       }
-      const next = await decisionValue(authored.root, scope, async hash => authored.objects.get(hash)!);
+      const next = await decisionValue(authored.root, scope, authored.load);
       if (!("text" in next)) return reject("Requires retained alternatives");
       if (canonicalCBORHash(next) === canonicalCBORHash(before)) continue;
       if (!range) {
@@ -190,17 +200,16 @@ export async function submitNodes(db: Database, store: AcceptedUpdateStore, vaul
           nodeRoots: true, base: basis, head: head.root,
           candidate: { root: authored.root, change: changeId, at: Date.parse(update.authoredAt), trace: null, resolves: [] },
           rules: drafts.size ? { ...nodeMergeRules, config: [...drafts.values()].map(d => d.path) } : nodeMergeRules,
-        }, authored.objects);
+        }, authored.changes.added);
         if (!drafts.size && !merged.answer.nodeProperties?.length && !merged.answer.nodeFiles?.length) {
           resultsAtRoot = encodeCanonicalCBOR(projectedBindings(record, intent, merged.answer.projection));
         }
         const root = merged.answer.root;
-        const graph = await walkNodeObjects(root, async hash =>
-          merged.objects.get(hash) ?? authored.objects.get(hash) ?? vault.read(hash));
-        candidate = { root, objects: graph };
+        const load = async (hash: string) => merged.objects.get(hash) ?? authored.load(hash);
+        candidate = { root, load, changes: await changedNodeObjects(head.root, root, load) };
         for (const scope of [...merged.answer.nodeProperties ?? [], ...merged.answer.nodeChildren ?? [], ...merged.answer.nodeFiles ?? []]) {
           if ("property" in scope && scope.property === "" && drafts.has(JSON.stringify(scope.path))) continue;
-          const value = await decisionValue(authored.root, scope, async hash => authored.objects.get(hash)!);
+          const value = await decisionValue(authored.root, scope, authored.load);
           decisions.push(await nodeDecision(vault, prior, scope, update, value, draftRanges, intent));
         }
       } catch (error) {
@@ -208,7 +217,7 @@ export async function submitNodes(db: Database, store: AcceptedUpdateStore, vaul
         throw error;
       }
       try {
-        await validateChildren(candidate);
+        await validateChildren(candidate.changes.typed, candidate.load);
         applyProfile = await prepare(candidate);
       }
       catch { return reject("Concurrent schema conflict"); }
@@ -217,7 +226,7 @@ export async function submitNodes(db: Database, store: AcceptedUpdateStore, vaul
       const path = decision.affected[0].path ?? [];
       const scope = decision.kind === "file" ? { path, file: true as const }
         : decision.kind === "text" ? { path, property: "" } : decision.property ? { path, property: decision.property } : { path, child: decision.child ?? null };
-      const visible = await decisionValue(candidate.root, scope, async hash => candidate.objects.get(hash)!);
+      const visible = await decisionValue(candidate.root, scope, candidate.load);
       const selected = decision.alternatives.find(a => a.id === decision.selected)!;
       if (draftRanges[decision.id] && "text" in visible) {
         // New decisions already address the merged projection. Existing
@@ -251,8 +260,7 @@ export async function submitNodes(db: Database, store: AcceptedUpdateStore, vaul
     const bytes = encodeNodeEntry({ tree, previous, root: candidate.root, authoredRoot: authored.root, update, decisions,
       ...(Object.keys(draftRanges).length ? { draftRanges } : {}) });
     const hash = hashObject(bytes);
-    const additions = new Map([...authored.objects, ...candidate.objects]);
-    for (const key of objects.keys()) additions.delete(key);
+    const additions = new Map([...authored.changes.added, ...candidate.changes.added]);
     if (changed) additions.set(hash, bytes);
     if (additions.size) await vault.store([...additions].map(([hash, bytes]) => ({ hash, bytes })));
     if (!authorized()) return null;
@@ -287,10 +295,8 @@ export function jsonNodeResult(result: Result) {
 
 async function graphDifference(vault: ObjectStore, from: string | undefined, to: string) {
   if (from === to) return [];
-  const load = (hash: string) => vault.read(hash);
-  const before = from ? await walkNodeObjects(from, load) : new Map();
-  const after = await walkNodeObjects(to, load);
-  return [...after].filter(([hash]) => !before.has(hash)).map(([, bytes]) => ({ bytes }));
+  const { added } = await changedNodeObjects(from, to, hash => vault.read(hash));
+  return [...added.values()].map(bytes => ({ bytes }));
 }
 
 export async function nodeTransition(db: Database, store: AcceptedUpdateStore, vault: ObjectStore, tree: string,
@@ -300,11 +306,33 @@ export async function nodeTransition(db: Database, store: AcceptedUpdateStore, v
   const change = subject && subject === end.subject ? db.query(
     "SELECT change_id FROM accepted_updates WHERE ordinal = ? AND tree_id = ?"
   ).get(Number(through), tree) as { change_id: string | null } : null;
-  const supply = omitObjects ? [] : await graphDifference(vault, start.root, end.root);
+  const changes = omitObjects ? null : await changedNodeObjects(start.root, end.root, hash => vault.read(hash));
+  const supply = [];
+  for (const [hash, bytes] of changes?.added ?? []) {
+    const base = changes!.replaced.get(hash);
+    supply.push((base && delta(base, await vault.read(base), bytes)) ?? { bytes: encodeBase64(bytes) });
+  }
   return {
     commit: commit(end),
     ...(end.previous?.update === after ? {} : { from: { commitId: after, root: start.root } }),
     ...(change?.change_id ? { changeId: change.change_id } : {}),
-    ...(supply.length ? { supply: supply.map(({ bytes }) => ({ bytes: encodeBase64(bytes) })) } : {}),
+    ...(supply.length ? { supply } : {}),
   };
+}
+
+/** One object as what differs from the object it replaces, when that is smaller. An edit changes a
+ * few bytes of a folder's long listing, or of a page's text and the length written before it. */
+export function delta(base: string, before: Uint8Array, after: Uint8Array) {
+  // Looking for the shared parts of two files this long would hold up everyone else.
+  if (before.length > 1_000_000 || after.length > 1_000_000) return undefined;
+  // Naming the base costs about 100 bytes, and each range about 20.
+  let size = 100;
+  const instructions = objectDelta(before, after).map(part => {
+    size += 20;
+    if ("copy" in part) return { copy: [part.copy.offset, part.copy.length] as [number, number] };
+    const insert = encodeBase64(part.insert);
+    size += insert.length;
+    return { insert };
+  });
+  return size < after.length * 4 / 3 ? { base, instructions } : undefined;
 }

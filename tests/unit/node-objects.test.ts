@@ -1,6 +1,6 @@
-import { expect, test } from "bun:test";
+import { describe, expect, test } from "bun:test";
 import {
-  decodeNodeBundle, encodeCanonicalCBOR, encodeSparseSnapshotBundle, walkNodeObjects,
+  decodeNodeBundle, encodeCanonicalCBOR, encodeSparseSnapshotBundle, walkNodeObjects, changedNodeObjects,
   decodeNodeDirectory, decodeNodeProperties, decodeNodeRoot,
   encodeNodeDirectory, encodeNodeProperties, encodeNodeRoot, hashObject,
 } from "@ovst/protocol";
@@ -85,4 +85,55 @@ test("shared node bundles require exactly the requested objects", async () => {
     if (vector.valid) expect((await result).root).toBe(graph.root);
     else await expect(result).rejects.toThrow();
   }
+});
+
+describe("graph changes", () => {
+  const meta = { created: 1, modified: 1 };
+  /** A tree of pages and files from nested names, each page's text its value. */
+  function build(objects: Map<string, Uint8Array>, tree: any): { node: any } {
+    const put = (bytes: Uint8Array) => { const hash = hashObject(bytes); objects.set(hash, bytes); return hash; };
+    const children: any = {};
+    for (const [name, value] of Object.entries(tree)) {
+      if (typeof value === "string") children[name] = value.startsWith("tr_") ? { tree: value }
+        : name.endsWith(".bin") ? { file: put(new TextEncoder().encode(value)), meta }
+        : { properties: put(encodeCanonicalCBOR([["", new TextEncoder().encode(value)]])), meta };
+      else children[name] = build(objects, value).node;
+    }
+    return { node: { meta, ...(Object.keys(children).length ? { children: put(encodeCanonicalCBOR(children)) } : {}) } };
+  }
+  function root(tree: any) {
+    const objects = new Map<string, Uint8Array>();
+    const bytes = encodeCanonicalCBOR(build(objects, tree).node);
+    objects.set(hashObject(bytes), bytes);
+    return { root: hashObject(bytes), objects };
+  }
+  const base = { a: { one: "1", two: "2", deep: { three: "3" } }, b: { file_: "x", "f.bin": "data" }, m: "tr_a" };
+  const cases: Record<string, any> = {
+    edit: { ...base, a: { ...base.a, one: "changed" } },
+    add: { ...base, c: { new: "page" } },
+    remove: { a: base.a, m: base.m },
+    move: { b: { ...base.b, a: base.a }, m: base.m },
+    swap: { ...base, a: "now a page", b: { "f.bin": { page: "was a file" } } },
+    mount: { ...base, m: "tr_b" },
+    same: base,
+    empty: {},
+  };
+  for (const [name, tree] of Object.entries(cases)) test(name, async () => {
+    const before = root(base), after = root(tree);
+    const all = new Map([...before.objects, ...after.objects]);
+    const reads = new Set<string>();
+    const changes = await changedNodeObjects(before.root, after.root, async hash => { reads.add(hash); return all.get(hash)!; });
+    const difference = [...after.objects.keys()].filter(hash => !before.objects.has(hash));
+    expect([...changes.added.keys()].sort()).toEqual(difference.sort());
+    expect([...changes.mounts.before]).toEqual(name === "mount" || name === "empty" ? [["m", "tr_a"]] : []);
+    expect([...changes.mounts.after]).toEqual(name === "mount" ? [["m", "tr_b"]] : []);
+    // A page that stays as it was is never read.
+    const two = hashObject(encodeCanonicalCBOR([["", new TextEncoder().encode("2")]]));
+    if (name !== "move") expect(reads.has(two)).toBe(false);
+  });
+  test("without a basis, everything is new", async () => {
+    const after = root(base);
+    const changes = await changedNodeObjects(undefined, after.root, async hash => after.objects.get(hash)!);
+    expect(new Map([...changes.added].sort())).toEqual(new Map([...after.objects].sort()));
+  });
 });

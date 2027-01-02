@@ -8,6 +8,7 @@ test-results/
 .DS_Store
 .env
 swift/Packages/*/.build/
+swift/Benchmarks/*/.build/
 swift/Packages/*/.swiftpm/
 swift/Packages/*/Packages/
 swift/*.local.xcworkspace/

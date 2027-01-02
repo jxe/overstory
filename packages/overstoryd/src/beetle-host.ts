@@ -56,7 +56,7 @@ import {
   type ViewsRequest,
   type ViewsRuntime,
 } from "@ovst/protocol";
-import { compileLogicalSchema, loadChildState, plainTables, rowOperationsBetween, type LogicalSchema } from "@ovst/collection-schema";
+import { sharedCollectionSchemaCache, loadChildState, plainTables, rowOperationsBetween, type LogicalSchema } from "@ovst/collection-schema";
 import { SQLiteStore, SQLiteWriteStore } from "@ovst/beetle/sqlite";
 import { CollectionDatabases, type CollectionDatabase } from "./collection-databases.ts";
 import { rowsFromLogical, type LogicalTables } from "@ovst/beetle/tables";
@@ -115,6 +115,8 @@ interface Checked {
   version: string;
   /** Views left out of a page because they don't check, each with what is wrong. */
   broken: ReadonlyMap<string, string>;
+  /** Every text it looked for, and where there was none. */
+  files: ReadonlyMap<string, string | undefined>;
 }
 
 class Lru<V> {
@@ -155,6 +157,8 @@ export interface BeetleHostOptions {
 
 export class BeetleHost implements AsyncDisposable {
   private readonly checked = new Lru<Checked>();
+  /** The last one checked for each path. Most updates change rows or words, not the code they reach. */
+  private readonly latest = new Lru<Checked>();
   private readonly receipts: Database;
 
   constructor(readonly daemon: HostDaemon, dataRoot: string, private readonly options: BeetleHostOptions = {}) {
@@ -267,6 +271,11 @@ export class BeetleHost implements AsyncDisposable {
     if (cached) return cached;
     const path = await this.fileAt(root, handlePath);
     if (path === undefined) throw new BeetleRefusal("not-found", `There is no view at ${handlePath}`, 404);
+    const last = this.latest.get(`${handlePath}\0${partly}`);
+    if (last?.file === path && await this.holds(root, last.files)) {
+      this.checked.set(last.broken.size ? `${key}\0partly` : key, last);
+      return last;
+    }
     const files = new Map<string, string | undefined>();
     const load = async (p: string) => {
       if (!files.has(p)) files.set(p, await this.textAt(root, p));
@@ -318,9 +327,16 @@ export class BeetleHost implements AsyncDisposable {
       throw new BeetleRefusal("invalid-request", `${first.path ?? path}:${first.line}:${first.column}: ${first.code}: ${first.message}`, 400);
     }
     const used = new Map([...files].filter((entry): entry is [string, string] => entry[1] !== undefined));
-    const checked = { program, file: path, version: await codeVersion(used), readsPage: [...used.values()].some((text) => /\bpage\b/.test(text)), broken };
+    const checked = { program, file: path, version: await codeVersion(used), readsPage: [...used.values()].some((text) => /\bpage\b/.test(text)), broken, files };
     this.checked.set(broken.size ? `${key}\0partly` : key, checked);
+    this.latest.set(`${handlePath}\0${partly}`, checked);
     return checked;
+  }
+
+  /** Whether the files at `root` read as `files` does. */
+  private async holds(root: ObjectHash, files: ReadonlyMap<string, string | undefined>): Promise<boolean> {
+    for (const [path, text] of files) if (await this.textAt(root, path) !== text) return false;
+    return true;
   }
 
   /** Whether a handle names something Beetle declares: any handle in a `.beetle` file or page, or a schema's view or mutation. */
@@ -360,7 +376,7 @@ export class BeetleHost implements AsyncDisposable {
         const node = await this.nodeAt(root, schemaPath.slice(0, schemaPath.lastIndexOf("/")));
         if (!node?.schema) throw new BeetleRefusal("not-found", "Missing typed node", 404);
         sources.set(schemaPath, { path: schemaPath.slice(0, schemaPath.lastIndexOf("/")) || "/", directory: root });
-        const logical = compileLogicalSchema(await this.read(node.schema));
+        const logical = sharedCollectionSchemaCache.compileLogical(await this.read(node.schema));
         const state = await loadChildState(logical, node.children as Hash | undefined, this.read);
         const schema = new StoreSchema(entry.result);
         stores.set(schemaPath, new Store(schema, rowsFromLogical(logical.result, schema.layout, plainTables(logical, state)), person));
@@ -477,6 +493,16 @@ export class BeetleHost implements AsyncDisposable {
         if (problem) throw new BeetleRefusal("invalid-request", problem, 400);
         if (mount.handle.version !== undefined && checked.version !== mount.handle.version) throw new BeetleRefusal("not-found", "The view handle or version is not active", 404);
         const people = new Set<string>();
+        const refuseMissing = (decl: unknown) => {
+          if (decl) return;
+          if (mount.handle.name.startsWith("for:")) throw new BeetleRefusal("no-view", `No view for ${mount.handle.name.slice(4)} draws this row`, 404);
+          throw new BeetleRefusal("not-found", `${mount.handle.path} has no view ${mount.handle.name || "(unnamed)"}`, 404);
+        };
+        if (mount.form === "none") {
+          // The client draws it from the rows it holds, and asks only whether its code is good.
+          refuseMissing(new Evaluator(checked.program, new Map(), { me: null, now: new Date() }).declaredView(mount.handle.name));
+          return { value: null, people };
+        }
         let ev: Evaluator | null = null;
         for (let attempt = 0; !ev; attempt++) {
           if (attempt === 5) throw new BeetleRefusal("unavailable", "The tree kept changing while the view ran", 503, true);
@@ -487,9 +513,8 @@ export class BeetleHost implements AsyncDisposable {
           ev = (await this.sqliteEvaluator(tree, at.root as ObjectHash, checked, context.caller, context.user?.profile ?? null, new Date(), people))?.ev ?? null;
         }
         const decl = ev.declaredView(mount.handle.name);
-        if (!decl && mount.handle.name.startsWith("for:")) throw new BeetleRefusal("no-view", `No view for ${mount.handle.name.slice(4)} draws this row`, 404);
-        if (!decl) throw new BeetleRefusal("not-found", `${mount.handle.path} has no view ${mount.handle.name || "(unnamed)"}`, 404);
-        if (decl.data) return { value: ev.data(mount.handle.name, mount.input), people };
+        refuseMissing(decl);
+        if (decl!.data) return { value: ev.data(mount.handle.name, mount.input), people };
         if (mount.form === "rows") throw new BeetleRefusal("unsupported-operation", "A rows answer for a Beetle view comes with Story's evaluator; ask for its tree", 422);
         return { value: await this.withVersions(head.root as ObjectHash, ev.view(mount.handle.name, mount.input)), people };
       },

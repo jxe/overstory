@@ -1,5 +1,5 @@
 import type { NodeDecision } from "@ovst/protocol";
-import { compileLogicalSchema, loadChildState, plainTables } from "@ovst/collection-schema";
+import { sharedCollectionSchemaCache, loadChildState, plainTables } from "@ovst/collection-schema";
 import { fragment, textWindow } from "./node-text.ts";
 import type { NodeChildScope, NodeIntent } from "@ovst/merge-protocol";
 import type { ObjectStore } from "@ovst/object-store";
@@ -42,7 +42,7 @@ export async function decisionValue(root: string, scope: Scope, read: (hash: str
   if ("file" in scope) return { absent: true };
   if ("child" in scope) {
     if (!node.schema) return { absent: true };
-    const schema = compileLogicalSchema(await read(node.schema));
+    const schema = sharedCollectionSchemaCache.compileLogical(await read(node.schema));
     const state = await loadChildState(schema, node.children as Hash | undefined, read);
     const tables = plainTables(schema, state);
     if (!scope.child) return { value: tables };
