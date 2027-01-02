@@ -2075,15 +2075,18 @@ struct StoryRootView: View {
             closeIOSSidebar()
 #endif
             sidebarSearchFocused = false
+            guard tree.id != current else { return }
             Task {
                 do { try await workspace.openNestedTree(TreeID(rawValue: tree.id)) }
                 catch { workspace.errorMessage = error.localizedDescription }
             }
         })) {
-            if let picture = pickerPicture(tree) { picture }
-            Text(storySidebarTitleParts(tree.title).text)
+            // A menu on the Mac leaves out a picture that isn't in a label drawn with one.
+            let title = Text(storySidebarTitleParts(tree.title).text)
+            if let picture = pickerPicture(tree) { Label { title } icon: { picture } } else { title }
             if let subtitle = tree.subtitle { Text(subtitle) }
         }
+        .labelStyle(.titleAndIcon)
     }
 
     private func refreshSidebarAccounts() async {
