@@ -27,16 +27,15 @@ enum TieKind:
   Opened
 
 // What you call someone: your own name for them, the one their host gives, or the one they had when you met.
-let named(p: Person) = max(p.contacts.name) ?? p.name ?? max(p.ties.name) ?? "Someone"
-
+// No `let` of its own: a Story from before 2027 reads no rows from a schema that has one.
 view:
   state search = ""
   let known =
     all p in Person
       where p.profile != null,
         count(p.ties) + count(p.contacts) > 0,
-        lower(search) in lower(named(p))
-      sort by named(p)
+        lower(search) in lower(max(p.contacts.name) ?? p.name ?? max(p.ties.name) ?? "Someone")
+      sort by max(p.contacts.name) ?? p.name ?? max(p.ties.name) ?? "Someone"
   let others =
     all c in Contact where c.profile = null, lower(search) in lower(c.name), sort by c.name
 
@@ -45,7 +44,7 @@ view:
     <TextField do={search = _} placeholder="Search" maxWidth="20em" />
     <Rows>                                        | each p in known
       <Image person={p} />
-      <Link to={p.profile}>{named(p)}</Link>
+      <Link to={p.profile}>{max(p.contacts.name) ?? p.name ?? max(p.ties.name) ?? "Someone"}</Link>
       <Text style="secondary">{g.name}</Text>     | each g in p.ties.group
                                                   |   where g.name != null
                                                   |   sort by g.name

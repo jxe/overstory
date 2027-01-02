@@ -45,28 +45,26 @@ mutation remove(t: Tree):
     not p
   not t
 
-let named(t: Tree) = t.title ?? t.path ?? t.host ?? "Untitled"
-
-let heading(t: Tree) =
-  t.kind = Profile ? "Profiles" : t.kind = Group ? "Groups" : t.kind = Community ? "Communities" : "Trees"
-
-// Story lists these again by itself.
-let isKept(t: Tree) =
-  count(t.placements) > 0 or t.owner = me and t.kind in [Profile, Settings]
-
+// No `let` of its own: a Story from before 2027 reads no rows from a schema that has one.
 view:
   state search = ""
-  let found = all t in Tree where lower(search) in lower(named(t)), sort by named(t)
+  let found =
+    all t in Tree
+      where lower(search) in lower(t.title ?? t.path ?? t.host ?? "Untitled")
+      sort by t.title ?? t.path ?? t.host ?? "Untitled"
 
   <Column>
     <Text style="heading">Trees</Text>
     <TextField do={search = _} placeholder="Search" maxWidth="20em" />
-    <Rows group={heading(t)}>                        | each t in found
-      <Link to="overstory://{t.id}">{named(t)}</Link>
+    <Rows                                            | each t in found
+      group={t.kind = Profile ? "Profiles" : t.kind = Group ? "Groups" : t.kind = Community ? "Communities" : "Trees"}>
+      <Link to="overstory://{t.id}">{t.title ?? t.path ?? t.host ?? "Untitled"}</Link>
       <Text style="secondary">{t.owner.name}</Text>  | if t.owner.name != null,
-                                                     |   t.owner.name != named(t)
+                                                     |   t.owner.name != t.title ?? t.path ?? t.host ?? "Untitled"
 
-      <Menu icon="ellipsis" label="…">               | if not isKept(t)
+      // Your own profile and settings, and a tree with a placement, would be listed again.
+      <Menu icon="ellipsis" label="…">               | if count(t.placements) = 0,
+                                                     |   not (t.owner = me and t.kind in [Profile, Settings])
         <Button do={remove(t: t)} icon="minus.circle">Remove from List</Button>
       </Menu>
     </Rows>
