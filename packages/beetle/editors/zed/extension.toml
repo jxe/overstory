@@ -3,7 +3,7 @@ name = "Beetle"
 version = "0.2.0"
 schema_version = 1
 authors = ["Joe Edelman"]
-description = "Syntax highlighting and outline for Beetle (.beetle) tables, views, rules and mutations."
+description = "Syntax highlighting and outline for Beetle (.beetle) tables, views, lets and mutations."
 repository = "https://github.com/jxe/arbor"
 
 [grammars.beetle]

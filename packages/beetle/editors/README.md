@@ -1,6 +1,6 @@
 # Editor support for .beetle
 
-Syntax highlighting for Beetle files: tables, views, rules and mutations. Zed
+Syntax highlighting for Beetle files: tables, views, lets and mutations. Zed
 reads a tree-sitter grammar and VS Code a TextMate grammar, so there is one of
 each.
 
