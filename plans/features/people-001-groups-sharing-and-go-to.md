@@ -52,7 +52,8 @@ The directory tree itself is described in
   ([Schema language 009](schema-language-009-schema-changes-keep-the-data.md)). Until then
   `PersonalDirectoryKeeper` replaces a directory made from an older seed (`_version` in
   `tools/directory-seed/`), which empties it: ties and trees come back on the next refresh,
-  past visits don't. So batch schema changes, even to views alone.
+  past visits don't. So batch schema changes. New views alone don't need a newer seed
+  (`schemasWithoutViews` in `PersonalDirectory.swift`).
 - **Proof still owed:** a games author entered as a placeholder shows by name, and by their
   profile once they join.
 
@@ -80,8 +81,9 @@ People is the directory's People collection presented with collection views and 
 structured editor, not hand-built screens (Joe, 2026-10-24). What the directory asks
 of those plans is listed in each of them.
 
-- The arrangement lives in the directory's schema as `~views`: By group, Everyone and Recent
-  (built). Host communities already show as groups through their `Community` ties (Joe,
+- The directory's schemas have a `view:` for People and for Trees
+  ([built](../../status.md#people-and-trees-as-views--2027-01-02)); People has one line per person, with
+  no grouping yet. Host communities already show as groups through their `Community` ties (Joe,
   2026-10-28: no separate By host). Group headings that edit the group trees wait for the
   [groups that are other trees](../spec-extensions/groups-that-are-other-trees.md) extension.
 - Forming groups is the editor's own drag: under a heading to add, out to move, Option-drag

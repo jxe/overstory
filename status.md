@@ -20,10 +20,26 @@ Implemented on the host, the Mac and the iPhone; not yet used on a live tree.
   ([chapter](docs/overstory-spec/2.1-beetle.md#choosing-rows)). `let` names rows, a condition or a
   value, for a view or a file, and takes the place of `rule`. Mutations use `each` in place of `for`.
 - **The forms before these are still read,** and `beetle fmt` rewrites them
-  ([plan](plans/soon/schema-language-011-retire-the-older-beetle-spellings.md)). No live schema has been converted.
+  ([plan](plans/soon/schema-language-011-retire-the-older-beetle-spellings.md)). The live games tree was converted on 2027-01-02.
 - **Story's source view** lines the notes up beside a drawn margin whatever is typed. Where there is no room
   for one, each note is its first word at the end of its line, and all of it once it is tapped.
-- **Zed and VS Code** color the new words.
+- **A comma may set off `sort by` and `limit`** on one line, and `beetle fmt` writes it.
+- **Everything after a `|` has one hue** in Story, violet, in light and dark. Zed can do the same through
+  its settings ([how](packages/beetle/editors/README.md)). VS Code colors the new words only.
+
+## People and Trees as views — 2027-01-02
+
+Implemented; the change to an existing directory was tried on a local host, not yet on a live one.
+
+- **The directory's two pages are views in its own schemas** (`tools/directory-seed/`), not screens of
+  Story's. People has each person once, with the groups you share and your notes, and then the contacts who
+  have no profile. Trees is grouped by kind, each row opens its tree, and its menu takes it off the list
+  with its visits. Both have a search field.
+- **A directory made before this** gets the new schemas the next time Story opens it, keeping its
+  rows. One whose schemas were changed by hand is left alone.
+- **Those schemas have no `let` outside a view,** since Story 0.3.1 and older read no rows from a
+  schema that has one. This Story reads them.
+- **Known gap:** taking a tree off the list has no undo.
 
 ## A folder of rows without a view — 2027-01-02
 
@@ -34,8 +50,7 @@ Implemented on the host, the Mac and the iPhone; not yet looked at on screen.
   dot changes the field, and a search field above looks in the names and the text. The
   host and Story each write that view from the tables, and shared cases check that both draw the same.
 - **Story's read-only table of rows is gone.** A folder of rows shows its schema's source instead
-  (Show Source, or when nothing can draw it). Your own lists of people and trees keep a list of
-  their own, where a tree can be removed.
+  (Show Source, or when nothing can draw it).
 - **Known gaps:** a collection's web page still shows the plain list, and the generated view's
   source can't be edited in Story.
 

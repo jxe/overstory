@@ -4381,7 +4381,7 @@ extension StoryWorkspaceState {
                 personalDirectory = PersonalDirectoryKeeper(
                     client: try await accountService.client(for: account), handle: handle,
                     stateRoot: StorySupportDirectories.root.appending(path: "Directory/\(key)", directoryHint: .isDirectory),
-                    device: Self.directoryDeviceLabel, mayCreate: true)
+                    device: Self.directoryDeviceLabel, mayCreate: true, givesViews: true)
                 personalDirectoryAccount = account.configurationTree
             } catch {
                 Self.recordDiagnostic("directory-tree", error)
