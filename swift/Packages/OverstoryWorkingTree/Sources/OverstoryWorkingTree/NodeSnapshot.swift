@@ -39,9 +39,14 @@ extension SnapshotBridge {
             nodes.append(value)
         }
         func visit(_ node: ProtocolNode, _ path: String) throws {
-            let page = try node.properties.map { try ProtocolPage.decodeNodeProperties(read($0), id: node.id) }
-                ?? ProtocolPage(id: node.id, body: Data())
-            let source = String(decoding: page.canonicalFile, as: UTF8.self)
+            let source: String, content: String
+            if let hash = node.properties {
+                let page = try decodedPages.page(hash, id: node.id) { try ProtocolPage.decodeNodeProperties(read(hash), id: node.id) }
+                source = page.source; content = page.content
+            } else {
+                source = String(decoding: ProtocolPage(id: node.id, body: Data()).canonicalFile, as: UTF8.self)
+                content = WorkingTreeEntryTimes.content(of: source)
+            }
             let directory = path == "/" || node.children != nil || node.schema != nil || node.meta.indexFile
             let body = node.properties != nil || node.id != nil ? source : nil
             var held: [String: Data] = [:]
@@ -57,7 +62,7 @@ extension SnapshotBridge {
                 }
             }
             append(path, directory ? .directory(source: body) : .markdown(source: source), node,
-                   WorkingTreeEntryTimes.content(of: source), held: held)
+                   content, held: held)
             guard node.schema == nil, let children = node.children else { return }
             if lazy && objects[children] == nil {
                 nodes[nodes.count - 1].unloadedDirectory = children
@@ -80,7 +85,11 @@ extension SnapshotBridge {
 }
 
 extension WorkingTreeProtocolCodec {
-    static func nodeSnapshot(_ root: WorkingTreeNode, children: [String: [WorkingTreeNode]], count: Int) throws -> WorkingTreeSnapshot {
+    static func nodeSnapshot(_ root: WorkingTreeNode, children: [String: [WorkingTreeNode]], count: Int,
+                             memo: WorkingTreeSnapshotMemo?) throws -> WorkingTreeSnapshot {
+        let previous = memo?.load()
+        var pages: [String: WorkingTreeSnapshotMemo.NodePage] = [:]
+        var directories: [String: WorkingTreeSnapshotMemo.NodeDirectory] = [:]
         var objects: [String: Data?] = [:]
         var visited = 0
         func put(_ bytes: Data) -> String {
@@ -97,9 +106,17 @@ extension WorkingTreeProtocolCodec {
             visited += 1
             var value = ProtocolNode(meta: meta(node))
             if let source = node.source {
-                guard let page = ProtocolPage.parse(Data(source.utf8)) else { throw WorkingTreeError.corruptState("Invalid node body") }
-                value.id = page.id
-                value.properties = try page.encodedNodeProperties().map(put)
+                let held: WorkingTreeSnapshotMemo.NodePage
+                if let known = previous?.nodePages[node.path], known.source == source { held = known }
+                else {
+                    guard let page = ProtocolPage.parse(Data(source.utf8)) else { throw WorkingTreeError.corruptState("Invalid node body") }
+                    let bytes = try page.encodedNodeProperties()
+                    held = .init(source: source, id: page.id, properties: bytes.map { (ProtocolObjectCodec.hash($0), $0) })
+                }
+                pages[node.path] = held
+                value.id = held.id
+                value.properties = held.properties?.hash
+                if let (hash, bytes) = held.properties { objects[hash] = bytes }
             }
             if let schema = node.nodeTemplate?.schema {
                 guard children[node.path] == nil else { throw WorkingTreeError.corruptState("Ordinary children under typed node") }
@@ -136,11 +153,22 @@ extension WorkingTreeProtocolCodec {
                 case .directory, .markdown: entries[name] = .node(try encode(child))
                 }
             }
-            if !entries.isEmpty { value.children = put(try NodeObjectCodec.encodeDirectory(entries)) }
+            if !entries.isEmpty {
+                let held: WorkingTreeSnapshotMemo.NodeDirectory
+                if let known = previous?.nodeDirectories[node.path], known.entries == entries { held = known }
+                else {
+                    let bytes = try NodeObjectCodec.encodeDirectory(entries)
+                    held = .init(entries: entries, hash: ProtocolObjectCodec.hash(bytes), bytes: bytes)
+                }
+                directories[node.path] = held
+                value.children = held.hash
+                objects[held.hash] = held.bytes
+            }
             return value
         }
         let hash = put(try NodeObjectCodec.encodeRoot(encode(root)))
         guard visited == count else { throw WorkingTreeError.corruptState("Disconnected node graph") }
+        memo?.store(.init(nodePages: pages, nodeDirectories: directories))
         return WorkingTreeSnapshot(root: hash, objects: objects.map { WorkingTreeStoredObject(hash: $0.key, bytes: $0.value) }.sorted { $0.hash < $1.hash })
     }
 }

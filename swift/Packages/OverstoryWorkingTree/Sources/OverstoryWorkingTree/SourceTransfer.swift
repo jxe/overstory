@@ -21,6 +21,7 @@ extension LocalChange {
         guard originPath != destinationPath else { throw ProtocolValidationError.invalidValue("A transfer names two documents") }
         guard Set(graph.objects.map(\.hash)).count == graph.objects.count else { throw ProtocolValidationError.invalidValue("Duplicate basis object") }
         if try graph.hasNodeRoot {
+            let graph = try NodeObjectCodec.verifyLazyDirectories(graph)
             let body = try NodeBodyChange(transfer: transfer, originPath: originPath)
             guard let expected = ProtocolPage.parse(Data(transfer.destination.source.utf8)) else {
                 throw ProtocolValidationError.invalidValue("Invalid destination page")
@@ -34,7 +35,7 @@ extension LocalChange {
                     basisRevision: transfer.origin.contentRevision, intentDigest: Self.transferDigest(transfer)),
                 entryTransfer: nil, entryActions: nil, creation: nil, localTrash: nil,
                 transfer: SourceTransferCapture(reference: transfer.destination.reference, path: destinationPath,
-                    basisRevision: transfer.destination.contentRevision), nodeBody: body)
+                    basisRevision: transfer.destination.contentRevision), nodeBody: body, isReplayed: true)
             return
         }
         var decoded = try ProtocolObjectGraph.validate(graph, mode: .lazyDirectories)

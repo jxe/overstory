@@ -459,7 +459,7 @@ struct NodeBodyChange: Codable, Equatable, Sendable {
             }
             return try deletion.applying(to: inserted, at: time)
         }
-        _ = try NodeObjectCodec.verifyLazyDirectories(graph)
+        let graph = try NodeObjectCodec.verifyLazyDirectories(graph)
         var objects = Dictionary(uniqueKeysWithValues: graph.objects.map { ($0.hash, $0.bytes) })
         let invalid = ProtocolValidationError.invalidValue("Invalid node edit basis")
         func read(_ hash: String) throws -> Data {
@@ -510,7 +510,7 @@ struct NodeBodyChange: Codable, Equatable, Sendable {
         }
         let root = try put(NodeObjectCodec.encodeRoot(replace(NodeObjectCodec.decodeRoot(read(graph.root)), 0)))
         let projected = ProtocolSnapshot(root: root, objects: objects.map { .init(hash: $0.key, bytes: $0.value) })
-        return try NodeObjectCodec.verifyLazyDirectories(projected, replacing: Set(graph.objects.map(\.hash)))
+        return try NodeObjectCodec.verifyLazyDirectories(projected, replacing: Set(graph.objects.map(\.hash)), checked: graph)
     }
 }
 

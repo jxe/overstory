@@ -24,7 +24,7 @@ enum ProtocolGraph {
                 ProtocolObjectEnvelope(hash: $0.key, bytes: $0.value)
             }.sorted { $0.hash < $1.hash })
             let additional = Set(objects.keys).subtracting(graph.objects.map(\.hash))
-            return try NodeObjectCodec.verifyLazyDirectories(combined, replacing: additional)
+            return try NodeObjectCodec.verifyLazyDirectories(combined, replacing: additional, checked: graph)
         }
         return try reachable(from: graph.root, in: objects)
     }

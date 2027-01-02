@@ -148,6 +148,7 @@ public struct LocalChange: Codable, Equatable, Sendable {
               !generations.isEmpty else { throw Self.invalid("Invalid source path or empty intent") }
         guard Set(graph.objects.map(\.hash)).count == graph.objects.count else { throw Self.invalid("Duplicate basis object") }
         if try graph.hasNodeRoot {
+            let graph = try NodeObjectCodec.verifyLazyDirectories(graph)
             let body = try NodeBodyChange(intent: intent, generations: generations)
             let candidate = try body.applying(to: graph, at: stamp, expected: ProtocolPage.parse(Data(intent.basis.source.utf8)))
             let known = Set(graph.objects.map(\.hash))
@@ -157,7 +158,7 @@ public struct LocalChange: Codable, Equatable, Sendable {
                 intentDigest: Self.intentDigest(intent))
             self = try Self(change: change, tree: tree, basis: basis, graph: graph, candidate: candidate, update: update,
                 sourcePath: sourcePath, document: capture, entryTransfer: nil, entryActions: nil, creation: nil,
-                localTrash: nil, nodeBody: body)
+                localTrash: nil, nodeBody: body, isReplayed: true)
             return
         }
         var decoded = try ProtocolObjectGraph.validate(graph, mode: .lazyDirectories)
@@ -387,7 +388,7 @@ public struct LocalChange: Codable, Equatable, Sendable {
         // Validate the complete protocol grammar, including change and operation identities.
         _ = try JSONEncoder().encode(update)
         self.change = change; self.tree = tree; self.basis = basis
-        self.graph = ProtocolSnapshot(root: graph.root, objects: graph.objects.sorted { $0.hash < $1.hash })
+        self.graph = graph.inHashOrder
         self.sourcePath = sourcePath; self.candidate = candidate; self.update = update
         self.document = SourceDocumentCapture(reference: intent.basis.reference, basisRevision: intent.basis.contentRevision, intentDigest: Self.intentDigest(intent))
     }
@@ -516,8 +517,8 @@ public struct LocalChange: Codable, Equatable, Sendable {
         guard Set(graph.objects.map(\.hash)).count == graph.objects.count,
               Set(candidate.objects.map(\.hash)).count == candidate.objects.count else { throw Self.invalid("Duplicate snapshot object") }
         self.change = change; self.tree = tree; self.basis = basis
-        self.graph = ProtocolSnapshot(root: graph.root, objects: graph.objects.sorted { $0.hash < $1.hash })
-        self.candidate = ProtocolSnapshot(root: candidate.root, objects: candidate.objects.sorted { $0.hash < $1.hash })
+        self.graph = graph.inHashOrder
+        self.candidate = candidate.inHashOrder
         self.sourcePath = nil; self.document = nil
         guard entryTransfer == nil || entryActions == nil else { throw Self.invalid("Multiple entry intent representations") }
         self.entryTransfer = entryTransfer; self.entryActions = entryActions
@@ -546,35 +547,36 @@ public struct LocalChange: Codable, Equatable, Sendable {
     }
 
     /// Rehydrate a stored record. The journal keeps the wire element verbatim,
-    /// so nothing is re-derived from document sources on load.
+    /// so nothing is re-derived from document sources on load. `isReplayed`
+    /// says `candidate` is what `nodeBody` has just made of `graph`.
     init(change: String, tree: String, basis: LocalChangeBasis, graph: ProtocolSnapshot, candidate: ProtocolSnapshot, update: ProtocolCandidateUpdate,
          sourcePath: String?, document: SourceDocumentCapture?, entryTransfer: EntryTransfer?, entryActions: EntryActions?, creation: SourcePageCreation?, localTrash: WorkingTreeLocalTrash?,
-         transfer: SourceTransferCapture? = nil, nodeBody: NodeBodyChange? = nil, localHeaders: [WorkspaceIdentity: Data]? = nil, nodeResolutions: [ProtocolResolutionDeclaration]? = nil, resolutionOperations: [ProtocolReadValue]? = nil) throws {
+         transfer: SourceTransferCapture? = nil, nodeBody: NodeBodyChange? = nil, localHeaders: [WorkspaceIdentity: Data]? = nil, nodeResolutions: [ProtocolResolutionDeclaration]? = nil, resolutionOperations: [ProtocolReadValue]? = nil, isReplayed: Bool = false) throws {
         self.resolutionOperations = resolutionOperations
         self.nodeResolutions = nodeResolutions
         self.localHeaders = localHeaders
         self.nodeBody = nodeBody
         self.change = change; self.tree = tree; self.basis = basis
-        self.graph = ProtocolSnapshot(root: graph.root, objects: graph.objects.sorted { $0.hash < $1.hash })
-        self.candidate = ProtocolSnapshot(root: candidate.root, objects: candidate.objects.sorted { $0.hash < $1.hash })
+        self.graph = graph.inHashOrder
+        self.candidate = candidate.inHashOrder
         self.update = update; self.sourcePath = sourcePath; self.document = document
         self.entryTransfer = entryTransfer; self.entryActions = entryActions; self.creation = creation; self.localTrash = localTrash
         self.transfer = transfer
-        try validate()
+        try validate(isReplayed: isReplayed)
     }
 
     /// Structural integrity of one record: hash-checked graphs, a wire element
     /// that names this candidate and change, and objects drawn from the candidate.
     /// `graphValidated` says `graph` is a candidate already validated, as an
     /// authored basis is its parent's candidate, so it is not hashed again.
-    public func validate(graphValidated: Bool = false) throws {
+    public func validate(graphValidated: Bool = false, isReplayed: Bool = false) throws {
         guard !change.isEmpty, update.change == change, update.candidate == candidate.root else { throw Self.invalid("Wire element does not name its record") }
         guard Set(graph.objects.map(\.hash)).count == graph.objects.count,
               Set(candidate.objects.map(\.hash)).count == candidate.objects.count else { throw Self.invalid("Duplicate snapshot object") }
         guard resolutionOperations == nil || nodeResolutions != nil else { throw Self.invalid("Missing resolution") }
         if let nodeBody {
             guard nodeResolutions == nil else { throw Self.invalid("Mixed node intent") }
-            let replay = try nodeBody.applying(to: graph, at: Self.entryTime(update.at))
+            let replay = isReplayed ? candidate : try nodeBody.applying(to: graph, at: Self.entryTime(update.at))
             guard let document, (transfer?.reference ?? document.reference).path.split(separator: "/").map(String.init) == nodeBody.path,
                   (transfer == nil ? nil : document.reference.path.split(separator: "/").map(String.init)) == nodeBody.transferOrigin,
                   update.trace == nil, update.resolves.isEmpty, update.deltas.isEmpty, update.ifCurrent == nil,
@@ -582,7 +584,7 @@ public struct LocalChange: Codable, Equatable, Sendable {
                   Set(replay.objects.map(\.hash)) == Set(candidate.objects.map(\.hash)) else {
                 throw Self.invalid("Node operations differ from candidate")
             }
-            _ = try NodeObjectCodec.verifyLazyDirectories(candidate)
+            _ = try NodeObjectCodec.verifyLazyDirectories(candidate, checked: replay)
         } else if let nodeResolutions {
             guard case .accepted(let base) = basis, update.ifCurrent == base.update,
                   update.resolves.isEmpty, !nodeResolutions.isEmpty,
@@ -592,8 +594,8 @@ public struct LocalChange: Codable, Equatable, Sendable {
             }
             _ = try NodeObjectCodec.verifyLazyDirectories(graph)
         } else if isNodeChange {
-            _ = try NodeObjectCodec.verifyLazyDirectories(graph)
-            _ = try NodeObjectCodec.verifyLazyDirectories(candidate)
+            let basis = try NodeObjectCodec.verifyLazyDirectories(graph)
+            _ = try NodeObjectCodec.verifyLazyDirectories(candidate, checked: basis)
             let known = Set(graph.objects.map(\.hash))
             guard document == nil, creation == nil, entryActions == nil, entryTransfer == nil,
                   update.trace == nil, update.resolves.isEmpty, update.ifCurrent == nil, update.deltas.isEmpty,

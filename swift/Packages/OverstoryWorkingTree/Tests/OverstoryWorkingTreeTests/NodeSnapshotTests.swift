@@ -515,3 +515,44 @@ func nodeEditingSpelling(pending: String) async throws {
     await recovered.close()
     await tree.close()
 }
+
+@Test("A graph checked from the one before it gives the same answer as one checked whole")
+func nodeCheckedGraph() throws {
+    let meta = NodeMeta(created: 1, modified: 2)
+    func graph(_ bodies: [String: String]) throws -> ProtocolSnapshot {
+        var objects: [String: Data] = [:]
+        func put(_ bytes: Data) -> String {
+            let hash = ProtocolObjectCodec.hash(bytes)
+            objects[hash] = bytes
+            return hash
+        }
+        var entries: [String: ProtocolEntry] = [:]
+        for (name, body) in bodies {
+            let properties = put(try #require(try ProtocolPage(id: name, body: Data(body.utf8)).encodedNodeProperties()))
+            entries[name] = .node(.init(meta: meta, id: name, properties: properties))
+        }
+        let listing = put(try NodeObjectCodec.encodeDirectory(entries))
+        let root = put(try NodeObjectCodec.encodeRoot(.init(meta: meta, children: listing)))
+        return ProtocolSnapshot(root: root, objects: objects.map { .init(hash: $0.key, bytes: $0.value) }).inHashOrder
+    }
+    let before = try NodeObjectCodec.verifyLazyDirectories(graph(["a": "One", "b": "Two", "c": "Two"]))
+    #expect(before.isChecked && before.inHashOrder.isChecked)
+    let after = try graph(["a": "One", "b": "Three", "c": "Two"])
+    #expect(!after.isChecked)
+    #expect(try NodeObjectCodec.verifyLazyDirectories(after, checked: before) == NodeObjectCodec.verifyLazyDirectories(after))
+    // What the edit left behind is dropped; a page another page shares is kept.
+    let both = ProtocolSnapshot(root: after.root, objects: after.objects + before.objects.filter { old in
+        !after.objects.contains { $0.hash == old.hash }
+    })
+    #expect(throws: (any Error).self) { try NodeObjectCodec.verifyLazyDirectories(both, checked: before) }
+    let replaced = try NodeObjectCodec.verifyLazyDirectories(both, replacing: Set(before.objects.map(\.hash)), checked: before)
+    #expect(replaced.inHashOrder == after)
+    // A change to a checked graph takes its proof away, and other bytes under a known hash are refused.
+    var changed = before
+    changed.objects[0].bytes = Data("other".utf8)
+    #expect(!changed.isChecked)
+    #expect(throws: (any Error).self) { try NodeObjectCodec.verifyLazyDirectories(changed, checked: before) }
+    var missing = after
+    missing.objects.removeAll { $0.hash != after.root && before.objects.contains($0) }
+    #expect(throws: (any Error).self) { try NodeObjectCodec.verifyLazyDirectories(missing, checked: before) }
+}
