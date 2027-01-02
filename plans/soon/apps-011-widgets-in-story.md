@@ -2,7 +2,7 @@
 
 **Order:** Joe's own widgets can be built and tried while
 [Apps 010](../later/apps-010-activation-and-lending.md) lands. Widgets from other people wait
-for Apps 010. Apps 019 (Beetle in Story) was folded in on 2026-11-16 (Joe): Story shows views
+for Apps 010. Apps 020 (Beetle in Story) was folded in on 2026-11-16 (Joe): Story shows views
 only once it can draw them as widgets. View blocks in pages draw now; a browser sees the host's
 HTML.
 
@@ -79,10 +79,8 @@ discussion. Where it says *query* or *endpoint*, read *view*
 - **`my` rows live in a private tree of the reader's own** (Joe, 2026-11-17), one folder per
   app, never in the profile tree, which others read
   ([views §6](../../docs/overstory-spec/2.1-beetle.md#6-state)).
-- **Mutations offline** (Joe, 2026-11-17): on a placed tree, a mutation applies to Story
-  Sync's local copy at once and is sent when back online, like a row edit, and a refusal then
-  shows as its error. On a tree that isn't placed, actions are disabled while offline. Until
-  step 3 every tree works like one that isn't placed.
+- **Mutations offline** have a plan of their own,
+  [Apps 020](../later/apps-020-mutations-offline.md). Until then actions need the host.
 
 Story draws a page's view blocks from the host's answer
 ([status](../../status.md#view-blocks-in-story-pages--2027-01-01)), opens `.beetle` files as
@@ -94,7 +92,6 @@ go on from there.
 
 - A long native `Rows` builds every line; it should build only the lines on screen.
 - Source loses its colors while it is edited in a block.
-- Screens lay out every card at once: 133 took about a second in a debug build.
 - In a browser, a collection whose schema has a view of its own still opens as its table.
 - In a browser, one mistake in a page's view blocks still fails the whole page.
 - Snapshot-test the conformance fixtures on both platforms.
@@ -112,14 +109,12 @@ go on from there.
   `unsupported-operation`): the plan's rows without evaluating.
 - The evaluator reads all of a view's collections and draws the whole view on every change.
   Reevaluate only the expansions that read what changed, once that is too slow for a real view.
-- Mutations run optimistically on the device, which needs the rest of the evaluator in Swift.
 - A tree that has no host draws its views too; today Story draws only where a host answers.
 - `my` and `session` tables, timers and keys per
   [views §6](../../docs/overstory-spec/2.1-beetle.md#6-state); session tables in memory,
   `my` rows in the reader's private tree, and `keep` values there too (they are on the device
   only now). Decide how a client finds that tree (from the
   account, presumably) and create it on first write.
-- Mutations on a placed tree apply locally first and queue while offline, as decided above.
 - Controls bind to named fields; lists of a model offer its row actions.
 
 **Verify:** the fixtures pass in both stacks; a state change redraws without a request.

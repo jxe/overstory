@@ -4349,11 +4349,13 @@ extension StoryWorkspaceState {
             Self.recordDiagnostic("directory-tree", error)
             return
         }
+        var described: [String: ProtocolAccountDescriptor] = [:]
         for other in accounts where other.credentialAvailable {
             guard let host = other.origin?.host(), communities[host] == nil,
                   let client = try? await accountService.client(for: other),
-                  let community = try? await client.account().account.community.id else { continue }
-            communities[host] = community
+                  let descriptor = try? await client.account().account else { continue }
+            described[other.configurationTree] = descriptor
+            communities[host] = descriptor.community.id
         }
         await keeper.record(Self.ties(in: directory, own: account.profileTree, communities: communities))
 #if os(macOS)
@@ -4368,7 +4370,7 @@ extension StoryWorkspaceState {
             UserDefaults.standard.set(true, forKey: imported)
         }
 #endif
-        await refreshSpecialTrees(accounts: accounts)
+        await refreshSpecialTrees(accounts: accounts, described: described)
         let early = earlyVisits
         earlyVisits = []
         await record(early)
@@ -4490,12 +4492,14 @@ extension StoryWorkspaceState {
     /// (a writable profile other than your own), for every connected account;
     /// each is also kept as a tree in the directory, as are the trees placed
     /// on this device.
-    func refreshSpecialTrees(accounts: [HostAccount]) async {
+    /// `described` has the accounts just read from their hosts.
+    func refreshSpecialTrees(accounts: [HostAccount], described: [String: ProtocolAccountDescriptor] = [:]) async {
         var special: [PickerTree] = []
         var trees: [DirectoryTree] = []
         for account in accounts where account.credentialAvailable {
-            guard let client = try? await accountService.client(for: account),
-                  let descriptor = try? await client.account().account else { continue }
+            var descriptor = described[account.configurationTree]
+            if descriptor == nil, let client = try? await accountService.client(for: account) { descriptor = try? await client.account().account }
+            guard let descriptor else { continue }
             let host = account.origin?.host()
             let you = account.handle.map { "~\($0)" }
             let community = descriptor.community.id
